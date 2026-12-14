@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
@@ -325,6 +326,18 @@ internal sealed class PublicationAppLaunch : IDisposable
             lines.AddRange(launcher.WaitForProbe(TimeSpan.FromMinutes(8))
                 .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
             failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase));
+            var expectedRows = new[] { "W", "a", "P", "I2", "N2", "g", "K" };
+            var missingRows = expectedRows.Where(row => !lines.Any(line => row == "W"
+                ? line.StartsWith("W directory:", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("W ACE:", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("W label:", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("W: ", StringComparison.OrdinalIgnoreCase)
+                : line.StartsWith(row + ":", StringComparison.OrdinalIgnoreCase))).ToArray();
+            foreach (var row in missingRows)
+            {
+                failed = true;
+                lines.Add("probe failed: missing row " + row);
+            }
             var reportedCleanupFailure = lines.FirstOrDefault(line =>
                 line.StartsWith("cleanup failed:", StringComparison.OrdinalIgnoreCase));
             if (reportedCleanupFailure is not null)
@@ -378,22 +391,24 @@ internal sealed class PublicationAppLaunch : IDisposable
             var logonSid = GetLogonSid(token);
             var userSid = ReadTokenUserSid(token);
             AppendTokenFacts("S4U filtered", token, lines);
-            var command = PublicationAccessChecks.ValidationCommand(runtime, "--publication-app-desktop-noop");
-            AppendChildImageFacts(command.Executable, lines);
+            try { RunDesktopProbeWindowStationDirectory(lines); }
+            catch (Exception error)
+            {
+                lines.Add("W: " + FormatProbeException(error, domain, user, runnerSidValue));
+            }
 
             var rows = new[]
             {
-                new DesktopProbeRow("a0", DesktopProbeToken.FilteredS4u, false, false),
-                new DesktopProbeRow("P0", DesktopProbeToken.System, false, false),
-                new DesktopProbeRow("P", DesktopProbeToken.System, false, false, ProbeAccess: true),
-                new DesktopProbeRow("I", DesktopProbeToken.FilteredS4u, false, false,
+                new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, false),
+                new DesktopProbeRow("P", DesktopProbeToken.System, false, false),
+                new DesktopProbeRow("I2", DesktopProbeToken.FilteredS4u, false, false,
                     ImpersonateCreator: true),
-                new DesktopProbeRow("N", DesktopProbeToken.FilteredS4u, false, false,
-                    NoPrivateStation: true),
-                new DesktopProbeRow("E", DesktopProbeToken.FilteredS4u, false, false,
-                    UserEnvironment: true),
-                new DesktopProbeRow("R1", DesktopProbeToken.Runner, false, false,
-                    NoPrivateStation: true, RunnerDefaultDesktop: true)
+                new DesktopProbeRow("N2", DesktopProbeToken.FilteredS4u, false, false,
+                    LogonSessionStation: true),
+                new DesktopProbeRow("g", DesktopProbeToken.FilteredS4u, false, false,
+                    CreationFlags: 0x0000000C),
+                new DesktopProbeRow("K", DesktopProbeToken.FilteredS4u, false, false,
+                    CreationFlags: 0x0000000C, CommandPrompt: true)
             };
             foreach (var row in rows)
             {
@@ -408,8 +423,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 }
                 catch (Exception error)
                 {
-                    lines.Add(row.Name + ": " + FormatProbeException(error, domain, user, runnerSidValue) +
-                        "; child exit code unavailable");
+                    lines.Add(row.Name + ": " + FormatProbeException(error, domain, user, runnerSidValue));
                 }
             }
         }
@@ -426,6 +440,152 @@ internal sealed class PublicationAppLaunch : IDisposable
             return 1;
         }
         return result;
+    }
+
+    private static void RunDesktopProbeWindowStationDirectory(List<string> lines)
+    {
+        using var securityPrivilege = new PrivilegeScope("Inspect validation window object labels",
+            "SeSecurityPrivilege");
+        const string firstPath = @"\Windows\WindowStations";
+        const string secondPath = @"\Sessions\0\Windows\WindowStations";
+        var path = firstPath;
+        var status = OpenProbeDirectory(path, out var directory);
+        if (status == 0xC0000034)
+        {
+            path = secondPath;
+            status = OpenProbeDirectory(path, out directory);
+        }
+        if (status != 0)
+            throw new ProbeNtStatusException("NtOpenDirectoryObject", status);
+
+        using var directoryHandle = new SafeWaitHandle(directory, false);
+        try
+        {
+            lines.Add("W directory: " + path);
+            AppendProbeDirectoryDacl(directoryHandle, lines);
+            lines.Add("W label: " + ReadMandatoryLabel(directoryHandle));
+        }
+        finally
+        {
+            var closeStatus = NtClose(directory);
+            if (closeStatus != 0)
+                lines.Add("cleanup failed: W NtClose NTSTATUS=0x" + closeStatus.ToString("X8"));
+        }
+    }
+
+    private static uint OpenProbeDirectory(string path, out IntPtr directory)
+    {
+        directory = IntPtr.Zero;
+        var nameBytes = checked((ushort)(path.Length * sizeof(char)));
+        var nameBuffer = Marshal.StringToHGlobalUni(path);
+        var unicodeBuffer = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+        try
+        {
+            Marshal.StructureToPtr(new UnicodeString
+            {
+                Length = nameBytes,
+                MaximumLength = checked((ushort)(nameBytes + sizeof(char))),
+                Buffer = nameBuffer
+            }, unicodeBuffer, false);
+            var attributes = new ObjectAttributes
+            {
+                Length = Marshal.SizeOf<ObjectAttributes>(),
+                ObjectName = unicodeBuffer,
+                Attributes = 0x40
+            };
+            return NtOpenDirectoryObject(out directory, 0x01020000, ref attributes);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(unicodeBuffer);
+            Marshal.FreeHGlobal(nameBuffer);
+        }
+    }
+
+    private static void AppendProbeDirectoryDacl(SafeHandle directory, List<string> lines)
+    {
+        var error = GetSecurityInfo(directory, 6, 0x4,
+            out _, out _, out _, out _, out var descriptor);
+        if (error != 0)
+        {
+            if (descriptor != IntPtr.Zero) LocalFreeNative(descriptor);
+            throw ProbeWin32Failure("GetSecurityInfo(DACL)", unchecked((int)error),
+                "GetSecurityInfo(DACL) failed.");
+        }
+        if (descriptor == IntPtr.Zero)
+            throw new InvalidOperationException("GetSecurityInfo(DACL) returned no descriptor.");
+        try
+        {
+            var length = GetSecurityDescriptorLength(descriptor);
+            if (length == 0)
+                throw Failure("GetSecurityDescriptorLength", Marshal.GetLastWin32Error());
+            var binary = new byte[checked((int)length)];
+            Marshal.Copy(descriptor, binary, 0, binary.Length);
+            var securityDescriptor = new RawSecurityDescriptor(binary, 0);
+            var dacl = securityDescriptor.DiscretionaryAcl;
+            if (dacl is null) return;
+            foreach (GenericAce ace in dacl)
+            {
+                var kind = "other";
+                var alias = "<masked>";
+                uint accessMask = 0;
+                if (ace is KnownAce known)
+                {
+                    accessMask = unchecked((uint)known.AccessMask);
+                    alias = ProbeSidAlias(known.SecurityIdentifier);
+                }
+                if (ace is QualifiedAce qualified)
+                {
+                    kind = qualified.AceQualifier switch
+                    {
+                        AceQualifier.AccessAllowed => "allow",
+                        AceQualifier.AccessDenied => "deny",
+                        _ => "other"
+                    };
+                }
+                lines.Add("W ACE: " + kind + " " + alias + " 0x" + accessMask.ToString("X8"));
+            }
+        }
+        finally { LocalFreeNative(descriptor); }
+    }
+
+    private static string ProbeSidAlias(SecurityIdentifier sid)
+    {
+        if (sid.Value.StartsWith("S-1-5-5-", StringComparison.OrdinalIgnoreCase)) return "logon";
+        var explicitAlias = sid.Value switch
+        {
+            "S-1-3-4" => "OW",
+            "S-1-15-2-1" => "AC",
+            "S-1-5-33" => "WR",
+            _ => null
+        };
+        if (explicitAlias is not null) return explicitAlias;
+        foreach (var (type, alias) in new[]
+        {
+            (WellKnownSidType.LocalSystemSid, "SY"),
+            (WellKnownSidType.BuiltinAdministratorsSid, "BA"),
+            (WellKnownSidType.BuiltinUsersSid, "BU"),
+            (WellKnownSidType.WorldSid, "WD"),
+            (WellKnownSidType.AuthenticatedUserSid, "AU"),
+            (WellKnownSidType.InteractiveSid, "IU"),
+            (WellKnownSidType.BatchSid, "BT"),
+            (WellKnownSidType.ServiceSid, "SU"),
+            (WellKnownSidType.LocalServiceSid, "LS"),
+            (WellKnownSidType.NetworkServiceSid, "NS"),
+            (WellKnownSidType.RestrictedCodeSid, "RC"),
+        })
+        {
+            if (sid.IsWellKnown(type)) return alias;
+        }
+        return "<masked>";
+    }
+
+    private static string GetProbeLogonSessionStationName(SafeAccessTokenHandle token)
+    {
+        var authenticationId = ReadTokenValue<TokenStatistics>(token, 10, "TokenStatistics").AuthenticationId;
+        return "Service-0x" + authenticationId.High.ToString("x",
+            System.Globalization.CultureInfo.InvariantCulture) + "-" +
+            authenticationId.Low.ToString("x", System.Globalization.CultureInfo.InvariantCulture) + "$";
     }
 
     private static void RunDesktopProbeRow(DesktopProbeRow row, SafeAccessTokenHandle s4uToken,
@@ -508,11 +668,16 @@ internal sealed class PublicationAppLaunch : IDisposable
                 LaunchDesktopProbeRowChild(row, token, runtime, desktop, lines, sensitive);
                 return;
             }
-            var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
-            var desktopName = "Publication-" + Guid.NewGuid().ToString("N");
+            var stationName = row.LogonSessionStation
+                ? GetProbeLogonSessionStationName(filteredToken)
+                : "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
+            var desktopName = row.LogonSessionStation
+                ? "Default"
+                : "Publication-" + Guid.NewGuid().ToString("N");
+            if (row.ImpersonateCreator) AppendTokenFacts("I2 creator", s4uToken, lines);
             var stationAndDesktop = row.ImpersonateCreator
-                ? CreateImpersonatedProbeStationAndDesktop(stationName, desktopName, rowLogonSid!, token,
-                    lines, sensitive)
+                ? CreateImpersonatedProbeStationAndDesktop(stationName, desktopName, rowLogonSid!,
+                    s4uToken, token, lines, sensitive)
                 : null;
             if (row.ImpersonateCreator && stationAndDesktop is null) return;
             using var station = stationAndDesktop?.Station ?? (row.ProbeAccess
@@ -521,10 +686,8 @@ internal sealed class PublicationAppLaunch : IDisposable
             using var desktopHandle = stationAndDesktop?.Desktop ?? (row.ProbeAccess
                 ? CreateDesktopOnStation(station, desktopName, rowLogonSid!, probeAccess: true)
                 : CreateDesktopOnStation(station, desktopName, rowLogonSid!));
-
-            if (row.Name == "a0")
-                lines.Add("a0 logon SID == station DACL ACE SID: " +
-                    ReadDaclContainsSid(station, rowLogonSid!).ToString().ToLowerInvariant());
+            if (row.LogonSessionStation)
+                lines.Add("N2 per-logon station created: true");
 
             if (row.AddMediumLabel)
             {
@@ -562,24 +725,35 @@ internal sealed class PublicationAppLaunch : IDisposable
                 }
             }
 
-            LaunchDesktopProbeRowChild(row, token, runtime, stationName + "\\" + desktopName, lines, sensitive);
+            var childDesktop = row.LogonSessionStation ? string.Empty : stationName + "\\" + desktopName;
+            string? imagePath = null;
+            string? commandLine = null;
+            if (row.CommandPrompt)
+            {
+                imagePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                commandLine = "\"" + imagePath + "\" /c exit 7";
+                AppendChildImageFacts(imagePath, lines, "K ");
+            }
+            LaunchDesktopProbeChild(row, token, runtime, childDesktop, lines,
+                creationFlags: row.CreationFlags, imagePath: imagePath, commandLineText: commandLine,
+                sensitive: sensitive);
         }
         finally { ownedToken?.Dispose(); }
     }
 
     private static (SafeWindowStationHandle Station, SafeDesktopHandle Desktop)?
         CreateImpersonatedProbeStationAndDesktop(string stationName, string desktopName,
-            SecurityIdentifier logonSid, SafeAccessTokenHandle childToken, List<string> lines,
-            params string[] sensitive)
+            SecurityIdentifier logonSid, SafeAccessTokenHandle creatorToken,
+            SafeAccessTokenHandle childToken, List<string> lines, params string[] sensitive)
     {
         SafeWindowStationHandle? station = null;
         SafeDesktopHandle? desktop = null;
-        if (!ImpersonateLoggedOnUser(childToken))
+        if (!ImpersonateLoggedOnUser(creatorToken))
         {
             var error = ProbeWin32Failure("ImpersonateLoggedOnUser", Marshal.GetLastWin32Error(),
                 "ImpersonateLoggedOnUser failed.");
-            lines.Add("I: " + FormatProbeException(error, sensitive));
-            lines.Add("I: SKIP not impersonated");
+            lines.Add("I2: " + FormatProbeException(error, sensitive));
+            lines.Add("I2: SKIP");
             return null;
         }
 
@@ -588,15 +762,12 @@ internal sealed class PublicationAppLaunch : IDisposable
             try
             {
                 station = CreateStation(stationName, logonSid);
-                try
-                {
-                    lines.Add("I creator LUID == child LUID: " +
-                        ReadCreatorAuthenticationIdMatches(childToken).ToString().ToLowerInvariant());
-                }
-                catch (Exception error)
-                {
-                    lines.Add("I: " + FormatProbeException(error, sensitive));
-                }
+                var creatorId = ReadTokenValue<TokenStatistics>(creatorToken, 10,
+                    "TokenStatistics").AuthenticationId;
+                var childId = ReadTokenValue<TokenStatistics>(childToken, 10,
+                    "TokenStatistics").AuthenticationId;
+                lines.Add("I2 creator LUID == child LUID: " +
+                    creatorId.Equals(childId).ToString().ToLowerInvariant());
                 desktop = CreateDesktopOnStation(station, desktopName, logonSid);
             }
             finally
@@ -606,10 +777,8 @@ internal sealed class PublicationAppLaunch : IDisposable
                     var error = ProbeWin32Failure("RevertToSelf", Marshal.GetLastWin32Error(),
                         "RevertToSelf failed.");
                     var details = FormatProbeException(error, sensitive);
-                    lines.Add("I: " + details);
-                    lines.Add("I: SKIP not impersonated");
-                    Console.WriteLine("I: " + details);
-                    Console.WriteLine("I: SKIP not impersonated");
+                    lines.Add("I2: " + details);
+                    Console.WriteLine("I2: " + details);
                     Console.Out.Flush();
                     var cleanupError = DisposeOwned(error, desktop);
                     cleanupError = DisposeOwned(cleanupError, station);
@@ -625,7 +794,9 @@ internal sealed class PublicationAppLaunch : IDisposable
         {
             var cleanupError = DisposeOwned(error, desktop);
             cleanupError = DisposeOwned(cleanupError ?? error, station);
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupError ?? error).Throw();
+            lines.Add("I2: " + FormatProbeException(cleanupError ?? error, sensitive));
+            lines.Add("I2: SKIP");
+            return null;
         }
         return (station!, desktop!);
     }
@@ -759,10 +930,12 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static void LaunchDesktopProbeChild(DesktopProbeRow row, SafeAccessTokenHandle token, string runtime,
         string desktopName, List<string> lines, uint creationFlags = 0x08000004,
-        IntPtr environment = default, params string[] sensitive)
+        IntPtr environment = default, string? imagePath = null, string? commandLineText = null,
+        params string[] sensitive)
     {
         var command = PublicationAccessChecks.ValidationCommand(runtime, "--publication-app-desktop-noop");
-        var commandLine = new StringBuilder(command.CommandLine);
+        var commandLine = new StringBuilder(commandLineText ?? command.CommandLine);
+        var application = imagePath ?? command.Executable;
         var desktopPath = Marshal.StringToHGlobalUni(desktopName);
         SafeProcessHandle? process = null;
         SafeWaitHandle? thread = null;
@@ -779,7 +952,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             using (new PrivilegeScope("Create a validation app child",
                 "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"))
             {
-                if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero,
+                if (!CreateProcessAsUser(token, application, commandLine, IntPtr.Zero,
                     IntPtr.Zero, false, creationFlags, environment, runtime, ref startup, out info))
                     createError = Marshal.GetLastWin32Error();
                 else
@@ -792,8 +965,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             {
                 var error = ProbeWin32Failure("CreateProcessAsUserW", createError,
                     "CreateProcessAsUserW failed.");
-                lines.Add(row.Name + ": " + FormatProbeException(error, sensitive) +
-                    "; child exit code unavailable");
+                lines.Add(row.Name + ": " + FormatProbeException(error, sensitive));
                 return;
             }
             if (process is null || thread is null)
@@ -855,7 +1027,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         lines.Add(name + " token Administrators group attributes: 0x" + adminAttributes.ToString("X8"));
     }
 
-    private static void AppendChildImageFacts(string imagePath, List<string> lines)
+    private static void AppendChildImageFacts(string imagePath, List<string> lines, string prefix)
     {
         using var stream = File.OpenRead(imagePath);
         using var pe = new PEReader(stream);
@@ -864,10 +1036,10 @@ internal sealed class PublicationAppLaunch : IDisposable
         var delayImports = ReadImageImports(pe, header.DelayImportTableDirectory, true, header.ImageBase);
         var user32Imported = imports.Concat(delayImports).Any(name =>
             string.Equals(name, "user32.dll", StringComparison.OrdinalIgnoreCase));
-        lines.Add("child image: " + Path.GetFileName(imagePath));
-        lines.Add("imports: " + (imports.Length == 0 ? "none" : string.Join(", ", imports)));
-        lines.Add("delay imports: " + (delayImports.Length == 0 ? "none" : string.Join(", ", delayImports)));
-        lines.Add("user32 imported: " + user32Imported.ToString().ToLowerInvariant());
+        lines.Add(prefix + "child image: " + Path.GetFileName(imagePath));
+        lines.Add(prefix + "imports: " + (imports.Length == 0 ? "none" : string.Join(", ", imports)));
+        lines.Add(prefix + "delay imports: " + (delayImports.Length == 0 ? "none" : string.Join(", ", delayImports)));
+        lines.Add(prefix + "user32 imported: " + user32Imported.ToString().ToLowerInvariant());
     }
 
     private static string[] ReadImageImports(PEReader pe, DirectoryEntry directory, bool delayImports,
@@ -1208,6 +1380,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 System.Globalization.CultureInfo.InvariantCulture) ?? "Win32 API", native.NativeErrorCode,
                 "NativeErrorCode"),
             LauncherException launcher => (launcher.Call, launcher.Code, "NativeErrorCode"),
+            ProbeNtStatusException native => (native.Call, unchecked((int)native.Status), "NTSTATUS"),
             _ => (string.Empty, error.HResult, "HResult")
         };
         var type = error is Win32Exception ? nameof(Win32Exception) : error.GetType().Name;
@@ -1240,11 +1413,25 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private sealed record DesktopProbeRow(string Name, DesktopProbeToken Token, bool AddMediumLabel,
         bool ReadLabels, bool ProbeAccess = false, bool NoPrivateStation = false,
-        bool ImpersonateCreator = false, bool UserEnvironment = false, bool RunnerDefaultDesktop = false);
+        bool ImpersonateCreator = false, bool UserEnvironment = false, bool RunnerDefaultDesktop = false,
+        bool LogonSessionStation = false, uint CreationFlags = 0x08000004, bool CommandPrompt = false);
 
     private sealed class ProbeAbortException : Exception
     {
         internal ProbeAbortException(string message) : base(message) { }
+    }
+
+    private sealed class ProbeNtStatusException : Exception
+    {
+        internal ProbeNtStatusException(string call, uint status)
+            : base(call + " returned NTSTATUS 0x" + status.ToString("X8"))
+        {
+            Call = call;
+            Status = status;
+        }
+
+        internal string Call { get; }
+        internal uint Status { get; }
     }
 
     private sealed record RunnerTokenSource(SafeAccessTokenHandle Token, string ImageName);
@@ -1803,6 +1990,17 @@ internal sealed class PublicationAppLaunch : IDisposable
     private struct UnicodeString { internal ushort Length; internal ushort MaximumLength; internal IntPtr Buffer; }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes
+    {
+        internal int Length;
+        internal IntPtr RootDirectory;
+        internal IntPtr ObjectName;
+        internal uint Attributes;
+        internal IntPtr SecurityDescriptor;
+        internal IntPtr SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct S4ULogon
     {
         internal int MessageType;
@@ -1982,6 +2180,17 @@ internal sealed class PublicationAppLaunch : IDisposable
     private static extern uint GetSecurityInfo(SafeHandle handle, uint objectType,
         uint securityInformation, out IntPtr owner, out IntPtr group, out IntPtr dacl,
         out IntPtr sacl, out IntPtr securityDescriptor);
+
+    [DllImport("advapi32.dll", EntryPoint = "GetSecurityDescriptorLength", ExactSpelling = true,
+        SetLastError = true)]
+    private static extern uint GetSecurityDescriptorLength(IntPtr securityDescriptor);
+
+    [DllImport("ntdll.dll", EntryPoint = "NtOpenDirectoryObject", ExactSpelling = true)]
+    private static extern uint NtOpenDirectoryObject(out IntPtr directory, uint desiredAccess,
+        ref ObjectAttributes attributes);
+
+    [DllImport("ntdll.dll", EntryPoint = "NtClose", ExactSpelling = true)]
+    private static extern uint NtClose(IntPtr handle);
 
     [DllImport("advapi32.dll", SetLastError = false)]
     private static extern uint SetSecurityInfo(SafeHandle handle, uint objectType,
