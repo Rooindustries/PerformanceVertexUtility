@@ -1,4 +1,5 @@
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
+. (Join-Path $PSScriptRoot '..\Validation.Common.ps1')
 
 function Assert([bool]$Condition,[string]$Message){
     $script:current.checks.Add([pscustomobject]@{passed=$Condition;check=$Message;atUtc=[DateTime]::UtcNow.ToString('o')})
@@ -191,6 +192,8 @@ function Remove-ScenarioTree([string]$Path){
 }
 
 function Enter-Scenario([string]$Name){
+    $script:createdGovernorRoots=@()
+    $script:createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
     $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
     $script:scenarioRoot=Join-Path $work ($Name+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
     $script:policyParent=Join-Path $script:scenarioRoot 'data'
@@ -230,8 +233,11 @@ function Exit-Scenario {
         finally {if($owned){$owned.Dispose()}}
     }
     Start-Sleep -Milliseconds 500
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    try {
+        $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    } catch {$problems.Add('Governor marker cleanup: '+$_.Exception.Message)}
+    finally {try {Remove-RooIndustriesGovernorRootsCreatedLevels $script:createdGovernorRoots} catch {$problems.Add('Governor roots key cleanup: '+$_.Exception.Message)}}
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
         try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}
     }

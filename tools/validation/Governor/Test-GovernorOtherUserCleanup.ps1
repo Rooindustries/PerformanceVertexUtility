@@ -5,6 +5,7 @@ if(-not $Script){$Script=Join-Path $PSScriptRoot 'Test-GovernorOtherUser.ps1'}
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Script,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Other-user fixture source does not parse'}
+. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\Validation.Common.ps1')
 $switches=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.SwitchStatementAst] -and $node.Condition.Extent.Text -eq '$Phase'},$true))
 if($switches.Count -ne 1){throw 'Other-user fixture phase command was not uniquely found'}
 $command=[scriptblock]::Create($switches[0].Extent.Text)
@@ -70,7 +71,7 @@ try {
             [pscustomobject]@{TaskName='RooIndustries.OptimizationSuite.ProcessRules.owned';TaskPath='\';Description=('owner | '+$sid);Principal=[pscustomobject]@{UserId=$sid}},
             [pscustomobject]@{TaskName='RooIndustries.OptimizationSuite.ProcessRules.foreign';TaskPath='\';Description=('owner | '+$foreignSid);Principal=[pscustomobject]@{UserId=$foreignSid}}
         )}
-        $out=[ordered]@{checks=@()};$Phase='cleanup';$failure=''
+        $out=[ordered]@{checks=@()};$Phase='cleanup';$createdGovernorRoots=@();$failure=''
         try{$transcript=@(& $command 2>&1|ForEach-Object {$_|Out-String}) -join ''}catch{$failure=$_.Exception.Message;$transcript=$failure}
         $mustKeep=$case -notin @('success','account-missing')
         $receipt=Test-Path -LiteralPath $ownerPath

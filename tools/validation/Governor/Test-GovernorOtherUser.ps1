@@ -22,6 +22,7 @@ public static class RooIndustriesOtherUserOracle {
 '@
 [Diagnostics.Process]::EnterDebugMode()
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\Validation.Common.ps1')
 function Read-Probe{
     $probe=@(Get-CimInstance Win32_Process -Filter "Name='RooIndustriesGovernorProbe.exe'"|Where-Object {$_.ExecutablePath -eq $probeExe})[0]
     if(-not $probe){return $null}
@@ -32,9 +33,12 @@ function Wait-Until([scriptblock]$Condition,[double]$Seconds){$clock=[Diagnostic
 function Governor-Task([string]$Sid){@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue|Where-Object {([string]$_.Description -split ' \| ')[1] -eq $Sid})}
 function Worker-Of([string]$Sid){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {[string]$_.CommandLine -match 'policy-run' -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $Sid})}
 $state=if(Test-Path -LiteralPath $statePath){Get-Content -Raw -LiteralPath $statePath|ConvertFrom-Json}else{$null}
+$createdGovernorRoots=@()
+if($Phase -eq 'cleanup' -and $state -and $state.createdGovernorRoots){$createdGovernorRoots=@($state.createdGovernorRoots)}
 
 switch($Phase){
     'setup' {
+        $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
         $acl=New-Object Security.AccessControl.DirectorySecurity
         $acl.SetAccessRuleProtection($true,$false)
         foreach($sid in 'S-1-5-18','S-1-5-32-544'){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
@@ -51,6 +55,7 @@ switch($Phase){
         if($InterruptAfter -eq 'account-created'){throw 'Setup interrupted after creating the test account.'}
         $sid=[Security.Principal.NTAccount]::new($env:COMPUTERNAME+'\'+$account).Translate([Security.Principal.SecurityIdentifier]).Value
         Set-Content -LiteralPath $ownerPath -Value $sid -Encoding ASCII
+        [IO.File]::WriteAllText($statePath,(@{sid=$sid;createdGovernorRoots=[string[]]$createdGovernorRoots}|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
         & net.exe localgroup Administrators $account /add|Out-Null
         if($LASTEXITCODE -ne 0){throw 'The test account could not be made an administrator.'}
         $setupScript=Join-Path $work 'other-setup.ps1'
@@ -78,7 +83,7 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         $original=Read-Probe
         Start-ScheduledTask -TaskName 'RooIndustriesGovernorOtherWorker'
         $applied=Wait-Until {$p=Read-Probe;$p.cpuPriority -eq 'AboveNormal' -and $p.memoryPriority -eq 3} 30
-        [IO.File]::WriteAllText($statePath,(@{sid=$sid;root=$other.root;original=$original}|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($statePath,(@{sid=$sid;root=$other.root;original=$original;createdGovernorRoots=[string[]]$createdGovernorRoots}|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
         $task=@(Governor-Task $sid)
         $out.original=$original;$out.applied=Read-Probe;$out.task=@($task|ForEach-Object {[ordered]@{name=$_.TaskName;state=[string]$_.State;runLevel=[string]$_.Principal.RunLevel;user=$_.Principal.UserId}})
         Check ($null -ne $setupDone -and $other.save -eq 'completed' -and $task.Count -eq 1 -and [string]$task[0].Principal.RunLevel -eq 'Highest') 'A second administrator saved a rule and has a governor task of their own'
@@ -139,10 +144,14 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         $stopErrors=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -eq $probeExe -or ($sid -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid)}|ForEach-Object {try{Stop-OwnedRow $_}catch{$_.Exception.Message}})
         Check ($stopErrors.Count -eq 0) ('Cleanup ends the test processes: '+($stopErrors -join '; '))
         Start-Sleep -Seconds 3
-        if($sid){
-            $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-            if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $sid})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-            for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
+        try {
+            if($sid){
+                $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+                if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $sid})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+                for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
+            }
+        } finally {
+            try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {Check $false 'Cleanup removes only recorded empty GovernorRoots levels' $_.Exception.Message}
         }
         if($currentUser.Count){& net.exe user $account /delete 2>&1|Out-Null}
         $accountLeft=@(Get-LocalUser -ErrorAction Stop|Where-Object Name -EQ $account).Count -gt 0

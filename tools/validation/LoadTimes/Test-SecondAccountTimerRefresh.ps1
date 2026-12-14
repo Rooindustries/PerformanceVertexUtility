@@ -108,6 +108,7 @@ function Resolve-Sid([string]$Value) {
     catch { [Security.Principal.NTAccount]::new($Value).Translate([Security.Principal.SecurityIdentifier]).Value }
 }
 
+$script:createdGovernorRoots = @()
 try {
     Require ($env:OS -ceq 'Windows_NT' -and $env:COMPUTERNAME -ceq $ExpectedMachine) "the scenario is running only on $ExpectedMachine" $env:COMPUTERNAME
     Require ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'the main account is elevated'
@@ -119,6 +120,8 @@ try {
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
     Set-Acl -LiteralPath $OutDir -AclObject $acl
     . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+    . (Join-Path $PSScriptRoot '..\..\..\backend\scripts\Validation.Common.ps1')
+    $script:createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Xml.Linq
     Add-Type @'
 using System;
@@ -872,6 +875,10 @@ public static class SecondAccountNative {
             $receipt.process.Dispose()
         }
         try { Cleanup-Secondary } catch { Check $false 'B fixture cleanup completed without foreign deletion' ($_ | Out-String) }
+        finally {
+            try { Remove-RooIndustriesGovernorRootsCreatedLevels $script:createdGovernorRoots }
+            catch { Check $false 'B cleanup removes only recorded empty GovernorRoots levels' $_.Exception.Message }
+        }
         for ($i = $script:DesktopGrants.Count - 1; $i -ge 0; $i--) {
             try { [SecondAccountNative]::Restore($script:DesktopGrants[$i]); Check $true 'the owned desktop grant restored its exact original DACL' }
             catch { Check $false 'the owned desktop grant restored its exact original DACL' $_.Exception.Message }
