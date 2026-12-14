@@ -446,11 +446,13 @@ function Recovery-Lines($Rows,[switch]$DataOnly) {
     @($Rows|ForEach-Object {if($DataOnly){[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256}|ConvertTo-Json -Compress}else{[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256;sddl=$_.sddl;control=$_.control}|ConvertTo-Json -Compress}})
 }
 function Protect-RecoveryText([string]$Text) {
-    foreach($identity in @(
-        [pscustomobject]@{Value=$env:USERPROFILE;Mask='<profile>'},
-        [pscustomobject]@{Value=$env:USERNAME;Mask='<user>'},
-        [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>'}
-    )){
+    $identities=@(
+        [pscustomobject]@{Value=$env:USERPROFILE;Mask='<profile>';Order=0},
+        [pscustomobject]@{Value=$env:USERNAME;Mask='<user>';Order=1},
+        [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>';Order=2}
+    )
+    $identities=@($identities|Sort-Object @{Expression={([string]$_.Value).Length};Descending=$true},@{Expression={$_.Order};Ascending=$true})
+    foreach($identity in $identities){
         if([string]::IsNullOrEmpty([string]$identity.Value)){continue}
         $characters=[Collections.Generic.List[string]]::new()
         foreach($character in ([string]$identity.Value).ToCharArray()){
@@ -471,7 +473,7 @@ function Protect-RecoveryText([string]$Text) {
             }
             $characters.Add('(?:'+($forms -join '|')+')')
         }
-        $pattern='(?i)(?<![\p{L}\p{N}])'+($characters -join '')+'(?![\p{L}\p{N}])'
+        $pattern='(?i)'+($characters -join '')+'(?![\p{L}\p{N}])'
         $Text=[regex]::Replace($Text,$pattern,$identity.Mask)
     }
     $usersCharacters=[Collections.Generic.List[string]]::new()
