@@ -16,6 +16,38 @@ function Restore-RooIndustriesEnvironment([hashtable]$Saved) {
     foreach ($name in $Saved.Keys) { [Environment]::SetEnvironmentVariable($name, $Saved[$name]) }
 }
 
+function Get-RooIndustriesGovernorRootsCreatedLevels {
+    $levels = @('SOFTWARE\RooIndustries', 'SOFTWARE\RooIndustries\OptimizationSuite', 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots')
+    $created = New-Object System.Collections.Generic.List[string]
+    $missing = $false
+    foreach ($level in $levels) {
+        if (-not $missing) {
+            $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level)
+            if ($key) { $key.Dispose() } else { $missing = $true }
+        }
+        if ($missing) { $null = $created.Add($level) }
+    }
+    return $created.ToArray()
+}
+
+function Remove-RooIndustriesGovernorRootsCreatedLevels([string[]]$Levels) {
+    if (-not $Levels -or $Levels.Count -eq 0) { return }
+    $chain = @('SOFTWARE\RooIndustries', 'SOFTWARE\RooIndustries\OptimizationSuite', 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots')
+    $first = [Array]::IndexOf($chain, $Levels[0])
+    if ($first -lt 0 -or $Levels.Count -ne $chain.Count - $first) { throw 'The recorded GovernorRoots levels do not match the registry chain.' }
+    for ($offset = 0; $offset -lt $Levels.Count; $offset++) {
+        if ($Levels[$offset] -cne $chain[$first + $offset]) { throw 'The recorded GovernorRoots levels do not match the registry chain.' }
+    }
+    $machine = [Microsoft.Win32.Registry]::LocalMachine
+    for ($index = $Levels.Count - 1; $index -ge 0; $index--) {
+        $owned = $machine.OpenSubKey($Levels[$index], $true)
+        if (-not $owned) { continue }
+        try { $empty = ($owned.ValueCount + $owned.SubKeyCount) -eq 0 } finally { $owned.Dispose() }
+        if (-not $empty) { break }
+        $machine.DeleteSubKey($Levels[$index], $false)
+    }
+}
+
 function Wait-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 5)
     if ($null -eq $Process) { return }
