@@ -284,6 +284,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         SafeAccessTokenHandle? token = null;
         SafeAccessTokenHandle? result = null;
         IntPtr profile = IntPtr.Zero;
+        Exception? failure = null;
         try
         {
             status = LsaLookupAuthenticationPackage(lsa, ref packageName.Value, out var package);
@@ -348,21 +349,29 @@ internal sealed class PublicationAppLaunch : IDisposable
             }
             finally { Marshal.FreeHGlobal(information); }
         }
-        catch
-        {
-            token?.Dispose();
-            throw;
-        }
+        catch (Exception error) { failure = error; }
         finally
         {
-            if (profile != IntPtr.Zero) LsaFreeReturnBuffer(profile);
-            var deregistered = LsaDeregisterLogonProcess(lsa);
-            token?.Dispose();
-            if (deregistered != 0)
+            if (profile != IntPtr.Zero)
             {
-                result?.Dispose();
-                throw LsaFailure("LsaDeregisterLogonProcess", deregistered);
+                try { LsaFreeReturnBuffer(profile); }
+                catch (Exception error) { failure = CombineFailure(failure, error); }
             }
+            try
+            {
+                var deregistered = LsaDeregisterLogonProcess(lsa);
+                if (deregistered != 0)
+                    throw LsaFailure("LsaDeregisterLogonProcess", deregistered);
+            }
+            catch (Exception error) { failure = CombineFailure(failure, error); }
+            failure = DisposeOwned(failure, token);
+            token = null;
+        }
+        if (failure is not null)
+        {
+            failure = DisposeOwned(failure, result);
+            result = null;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure!).Throw();
         }
         return result ?? throw new InvalidOperationException("LsaLogonUser returned no primary token.");
     }
