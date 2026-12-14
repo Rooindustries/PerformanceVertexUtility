@@ -326,9 +326,10 @@ internal sealed class PublicationAppLaunch : IDisposable
             lines.AddRange(launcher.WaitForProbe(TimeSpan.FromMinutes(8))
                 .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
             failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase));
-            var expectedRows = new[] { "a", "P", "J", "LSP", "LSa", "K2", "CW" };
+            var expectedRows = new[] { "a", "P", "T", "LSg", "LSc", "LScP", "U", "UP", "CW", "J" };
             var missingRows = expectedRows.Where(row => !lines.Any(line => row == "J"
                 ? line.StartsWith("J ", StringComparison.OrdinalIgnoreCase)
+                : row == "T" ? line.StartsWith("T ", StringComparison.OrdinalIgnoreCase)
                 : line.StartsWith(row + ":", StringComparison.OrdinalIgnoreCase))).ToArray();
             foreach (var row in missingRows)
             {
@@ -387,18 +388,22 @@ internal sealed class PublicationAppLaunch : IDisposable
             using var token = PublicationAccessChecks.StandardUser(source, true);
             var logonSid = GetLogonSid(token);
             var userSid = ReadTokenUserSid(token);
-            AppendTokenFacts("S4U filtered", token, lines);
+            AppendTokenFacts("S4U filtered", token, lines, domain, user, runnerSidValue);
             AppendLauncherJobFacts(lines);
             var rows = new[]
             {
                 new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, false),
                 new DesktopProbeRow("P", DesktopProbeToken.System, false, false),
-                new DesktopProbeRow("LSP", DesktopProbeToken.System, false, false,
-                    CreationFlags: 0x08000006),
-                new DesktopProbeRow("LSa", DesktopProbeToken.FilteredS4u, false, false,
-                    CreationFlags: 0x08000006),
-                new DesktopProbeRow("K2", DesktopProbeToken.FilteredS4u, false, false,
-                    CreationFlags: 0x0000000C, CommandPrompt: true),
+                new DesktopProbeRow("LSg", DesktopProbeToken.FilteredS4u, false, false,
+                    CreationFlags: 0x0000000E),
+                new DesktopProbeRow("LSc", DesktopProbeToken.FilteredS4u, false, false,
+                    CreationFlags: 0x08000005),
+                new DesktopProbeRow("LScP", DesktopProbeToken.System, false, false,
+                    CreationFlags: 0x08000005),
+                new DesktopProbeRow("U", DesktopProbeToken.FilteredS4u, false, false,
+                    CreationFlags: 0x0000000E, CommandPrompt: true),
+                new DesktopProbeRow("UP", DesktopProbeToken.System, false, false,
+                    CreationFlags: 0x0000000E, CommandPrompt: true),
                 new DesktopProbeRow("CW", DesktopProbeToken.FilteredS4u, false, false)
             };
             foreach (var row in rows)
@@ -587,7 +592,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         string runtime, SecurityIdentifier logonSid, SecurityIdentifier userSid, List<string> lines,
         params string[] sensitive)
     {
-        if ((row.Name is "LSP" or "LSa") && !Environment.Is64BitProcess)
+        if ((row.Name is "LSg" or "LSc" or "LScP" or "U" or "UP") && !Environment.Is64BitProcess)
         {
             lines.Add(row.Name + ": SKIP not x64");
             return;
@@ -601,7 +606,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             {
                 ownedToken = CreateSystemPrimaryToken();
                 token = ownedToken;
-                AppendTokenFacts(row.Name, token, lines);
+                AppendTokenFacts(row.Name, token, lines, sensitive);
             }
 
             var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
@@ -620,14 +625,15 @@ internal sealed class PublicationAppLaunch : IDisposable
             string? commandLineText = null;
             if (row.CommandPrompt)
             {
-                var command = PublicationAccessChecks.ValidationCommand(runtime,
-                    "--publication-app-desktop-noop");
                 imagePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-                commandLineText = "\"" + imagePath + "\" /s /c \"" + command.CommandLine + "\"";
+                commandLineText = "\"" + imagePath + "\" /d /c for /l %i in (0,0,1) do @rem";
             }
-            if (row.Name is "LSP" or "LSa")
+            if (row.Name is "LSg" or "LSc" or "LScP")
                 LaunchDesktopProbeChildWithLoaderSnaps(row.Name, token, runtime, desktopPath, lines,
                     row.CreationFlags, sensitive);
+            else if (row.Name is "U" or "UP")
+                LaunchDesktopProbeChildWithRemoteUser32Probe(row.Name, token, runtime, desktopPath,
+                    imagePath!, commandLineText!, lines, row.CreationFlags, sensitive);
             else
                 LaunchDesktopProbeChild(row.Name, token, runtime, desktopPath, lines,
                     row.CreationFlags, imagePath: imagePath, commandLineText: commandLineText,
@@ -866,6 +872,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             if (process is null || thread is null)
                 throw new InvalidOperationException("CreateProcessAsUserW returned incomplete process handles.");
             if (row is "a" or "P") AppendChildJobFacts(row, process, lines);
+            if (row is "a" or "P") AppendChildTokenFacts(row, process, info.ProcessId, lines, sensitive);
             if (ResumeThread(thread) == uint.MaxValue)
                 throw Failure("ResumeThread", Marshal.GetLastWin32Error());
             var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 60000);
@@ -956,8 +963,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         SafeProcessHandle? process = null;
         SafeWaitHandle? thread = null;
         IntPtr debugEvent = IntPtr.Zero;
-        ProbeLoaderCapture? capture = null;
-        var resumed = false;
+        ProbeDebugSession? session = null;
         Exception? cleanupError = null;
         try
         {
@@ -989,32 +995,28 @@ internal sealed class PublicationAppLaunch : IDisposable
             }
             if (process is null || thread is null)
                 throw new InvalidOperationException("CreateProcessAsUserW returned incomplete process handles.");
-            EnableLoaderSnaps(row, process, lines);
             debugEvent = Marshal.AllocHGlobal(176);
             Marshal.Copy(new byte[176], 0, debugEvent, 176);
+            session = new ProbeDebugSession(row, sensitive, row is "LSc" or "LScP", false);
+            session.MainProcessId = info.ProcessId;
+            EnableLoaderSnaps(row, process, lines);
             if (ResumeThread(thread) == uint.MaxValue)
                 throw Failure("ResumeThread", Marshal.GetLastWin32Error());
-            resumed = true;
-            capture = new ProbeLoaderCapture(row, sensitive);
-            var timedOut = !WaitForProbeDebugExit(process, debugEvent, capture, 60000);
+            var timedOut = !WaitForProbeDebugExit(debugEvent, session, 60000);
             if (timedOut)
             {
-                if (!PublicationAccessChecks.TerminateProcess(process.DangerousGetHandle(), 1) &&
+                TerminateLiveProbeDebuggees(session, 1);
+                if (PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) == 0x102 &&
+                    !PublicationAccessChecks.TerminateProcess(process.DangerousGetHandle(), 1) &&
                     PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) != 0)
                     throw Failure("TerminateProcess(timed out app child)", Marshal.GetLastWin32Error());
-                WaitForProbeDebugExit(process, debugEvent, capture, 10000);
+                if (!WaitForProbeDebugExit(debugEvent, session, 10000, true))
+                    throw Failure("WaitForProbeDebugExit(drain)", 258);
             }
-            foreach (var loaderLine in capture.LoaderLines)
-                lines.Add(row + " ldr: " + loaderLine);
-            foreach (var exceptionLine in capture.ExceptionLines)
-                lines.Add(exceptionLine);
-            lines.Add(row + " debug strings: " + capture.DebugStringCount.ToString(
-                System.Globalization.CultureInfo.InvariantCulture) + "; ldr lines kept: " +
-                capture.LoaderLines.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                "; dll loads: " + capture.DllLoadCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            lines.Add(row + " last dlls: " + string.Join(", ", capture.DllNames));
+            AppendProbeDebugOutput(session, lines);
             lines.Add(row + ": CreateProcessAsUserW ok; child exit code " +
-                (timedOut ? "TIMEOUT" : "0x" + capture.ExitCode.ToString("X8")));
+                (timedOut ? "TIMEOUT" : session.MainExitCode.HasValue
+                    ? "0x" + session.MainExitCode.Value.ToString("X8") : "none"));
         }
         finally
         {
@@ -1022,19 +1024,23 @@ internal sealed class PublicationAppLaunch : IDisposable
             {
                 try
                 {
-                    if (resumed && capture is not null && !capture.Exited)
+                    if (session is not null && !session.AllExited)
                     {
-                        if (!PublicationAccessChecks.TerminateProcess(process.DangerousGetHandle(), 1) &&
+                        TerminateLiveProbeDebuggees(session, 1);
+                        if (PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) == 0x102 &&
+                            !PublicationAccessChecks.TerminateProcess(process.DangerousGetHandle(), 1) &&
                             PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) != 0)
                             throw Failure("TerminateProcess(app child cleanup)", Marshal.GetLastWin32Error());
-                        if (debugEvent != IntPtr.Zero)
-                            WaitForProbeDebugExit(process, debugEvent, capture, 10000);
+                        if (debugEvent != IntPtr.Zero && !WaitForProbeDebugExit(debugEvent, session, 10000, true))
+                            throw Failure("WaitForProbeDebugExit(cleanup)", 258);
                     }
                     var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 10000);
                     if (wait == 0x102)
                         throw Failure("WaitForSingleObject(app child cleanup)", 258);
                     if (wait != 0)
                         throw Failure("WaitForSingleObject(app child cleanup)", Marshal.GetLastWin32Error());
+                    if (session is not null && !session.AllExited)
+                        throw Failure("WaitForProbeDebugExit(cleanup)", 258);
                 }
                 catch (Exception error) { cleanupError = CombineFailure(cleanupError, error); }
             }
@@ -1049,11 +1055,16 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static void EnableLoaderSnaps(string row, SafeProcessHandle process, List<string> lines)
     {
+        var readback = EnableLoaderSnaps(process.DangerousGetHandle());
+        lines.Add(row + " PEB NtGlobalFlag readback: 0x" + readback.ToString("X8"));
+    }
+
+    private static uint EnableLoaderSnaps(IntPtr process)
+    {
         var information = Marshal.AllocHGlobal(48);
         try
         {
-            var status = NtQueryInformationProcess(process.DangerousGetHandle(), 0, information, 48,
-                out _);
+            var status = NtQueryInformationProcess(process, 0, information, 48, out _);
             if (status != 0)
                 throw new ProbeNtStatusException("NtQueryInformationProcess(ProcessBasicInformation)", status);
             var peb = Marshal.ReadIntPtr(information, 8);
@@ -1063,36 +1074,33 @@ internal sealed class PublicationAppLaunch : IDisposable
             var flags = BitConverter.ToUInt32(ReadProbeMemory(process, address, sizeof(uint),
                 "ReadProcessMemory(PEB NtGlobalFlag)"), 0) | 0x2u;
             WriteProbeMemory(process, address, BitConverter.GetBytes(flags), "WriteProcessMemory(PEB NtGlobalFlag)");
-            var readback = BitConverter.ToUInt32(ReadProbeMemory(process, address, sizeof(uint),
+            return BitConverter.ToUInt32(ReadProbeMemory(process, address, sizeof(uint),
                 "ReadProcessMemory(PEB NtGlobalFlag readback)"), 0);
-            lines.Add(row + " PEB NtGlobalFlag readback: 0x" + readback.ToString("X8"));
         }
         finally { Marshal.FreeHGlobal(information); }
     }
 
-    private static byte[] ReadProbeMemory(SafeProcessHandle process, IntPtr address, int length, string call)
+    private static byte[] ReadProbeMemory(IntPtr process, IntPtr address, int length, string call)
     {
         var buffer = new byte[length];
-        if (!ReadProcessMemory(process.DangerousGetHandle(), address, buffer, new UIntPtr((uint)length),
-            out var read))
+        if (!ReadProcessMemory(process, address, buffer, new UIntPtr((uint)length), out var read))
             throw Failure(call, Marshal.GetLastWin32Error());
         if (read.ToUInt64() != (ulong)length) throw Failure(call, 299);
         return buffer;
     }
 
-    private static void WriteProbeMemory(SafeProcessHandle process, IntPtr address, byte[] bytes, string call)
+    private static void WriteProbeMemory(IntPtr process, IntPtr address, byte[] bytes, string call)
     {
-        if (!WriteProcessMemory(process.DangerousGetHandle(), address, bytes, new UIntPtr((uint)bytes.Length),
-            out var written))
+        if (!WriteProcessMemory(process, address, bytes, new UIntPtr((uint)bytes.Length), out var written))
             throw Failure(call, Marshal.GetLastWin32Error());
         if (written.ToUInt64() != (ulong)bytes.Length) throw Failure(call, 299);
     }
 
-    private static bool WaitForProbeDebugExit(SafeProcessHandle process, IntPtr debugEvent,
-        ProbeLoaderCapture capture, int timeoutMilliseconds)
+    private static bool WaitForProbeDebugExit(IntPtr debugEvent, ProbeDebugSession session,
+        int timeoutMilliseconds, bool terminateLive = false)
     {
         var elapsed = Stopwatch.StartNew();
-        while (!capture.Exited && elapsed.ElapsedMilliseconds < timeoutMilliseconds)
+        while (!session.AllExited && elapsed.ElapsedMilliseconds < timeoutMilliseconds)
         {
             var remaining = timeoutMilliseconds - (int)elapsed.ElapsedMilliseconds;
             if (!WaitForDebugEvent(debugEvent, (uint)Math.Min(1000, remaining)))
@@ -1101,19 +1109,20 @@ internal sealed class PublicationAppLaunch : IDisposable
                 if (error == 121) continue;
                 throw Failure("WaitForDebugEvent", error);
             }
-            ProcessProbeDebugEvent(process, debugEvent, capture);
+            ProcessProbeDebugEvent(debugEvent, session);
+            if (terminateLive) TerminateLiveProbeDebuggees(session, 1);
         }
-        return capture.Exited;
+        return session.AllExited;
     }
 
-    private static void ProcessProbeDebugEvent(SafeProcessHandle process, IntPtr debugEvent,
-        ProbeLoaderCapture capture)
+    private static void ProcessProbeDebugEvent(IntPtr debugEvent, ProbeDebugSession session)
     {
         var eventType = unchecked((uint)Marshal.ReadInt32(debugEvent, 0));
         var processId = unchecked((uint)Marshal.ReadInt32(debugEvent, 4));
         var threadId = unchecked((uint)Marshal.ReadInt32(debugEvent, 8));
         var continueStatus = 0x00010002u;
         var fileHandle = IntPtr.Zero;
+        var debuggee = session.Find(processId);
         Exception? failure = null;
         try
         {
@@ -1123,33 +1132,76 @@ internal sealed class PublicationAppLaunch : IDisposable
                 {
                     var code = unchecked((uint)Marshal.ReadInt32(debugEvent, 16));
                     var firstChance = Marshal.ReadInt32(debugEvent, 168) != 0 ? 1 : 0;
-                    if (code is not 0x80000003u and not 0x4000001Fu and not 0x40010006u and not 0x4001000Au)
-                        capture.AddException(code, firstChance);
+                    if (debuggee is not null && code is not 0x80000003u and not 0x4000001Fu and
+                        not 0x40010006u and not 0x4001000Au)
+                        debuggee.Capture.AddException(code, firstChance);
                     if (code != 0x80000003u && code != 0x4000001Fu)
                         continueStatus = 0x80010001u;
                     break;
                 }
                 case 3:
+                {
                     fileHandle = Marshal.ReadIntPtr(debugEvent, 16);
+                    var processHandle = Marshal.ReadIntPtr(debugEvent, 24);
+                    var imageName = "unknown";
+                    if (fileHandle != IntPtr.Zero)
+                    {
+                        try { imageName = Path.GetFileName(ReadProbeDebugFileName(fileHandle)); }
+                        catch (Exception error) { failure = error; }
+                    }
+                    imageName = MaskProbeText(imageName, session.Sensitive);
+                    debuggee = session.Add(processId, imageName, processHandle);
+                    if (failure is not null)
+                    {
+                        debuggee.Capture.AddHostException(FormatProbeException(failure, session.Sensitive));
+                        failure = null;
+                    }
+                    if (session.EnableDescendantLoaderSnaps && processId != session.MainProcessId)
+                    {
+                        try
+                        {
+                            var readback = EnableLoaderSnaps(processHandle);
+                            session.Lines.Add(session.Row + " PEB NtGlobalFlag readback " + imageName +
+                                ": 0x" + readback.ToString("X8"));
+                        }
+                        catch (Exception error)
+                        {
+                            debuggee.Capture.AddHostException(FormatProbeException(error, session.Sensitive));
+                        }
+                    }
                     break;
+                }
                 case 6:
                     fileHandle = Marshal.ReadIntPtr(debugEvent, 16);
                     if (fileHandle != IntPtr.Zero)
                     {
-                        capture.DllLoadCount++;
-                        capture.AddDllName(MaskProbeText(ReadProbeDebugFileName(fileHandle), capture.Sensitive));
+                        if (debuggee is not null) debuggee.Capture.DllLoadCount++;
+                        if (session.CaptureDllLoads)
+                            session.AddDllName(MaskProbeText(ReadProbeDebugFileName(fileHandle), session.Sensitive));
                     }
                     break;
                 case 8:
-                    CaptureProbeDebugString(process, debugEvent, capture);
+                    if (debuggee is not null) CaptureProbeDebugString(debuggee, debugEvent, session);
                     break;
                 case 5:
-                    capture.ExitCode = unchecked((uint)Marshal.ReadInt32(debugEvent, 16));
-                    capture.Exited = true;
+                {
+                    var exitCode = unchecked((uint)Marshal.ReadInt32(debugEvent, 16));
+                    debuggee ??= session.Add(processId, "unknown", IntPtr.Zero);
+                    debuggee.ExitCode = exitCode;
+                    debuggee.Exited = true;
+                    if (processId == session.MainProcessId) session.MainExitCode = exitCode;
                     break;
+                }
             }
         }
-        catch (Exception error) { failure = error; }
+        catch (Exception error)
+        {
+            debuggee ??= session.Find(processId);
+            if (debuggee is not null)
+                debuggee.Capture.AddHostException(FormatProbeException(error, session.Sensitive));
+            else
+                failure = error;
+        }
         if (fileHandle != IntPtr.Zero && !CloseHandleNative(fileHandle))
             failure = CombineFailure(failure, Failure("CloseHandle(debug event file)", Marshal.GetLastWin32Error()));
         if (!ContinueDebugEvent(processId, threadId, continueStatus))
@@ -1158,15 +1210,16 @@ internal sealed class PublicationAppLaunch : IDisposable
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private static void CaptureProbeDebugString(SafeProcessHandle process, IntPtr debugEvent,
-        ProbeLoaderCapture capture)
+    private static void CaptureProbeDebugString(ProbeDebuggee debuggee, IntPtr debugEvent,
+        ProbeDebugSession session)
     {
-        capture.DebugStringCount++;
+        debuggee.Capture.DebugStringCount++;
         var address = Marshal.ReadIntPtr(debugEvent, 16);
         var isUnicode = unchecked((ushort)Marshal.ReadInt16(debugEvent, 24)) != 0;
         var characterCount = unchecked((ushort)Marshal.ReadInt16(debugEvent, 26));
         if (characterCount == 0) return;
-        var bytes = ReadProbeMemory(process, address, checked(characterCount * (isUnicode ? 2 : 1)),
+        var bytes = ReadProbeMemory(debuggee.ProcessHandle, address,
+            checked(characterCount * (isUnicode ? 2 : 1)),
             "ReadProcessMemory(OUTPUT_DEBUG_STRING)");
         var value = (isUnicode ? Encoding.Unicode : Encoding.Default).GetString(bytes)
             .Trim('\0').TrimEnd('\r', '\n');
@@ -1174,9 +1227,9 @@ internal sealed class PublicationAppLaunch : IDisposable
         {
             var line = rawLine.TrimEnd('\r', '\0');
             if (line.Length == 0) continue;
-            line = System.Text.RegularExpressions.Regex.Replace(line, @"^\d+:\d+ @ \d+ - ", "");
+            line = System.Text.RegularExpressions.Regex.Replace(line, @"^[0-9A-Fa-f]+:[0-9A-Fa-f]+ @ \d+ - ", "");
             if (line.Length > 300) line = line[..300];
-            capture.AddLoaderLine(MaskProbeText(line, capture.Sensitive));
+            debuggee.Capture.AddLoaderLine(MaskProbeText(line, session.Sensitive), session.RemoteStarted);
         }
     }
 
@@ -1194,26 +1247,81 @@ internal sealed class PublicationAppLaunch : IDisposable
         throw Failure("GetFinalPathNameByHandleW", 122);
     }
 
-    private sealed class ProbeLoaderCapture(string row, string[] sensitive)
+    private static void TerminateLiveProbeDebuggees(ProbeDebugSession session, uint exitCode)
+    {
+        foreach (var debuggee in session.Processes.Where(item => !item.Exited &&
+            item.ProcessHandle != IntPtr.Zero))
+        {
+            var wait = PublicationAccessChecks.WaitForSingleObject(debuggee.ProcessHandle, 0);
+            if (wait == 0) continue;
+            if (wait != 0x102)
+            {
+                debuggee.Capture.AddHostException(FormatProbeException(
+                    Failure("WaitForSingleObject(debuggee)", Marshal.GetLastWin32Error()), session.Sensitive));
+                continue;
+            }
+            if (!PublicationAccessChecks.TerminateProcess(debuggee.ProcessHandle, exitCode) &&
+                PublicationAccessChecks.WaitForSingleObject(debuggee.ProcessHandle, 0) != 0)
+                debuggee.Capture.AddHostException(FormatProbeException(
+                    Failure("TerminateProcess(debuggee)", Marshal.GetLastWin32Error()), session.Sensitive));
+        }
+    }
+
+    private static void AppendProbeDebugOutput(ProbeDebugSession session, List<string> lines)
+    {
+        lines.AddRange(session.Lines);
+        foreach (var debuggee in session.Processes)
+        {
+            foreach (var loaderLine in debuggee.Capture.LoaderLines)
+                lines.Add(session.Row == "LSg"
+                    ? session.Row + " ldr: " + loaderLine
+                    : session.Row + " ldr " + debuggee.ImageName + ": " + loaderLine);
+            foreach (var exceptionLine in debuggee.Capture.ExceptionLines)
+                lines.Add(session.Row == "LSg"
+                    ? session.Row + " exception: " + exceptionLine
+                    : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine);
+            foreach (var exceptionLine in debuggee.Capture.HostExceptionLines)
+                lines.Add(session.Row == "LSg"
+                    ? session.Row + " exception: " + exceptionLine
+                    : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine);
+        }
+        if (session.Row == "LSg")
+        {
+            lines.Add(session.Row + " debug strings: " + session.DebugStringCount.ToString(
+                System.Globalization.CultureInfo.InvariantCulture) + "; ldr lines kept: " +
+                session.LoaderLineCount.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "; dll loads: " + session.DllLoadCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            lines.Add(session.Row + " last dlls: " + string.Join(", ", session.DllNames));
+        }
+        else
+        {
+            lines.Add(session.Row + " processes: " + string.Join(", ", session.Processes.Select(item =>
+                item.ImageName)));
+            lines.Add(session.Row + " last dlls: " + string.Join(", ", session.DllNames));
+        }
+    }
+
+    private sealed class ProbeLoaderCapture(bool remoteProbe)
     {
         private readonly List<(long Order, string Text)> warnings = new();
         private readonly Queue<(long Order, string Text)> initLines = new();
-        private readonly Queue<string> dllNames = new();
+        private readonly List<(long Order, string Text)> statusLines = new();
+        private readonly List<(long Order, string Text)> remoteLines = new();
         private long order;
         private int warningCount;
+        private int statusCount;
 
-        internal string[] Sensitive { get; } = sensitive;
         internal int DebugStringCount { get; set; }
         internal int DllLoadCount { get; set; }
         internal uint ExitCode { get; set; }
         internal bool Exited { get; set; }
         internal List<string> ExceptionLines { get; } = new();
-        internal string[] DllNames => dllNames.ToArray();
-        internal string[] LoaderLines => warnings.Concat(initLines)
+        internal List<string> HostExceptionLines { get; } = new();
+        internal string[] LoaderLines => warnings.Concat(initLines).Concat(statusLines).Concat(remoteLines)
             .GroupBy(item => item.Order).Select(group => group.First()).OrderBy(item => item.Order)
             .Select(item => item.Text).ToArray();
 
-        internal void AddLoaderLine(string line)
+        internal void AddLoaderLine(string line, bool remoteCapture)
         {
             var current = ++order;
             if (warningCount < 40 && (line.Contains("ERROR", StringComparison.OrdinalIgnoreCase) ||
@@ -1222,24 +1330,490 @@ internal sealed class PublicationAppLaunch : IDisposable
                 warningCount++;
                 warnings.Add((current, line));
             }
-            if (line.Contains("Calling init routine", StringComparison.OrdinalIgnoreCase))
+            var callingInit = line.Contains("Calling init routine", StringComparison.OrdinalIgnoreCase);
+            var status = System.Text.RegularExpressions.Regex.Match(line,
+                @"RETURN:\s*Status\s+0x([0-9A-Fa-f]{8})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var nonzeroStatus = status.Success && !string.Equals(status.Groups[1].Value, "00000000",
+                StringComparison.OrdinalIgnoreCase);
+            if (remoteProbe)
+            {
+                if (remoteCapture && remoteLines.Count < 40 &&
+                    (callingInit || line.Contains("RETURN: Status", StringComparison.OrdinalIgnoreCase)))
+                    remoteLines.Add((current, line));
+                return;
+            }
+            if (callingInit)
             {
                 initLines.Enqueue((current, line));
                 while (initLines.Count > 12) initLines.Dequeue();
+            }
+            if (nonzeroStatus && statusCount < 20)
+            {
+                statusCount++;
+                statusLines.Add((current, line));
             }
         }
 
         internal void AddException(uint code, int firstChance)
         {
             if (ExceptionLines.Count < 10)
-                ExceptionLines.Add(row + " exception: 0x" + code.ToString("X8") +
+                ExceptionLines.Add("0x" + code.ToString("X8") +
                     " first-chance " + firstChance.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        internal void AddHostException(string detail)
+        {
+            if (HostExceptionLines.Count < 20) HostExceptionLines.Add(detail);
+        }
+    }
+
+    private sealed class ProbeDebuggee(uint processId, string imageName, IntPtr processHandle,
+        ProbeLoaderCapture capture)
+    {
+        internal uint ProcessId { get; } = processId;
+        internal string ImageName { get; } = imageName;
+        internal IntPtr ProcessHandle { get; } = processHandle;
+        internal ProbeLoaderCapture Capture { get; } = capture;
+        internal bool Exited { get; set; }
+        internal uint ExitCode { get; set; }
+    }
+
+    private sealed class ProbeDebugSession(string row, string[] sensitive, bool enableDescendantLoaderSnaps,
+        bool remoteLoaderCapture)
+    {
+        private readonly Dictionary<uint, ProbeDebuggee> debuggeesById = new();
+        private readonly List<ProbeDebuggee> debuggees = new();
+        private readonly Queue<string> dllNames = new();
+
+        internal string Row { get; } = row;
+        internal string[] Sensitive { get; } = sensitive;
+        internal bool EnableDescendantLoaderSnaps { get; } = enableDescendantLoaderSnaps;
+        internal bool RemoteLoaderCapture { get; } = remoteLoaderCapture;
+        internal uint MainProcessId { get; set; }
+        internal uint? MainExitCode { get; set; }
+        internal bool RemoteStarted { get; set; }
+        internal List<string> Lines { get; } = new();
+        internal IReadOnlyList<ProbeDebuggee> Processes => debuggees;
+        internal string[] DllNames => dllNames.ToArray();
+        internal int DebugStringCount => debuggees.Sum(item => item.Capture.DebugStringCount);
+        internal int DllLoadCount => debuggees.Sum(item => item.Capture.DllLoadCount);
+        internal int LoaderLineCount => debuggees.Sum(item => item.Capture.LoaderLines.Length);
+        internal bool CaptureDllLoads => !RemoteLoaderCapture || RemoteStarted;
+        internal bool AllExited => debuggees.Count > 0 && debuggees.All(item => item.Exited);
+
+        internal ProbeDebuggee? Find(uint processId) => debuggeesById.GetValueOrDefault(processId);
+
+        internal ProbeDebuggee Add(uint processId, string imageName, IntPtr processHandle)
+        {
+            if (debuggeesById.TryGetValue(processId, out var existing)) return existing;
+            var capture = new ProbeLoaderCapture(RemoteLoaderCapture);
+            var debuggee = new ProbeDebuggee(processId, imageName, processHandle, capture);
+            debuggeesById.Add(processId, debuggee);
+            debuggees.Add(debuggee);
+            return debuggee;
         }
 
         internal void AddDllName(string name)
         {
             dllNames.Enqueue(name);
             while (dllNames.Count > 15) dllNames.Dequeue();
+        }
+    }
+
+    private static void LaunchDesktopProbeChildWithRemoteUser32Probe(string row, SafeAccessTokenHandle token,
+        string runtime, string desktopName, string imagePath, string commandLineText, List<string> lines,
+        uint creationFlags, params string[] sensitive)
+    {
+        var commandLine = new StringBuilder(commandLineText);
+        var desktopPath = Marshal.StringToHGlobalUni(desktopName);
+        SafeProcessHandle? process = null;
+        SafeWaitHandle? thread = null;
+        IntPtr debugEvent = IntPtr.Zero;
+        IntPtr remoteBuffer = IntPtr.Zero;
+        ProbeDebugSession? session = null;
+        Exception? rowError = null;
+        Exception? cleanupError = null;
+        uint? gdiResult = null;
+        uint? user32Result = null;
+        try
+        {
+            var startup = new PublicationAccessChecks.StartupInfo
+            {
+                Size = (uint)Marshal.SizeOf<PublicationAccessChecks.StartupInfo>(),
+                Desktop = desktopPath
+            };
+            PublicationAccessChecks.ProcessInformation info;
+            var createError = 0;
+            using (new PrivilegeScope("Create a validation app child",
+                "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"))
+            {
+                if (!CreateProcessAsUser(token, imagePath, commandLine, IntPtr.Zero,
+                    IntPtr.Zero, false, creationFlags, IntPtr.Zero, runtime, ref startup, out info))
+                    createError = Marshal.GetLastWin32Error();
+                else
+                {
+                    process = new SafeProcessHandle(info.Process, true);
+                    thread = new SafeWaitHandle(info.Thread, true);
+                }
+            }
+            if (process is null && thread is null)
+                throw ProbeWin32Failure("CreateProcessAsUserW", createError, "CreateProcessAsUserW failed.");
+            if (process is null || thread is null)
+                throw new InvalidOperationException("CreateProcessAsUserW returned incomplete process handles.");
+            debugEvent = Marshal.AllocHGlobal(176);
+            Marshal.Copy(new byte[176], 0, debugEvent, 176);
+            session = new ProbeDebugSession(row, sensitive, false, true);
+            session.MainProcessId = info.ProcessId;
+            EnableLoaderSnaps(row, process, lines);
+            if (ResumeThread(thread) == uint.MaxValue)
+                throw Failure("ResumeThread", Marshal.GetLastWin32Error());
+            var totalTimer = Stopwatch.StartNew();
+            var initialBreakpoint = WaitForProbeInitialBreakpoint(debugEvent, session, totalTimer);
+            var continueProbe = initialBreakpoint;
+            if (!initialBreakpoint && session.MainExitCode.HasValue)
+                lines.Add(row + ": child exited early 0x" + session.MainExitCode.Value.ToString("X8"));
+            if (!initialBreakpoint && !session.MainExitCode.HasValue)
+            {
+                lines.Add(row + " initial breakpoint: TIMEOUT");
+                continueProbe = false;
+            }
+            if (continueProbe)
+            {
+                var settleTimer = Stopwatch.StartNew();
+                while (settleTimer.ElapsedMilliseconds < 1500 && !session.MainExitCode.HasValue &&
+                    totalTimer.ElapsedMilliseconds < 60000)
+                    PumpProbeDebugEvent(debugEvent, session,
+                        (uint)Math.Min(1000, Math.Min(1500 - settleTimer.ElapsedMilliseconds,
+                            60000 - totalTimer.ElapsedMilliseconds)));
+                if (session.MainExitCode.HasValue)
+                {
+                    lines.Add(row + ": child exited early 0x" + session.MainExitCode.Value.ToString("X8"));
+                    continueProbe = false;
+                }
+                if (totalTimer.ElapsedMilliseconds >= 60000)
+                {
+                    lines.Add(row + " settle: TIMEOUT");
+                    continueProbe = false;
+                }
+            }
+            if (continueProbe)
+            {
+                remoteBuffer = VirtualAllocEx(process.DangerousGetHandle(), IntPtr.Zero,
+                    new UIntPtr(4096), 0x3000, 0x04);
+                if (remoteBuffer == IntPtr.Zero)
+                    throw Failure("VirtualAllocEx(remote library path)", Marshal.GetLastWin32Error());
+                var kernel32 = GetModuleHandleW("kernel32.dll");
+                if (kernel32 == IntPtr.Zero)
+                    throw Failure("GetModuleHandleW(kernel32.dll)", Marshal.GetLastWin32Error());
+                var loadLibrary = GetProcAddress(kernel32, "LoadLibraryW");
+                if (loadLibrary == IntPtr.Zero)
+                    throw Failure("GetProcAddress(LoadLibraryW)", Marshal.GetLastWin32Error());
+                var gdiStep = RunRemoteLoadStep(row, "gdi32", Path.Combine(Environment.SystemDirectory,
+                    "gdi32.dll"), loadLibrary, process, remoteBuffer, debugEvent, session, totalTimer, lines);
+                if (gdiStep.ExitCode.HasValue) gdiResult = gdiStep.ExitCode;
+                if (!gdiStep.Continue) continueProbe = false;
+                if (continueProbe)
+                {
+                    var user32Step = RunRemoteLoadStep(row, "user32", Path.Combine(Environment.SystemDirectory,
+                        "user32.dll"), loadLibrary, process, remoteBuffer, debugEvent, session, totalTimer,
+                        lines);
+                    if (user32Step.ExitCode.HasValue) user32Result = user32Step.ExitCode;
+                    if (!user32Step.Continue) continueProbe = false;
+                }
+                if (continueProbe && user32Result.HasValue && user32Result.Value != 0)
+                {
+                    var user32 = GetModuleHandleW("user32.dll");
+                    if (user32 == IntPtr.Zero)
+                    {
+                        var error = Failure("GetModuleHandleW(user32.dll)", Marshal.GetLastWin32Error());
+                        lines.Add(row + " station: Win32 0x" + unchecked((uint)error.Code).ToString("X8"));
+                        lines.Add(row + " desktop: Win32 0x" + unchecked((uint)error.Code).ToString("X8"));
+                    }
+                    else
+                    {
+                        var getStation = GetProcAddress(user32, "GetProcessWindowStation");
+                        var getDesktop = GetProcAddress(user32, "GetThreadDesktop");
+                        if (getStation == IntPtr.Zero || getDesktop == IntPtr.Zero)
+                        {
+                            var error = Marshal.GetLastWin32Error();
+                            if (getStation == IntPtr.Zero) lines.Add(row + " station: Win32 0x" +
+                                unchecked((uint)error).ToString("X8"));
+                            if (getDesktop == IntPtr.Zero) lines.Add(row + " desktop: Win32 0x" +
+                                unchecked((uint)error).ToString("X8"));
+                        }
+                        else
+                        {
+                            var stationResult = RunRemoteObjectStep(row, "station", getStation, IntPtr.Zero,
+                                process, debugEvent, session, totalTimer, lines);
+                            if (stationResult.Continue)
+                                RunRemoteObjectStep(row, "desktop", getDesktop, new IntPtr((long)info.ThreadId),
+                                    process, debugEvent, session, totalTimer, lines);
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception error) { rowError = error; }
+        finally
+        {
+            if (process is not null)
+            {
+                try
+                {
+                    if (remoteBuffer != IntPtr.Zero &&
+                        PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) == 0x102 &&
+                        !VirtualFreeEx(process.DangerousGetHandle(), remoteBuffer, UIntPtr.Zero, 0x8000))
+                        throw Failure("VirtualFreeEx(remote library path)", Marshal.GetLastWin32Error());
+                }
+                catch (Exception error) { cleanupError = CombineFailure(cleanupError, error); }
+                try
+                {
+                    if (PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) == 0x102 &&
+                        !PublicationAccessChecks.TerminateProcess(process.DangerousGetHandle(), 0) &&
+                        PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 0) != 0)
+                        throw Failure("TerminateProcess(remote USER32 probe child)", Marshal.GetLastWin32Error());
+                    if (session is not null && !session.AllExited && debugEvent != IntPtr.Zero &&
+                        !WaitForProbeDebugExit(debugEvent, session, 10000, true))
+                        throw Failure("WaitForProbeDebugExit(remote USER32 probe cleanup)", 258);
+                    var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 10000);
+                    if (wait == 0x102) throw Failure("WaitForSingleObject(remote USER32 probe child)", 258);
+                    if (wait != 0) throw Failure("WaitForSingleObject(remote USER32 probe child)",
+                        Marshal.GetLastWin32Error());
+                }
+                catch (Exception error) { cleanupError = CombineFailure(cleanupError, error); }
+            }
+            if (remoteBuffer != IntPtr.Zero && process is null)
+            {
+                cleanupError = CombineFailure(cleanupError,
+                    new InvalidOperationException("The remote probe allocation has no process handle."));
+            }
+            cleanupError = DisposeOwned(cleanupError, thread);
+            cleanupError = DisposeOwned(cleanupError, process);
+            if (debugEvent != IntPtr.Zero) Marshal.FreeHGlobal(debugEvent);
+            Marshal.FreeHGlobal(desktopPath);
+        }
+
+        if (session is not null)
+        {
+            AppendRemoteProbeDebugOutput(session, lines);
+            lines.Add(row + " dll loads after remote: " + string.Join(", ", session.DllNames));
+        }
+        else lines.Add(row + " dll loads after remote: ");
+        if (cleanupError is not null)
+        {
+            lines.Add("cleanup failed: " + row + " " + FormatProbeException(cleanupError, sensitive));
+            rowError = CombineFailure(rowError, cleanupError);
+        }
+        if (rowError is not null)
+        {
+            lines.Add(row + ": " + FormatProbeException(rowError, sensitive));
+            return;
+        }
+        var exit = session?.MainExitCode;
+        lines.Add(row + ": CreateProcessAsUserW ok; gdi32 " +
+            (gdiResult.HasValue ? "0x" + gdiResult.Value.ToString("X8") : "none") + "; user32 " +
+            (user32Result.HasValue ? "0x" + user32Result.Value.ToString("X8") : "none") + "; exit " +
+            (exit.HasValue ? "0x" + exit.Value.ToString("X8") : "none"));
+    }
+
+    private static bool WaitForProbeInitialBreakpoint(IntPtr debugEvent, ProbeDebugSession session,
+        Stopwatch totalTimer)
+    {
+        while (!session.MainExitCode.HasValue && totalTimer.ElapsedMilliseconds < 60000)
+        {
+            if (!WaitForDebugEvent(debugEvent, (uint)Math.Min(1000, 60000 - totalTimer.ElapsedMilliseconds)))
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error == 121) continue;
+                throw Failure("WaitForDebugEvent(initial breakpoint)", error);
+            }
+            var eventType = unchecked((uint)Marshal.ReadInt32(debugEvent, 0));
+            var processId = unchecked((uint)Marshal.ReadInt32(debugEvent, 4));
+            var exceptionCode = eventType == 1 ? unchecked((uint)Marshal.ReadInt32(debugEvent, 16)) : 0;
+            ProcessProbeDebugEvent(debugEvent, session);
+            if (eventType == 1 && processId == session.MainProcessId && exceptionCode == 0x80000003u)
+                return true;
+        }
+        return false;
+    }
+
+    private static void PumpProbeDebugEvent(IntPtr debugEvent, ProbeDebugSession session, uint timeout)
+    {
+        if (!WaitForDebugEvent(debugEvent, timeout))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error == 121) return;
+            throw Failure("WaitForDebugEvent", error);
+        }
+        ProcessProbeDebugEvent(debugEvent, session);
+    }
+
+    private static (bool Continue, uint? ExitCode) RunRemoteLoadStep(string row, string library,
+        string libraryPath, IntPtr loadLibrary, SafeProcessHandle process, IntPtr remoteBuffer,
+        IntPtr debugEvent, ProbeDebugSession session, Stopwatch totalTimer, List<string> lines)
+    {
+        try
+        {
+            var bytes = Encoding.Unicode.GetBytes(libraryPath + '\0');
+            WriteProbeMemory(process.DangerousGetHandle(), remoteBuffer, bytes,
+                "WriteProcessMemory(" + library + ".dll path)");
+            var result = RunRemoteThread(loadLibrary, remoteBuffer, process, debugEvent, session, totalTimer);
+            if (result.ExitCode.HasValue)
+            {
+                lines.Add(row + " " + library + " LoadLibraryW: 0x" + result.ExitCode.Value.ToString("X8"));
+                return (true, result.ExitCode);
+            }
+            if (result.TimedOut)
+            {
+                lines.Add(row + " " + library + " LoadLibraryW: TIMEOUT");
+                return (false, null);
+            }
+            if (result.ProcessExited)
+            {
+                lines.Add(row + ": child exited early 0x" + session.MainExitCode.GetValueOrDefault().ToString("X8"));
+                return (false, null);
+            }
+            throw new InvalidOperationException("The remote " + library + " load returned no result.");
+        }
+        catch (Exception error)
+        {
+            var code = error switch
+            {
+                Win32Exception native => native.NativeErrorCode,
+                LauncherException launcher => launcher.Code,
+                _ => error.HResult
+            };
+            lines.Add(row + " " + library + " LoadLibraryW: Win32 0x" + unchecked((uint)code).ToString("X8"));
+            return (false, null);
+        }
+    }
+
+    private static (bool Continue, bool TimedOut, bool ProcessExited) RunRemoteObjectStep(string row, string name,
+        IntPtr function, IntPtr parameter, SafeProcessHandle process, IntPtr debugEvent,
+        ProbeDebugSession session, Stopwatch totalTimer, List<string> lines)
+    {
+        try
+        {
+            var result = RunRemoteThread(function, parameter, process, debugEvent, session, totalTimer);
+            if (result.ExitCode.HasValue)
+            {
+                if (result.ExitCode.Value == 0)
+                    lines.Add(row + " " + name + ": 0x0");
+                else
+                {
+                    var objectName = ReadRemoteUserObjectName(process, new IntPtr((long)result.ExitCode.Value));
+                    lines.Add(MaskProbeText(row + " " + name + ": " + objectName, session.Sensitive));
+                }
+                return (true, false, false);
+            }
+            if (result.TimedOut)
+            {
+                lines.Add(row + " " + name + ": TIMEOUT");
+                return (false, true, false);
+            }
+            if (result.ProcessExited)
+            {
+                lines.Add(row + ": child exited early 0x" + session.MainExitCode.GetValueOrDefault().ToString("X8"));
+                return (false, false, true);
+            }
+            throw new InvalidOperationException("The remote " + name + " call returned no result.");
+        }
+        catch (Exception error)
+        {
+            var code = error switch
+            {
+                Win32Exception native => native.NativeErrorCode,
+                LauncherException launcher => launcher.Code,
+                _ => error.HResult
+            };
+            lines.Add(row + " " + name + ": Win32 0x" + unchecked((uint)code).ToString("X8"));
+            return (true, false, false);
+        }
+    }
+
+    private static (uint? ExitCode, bool TimedOut, bool ProcessExited) RunRemoteThread(IntPtr function,
+        IntPtr parameter, SafeProcessHandle process, IntPtr debugEvent, ProbeDebugSession session,
+        Stopwatch totalTimer)
+    {
+        if (totalTimer.ElapsedMilliseconds >= 60000) return (null, true, false);
+        var threadHandle = CreateRemoteThread(process.DangerousGetHandle(), IntPtr.Zero, UIntPtr.Zero,
+            function, parameter, 0, out var remoteThreadId);
+        using var remoteThread = new SafeWaitHandle(threadHandle, true);
+        if (remoteThread.IsInvalid) throw Failure("CreateRemoteThread", Marshal.GetLastWin32Error());
+        session.RemoteStarted = true;
+        var stepTimer = Stopwatch.StartNew();
+        while (stepTimer.ElapsedMilliseconds < 20000 && totalTimer.ElapsedMilliseconds < 60000)
+        {
+            var timeout = (uint)Math.Min(1000, Math.Min(20000 - stepTimer.ElapsedMilliseconds,
+                60000 - totalTimer.ElapsedMilliseconds));
+            if (!WaitForDebugEvent(debugEvent, timeout))
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error == 121) continue;
+                throw Failure("WaitForDebugEvent(remote thread)", error);
+            }
+            var eventType = unchecked((uint)Marshal.ReadInt32(debugEvent, 0));
+            var processId = unchecked((uint)Marshal.ReadInt32(debugEvent, 4));
+            var threadId = unchecked((uint)Marshal.ReadInt32(debugEvent, 8));
+            var eventExitCode = eventType == 4 ? unchecked((uint)Marshal.ReadInt32(debugEvent, 16)) : 0;
+            ProcessProbeDebugEvent(debugEvent, session);
+            if (eventType == 5 && processId == session.MainProcessId)
+                return (null, false, true);
+            if (eventType == 4 && processId == session.MainProcessId && threadId == remoteThreadId)
+                return (eventExitCode, false, false);
+        }
+        return (null, true, false);
+    }
+
+    private static string ReadRemoteUserObjectName(SafeProcessHandle process, IntPtr remoteObject)
+    {
+        if (!DuplicateHandle(process.DangerousGetHandle(), remoteObject, GetCurrentProcess(),
+            out var duplicate, 0, false, 2))
+            throw Failure("DuplicateHandle(remote user object)", Marshal.GetLastWin32Error());
+        Exception? failure = null;
+        string? result = null;
+        try
+        {
+            uint required = 0;
+            if (!GetUserObjectInformationW(duplicate, 2, IntPtr.Zero, 0, out required))
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error != 122) throw Failure("GetUserObjectInformationW(size)", error);
+            }
+            if (required < 2 || required > 65536)
+                throw Failure("GetUserObjectInformationW(size)", 122);
+            var buffer = Marshal.AllocHGlobal(checked((int)required));
+            try
+            {
+                if (!GetUserObjectInformationW(duplicate, 2, buffer, required, out _))
+                    throw Failure("GetUserObjectInformationW", Marshal.GetLastWin32Error());
+                result = Marshal.PtrToStringUni(buffer) ?? string.Empty;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+        catch (Exception error) { failure = error; }
+        finally
+        {
+            if (!CloseHandleNative(duplicate))
+                failure = CombineFailure(failure, Failure("CloseHandle(duplicated user object)",
+                    Marshal.GetLastWin32Error()));
+        }
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return result ?? throw new InvalidOperationException("GetUserObjectInformationW returned no name.");
+    }
+
+    private static void AppendRemoteProbeDebugOutput(ProbeDebugSession session, List<string> lines)
+    {
+        lines.AddRange(session.Lines);
+        foreach (var debuggee in session.Processes)
+        {
+            foreach (var loaderLine in debuggee.Capture.LoaderLines)
+                lines.Add(session.Row + " ldr: " + loaderLine);
+            foreach (var exceptionLine in debuggee.Capture.ExceptionLines)
+                lines.Add(session.Row + " exception: " + exceptionLine);
+            foreach (var exceptionLine in debuggee.Capture.HostExceptionLines)
+                lines.Add(session.Row + " exception: " + exceptionLine);
         }
     }
 
@@ -1298,6 +1872,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             process = new SafeProcessHandle(info.Process, true);
             thread = new SafeWaitHandle(info.Thread, true);
             AppendChildJobFacts(launchRow, process, lines);
+            AppendChildTokenFacts("CW", process, info.ProcessId, lines, sensitive);
             if (ResumeThread(thread) == uint.MaxValue)
                 throw Failure("ResumeThread", Marshal.GetLastWin32Error());
             var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 60000);
@@ -1466,16 +2041,185 @@ internal sealed class PublicationAppLaunch : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    private static void AppendTokenFacts(string name, SafeAccessTokenHandle token, List<string> lines)
+    private static void AppendTokenFacts(string name, SafeAccessTokenHandle token, List<string> lines,
+        params string[] sensitive)
     {
         var sessionId = ReadTokenValue<int>(token, 12, "TokenSessionId");
         var integrityRid = ReadIntegrityRid(token);
         var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var adminAttributes = ReadTokenGroupAttributes(token, administrators);
-        lines.Add(name + " token TokenSessionId: " +
-            sessionId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        lines.Add(name + " token integrity RID: 0x" + integrityRid.ToString("X8"));
-        lines.Add(name + " token Administrators group attributes: 0x" + adminAttributes.ToString("X8"));
+        lines.Add(MaskProbeText(name + " token TokenSessionId: " +
+            sessionId.ToString(System.Globalization.CultureInfo.InvariantCulture), sensitive));
+        lines.Add(MaskProbeText(name + " token integrity RID: 0x" + integrityRid.ToString("X8"), sensitive));
+        lines.Add(MaskProbeText(name + " token Administrators group attributes: 0x" +
+            adminAttributes.ToString("X8"), sensitive));
+    }
+
+    private static void AppendChildTokenFacts(string row, SafeProcessHandle process, uint processId,
+        List<string> lines, params string[] sensitive)
+    {
+        if (!OpenProcessToken(process.DangerousGetHandle(), 0x00000008, out var token))
+        {
+            token?.Dispose();
+            AppendTokenFailure(row, "OpenProcessToken(child)", Marshal.GetLastWin32Error(), lines, sensitive);
+            return;
+        }
+        using (token)
+        {
+            int? tokenSessionId = null;
+            uint? processSessionId = null;
+            try { tokenSessionId = ReadTokenValue<int>(token, 12, "TokenSessionId"); }
+            catch (Exception error) { AppendTokenFailure(row, "TokenSessionId", error, lines, sensitive); }
+            if (ProcessIdToSessionId(processId, out var sessionId)) processSessionId = sessionId;
+            else AppendTokenFailure(row, "ProcessIdToSessionId", Marshal.GetLastWin32Error(), lines, sensitive);
+            if (tokenSessionId.HasValue && processSessionId.HasValue)
+                AppendTokenLine(row, "session: token " + tokenSessionId.Value.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture) + "; process " +
+                    processSessionId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), lines,
+                    sensitive);
+
+            try
+            {
+                var statistics = ReadTokenValue<TokenStatistics>(token, 10, "TokenStatistics");
+                AppendTokenLine(row, "statistics: auth 0x" + statistics.AuthenticationId.High.ToString("X8") +
+                    ":0x" + statistics.AuthenticationId.Low.ToString("X8") + "; type " +
+                    statistics.TokenType.ToString(System.Globalization.CultureInfo.InvariantCulture) + "; imp " +
+                    statistics.ImpersonationLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    lines, sensitive);
+            }
+            catch (Exception error) { AppendTokenFailure(row, "TokenStatistics", error, lines, sensitive); }
+
+            try
+            {
+                var origin = ReadTokenValue<PrivilegeChecks.PrivilegeLuid>(token, 17, "TokenOrigin");
+                AppendTokenLine(row, "origin: 0x" + origin.High.ToString("X8") + ":0x" +
+                    origin.Low.ToString("X8"), lines, sensitive);
+            }
+            catch (Exception error) { AppendTokenFailure(row, "TokenOrigin", error, lines, sensitive); }
+
+            try { AppendTokenLine(row, "integrity RID: 0x" + ReadIntegrityRid(token).ToString("X8"),
+                lines, sensitive); }
+            catch (Exception error) { AppendTokenFailure(row, "TokenIntegrityLevel", error, lines, sensitive); }
+
+            try { AppendTokenLine(row, "user: " + TokenSidAlias(ReadTokenUserSid(token), 0), lines, sensitive); }
+            catch (Exception error) { AppendTokenFailure(row, "TokenUser", error, lines, sensitive); }
+
+            AppendTokenGroups(row, token, lines, sensitive);
+            AppendTokenPrivileges(row, token, lines, sensitive);
+        }
+    }
+
+    private static void AppendTokenGroups(string row, SafeAccessTokenHandle token, List<string> lines,
+        string[] sensitive)
+    {
+        var buffer = IntPtr.Zero;
+        try
+        {
+            var size = GetTokenInfoSize(token, 2, "TokenGroups");
+            buffer = Marshal.AllocHGlobal(size);
+            if (!GetTokenInformation(token, 2, buffer, size, out _))
+                throw Failure("GetTokenInformation(TokenGroups)", Marshal.GetLastWin32Error());
+            var count = Marshal.ReadInt32(buffer);
+            if (count < 0) throw new InvalidOperationException("TokenGroups returned a negative count.");
+            var offset = Marshal.OffsetOf<TokenGroupsHeader>(nameof(TokenGroupsHeader.First)).ToInt32();
+            var entrySize = Marshal.SizeOf<PublicationAccessChecks.GroupInfo>();
+            var groups = new List<string>(count);
+            for (var index = 0; index < count; index++)
+            {
+                var entry = Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(
+                    IntPtr.Add(buffer, offset + index * entrySize));
+                groups.Add(TokenSidAlias(new SecurityIdentifier(entry.Sid), entry.Attributes) + " 0x" +
+                    entry.Attributes.ToString("X8"));
+            }
+            AppendTokenLine(row, "groups (" + count.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "): " + string.Join(", ", groups), lines, sensitive);
+        }
+        catch (Exception error) { AppendTokenFailure(row, "TokenGroups", error, lines, sensitive); }
+        finally { if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void AppendTokenPrivileges(string row, SafeAccessTokenHandle token, List<string> lines,
+        string[] sensitive)
+    {
+        var buffer = IntPtr.Zero;
+        try
+        {
+            var size = GetTokenInfoSize(token, 3, "TokenPrivileges");
+            buffer = Marshal.AllocHGlobal(size);
+            if (!GetTokenInformation(token, 3, buffer, size, out _))
+                throw Failure("GetTokenInformation(TokenPrivileges)", Marshal.GetLastWin32Error());
+            var count = Marshal.ReadInt32(buffer);
+            if (count < 0) throw new InvalidOperationException("TokenPrivileges returned a negative count.");
+            var offset = Marshal.OffsetOf<TokenPrivilegesHeader>(nameof(TokenPrivilegesHeader.First)).ToInt32();
+            var entrySize = Marshal.SizeOf<TokenPrivilegeInfo>();
+            var privileges = new List<string>(count);
+            for (var index = 0; index < count; index++)
+            {
+                var entry = Marshal.PtrToStructure<TokenPrivilegeInfo>(
+                    IntPtr.Add(buffer, offset + index * entrySize));
+                string name;
+                try { name = LookupPrivilegeName(entry.Luid); }
+                catch (Exception error)
+                {
+                    AppendTokenFailure(row, "LookupPrivilegeNameW", error, lines, sensitive);
+                    name = "<lookup-failed>";
+                }
+                privileges.Add(name + " 0x" + entry.Attributes.ToString("X8"));
+            }
+            AppendTokenLine(row, "privileges (" + count.ToString(
+                System.Globalization.CultureInfo.InvariantCulture) + "): " + string.Join(", ", privileges),
+                lines, sensitive);
+        }
+        catch (Exception error) { AppendTokenFailure(row, "TokenPrivileges", error, lines, sensitive); }
+        finally { if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static string LookupPrivilegeName(PrivilegeChecks.PrivilegeLuid luid)
+    {
+        uint length = 0;
+        if (!LookupPrivilegeNameW(null, ref luid, null, ref length))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error != 122 || length == 0) throw Failure("LookupPrivilegeNameW(size)", error);
+        }
+        var name = new StringBuilder(checked((int)length + 1));
+        if (!LookupPrivilegeNameW(null, ref luid, name, ref length))
+            throw Failure("LookupPrivilegeNameW", Marshal.GetLastWin32Error());
+        return name.ToString();
+    }
+
+    private static string TokenSidAlias(SecurityIdentifier sid, uint attributes)
+    {
+        if ((attributes & 0xC0000000) == 0xC0000000) return "logon";
+        var alias = ProbeSidAlias(sid);
+        if (!string.Equals(alias, "<masked>", StringComparison.Ordinal)) return alias;
+        var parts = sid.Value.Split('-');
+        if (parts.Length >= 4 && parts[0] == "S" && parts[1] == "1")
+        {
+            if (parts[2] == "5" && parts[3] == "21") return "dom-rid" + parts[^1];
+            if (parts[2] == "5" && parts[3] == "32") return "builtin-rid" + parts[^1];
+            return "other a" + parts[2] + "-s" + parts[3];
+        }
+        return "other";
+    }
+
+    private static void AppendTokenLine(string row, string detail, List<string> lines, string[] sensitive) =>
+        lines.Add(MaskProbeText("T " + row + " " + detail, sensitive));
+
+    private static void AppendTokenFailure(string row, string call, int error, List<string> lines,
+        string[] sensitive) => AppendTokenLine(row, call + ": Win32 0x" + unchecked((uint)error).ToString("X8"),
+            lines, sensitive);
+
+    private static void AppendTokenFailure(string row, string call, Exception error, List<string> lines,
+        string[] sensitive)
+    {
+        var code = error switch
+        {
+            Win32Exception native => native.NativeErrorCode,
+            LauncherException launcher => launcher.Code,
+            _ => error.HResult
+        };
+        AppendTokenFailure(row, call, code, lines, sensitive);
     }
 
     private static void AppendChildImageFacts(string imagePath, List<string> lines, string prefix)
@@ -2544,6 +3288,16 @@ internal sealed class PublicationAppLaunch : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct TokenGroupsHeader { internal uint Count; internal PublicationAccessChecks.GroupInfo First; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivilegeInfo
+    {
+        internal PrivilegeChecks.PrivilegeLuid Luid;
+        internal uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivilegesHeader { internal uint Count; internal TokenPrivilegeInfo First; }
+
     [DllImport("secur32.dll", SetLastError = false)]
     private static extern uint LsaRegisterLogonProcess(ref LsaString name, out IntPtr handle,
         out uint securityMode);
@@ -2781,6 +3535,49 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("userenv.dll", EntryPoint = "UnloadUserProfile", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnloadUserProfile(SafeAccessTokenHandle token, IntPtr profile);
+
+    [DllImport("kernel32.dll", EntryPoint = "VirtualAllocEx", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr address, UIntPtr size,
+        uint allocationType, uint protection);
+
+    [DllImport("kernel32.dll", EntryPoint = "VirtualFreeEx", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool VirtualFreeEx(IntPtr process, IntPtr address, UIntPtr size, uint freeType);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateRemoteThread", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CreateRemoteThread(IntPtr process, IntPtr threadAttributes, UIntPtr stackSize,
+        IntPtr startAddress, IntPtr parameter, uint creationFlags, out uint threadId);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr GetModuleHandleW(string moduleName);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetProcAddress", CharSet = CharSet.Ansi,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr GetProcAddress(IntPtr module, string procedureName);
+
+    [DllImport("kernel32.dll", EntryPoint = "DuplicateHandle", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr sourceHandle,
+        IntPtr targetProcess, out IntPtr targetHandle, uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint options);
+
+    [DllImport("kernel32.dll", EntryPoint = "ProcessIdToSessionId", ExactSpelling = true,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
+
+    [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetUserObjectInformationW(IntPtr handle, int informationClass,
+        IntPtr information, uint informationLength, out uint requiredLength);
+
+    [DllImport("advapi32.dll", EntryPoint = "LookupPrivilegeNameW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeNameW(string? systemName,
+        ref PrivilegeChecks.PrivilegeLuid luid, StringBuilder? name, ref uint nameLength);
 
     [DllImport("kernel32.dll", EntryPoint = "LocalFree")]
     private static extern IntPtr LocalFreeNative(IntPtr memory);
