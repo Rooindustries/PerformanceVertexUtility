@@ -65,10 +65,7 @@ try {
 if($failed.Count -gt 0){throw ('Child-environment scenarios failed: '+($failed -join ', '))}
 Write-Output ('Child-environment scenarios passed in '+$mode+' mode: '+($scenarios -join ', '))
 } catch {$governorRootsFailure=$_} finally {
-    try {
-        Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
-        foreach($level in $createdGovernorRoots){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level);if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$governorRootsCleanupProblems++}}finally{$key.Dispose()}}}
-    } catch {$governorRootsCleanupProblems=[Math]::Max(1,$governorRootsCleanupProblems)}
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
     if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
 }
 if($governorRootsFailure){throw $governorRootsFailure}

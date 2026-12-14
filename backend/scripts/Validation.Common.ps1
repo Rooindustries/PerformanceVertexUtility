@@ -150,6 +150,33 @@ function Remove-RooIndustriesGovernorRootsCreatedLevels([string[]]$Levels) {
     }
 }
 
+function Get-RooIndustriesGovernorRootsCleanupProblemCount([string[]]$Levels) {
+    $problemCount = 0
+    try {
+        $null = Remove-RooIndustriesGovernorRootsCreatedLevels $Levels
+        for ($index = 0; $index -lt $Levels.Count; $index++) {
+            $key = $null
+            try {
+                $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Levels[$index])
+                if ($key) {
+                    $valueCount = $key.ValueCount
+                    $subKeyCount = $key.SubKeyCount
+                    $levelCount = $valueCount + $subKeyCount
+                    if ($index + 1 -lt $Levels.Count) {
+                        $child = $null
+                        try {
+                            $child = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Levels[$index + 1])
+                            if ($child) { $levelCount-- }
+                        } finally { if ($child) { $child.Dispose() } }
+                    }
+                    $problemCount += $levelCount
+                }
+            } finally { if ($key) { $key.Dispose() } }
+        }
+    } catch { $problemCount = [Math]::Max(1, $problemCount) }
+    return [int]$problemCount
+}
+
 function Remove-RooIndustriesGovernorRootMarkersForSid([string]$Sid) {
     if(-not $Sid){return}
     $base=$null

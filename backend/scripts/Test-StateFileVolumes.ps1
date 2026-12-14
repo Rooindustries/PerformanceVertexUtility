@@ -122,10 +122,7 @@ try {
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixtures are removed'
 if ($failures) { $suiteExitCode = 1 }
 } catch { $governorRootsFailure = $_; $suiteExitCode = 1 } finally {
-    try {
-        Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
-        foreach($level in $createdGovernorRoots){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level);if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$governorRootsCleanupProblems++}}finally{$key.Dispose()}}}
-    } catch { $governorRootsCleanupProblems = [Math]::Max(1, $governorRootsCleanupProblems) }
+    $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
     if ($governorRootsCleanupProblems -gt 0) { Write-Output ('FAIL GovernorRoots cleanup count=' + $governorRootsCleanupProblems); if ($suiteExitCode -eq 0) { $suiteExitCode = 1 } }
 }
 if ($governorRootsFailure) { throw $governorRootsFailure }

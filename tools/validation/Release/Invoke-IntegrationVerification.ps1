@@ -1299,23 +1299,16 @@ switch($Phase){
         . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
         function Invoke-Suite([string]$Relative,[string[]]$Arguments=@()){
             $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
-            $suiteOutput=New-Object System.Collections.Generic.List[object]
             $suiteExitCode=0
             $cleanupProblems=0
             try {
-                try {& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1|ForEach-Object {[void]$suiteOutput.Add($_)};$suiteExitCode=$LASTEXITCODE}
-                catch {[void]$suiteOutput.Add($_);$suiteExitCode=1}
+                & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1
+                $suiteExitCode=$LASTEXITCODE
             } finally {
-                try {
-                    Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
-                    foreach($level in $createdGovernorRoots){
-                        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level)
-                        if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$cleanupProblems++}}finally{$key.Dispose()}}
-                    }
-                } catch {$cleanupProblems=[Math]::Max(1,$cleanupProblems)}
+                $cleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+                $script:GovernorRootsCleanupFailures+=$cleanupProblems
             }
-            foreach($item in $suiteOutput){$item}
-            if($cleanupProblems -gt 0){$script:GovernorRootsCleanupFailures+=$cleanupProblems;if($suiteExitCode -eq 0){$suiteExitCode=1}}
+            if($cleanupProblems -gt 0 -and $suiteExitCode -eq 0){$suiteExitCode=1}
             $global:LASTEXITCODE=$suiteExitCode
         }
         function Protect-RealDataFolder {

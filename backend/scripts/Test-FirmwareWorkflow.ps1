@@ -27,10 +27,7 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Firmware automatic setup checks failed'}
 } finally {Remove-Item -LiteralPath $fixture -Recurse -Force}
 } catch {$governorRootsFailure=$_} finally {
-    try {
-        Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
-        foreach($level in $createdGovernorRoots){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level);if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$governorRootsCleanupProblems++}}finally{$key.Dispose()}}}
-    } catch {$governorRootsCleanupProblems=[Math]::Max(1,$governorRootsCleanupProblems)}
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
     if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
 }
 if($governorRootsFailure){throw $governorRootsFailure}
