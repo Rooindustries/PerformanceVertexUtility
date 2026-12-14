@@ -325,10 +325,12 @@ internal sealed class PublicationAppLaunch : IDisposable
             lines.AddRange(launcher.WaitForProbe(TimeSpan.FromMinutes(8))
                 .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
             failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase));
-            if (lines.Any(line => line.StartsWith("L profile unloaded: false", StringComparison.OrdinalIgnoreCase)))
+            var reportedCleanupFailure = lines.FirstOrDefault(line =>
+                line.StartsWith("cleanup failed:", StringComparison.OrdinalIgnoreCase));
+            if (reportedCleanupFailure is not null)
             {
                 failed = true;
-                cleanup = "cleanup failed: L profile unload";
+                cleanup = reportedCleanupFailure;
             }
         }
         catch (Exception error)
@@ -381,25 +383,28 @@ internal sealed class PublicationAppLaunch : IDisposable
 
             var rows = new[]
             {
-                new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, true),
-                new DesktopProbeRow("P", DesktopProbeToken.System, false, false),
-                new DesktopProbeRow("b", DesktopProbeToken.FilteredS4u, true, true),
-                new DesktopProbeRow("P-med", DesktopProbeToken.SystemMedium, false, false),
-                new DesktopProbeRow("f", DesktopProbeToken.UnfilteredS4u, false, false),
-                new DesktopProbeRow("f-high", DesktopProbeToken.UnfilteredS4uHigh, false, false),
-                new DesktopProbeRow("R", DesktopProbeToken.Runner, false, false),
-                new DesktopProbeRow("L", DesktopProbeToken.S4uSource, false, false)
+                new DesktopProbeRow("a0", DesktopProbeToken.FilteredS4u, false, false),
+                new DesktopProbeRow("P0", DesktopProbeToken.System, false, false),
+                new DesktopProbeRow("P", DesktopProbeToken.System, false, false, ProbeAccess: true),
+                new DesktopProbeRow("I", DesktopProbeToken.FilteredS4u, false, false,
+                    ImpersonateCreator: true),
+                new DesktopProbeRow("N", DesktopProbeToken.FilteredS4u, false, false,
+                    NoPrivateStation: true),
+                new DesktopProbeRow("E", DesktopProbeToken.FilteredS4u, false, false,
+                    UserEnvironment: true),
+                new DesktopProbeRow("R1", DesktopProbeToken.Runner, false, false,
+                    NoPrivateStation: true, RunnerDefaultDesktop: true)
             };
             foreach (var row in rows)
             {
                 try
                 {
-                    if (row.Name == "L")
-                        RunLoadedProfileDesktopProbeRow(row, source, runtime, user, lines, domain, user,
-                            runnerSidValue);
-                    else
-                        RunDesktopProbeRow(row, source, token, runtime, logonSid, userSid, lines,
-                            domain, user, runnerSidValue);
+                    RunDesktopProbeRow(row, source, token, runtime, logonSid, userSid, lines,
+                        domain, user, runnerSidValue);
+                }
+                catch (ProbeAbortException)
+                {
+                    throw;
                 }
                 catch (Exception error)
                 {
@@ -432,7 +437,6 @@ internal sealed class PublicationAppLaunch : IDisposable
         {
             var token = filteredToken;
             SecurityIdentifier? rowLogonSid = logonSid;
-            SecurityIdentifier? rowUserSid = userSid;
             if (row.Token is DesktopProbeToken.System or DesktopProbeToken.SystemMedium)
             {
                 ownedToken = CreateSystemPrimaryToken();
@@ -450,7 +454,6 @@ internal sealed class PublicationAppLaunch : IDisposable
                 ownedToken = CreateMediumS4UPrimaryToken(s4uToken);
                 token = ownedToken;
                 rowLogonSid = GetLogonSid(token);
-                rowUserSid = ReadTokenUserSid(token);
                 AppendTokenFacts(row.Name, token, lines);
                 lines.Add(row.Name + " IL readback: RID=0x" + ReadIntegrityRid(token).ToString("X8"));
             }
@@ -477,41 +480,21 @@ internal sealed class PublicationAppLaunch : IDisposable
                 var match = FindRunnerToken(userSid);
                 if (match is null)
                 {
-                    lines.Add("R: no live process");
+                    lines.Add("R1: no live process");
                     return;
                 }
                 ownedToken = match.Token;
                 token = ownedToken;
-                lines.Add("R source: " + match.ImageName);
+                lines.Add("R1 source: " + match.ImageName);
                 rowLogonSid = TryGetProbeLogonSid(token);
-                rowUserSid = ReadTokenUserSid(token);
-                lines.Add("R logon SID: " + (rowLogonSid is null ? "none" : "present"));
                 var session = ReadTokenValue<int>(token, 12, "TokenSessionId");
-                if (session != 0)
-                {
-                    try
-                    {
-                        using var privilege = new PrivilegeScope("Set validation token session", "SeTcbPrivilege");
-                        var targetSession = 0;
-                        if (!SetTokenInformation(token, 12, ref targetSession, sizeof(int)))
-                            throw Failure("SetTokenInformation(TokenSessionId)", Marshal.GetLastWin32Error());
-                        lines.Add("R session: " + session.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                            " -> 0");
-                    }
-                    catch (Exception error)
-                    {
-                        lines.Add("R session: " + FormatProbeException(error, sensitive));
-                        lines.Add("R: SKIP session not set");
-                        return;
-                    }
-                }
-                AppendTokenFacts(row.Name, token, lines);
+                lines.Add("R1 session: " + session.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                lines.Add("R1 logon SID: " + (rowLogonSid is null ? "none" : "present"));
             }
             else if (row.Token == DesktopProbeToken.S4uSource)
             {
                 token = s4uToken;
                 rowLogonSid = GetLogonSid(token);
-                rowUserSid = ReadTokenUserSid(token);
                 AppendTokenFacts(row.Name, token, lines);
                 lines.Add(row.Name + " IL readback: RID=0x" + ReadIntegrityRid(token).ToString("X8"));
             }
@@ -519,25 +502,35 @@ internal sealed class PublicationAppLaunch : IDisposable
             using var securityPrivilege = row.ReadLabels
                 ? new PrivilegeScope("Inspect validation window object labels", "SeSecurityPrivilege")
                 : null;
+            if (row.NoPrivateStation)
+            {
+                var desktop = row.RunnerDefaultDesktop ? @"winsta0\default" : string.Empty;
+                LaunchDesktopProbeRowChild(row, token, runtime, desktop, lines, sensitive);
+                return;
+            }
             var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
             var desktopName = "Publication-" + Guid.NewGuid().ToString("N");
-            using var station = row.Token == DesktopProbeToken.Runner
-                ? CreateProbeStation(stationName, rowLogonSid, rowUserSid!, row.ReadLabels)
-                : CreateStation(stationName, rowLogonSid!, labelAccess: row.ReadLabels, probeAccess: true);
-            using var desktop = row.Token == DesktopProbeToken.Runner
-                ? CreateProbeDesktopOnStation(station, desktopName, rowLogonSid, rowUserSid!, row.ReadLabels)
-                : CreateDesktopOnStation(station, desktopName, rowLogonSid!,
-                    labelAccess: row.ReadLabels, probeAccess: true);
+            var stationAndDesktop = row.ImpersonateCreator
+                ? CreateImpersonatedProbeStationAndDesktop(stationName, desktopName, rowLogonSid!, token,
+                    lines, sensitive)
+                : null;
+            if (row.ImpersonateCreator && stationAndDesktop is null) return;
+            using var station = stationAndDesktop?.Station ?? (row.ProbeAccess
+                ? CreateStation(stationName, rowLogonSid!, probeAccess: true)
+                : CreateStation(stationName, rowLogonSid!));
+            using var desktopHandle = stationAndDesktop?.Desktop ?? (row.ProbeAccess
+                ? CreateDesktopOnStation(station, desktopName, rowLogonSid!, probeAccess: true)
+                : CreateDesktopOnStation(station, desktopName, rowLogonSid!));
 
-            if (row.Name == "a")
-                lines.Add("logon SID == station DACL ACE SID: " +
+            if (row.Name == "a0")
+                lines.Add("a0 logon SID == station DACL ACE SID: " +
                     ReadDaclContainsSid(station, rowLogonSid!).ToString().ToLowerInvariant());
 
             if (row.AddMediumLabel)
             {
                 foreach (var item in new (string Name, SafeHandle Handle)[]
                 {
-                    ("station", station), ("desktop", desktop)
+                    ("station", station), ("desktop", desktopHandle)
                 })
                 {
                     try { SetMediumMandatoryLabel(item.Handle); }
@@ -553,7 +546,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             {
                 foreach (var item in new (string Name, SafeHandle Handle)[]
                 {
-                    ("station", station), ("desktop", desktop)
+                    ("station", station), ("desktop", desktopHandle)
                 })
                 {
                     try
@@ -569,9 +562,131 @@ internal sealed class PublicationAppLaunch : IDisposable
                 }
             }
 
-            LaunchDesktopProbeChild(row, token, runtime, stationName + "\\" + desktopName, lines, sensitive);
+            LaunchDesktopProbeRowChild(row, token, runtime, stationName + "\\" + desktopName, lines, sensitive);
         }
         finally { ownedToken?.Dispose(); }
+    }
+
+    private static (SafeWindowStationHandle Station, SafeDesktopHandle Desktop)?
+        CreateImpersonatedProbeStationAndDesktop(string stationName, string desktopName,
+            SecurityIdentifier logonSid, SafeAccessTokenHandle childToken, List<string> lines,
+            params string[] sensitive)
+    {
+        SafeWindowStationHandle? station = null;
+        SafeDesktopHandle? desktop = null;
+        if (!ImpersonateLoggedOnUser(childToken))
+        {
+            var error = ProbeWin32Failure("ImpersonateLoggedOnUser", Marshal.GetLastWin32Error(),
+                "ImpersonateLoggedOnUser failed.");
+            lines.Add("I: " + FormatProbeException(error, sensitive));
+            lines.Add("I: SKIP not impersonated");
+            return null;
+        }
+
+        try
+        {
+            try
+            {
+                station = CreateStation(stationName, logonSid);
+                try
+                {
+                    lines.Add("I creator LUID == child LUID: " +
+                        ReadCreatorAuthenticationIdMatches(childToken).ToString().ToLowerInvariant());
+                }
+                catch (Exception error)
+                {
+                    lines.Add("I: " + FormatProbeException(error, sensitive));
+                }
+                desktop = CreateDesktopOnStation(station, desktopName, logonSid);
+            }
+            finally
+            {
+                if (!RevertToSelf())
+                {
+                    var error = ProbeWin32Failure("RevertToSelf", Marshal.GetLastWin32Error(),
+                        "RevertToSelf failed.");
+                    var details = FormatProbeException(error, sensitive);
+                    lines.Add("I: " + details);
+                    lines.Add("I: SKIP not impersonated");
+                    Console.WriteLine("I: " + details);
+                    Console.WriteLine("I: SKIP not impersonated");
+                    Console.Out.Flush();
+                    var cleanupError = DisposeOwned(error, desktop);
+                    cleanupError = DisposeOwned(cleanupError, station);
+                    throw new ProbeAbortException(FormatProbeException(cleanupError ?? error, sensitive));
+                }
+            }
+        }
+        catch (ProbeAbortException)
+        {
+            throw;
+        }
+        catch (Exception error)
+        {
+            var cleanupError = DisposeOwned(error, desktop);
+            cleanupError = DisposeOwned(cleanupError ?? error, station);
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupError ?? error).Throw();
+        }
+        return (station!, desktop!);
+    }
+
+    private static bool ReadCreatorAuthenticationIdMatches(SafeAccessTokenHandle childToken)
+    {
+        if (!OpenThreadToken(GetCurrentThread(), 0x0008, true, out var threadToken))
+        {
+            var error = Marshal.GetLastWin32Error();
+            threadToken?.Dispose();
+            throw Failure("OpenThreadToken", error);
+        }
+        using (threadToken)
+        {
+            if (threadToken.IsInvalid)
+                throw new InvalidOperationException("OpenThreadToken returned an invalid token.");
+            var creator = ReadTokenValue<TokenStatistics>(threadToken, 10, "TokenStatistics").AuthenticationId;
+            var child = ReadTokenValue<TokenStatistics>(childToken, 10, "TokenStatistics").AuthenticationId;
+            return creator.Equals(child);
+        }
+    }
+
+    private static void LaunchDesktopProbeRowChild(DesktopProbeRow row, SafeAccessTokenHandle token,
+        string runtime, string desktopName, List<string> lines, params string[] sensitive)
+    {
+        if (!row.UserEnvironment)
+        {
+            LaunchDesktopProbeChild(row, token, runtime, desktopName, lines, sensitive: sensitive);
+            return;
+        }
+
+        if (!CreateEnvironmentBlock(out var environment, token, false))
+        {
+            var error = ProbeWin32Failure("CreateEnvironmentBlock", Marshal.GetLastWin32Error(),
+                "CreateEnvironmentBlock failed.");
+            lines.Add("E environment block: false; " + FormatProbeException(error, sensitive));
+            lines.Add("E: SKIP environment block unavailable");
+            return;
+        }
+        lines.Add("E environment block: true");
+        if (environment == IntPtr.Zero)
+            throw new InvalidOperationException("CreateEnvironmentBlock returned no block.");
+
+        Exception? launchError = null;
+        try
+        {
+            LaunchDesktopProbeChild(row, token, runtime, desktopName, lines,
+                creationFlags: 0x08000404, environment: environment, sensitive: sensitive);
+        }
+        catch (Exception error) { launchError = error; }
+        finally
+        {
+            if (!DestroyEnvironmentBlock(environment))
+            {
+                var error = Failure("DestroyEnvironmentBlock", Marshal.GetLastWin32Error());
+                lines.Add("cleanup failed: E environment block: " + FormatProbeException(error, sensitive));
+                launchError = CombineFailure(launchError, error);
+            }
+        }
+        if (launchError is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(launchError).Throw();
     }
 
     private static void RunLoadedProfileDesktopProbeRow(DesktopProbeRow row, SafeAccessTokenHandle token,
@@ -643,7 +758,8 @@ internal sealed class PublicationAppLaunch : IDisposable
     }
 
     private static void LaunchDesktopProbeChild(DesktopProbeRow row, SafeAccessTokenHandle token, string runtime,
-        string desktopName, List<string> lines, params string[] sensitive)
+        string desktopName, List<string> lines, uint creationFlags = 0x08000004,
+        IntPtr environment = default, params string[] sensitive)
     {
         var command = PublicationAccessChecks.ValidationCommand(runtime, "--publication-app-desktop-noop");
         var commandLine = new StringBuilder(command.CommandLine);
@@ -664,7 +780,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"))
             {
                 if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero,
-                    IntPtr.Zero, false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
+                    IntPtr.Zero, false, creationFlags, environment, runtime, ref startup, out info))
                     createError = Marshal.GetLastWin32Error();
                 else
                 {
@@ -1123,7 +1239,13 @@ internal sealed class PublicationAppLaunch : IDisposable
     }
 
     private sealed record DesktopProbeRow(string Name, DesktopProbeToken Token, bool AddMediumLabel,
-        bool ReadLabels);
+        bool ReadLabels, bool ProbeAccess = false, bool NoPrivateStation = false,
+        bool ImpersonateCreator = false, bool UserEnvironment = false, bool RunnerDefaultDesktop = false);
+
+    private sealed class ProbeAbortException : Exception
+    {
+        internal ProbeAbortException(string message) : base(message) { }
+    }
 
     private sealed record RunnerTokenSource(SafeAccessTokenHandle Token, string ImageName);
 
@@ -1778,6 +1900,31 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool OpenProcessToken(IntPtr process, uint desiredAccess,
         out SafeAccessTokenHandle token);
+
+    [DllImport("advapi32.dll", EntryPoint = "ImpersonateLoggedOnUser", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ImpersonateLoggedOnUser(SafeAccessTokenHandle token);
+
+    [DllImport("advapi32.dll", EntryPoint = "RevertToSelf", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RevertToSelf();
+
+    [DllImport("advapi32.dll", EntryPoint = "OpenThreadToken", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenThreadToken(IntPtr thread, uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool openAsSelf, out SafeAccessTokenHandle token);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetCurrentThread", SetLastError = true)]
+    private static extern IntPtr GetCurrentThread();
+
+    [DllImport("userenv.dll", EntryPoint = "CreateEnvironmentBlock", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateEnvironmentBlock(out IntPtr environment,
+        SafeAccessTokenHandle token, [MarshalAs(UnmanagedType.Bool)] bool inherit);
+
+    [DllImport("userenv.dll", EntryPoint = "DestroyEnvironmentBlock", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyEnvironmentBlock(IntPtr environment);
 
     [DllImport("advapi32.dll", EntryPoint = "DuplicateTokenEx", SetLastError = true)]
     private static extern bool DuplicateTokenEx(SafeAccessTokenHandle existingToken, uint desiredAccess,
