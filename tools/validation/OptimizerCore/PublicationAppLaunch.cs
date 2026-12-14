@@ -325,11 +325,11 @@ internal sealed class PublicationAppLaunch : IDisposable
             launcher.Start();
             lines.AddRange(launcher.WaitForProbe(TimeSpan.FromMinutes(8))
                 .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
-            failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase));
-            var expectedRows = new[] { "a", "P", "T", "LSg", "LSc", "LScP", "U", "UP", "CW", "J" };
-            var missingRows = expectedRows.Where(row => !lines.Any(line => row == "J"
-                ? line.StartsWith("J ", StringComparison.OrdinalIgnoreCase)
-                : row == "T" ? line.StartsWith("T ", StringComparison.OrdinalIgnoreCase)
+            failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase) ||
+                line.StartsWith("BLOCKED:", StringComparison.OrdinalIgnoreCase));
+            var expectedRows = new[] { "a", "P", "T", "S5", "S5g", "X1", "X1U", "HEAP" };
+            var missingRows = expectedRows.Where(row => !lines.Any(line => row == "T"
+                ? line.StartsWith("T ", StringComparison.OrdinalIgnoreCase)
                 : line.StartsWith(row + ":", StringComparison.OrdinalIgnoreCase))).ToArray();
             foreach (var row in missingRows)
             {
@@ -388,23 +388,15 @@ internal sealed class PublicationAppLaunch : IDisposable
             using var token = PublicationAccessChecks.StandardUser(source, true);
             var logonSid = GetLogonSid(token);
             var userSid = ReadTokenUserSid(token);
+            if (!new SecurityIdentifier(runnerSidValue).Equals(userSid))
+                throw new ProbeAbortException("The runner and S4U token account do not match.");
             AppendTokenFacts("S4U filtered", token, lines, domain, user, runnerSidValue);
             AppendLauncherJobFacts(lines);
+            AppendDesktopProbeHeap(logonSid, lines, domain, user, runnerSidValue);
             var rows = new[]
             {
                 new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, false),
-                new DesktopProbeRow("P", DesktopProbeToken.System, false, false),
-                new DesktopProbeRow("LSg", DesktopProbeToken.FilteredS4u, false, false,
-                    CreationFlags: 0x0000000E),
-                new DesktopProbeRow("LSc", DesktopProbeToken.FilteredS4u, false, false,
-                    CreationFlags: 0x08000005),
-                new DesktopProbeRow("LScP", DesktopProbeToken.System, false, false,
-                    CreationFlags: 0x08000005),
-                new DesktopProbeRow("U", DesktopProbeToken.FilteredS4u, false, false,
-                    CreationFlags: 0x0000000E, CommandPrompt: true),
-                new DesktopProbeRow("UP", DesktopProbeToken.System, false, false,
-                    CreationFlags: 0x0000000E, CommandPrompt: true),
-                new DesktopProbeRow("CW", DesktopProbeToken.FilteredS4u, false, false)
+                new DesktopProbeRow("P", DesktopProbeToken.System, false, false)
             };
             foreach (var row in rows)
             {
@@ -422,6 +414,9 @@ internal sealed class PublicationAppLaunch : IDisposable
                     lines.Add(row.Name + ": " + FormatProbeException(error, domain, user, runnerSidValue));
                 }
             }
+            RunDesktopProbeServiceLogonRows(domain, user, runtime, runnerSidValue, lines,
+                domain, user, runnerSidValue);
+            RunDesktopProbeInteractiveSessionRows(token, runtime, lines, domain, user, runnerSidValue);
         }
         catch (Exception error)
         {
@@ -592,7 +587,8 @@ internal sealed class PublicationAppLaunch : IDisposable
         string runtime, SecurityIdentifier logonSid, SecurityIdentifier userSid, List<string> lines,
         params string[] sensitive)
     {
-        if ((row.Name is "LSg" or "LSc" or "LScP" or "U" or "UP") && !Environment.Is64BitProcess)
+        if ((row.Name is "LSg" or "S5g" or "LSc" or "LScP" or "U" or "UP" or "X1U") &&
+            !Environment.Is64BitProcess)
         {
             lines.Add(row.Name + ": SKIP not x64");
             return;
@@ -611,16 +607,16 @@ internal sealed class PublicationAppLaunch : IDisposable
 
             var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
             var desktopName = "Publication-" + Guid.NewGuid().ToString("N");
-            using var station = CreateStation(stationName, logonSid);
-            using var desktop = CreateDesktopOnStation(station, desktopName, logonSid);
+            using var station = row.NoPrivateStation ? null : CreateStation(stationName, logonSid);
+            using var desktop = station is null ? null : CreateDesktopOnStation(station, desktopName, logonSid);
             if (row.Name == "CW")
             {
                 LaunchDesktopProbeChildWithToken(row.Name, token, runtime, stationName, desktopName,
-                    station, logonSid, userSid, lines, sensitive);
+                    station!, logonSid, userSid, lines, sensitive);
                 return;
             }
 
-            var desktopPath = stationName + "\\" + desktopName;
+            var desktopPath = row.NoPrivateStation ? string.Empty : stationName + "\\" + desktopName;
             string? imagePath = null;
             string? commandLineText = null;
             if (row.CommandPrompt)
@@ -628,10 +624,10 @@ internal sealed class PublicationAppLaunch : IDisposable
                 imagePath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
                 commandLineText = "\"" + imagePath + "\" /d /c for /l %i in (0,0,1) do @rem";
             }
-            if (row.Name is "LSg" or "LSc" or "LScP")
+            if (row.Name is "LSg" or "S5g" or "LSc" or "LScP")
                 LaunchDesktopProbeChildWithLoaderSnaps(row.Name, token, runtime, desktopPath, lines,
                     row.CreationFlags, sensitive);
-            else if (row.Name is "U" or "UP")
+            else if (row.Name is "U" or "UP" or "X1U")
                 LaunchDesktopProbeChildWithRemoteUser32Probe(row.Name, token, runtime, desktopPath,
                     imagePath!, commandLineText!, lines, row.CreationFlags, sensitive);
             else
@@ -641,6 +637,477 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
         finally { ownedToken?.Dispose(); }
     }
+
+    private static void AppendDesktopProbeHeap(SecurityIdentifier logonSid, List<string> lines,
+        params string[] sensitive)
+    {
+        Exception? failure = null;
+        SafeWindowStationHandle? station = null;
+        SafeDesktopHandle? desktop = null;
+        var sharedSection = "SharedSection missing";
+        uint? heapSize = null;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems", false);
+            var windows = key?.GetValue("Windows", null,
+                Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            var match = System.Text.RegularExpressions.Regex.Match(windows ?? string.Empty,
+                @"SharedSection=[0-9,]+");
+            if (match.Success) sharedSection = match.Value;
+
+            var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
+            station = CreateStation(stationName, logonSid);
+            desktop = CreateDesktopOnStation(station, "Publication-" + Guid.NewGuid().ToString("N"),
+                logonSid);
+            var value = Marshal.AllocHGlobal(sizeof(uint));
+            try
+            {
+                if (!GetUserObjectInformationW(desktop.DangerousGetHandle(), 5, value, sizeof(uint), out _))
+                    throw Failure("GetUserObjectInformationW(UOI_HEAPSIZE)", Marshal.GetLastWin32Error());
+                heapSize = unchecked((uint)Marshal.ReadInt32(value));
+            }
+            finally { Marshal.FreeHGlobal(value); }
+        }
+        catch (Exception error) { failure = error; }
+        finally
+        {
+            failure = DisposeOwned(failure, desktop);
+            failure = DisposeOwned(failure, station);
+        }
+
+        if (failure is not null)
+            lines.Add("HEAP: " + FormatProbeException(failure, sensitive));
+        else
+            lines.Add("HEAP: " + sharedSection + "; private desktop heap " +
+                heapSize.GetValueOrDefault().ToString(System.Globalization.CultureInfo.InvariantCulture) + " KB");
+    }
+
+    private static void RunDesktopProbeServiceLogonRows(string domain, string user, string runtime,
+        string runnerSidValue, List<string> lines, params string[] sensitive)
+    {
+        SafeAccessTokenHandle? source5 = null;
+        SafeAccessTokenHandle? token5 = null;
+        IntPtr policy = IntPtr.Zero;
+        var addedRight = false;
+        try
+        {
+            try
+            {
+                source5 = CreateS4UToken(domain, user, 5);
+                lines.Add("S5 LsaLogonUser type 5: ok");
+            }
+            catch (Exception error)
+            {
+                lines.Add("S5 LsaLogonUser type 5: " + FormatProbeException(error, sensitive));
+                if (error is LauncherException
+                    { Call: "LsaLogonUser(MSV1_0 S4U)", NativeStatus: 0xC000015B })
+                {
+                    var rightsChecked = false;
+                    var rightPresent = false;
+                    try
+                    {
+                        policy = OpenLocalLsaPolicy();
+                        rightPresent = LsaAccountHasRight(policy,
+                            new SecurityIdentifier(runnerSidValue), "SeServiceLogonRight");
+                        rightsChecked = true;
+                        lines.Add("S5 SeServiceLogonRight before: " + (rightPresent ? "present" : "absent"));
+                    }
+                    catch (Exception rightsError)
+                    {
+                        lines.Add("S5 SeServiceLogonRight before: " +
+                            FormatProbeException(rightsError, sensitive));
+                    }
+
+                    if (rightsChecked)
+                    {
+                        if (!rightPresent)
+                        {
+                            try
+                            {
+                                var status = LsaAddAccountRight(policy,
+                                    new SecurityIdentifier(runnerSidValue), "SeServiceLogonRight");
+                                if (status == 0)
+                                {
+                                    addedRight = true;
+                                    lines.Add("S5 SeServiceLogonRight grant: ok");
+                                }
+                                else
+                                    lines.Add("S5 SeServiceLogonRight grant: NTSTATUS 0x" +
+                                        status.ToString("X8"));
+                            }
+                            catch (Exception grantError)
+                            {
+                                lines.Add("S5 SeServiceLogonRight grant: " +
+                                    FormatProbeException(grantError, sensitive));
+                            }
+                        }
+
+                        try
+                        {
+                            source5 = CreateS4UToken(domain, user, 5);
+                            lines.Add("S5 LsaLogonUser type 5 retry: ok");
+                        }
+                        catch (Exception retryError)
+                        {
+                            lines.Add("S5 LsaLogonUser type 5 retry: " +
+                                FormatProbeException(retryError, sensitive));
+                        }
+                    }
+                }
+            }
+
+            if (source5 is null)
+            {
+                lines.Add("S5: SKIP no type 5 token");
+                lines.Add("S5g: SKIP no type 5 token");
+                return;
+            }
+
+            SecurityIdentifier? logonSid5 = null;
+            SecurityIdentifier? userSid5 = null;
+            try
+            {
+                if (!new SecurityIdentifier(runnerSidValue).Equals(ReadTokenUserSid(source5)))
+                    throw new ProbeAbortException("The type 5 token account does not match the runner account.");
+                token5 = PublicationAccessChecks.StandardUser(source5, true);
+                logonSid5 = GetLogonSid(token5);
+                userSid5 = ReadTokenUserSid(token5);
+            }
+            catch (ProbeAbortException) { throw; }
+            catch (Exception error)
+            {
+                lines.Add("S5: " + FormatProbeException(error, sensitive));
+                lines.Add("S5g: " + FormatProbeException(error, sensitive));
+            }
+
+            if (token5 is not null && logonSid5 is not null && userSid5 is not null)
+            {
+                var row = new DesktopProbeRow("S5", DesktopProbeToken.FilteredS4u, false, false);
+                try
+                {
+                    RunDesktopProbeRow(row, token5, runtime, logonSid5, userSid5, lines, sensitive);
+                }
+                catch (ProbeAbortException) { throw; }
+                catch (Exception error) { lines.Add("S5: " + FormatProbeException(error, sensitive)); }
+
+                var loaderRow = new DesktopProbeRow("S5g", DesktopProbeToken.FilteredS4u, false, false,
+                    CreationFlags: 0x0000000E);
+                try
+                {
+                    RunDesktopProbeRow(loaderRow, token5, runtime, logonSid5, userSid5, lines, sensitive);
+                }
+                catch (ProbeAbortException) { throw; }
+                catch (Exception error) { lines.Add("S5g: " + FormatProbeException(error, sensitive)); }
+            }
+        }
+        finally
+        {
+            Exception? cleanupError = null;
+            cleanupError = DisposeOwned(cleanupError, token5);
+            cleanupError = DisposeOwned(cleanupError, source5);
+            string? blocked = null;
+            if (addedRight)
+            {
+                if (policy == IntPtr.Zero)
+                    blocked = "policy handle missing";
+                else
+                {
+                    Exception? revokeError = null;
+                    try
+                    {
+                        var status = LsaRemoveAccountRight(policy,
+                            new SecurityIdentifier(runnerSidValue), "SeServiceLogonRight");
+                        if (status != 0)
+                            revokeError = new ProbeNtStatusException("LsaRemoveAccountRights", status);
+                    }
+                    catch (Exception removeError) { revokeError = removeError; }
+                    try
+                    {
+                        var present = LsaAccountHasRight(policy,
+                            new SecurityIdentifier(runnerSidValue), "SeServiceLogonRight");
+                        if (present && revokeError is null)
+                            blocked = "present";
+                        else if (!present && revokeError is null)
+                            lines.Add("S5 SeServiceLogonRight revoke readback: absent");
+                    }
+                    catch (Exception readbackError)
+                    {
+                        revokeError = CombineFailure(revokeError, readbackError);
+                    }
+                    if (revokeError is not null)
+                        blocked = ProbeStatusDetail(revokeError, sensitive);
+                }
+            }
+            else
+            {
+                lines.Add("S5 SeServiceLogonRight revoke: n/a");
+            }
+
+            if (policy != IntPtr.Zero)
+            {
+                try
+                {
+                    var status = LsaClose(policy);
+                    if (status != 0)
+                        cleanupError = CombineFailure(cleanupError,
+                            new ProbeNtStatusException("LsaClose", status));
+                }
+                catch (Exception closeError) { cleanupError = CombineFailure(cleanupError, closeError); }
+            }
+            if (cleanupError is not null)
+                lines.Add("cleanup failed: S5 " + FormatProbeException(cleanupError, sensitive));
+            if (blocked is not null)
+            {
+                lines.Add("BLOCKED: SeServiceLogonRight revoke readback failed: " + blocked);
+                throw new ProbeAbortException("The service logon right could not be confirmed revoked.");
+            }
+            if (cleanupError is not null)
+                throw new ProbeAbortException("S5 cleanup failed.");
+        }
+    }
+
+    private static void RunDesktopProbeInteractiveSessionRows(SafeAccessTokenHandle filteredToken,
+        string runtime, List<string> lines, params string[] sensitive)
+    {
+        SafeAccessTokenHandle? tokenX = null;
+        try
+        {
+            try
+            {
+                lines.Add("X1 sessions: " + ReadWtsSessionStates());
+            }
+            catch (Exception error)
+            {
+                var detail = FormatProbeException(error, sensitive);
+                lines.Add("X1 sessions: " + detail);
+                lines.Add("X1: SKIP " + detail);
+                lines.Add("X1U: SKIP " + detail);
+                return;
+            }
+
+            var targetSession = WTSGetActiveConsoleSessionId();
+            lines.Add("X1 target session: " +
+                targetSession.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (targetSession == uint.MaxValue || targetSession == 0)
+            {
+                lines.Add("X1: SKIP no interactive console session");
+                lines.Add("X1U: SKIP no interactive console session");
+                return;
+            }
+
+            try { tokenX = DuplicatePrimaryToken(filteredToken, "S4U token"); }
+            catch (Exception error)
+            {
+                var detail = FormatProbeException(error, sensitive);
+                lines.Add("X1: SKIP " + detail);
+                lines.Add("X1U: SKIP " + detail);
+                return;
+            }
+
+            string? setSessionError = null;
+            try
+            {
+                var sessionId = unchecked((int)targetSession);
+                using (new PrivilegeScope("Set validation token session", "SeTcbPrivilege"))
+                {
+                    if (!SetTokenInformation(tokenX, 12, ref sessionId, sizeof(int)))
+                        setSessionError = "Win32 0x" +
+                            Marshal.GetLastWin32Error().ToString("X8");
+                }
+            }
+            catch (Exception error) { setSessionError = FormatProbeException(error, sensitive); }
+            if (setSessionError is not null)
+            {
+                lines.Add("X1 SetTokenInformation(TokenSessionId): " + setSessionError);
+                lines.Add("X1: SKIP " + setSessionError);
+                lines.Add("X1U: SKIP " + setSessionError);
+                return;
+            }
+            lines.Add("X1 SetTokenInformation(TokenSessionId): ok");
+
+            var row = new DesktopProbeRow("X1", DesktopProbeToken.FilteredS4u, false, false,
+                NoPrivateStation: true);
+            try
+            {
+                RunDesktopProbeRow(row, tokenX, runtime, GetLogonSid(tokenX), ReadTokenUserSid(tokenX),
+                    lines, sensitive);
+            }
+            catch (ProbeAbortException) { throw; }
+            catch (Exception error) { lines.Add("X1: " + FormatProbeException(error, sensitive)); }
+
+            var user32Row = new DesktopProbeRow("X1U", DesktopProbeToken.FilteredS4u, false, false,
+                NoPrivateStation: true, CreationFlags: 0x0000000E, CommandPrompt: true);
+            try
+            {
+                RunDesktopProbeRow(user32Row, tokenX, runtime, GetLogonSid(tokenX), ReadTokenUserSid(tokenX),
+                    lines, sensitive);
+            }
+            catch (ProbeAbortException) { throw; }
+            catch (Exception error) { lines.Add("X1U: " + FormatProbeException(error, sensitive)); }
+        }
+        finally { tokenX?.Dispose(); }
+    }
+
+    private static string ReadWtsSessionStates()
+    {
+        IntPtr sessions = IntPtr.Zero;
+        try
+        {
+            if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out sessions, out var count))
+                throw Failure("WTSEnumerateSessionsW", Marshal.GetLastWin32Error());
+            if (count < 0 || count > 65536)
+                throw new InvalidOperationException("WTSEnumerateSessionsW returned an invalid count.");
+            var rows = new List<string>(count);
+            var size = Marshal.SizeOf<WtsSessionInfo>();
+            for (var index = 0; index < count; index++)
+            {
+                var session = Marshal.PtrToStructure<WtsSessionInfo>(IntPtr.Add(sessions, checked(index * size)));
+                rows.Add(session.SessionId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" +
+                    session.State.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return string.Join(", ", rows);
+        }
+        finally
+        {
+            if (sessions != IntPtr.Zero) WTSFreeMemory(sessions);
+        }
+    }
+
+    private static IntPtr OpenLocalLsaPolicy()
+    {
+        var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>() };
+        var status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x00000001 | 0x00000010 | 0x00000800,
+            out var policy);
+        if (status != 0)
+        {
+            Exception failure = new ProbeNtStatusException("LsaOpenPolicy", status);
+            if (policy != IntPtr.Zero)
+            {
+                    try
+                    {
+                        var closeStatus = LsaClose(policy);
+                        if (closeStatus != 0)
+                            failure = new ProbeNtStatusException("LsaOpenPolicy/LsaClose", closeStatus);
+                    }
+                    catch (Exception closeError) { failure = CombineFailure(failure, closeError); }
+            }
+            throw failure;
+        }
+        if (policy == IntPtr.Zero)
+            throw new InvalidOperationException("LsaOpenPolicy returned no policy handle.");
+        return policy;
+    }
+
+    private static bool LsaAccountHasRight(IntPtr policy, SecurityIdentifier accountSid, string rightName)
+    {
+        var sid = AllocateSidBuffer(accountSid);
+        IntPtr rights = IntPtr.Zero;
+        try
+        {
+            var status = LsaEnumerateAccountRights(policy, sid, out rights, out var count);
+            if (status == 0xC0000034) return false;
+            if (status != 0) throw new ProbeNtStatusException("LsaEnumerateAccountRights", status);
+            if (count != 0 && rights == IntPtr.Zero)
+                throw new InvalidOperationException("LsaEnumerateAccountRights returned no buffer.");
+            var structureSize = Marshal.SizeOf<LsaUnicodeString>();
+            for (uint index = 0; index < count; index++)
+            {
+                var value = Marshal.PtrToStructure<LsaUnicodeString>(
+                    IntPtr.Add(rights, checked((int)index * structureSize)));
+                var name = Marshal.PtrToStringUni(value.Buffer, value.Length / sizeof(char));
+                if (string.Equals(name, rightName, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (rights != IntPtr.Zero)
+                {
+                    var freeStatus = LsaFreeMemory(rights);
+                    if (freeStatus != 0) throw new ProbeNtStatusException("LsaFreeMemory", freeStatus);
+                }
+            }
+            finally { Marshal.FreeHGlobal(sid); }
+        }
+    }
+
+    private static uint LsaAddAccountRight(IntPtr policy, SecurityIdentifier accountSid, string rightName)
+    {
+        var sid = AllocateSidBuffer(accountSid);
+        IntPtr nameBuffer = IntPtr.Zero;
+        try
+        {
+            var right = AllocateLsaUnicodeString(rightName, out nameBuffer);
+            return LsaAddAccountRights(policy, sid, ref right, 1);
+        }
+        finally
+        {
+            if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
+            Marshal.FreeHGlobal(sid);
+        }
+    }
+
+    private static uint LsaRemoveAccountRight(IntPtr policy, SecurityIdentifier accountSid, string rightName)
+    {
+        var sid = AllocateSidBuffer(accountSid);
+        IntPtr nameBuffer = IntPtr.Zero;
+        try
+        {
+            var right = AllocateLsaUnicodeString(rightName, out nameBuffer);
+            return LsaRemoveAccountRights(policy, sid, false, ref right, 1);
+        }
+        finally
+        {
+            if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
+            Marshal.FreeHGlobal(sid);
+        }
+    }
+
+    private static IntPtr AllocateSidBuffer(SecurityIdentifier sid)
+    {
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        var buffer = Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            Marshal.Copy(bytes, 0, buffer, bytes.Length);
+            return buffer;
+        }
+        catch
+        {
+            Marshal.FreeHGlobal(buffer);
+            throw;
+        }
+    }
+
+    private static LsaUnicodeString AllocateLsaUnicodeString(string value, out IntPtr buffer)
+    {
+        var bytes = Encoding.Unicode.GetBytes(value + '\0');
+        var length = checked((ushort)(bytes.Length - sizeof(char)));
+        buffer = Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            Marshal.Copy(bytes, 0, buffer, bytes.Length);
+            return new LsaUnicodeString { Length = length, MaximumLength = length, Buffer = buffer };
+        }
+        catch
+        {
+            Marshal.FreeHGlobal(buffer);
+            buffer = IntPtr.Zero;
+            throw;
+        }
+    }
+
+    private static string ProbeStatusDetail(Exception error, params string[] sensitive) =>
+        error switch
+        {
+            ProbeNtStatusException status => "NTSTATUS 0x" + status.Status.ToString("X8"),
+            LauncherException { NativeStatus: uint status } => "NTSTATUS 0x" + status.ToString("X8"),
+            _ => FormatProbeException(error, sensitive)
+        };
 
     private static (SafeWindowStationHandle Station, SafeDesktopHandle Desktop)?
         CreateImpersonatedProbeStationAndDesktop(string stationName, string desktopName,
@@ -871,8 +1338,9 @@ internal sealed class PublicationAppLaunch : IDisposable
             }
             if (process is null || thread is null)
                 throw new InvalidOperationException("CreateProcessAsUserW returned incomplete process handles.");
-            if (row is "a" or "P") AppendChildJobFacts(row, process, lines);
-            if (row is "a" or "P") AppendChildTokenFacts(row, process, info.ProcessId, lines, sensitive);
+            if (row is "a" or "P" or "S5" or "X1") AppendChildJobFacts(row, process, lines);
+            if (row is "a" or "P" or "S5" or "X1")
+                AppendChildTokenFacts(row, process, info.ProcessId, lines, sensitive);
             if (ResumeThread(thread) == uint.MaxValue)
                 throw Failure("ResumeThread", Marshal.GetLastWin32Error());
             var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), 60000);
@@ -1273,19 +1741,19 @@ internal sealed class PublicationAppLaunch : IDisposable
         foreach (var debuggee in session.Processes)
         {
             foreach (var loaderLine in debuggee.Capture.LoaderLines)
-                lines.Add(session.Row == "LSg"
+                lines.Add(session.Row is "LSg" or "S5g"
                     ? session.Row + " ldr: " + loaderLine
                     : session.Row + " ldr " + debuggee.ImageName + ": " + loaderLine);
             foreach (var exceptionLine in debuggee.Capture.ExceptionLines)
-                lines.Add(session.Row == "LSg"
+                lines.Add(session.Row is "LSg" or "S5g"
                     ? session.Row + " exception: " + exceptionLine
                     : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine);
             foreach (var exceptionLine in debuggee.Capture.HostExceptionLines)
-                lines.Add(session.Row == "LSg"
+                lines.Add(session.Row is "LSg" or "S5g"
                     ? session.Row + " exception: " + exceptionLine
                     : session.Row + " exception " + debuggee.ImageName + ": " + exceptionLine);
         }
-        if (session.Row == "LSg")
+        if (session.Row is "LSg" or "S5g")
         {
             lines.Add(session.Row + " debug strings: " + session.DebugStringCount.ToString(
                 System.Globalization.CultureInfo.InvariantCulture) + "; ldr lines kept: " +
@@ -2643,7 +3111,7 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private sealed record RunnerTokenSource(SafeAccessTokenHandle Token, string ImageName);
 
-    private static SafeAccessTokenHandle CreateS4UToken(string domain, string user)
+    private static SafeAccessTokenHandle CreateS4UToken(string domain, string user, int logonType = 4)
     {
         using var origin = new NativeLsaString("RooIndustriesValidation");
         using var packageName = new NativeLsaString("MICROSOFT_AUTHENTICATION_PACKAGE_V1_0");
@@ -2697,7 +3165,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                     Low = unchecked((uint)Environment.ProcessId),
                     High = Environment.TickCount
                 };
-                status = LsaLogonUser(lsa, ref origin.Value, 4, package, information,
+                status = LsaLogonUser(lsa, ref origin.Value, logonType, package, information,
                     (uint)informationLength, IntPtr.Zero, ref source, out profile,
                     out _, out _, out token, out _, out var subStatus);
                 if (profile != IntPtr.Zero)
@@ -3217,6 +3685,9 @@ internal sealed class PublicationAppLaunch : IDisposable
     private struct UnicodeString { internal ushort Length; internal ushort MaximumLength; internal IntPtr Buffer; }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct LsaUnicodeString { internal ushort Length; internal ushort MaximumLength; internal IntPtr Buffer; }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ObjectAttributes
     {
         internal int Length;
@@ -3225,6 +3696,14 @@ internal sealed class PublicationAppLaunch : IDisposable
         internal uint Attributes;
         internal IntPtr SecurityDescriptor;
         internal IntPtr SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WtsSessionInfo
+    {
+        internal uint SessionId;
+        internal IntPtr WinStationName;
+        internal int State;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -3317,6 +3796,31 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     [DllImport("secur32.dll", SetLastError = false)]
     private static extern uint LsaFreeReturnBuffer(IntPtr buffer);
+
+    [DllImport("advapi32.dll", EntryPoint = "LsaOpenPolicy", ExactSpelling = true, SetLastError = false)]
+    private static extern uint LsaOpenPolicy(IntPtr systemName, ref ObjectAttributes attributes,
+        uint desiredAccess, out IntPtr policy);
+
+    [DllImport("advapi32.dll", EntryPoint = "LsaEnumerateAccountRights", ExactSpelling = true,
+        SetLastError = false)]
+    private static extern uint LsaEnumerateAccountRights(IntPtr policy, IntPtr accountSid,
+        out IntPtr userRights, out uint count);
+
+    [DllImport("advapi32.dll", EntryPoint = "LsaAddAccountRights", ExactSpelling = true,
+        SetLastError = false)]
+    private static extern uint LsaAddAccountRights(IntPtr policy, IntPtr accountSid,
+        ref LsaUnicodeString userRights, uint count);
+
+    [DllImport("advapi32.dll", EntryPoint = "LsaRemoveAccountRights", ExactSpelling = true,
+        SetLastError = false)]
+    private static extern uint LsaRemoveAccountRights(IntPtr policy, IntPtr accountSid,
+        [MarshalAs(UnmanagedType.U1)] bool allRights, ref LsaUnicodeString userRights, uint count);
+
+    [DllImport("advapi32.dll", EntryPoint = "LsaClose", ExactSpelling = true, SetLastError = false)]
+    private static extern uint LsaClose(IntPtr policy);
+
+    [DllImport("advapi32.dll", EntryPoint = "LsaFreeMemory", ExactSpelling = true, SetLastError = false)]
+    private static extern uint LsaFreeMemory(IntPtr memory);
 
     [DllImport("advapi32.dll", SetLastError = false)]
     private static extern uint LsaNtStatusToWinError(uint status);
@@ -3572,6 +4076,18 @@ internal sealed class PublicationAppLaunch : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetUserObjectInformationW(IntPtr handle, int informationClass,
         IntPtr information, uint informationLength, out uint requiredLength);
+
+    [DllImport("kernel32.dll", EntryPoint = "WTSGetActiveConsoleSessionId", ExactSpelling = true)]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WTSEnumerateSessionsW(IntPtr server, uint reserved, uint version,
+        out IntPtr sessions, out int count);
+
+    [DllImport("wtsapi32.dll", EntryPoint = "WTSFreeMemory", ExactSpelling = true)]
+    private static extern void WTSFreeMemory(IntPtr memory);
 
     [DllImport("advapi32.dll", EntryPoint = "LookupPrivilegeNameW", CharSet = CharSet.Unicode,
         ExactSpelling = true, SetLastError = true)]
