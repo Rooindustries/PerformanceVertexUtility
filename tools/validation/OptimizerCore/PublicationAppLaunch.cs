@@ -276,11 +276,11 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static SafeAccessTokenHandle CreateS4UToken(string domain, string user)
     {
-        using var privilege = new PrivilegeScope("Create a validation logon", "SeTcbPrivilege");
         using var origin = new NativeLsaString("RooIndustriesValidation");
         using var packageName = new NativeLsaString("MICROSOFT_AUTHENTICATION_PACKAGE_V1_0");
+        var privilege = new PrivilegeScope("Create a validation logon", "SeTcbPrivilege");
         var status = LsaRegisterLogonProcess(ref origin.Value, out var lsa, out _);
-        if (status != 0) throw LsaFailure("LsaRegisterLogonProcess", status);
+        if (status != 0) throw DisposeOwned(LsaFailure("LsaRegisterLogonProcess", status), privilege)!;
         SafeAccessTokenHandle? token = null;
         SafeAccessTokenHandle? result = null;
         IntPtr profile = IntPtr.Zero;
@@ -352,11 +352,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         catch (Exception error) { failure = error; }
         finally
         {
-            if (profile != IntPtr.Zero)
-            {
-                try { LsaFreeReturnBuffer(profile); }
-                catch (Exception error) { failure = CombineFailure(failure, error); }
-            }
+            if (profile != IntPtr.Zero) LsaFreeReturnBuffer(profile);
             try
             {
                 var deregistered = LsaDeregisterLogonProcess(lsa);
@@ -366,6 +362,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             catch (Exception error) { failure = CombineFailure(failure, error); }
             failure = DisposeOwned(failure, token);
             token = null;
+            failure = DisposeOwned(failure, privilege);
         }
         if (failure is not null)
         {
