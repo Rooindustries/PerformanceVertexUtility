@@ -31,7 +31,15 @@ if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPat
     PublicationAccessChecks.SquatChild(marker, ownerSid, readyPath);
     return;
 }
-if (args is ["--publication-app-save-child", var input, var path, var ready, var go, var result])
+if (args is ["--publication-app-launcher", string launchDomain, string launchUser,
+    string launchRuntime, string launchInput, string launchPath, string launchReady,
+    string launchGo, string launchError, string launchResult])
+{
+    Environment.ExitCode = PublicationAppLaunch.RunLauncher(launchDomain, launchUser, launchRuntime,
+        launchInput, launchPath, launchReady, launchGo, launchError, launchResult);
+    return;
+}
+if (args is ["--publication-app-save-child", string input, string path, string ready, string go, string result])
 {
     Environment.ExitCode = PublicationAccessChecks.OwnerSaveChild(input, path, ready, go, result);
     return;
