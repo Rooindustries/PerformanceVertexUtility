@@ -1508,7 +1508,7 @@ static class PublicationAccessChecks
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct GroupInfo { internal IntPtr Sid; internal uint Attributes; }
+    internal struct GroupInfo { internal IntPtr Sid; internal uint Attributes; }
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, uint count,
@@ -1586,7 +1586,7 @@ static class PublicationAccessChecks
     internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    internal static extern bool CloseHandle(IntPtr handle);
+    private static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("kernel32.dll")]
     internal static extern IntPtr LocalFree(IntPtr memory);

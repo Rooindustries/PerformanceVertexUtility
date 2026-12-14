@@ -183,50 +183,89 @@ internal sealed class PublicationAppLaunch : IDisposable
                 "--publication-app-save-child", inputPath, savePath, readyPath, goPath, errorPath);
             var commandLine = new StringBuilder(command.CommandLine);
             var desktopPath = Marshal.StringToHGlobalUni(stationName + "\\" + desktopName);
+            SafeProcessHandle? process = null;
+            SafeWaitHandle? thread = null;
+            IDisposable? job = null;
+            var jobAttempted = false;
+            Exception? launchError = null;
+            var result = 1;
             try
             {
-                var startup = new PublicationAccessChecks.StartupInfo
+                try
                 {
-                    Size = (uint)Marshal.SizeOf<PublicationAccessChecks.StartupInfo>(),
-                    Desktop = desktopPath
-                };
-                PublicationAccessChecks.ProcessInformation info;
-                using (new PrivilegeScope("Create a validation app child", "SeAssignPrimaryTokenPrivilege",
-                    "SeIncreaseQuotaPrivilege"))
-                {
-                    if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero, IntPtr.Zero,
-                        false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
-                        throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
+                    var startup = new PublicationAccessChecks.StartupInfo
+                    {
+                        Size = (uint)Marshal.SizeOf<PublicationAccessChecks.StartupInfo>(),
+                        Desktop = desktopPath
+                    };
+                    PublicationAccessChecks.ProcessInformation info;
+                    uint processId = 0;
+                    var privilege = new PrivilegeScope("Create a validation app child",
+                        "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege");
+                    Exception? privilegeError = null;
+                    try
+                    {
+                        if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero, IntPtr.Zero,
+                            false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
+                            throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
+                        process = new SafeProcessHandle(info.Process, true);
+                        thread = new SafeWaitHandle(info.Thread, true);
+                        processId = info.ProcessId;
+                        stage = "AssignProcessToJobObject";
+                        jobAttempted = true;
+                        job = OwnJob(process);
+                    }
+                    catch (Exception error) { privilegeError = error; }
+                    if (privilegeError is null) stage = "PrivilegeScope.Dispose";
+                    try { privilege.Dispose(); }
+                    catch (Exception restoreError) { privilegeError = CombineFailure(privilegeError, restoreError); }
+                    if (privilegeError is not null) throw privilegeError;
+
+                    stage = "Write launcher process ID";
+                    WriteResult(launchResultPath,
+                        new PublicationLaunchResult((int)processId, false, null, null, null, null, null));
+                    stage = "ResumeThread";
+                    if (ResumeThread(thread!) == uint.MaxValue)
+                        throw Failure("ResumeThread", Marshal.GetLastWin32Error());
+                    stage = "WaitForSingleObject(app child)";
+                    var wait = PublicationAccessChecks.WaitForSingleObject(
+                        process!.DangerousGetHandle(), uint.MaxValue);
+                    if (wait != 0) throw Failure("WaitForSingleObject(app child)", Marshal.GetLastWin32Error());
+                    stage = "GetExitCodeProcess(app child)";
+                    if (!PublicationAccessChecks.GetExitCodeProcess(process!.DangerousGetHandle(), out var exitCode))
+                        throw Failure("GetExitCodeProcess(app child)", Marshal.GetLastWin32Error());
+                    stage = "Write launcher exit result";
+                    WriteResult(launchResultPath,
+                        new PublicationLaunchResult((int)processId, true, unchecked((int)exitCode),
+                            null, null, null, null));
+                    result = exitCode == 0 ? 0 : 1;
                 }
-                using var process = new SafeProcessHandle(info.Process, true);
-                using var thread = new SafeWaitHandle(info.Thread, true);
-                stage = "AssignProcessToJobObject";
-                using var job = OwnJob(process);
-                stage = "Write launcher process ID";
-                WriteResult(launchResultPath,
-                    new PublicationLaunchResult((int)info.ProcessId, false, null, null, null, null, null));
-                stage = "ResumeThread";
-                if (ResumeThread(thread) == uint.MaxValue)
-                    throw Failure("ResumeThread", Marshal.GetLastWin32Error());
-                stage = "WaitForSingleObject(app child)";
-                var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), uint.MaxValue);
-                if (wait != 0) throw Failure("WaitForSingleObject(app child)", Marshal.GetLastWin32Error());
-                stage = "GetExitCodeProcess(app child)";
-                if (!PublicationAccessChecks.GetExitCodeProcess(process.DangerousGetHandle(), out var exitCode))
-                    throw Failure("GetExitCodeProcess(app child)", Marshal.GetLastWin32Error());
-                stage = "Write launcher exit result";
-                WriteResult(launchResultPath,
-                    new PublicationLaunchResult((int)info.ProcessId, true, unchecked((int)exitCode),
-                        null, null, null, null));
-                return exitCode == 0 ? 0 : 1;
+                catch (Exception error) { launchError = error; }
             }
-            finally { Marshal.FreeHGlobal(desktopPath); }
+            finally
+            {
+                if (process is not null && job is null && !jobAttempted)
+                {
+                    jobAttempted = true;
+                    try { job = OwnJob(process); }
+                    catch (Exception error) { launchError = CombineFailure(launchError, error); }
+                }
+                launchError = DisposeOwned(launchError, job);
+                launchError = DisposeOwned(launchError, thread);
+                launchError = DisposeOwned(launchError, process);
+                Marshal.FreeHGlobal(desktopPath);
+            }
+            if (launchError is not null) throw launchError;
+            return result;
         }
         catch (Exception error)
         {
-            var launcherError = error as LauncherException;
-            var win32 = error as Win32Exception;
-            var call = launcherError?.Call ?? win32?.Message ?? stage;
+            var original = error;
+            while (original is AggregateException aggregate && aggregate.InnerExceptions.Count != 0)
+                original = aggregate.InnerExceptions[0];
+            var launcherError = original as LauncherException;
+            var win32 = original as Win32Exception;
+            var call = launcherError?.Call ?? stage;
             int? code = launcherError?.Code ?? win32?.NativeErrorCode;
             var nativeStatus = launcherError?.NativeStatus;
             WriteResult(launchResultPath, new PublicationLaunchResult(null, true, 1,
@@ -283,7 +322,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 Marshal.StructureToPtr(logon, information, false);
                 var source = new TokenSource { SourceName = new byte[8] };
                 Array.Copy(Encoding.ASCII.GetBytes("PVUVal"), source.SourceName, 6);
-                source.SourceIdentifier = new Luid
+                source.SourceIdentifier = new PrivilegeChecks.PrivilegeLuid
                 {
                     Low = unchecked((uint)Environment.ProcessId),
                     High = Environment.TickCount
@@ -353,6 +392,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         if (!SetProcessWindowStation(station.DangerousGetHandle()))
             throw Failure("SetProcessWindowStation(private)", Marshal.GetLastWin32Error());
         SafeDesktopHandle? desktop = null;
+        Exception? failure = null;
         try
         {
             var descriptor = CreateDescriptor(logonSid, 0x1ff);
@@ -370,20 +410,21 @@ internal sealed class PublicationAppLaunch : IDisposable
             }
             finally { PublicationAccessChecks.LocalFree(descriptor); }
         }
-        catch
-        {
-            desktop?.Dispose();
-            throw;
-        }
-        finally
+        catch (Exception error) { failure = error; }
+        if (failure is not null) failure = DisposeOwned(failure, desktop);
+        var restoreFailedWithoutOriginal = failure is null;
+        try
         {
             if (!SetProcessWindowStation(previous))
-            {
-                var error = Marshal.GetLastWin32Error();
-                desktop?.Dispose();
-                throw Failure("SetProcessWindowStation(restore)", error);
-            }
+                throw Failure("SetProcessWindowStation(restore)", Marshal.GetLastWin32Error());
         }
+        catch (Exception error)
+        {
+            failure = CombineFailure(failure, error);
+            if (restoreFailedWithoutOriginal) failure = DisposeOwned(failure, desktop);
+        }
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         return desktop!;
     }
 
@@ -414,6 +455,17 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
     }
 
+    private static Exception CombineFailure(Exception? failure, Exception next) =>
+        failure is null ? next : new AggregateException(failure, next);
+
+    private static Exception? DisposeOwned(Exception? failure, IDisposable? owned)
+    {
+        if (owned is null) return failure;
+        try { owned.Dispose(); }
+        catch (Exception error) { return CombineFailure(failure, error); }
+        return failure;
+    }
+
     private static SecurityIdentifier GetLogonSid(SafeAccessTokenHandle token)
     {
         var size = GetTokenInfoSize(token, 2, "TokenGroups");
@@ -424,10 +476,10 @@ internal sealed class PublicationAppLaunch : IDisposable
                 throw Failure("GetTokenInformation(TokenGroups)", Marshal.GetLastWin32Error());
             var count = Marshal.ReadInt32(buffer);
             var offset = Marshal.OffsetOf<TokenGroupsHeader>(nameof(TokenGroupsHeader.First)).ToInt32();
-            var entrySize = Marshal.SizeOf<SidAndAttributes>();
+            var entrySize = Marshal.SizeOf<PublicationAccessChecks.GroupInfo>();
             for (var index = 0; index < count; index++)
             {
-                var entry = Marshal.PtrToStructure<SidAndAttributes>(
+                var entry = Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(
                     IntPtr.Add(buffer, offset + index * entrySize));
                 if ((entry.Attributes & 0xc0000000) == 0xc0000000)
                     return new SecurityIdentifier(entry.Sid);
@@ -445,7 +497,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         {
             if (!GetTokenInformation(token, 25, buffer, size, out _))
                 throw Failure("GetTokenInformation(TokenIntegrityLevel)", Marshal.GetLastWin32Error());
-            var label = Marshal.PtrToStructure<SidAndAttributes>(buffer);
+            var label = Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(buffer);
             var count = GetSidSubAuthorityCount(label.Sid);
             if (count == IntPtr.Zero) throw Failure("GetSidSubAuthorityCount", Marshal.GetLastWin32Error());
             var subAuthorityCount = Marshal.ReadByte(count);
@@ -665,13 +717,10 @@ internal sealed class PublicationAppLaunch : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Luid { internal uint Low; internal int High; }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct TokenSource
     {
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)] internal byte[] SourceName;
-        internal Luid SourceIdentifier;
+        internal PrivilegeChecks.PrivilegeLuid SourceIdentifier;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -691,8 +740,8 @@ internal sealed class PublicationAppLaunch : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct TokenStatistics
     {
-        internal Luid TokenId;
-        internal Luid AuthenticationId;
+        internal PrivilegeChecks.PrivilegeLuid TokenId;
+        internal PrivilegeChecks.PrivilegeLuid AuthenticationId;
         internal long ExpirationTime;
         internal int TokenType;
         internal int ImpersonationLevel;
@@ -700,14 +749,11 @@ internal sealed class PublicationAppLaunch : IDisposable
         internal uint DynamicAvailable;
         internal uint GroupCount;
         internal uint PrivilegeCount;
-        internal Luid ModifiedId;
+        internal PrivilegeChecks.PrivilegeLuid ModifiedId;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SidAndAttributes { internal IntPtr Sid; internal uint Attributes; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TokenGroupsHeader { internal uint Count; internal SidAndAttributes First; }
+    private struct TokenGroupsHeader { internal uint Count; internal PublicationAccessChecks.GroupInfo First; }
 
     [DllImport("secur32.dll", SetLastError = false)]
     private static extern uint LsaRegisterLogonProcess(ref LsaString name, out IntPtr handle,
@@ -720,7 +766,7 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("secur32.dll", SetLastError = false)]
     private static extern uint LsaLogonUser(IntPtr handle, ref LsaString origin, int logonType,
         uint package, IntPtr information, uint informationLength, IntPtr localGroups,
-        ref TokenSource source, out IntPtr profile, out uint profileLength, out Luid logonId,
+        ref TokenSource source, out IntPtr profile, out uint profileLength, out PrivilegeChecks.PrivilegeLuid logonId,
         out SafeAccessTokenHandle token, out QuotaLimits quotas, out int subStatus);
 
     [DllImport("secur32.dll", SetLastError = false)]

@@ -82,12 +82,9 @@ public static class RooIndustriesTaskSchedulerTypeInfo
         }
     }
 
-    internal static object? Get(object target, string member, params object?[] arguments) =>
-        Invoke(target, member, BindingFlags.GetProperty, arguments);
-    internal static object? Set(object target, string member, object value) =>
-        Invoke(target, member, BindingFlags.SetProperty, value);
-    internal static object? Call(object target, string member, params object?[] arguments) =>
-        Invoke(target, member, BindingFlags.InvokeMethod, arguments);
+    internal static object? Get(object target, string member, params object?[] arguments) => Invoke(target, member, BindingFlags.GetProperty, arguments);
+    internal static object? Set(object target, string member, object value) => Invoke(target, member, BindingFlags.SetProperty, value);
+    internal static object? Call(object target, string member, params object?[] arguments) => Invoke(target, member, BindingFlags.InvokeMethod, arguments);
     private static object? Invoke(object target, string member, BindingFlags kind, params object?[] arguments)
     {
         try { return target.GetType().InvokeMember(member, kind | BindingFlags.Public | BindingFlags.Instance, null, target, arguments); }
