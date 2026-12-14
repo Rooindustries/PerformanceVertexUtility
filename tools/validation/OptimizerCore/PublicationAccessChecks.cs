@@ -428,7 +428,7 @@ static class PublicationAccessChecks
             var appGoPath = Path.Combine(controlPath, "app-save.go");
             var appResultPath = Path.Combine(controlPath, "app-save.error");
             File.WriteAllBytes(appInputPath, appBytes);
-            ownerSaveChild = StartCredentialedChild(name, password, runtime,
+            ownerSaveChild = StartCredentialedChild(ownerName, ownerPassword, runtime,
                 "--publication-app-save-child", appInputPath, path, appReadyPath, appGoPath, appResultPath);
             ownerSaveChild.WaitForReady(appReadyPath, TimeSpan.FromSeconds(120),
                 "The fixture owner app save child");
