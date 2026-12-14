@@ -1175,17 +1175,17 @@ static class PublicationAccessChecks
     private static SquatProcess StartSquatter(
         string name, SecureString password, string marker, string ownerSid, string readyPath, string runtime)
     {
-        var (executable, commandText) = ValidationCommand(runtime,
+        var command = ValidationCommand(runtime,
             "--publication-squat-child", marker, ownerSid, readyPath);
-        var command = new StringBuilder(commandText);
-        if (command.Length >= 1024)
+        var commandLine = new StringBuilder(command.CommandLine);
+        if (commandLine.Length >= 1024)
             throw new InvalidOperationException("The squatter validation command exceeds its process limit.");
         var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
         try
         {
             var startup = new StartupInfo { Size = (uint)Marshal.SizeOf<StartupInfo>() };
-            if (!CreateProcessWithLogon(name, Environment.MachineName, passwordPointer, 1, executable,
-                command, 0x08000400, IntPtr.Zero, runtime, ref startup,
+            if (!CreateProcessWithLogon(name, Environment.MachineName, passwordPointer, 1,
+                command.Executable, commandLine, 0x08000400, IntPtr.Zero, runtime, ref startup,
                 out var process)) throw new Win32Exception(Marshal.GetLastWin32Error(),
                     "CreateProcessWithLogonW failed.");
             CloseHandle(process.Thread);
@@ -1194,7 +1194,7 @@ static class PublicationAccessChecks
         finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
     }
 
-    internal static (string Executable, string Arguments) ValidationCommand(string runtime,
+    internal static (string Executable, string Arguments, string CommandLine) ValidationCommand(string runtime,
         params string[] childArguments)
     {
         var host = Environment.ProcessPath ??
@@ -1205,10 +1205,11 @@ static class PublicationAccessChecks
         if (dotnetHost)
             arguments.Add(Path.Combine(runtime, Path.GetFileName(Assembly.GetEntryAssembly()!.Location)));
         arguments.AddRange(childArguments);
-        var command = string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote));
-        if (command.Length >= 32767)
+        var argumentText = string.Join(" ", arguments.Select(Quote));
+        var commandLine = string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote));
+        if (commandLine.Length >= 32767)
             throw new InvalidOperationException("The validation command exceeds its process limit.");
-        return (executable, command);
+        return (executable, argumentText, commandLine);
     }
 
     private static string Quote(string value)

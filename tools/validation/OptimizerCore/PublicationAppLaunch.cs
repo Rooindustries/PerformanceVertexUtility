@@ -52,7 +52,7 @@ internal sealed class PublicationAppLaunch : IDisposable
     internal void Start()
     {
         var account = CurrentAccount();
-        var (executable, arguments) = PublicationAccessChecks.ValidationCommand(runtime,
+        var command = PublicationAccessChecks.ValidationCommand(runtime,
             "--publication-app-launcher", account.Domain, account.User, runtime, inputPath, savePath,
             readyPath, goPath, errorPath, launchResultPath);
         object? definition = null;
@@ -82,13 +82,13 @@ internal sealed class PublicationAppLaunch : IDisposable
             Set(settings, "AllowDemandStart", true);
             Set(settings, "DisallowStartIfOnBatteries", false);
             Set(settings, "StopIfGoingOnBatteries", false);
-            Set(settings, "ExecutionTimeLimit", "PT0S");
+            Set(settings, "ExecutionTimeLimit", "PT10M");
             Set(settings, "MultipleInstances", 2);
             actions = Get(definition, "Actions") ??
                 throw new InvalidOperationException("Task Scheduler returned no actions.");
             action = Call(actions, "Create", 0);
-            Set(action, "Path", executable);
-            Set(action, "Arguments", arguments);
+            Set(action, "Path", command.Executable);
+            Set(action, "Arguments", command.Arguments);
             Set(action, "WorkingDirectory", runtime);
             registeredTask = Call(folder, "RegisterTaskDefinition", taskName, definition, 2,
                 "SYSTEM", null, 5, null) ??
@@ -203,9 +203,9 @@ internal sealed class PublicationAppLaunch : IDisposable
                 throw Failure("SetInformationJobObject", Marshal.GetLastWin32Error());
 
             stage = "CreateProcessAsUserW";
-            var (executable, arguments) = PublicationAccessChecks.ValidationCommand(runtime,
+            var command = PublicationAccessChecks.ValidationCommand(runtime,
                 "--publication-app-save-child", inputPath, savePath, readyPath, goPath, errorPath);
-            var command = new StringBuilder(arguments);
+            var commandLine = new StringBuilder(command.CommandLine);
             var desktopPath = Marshal.StringToHGlobalUni(stationName + "\\" + desktopName);
             try
             {
@@ -214,9 +214,14 @@ internal sealed class PublicationAppLaunch : IDisposable
                     Size = (uint)Marshal.SizeOf<StartupInfo>(),
                     Desktop = desktopPath
                 };
-                if (!CreateProcessAsUser(token, executable, command, IntPtr.Zero, IntPtr.Zero, false,
-                    0x08000004, IntPtr.Zero, runtime, ref startup, out var info))
-                    throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
+                ProcessInformation info;
+                using (new PrivilegeScope("Create a validation app child", "SeAssignPrimaryTokenPrivilege",
+                    "SeIncreaseQuotaPrivilege"))
+                {
+                    if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero, IntPtr.Zero,
+                        false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
+                        throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
+                }
                 using var process = new SafeKernelHandle(info.Process);
                 using var thread = new SafeKernelHandle(info.Thread);
                 stage = "AssignProcessToJobObject";
@@ -279,17 +284,37 @@ internal sealed class PublicationAppLaunch : IDisposable
         {
             status = LsaLookupAuthenticationPackage(lsa, ref packageName.Value, out var package);
             if (status != 0) throw LsaFailure("LsaLookupAuthenticationPackage", status);
-            using var userName = new NativeUnicodeString(user);
-            using var domainName = new NativeUnicodeString(domain);
-            var logon = new S4ULogon
-            {
-                MessageType = 12,
-                UserPrincipalName = userName.Value,
-                DomainName = domainName.Value
-            };
-            var information = Marshal.AllocHGlobal(Marshal.SizeOf<S4ULogon>());
+            var userBytes = Encoding.Unicode.GetBytes(user + '\0');
+            var domainBytes = Encoding.Unicode.GetBytes(domain + '\0');
+            if (userBytes.Length > ushort.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(user));
+            if (domainBytes.Length > ushort.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(domain));
+            var structureLength = Marshal.SizeOf<S4ULogon>();
+            var informationLength = checked(structureLength + userBytes.Length + domainBytes.Length);
+            var information = Marshal.AllocHGlobal(informationLength);
             try
             {
+                var userBuffer = IntPtr.Add(information, structureLength);
+                var domainBuffer = IntPtr.Add(userBuffer, userBytes.Length);
+                Marshal.Copy(userBytes, 0, userBuffer, userBytes.Length);
+                Marshal.Copy(domainBytes, 0, domainBuffer, domainBytes.Length);
+                var logon = new S4ULogon
+                {
+                    MessageType = 12,
+                    UserPrincipalName = new UnicodeString
+                    {
+                        Length = (ushort)(userBytes.Length - 2),
+                        MaximumLength = (ushort)userBytes.Length,
+                        Buffer = userBuffer
+                    },
+                    DomainName = new UnicodeString
+                    {
+                        Length = (ushort)(domainBytes.Length - 2),
+                        MaximumLength = (ushort)domainBytes.Length,
+                        Buffer = domainBuffer
+                    }
+                };
                 Marshal.StructureToPtr(logon, information, false);
                 var source = new TokenSource { SourceName = new byte[8] };
                 Array.Copy(Encoding.ASCII.GetBytes("PVUVal"), source.SourceName, 6);
@@ -299,7 +324,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                     High = Environment.TickCount
                 };
                 status = LsaLogonUser(lsa, ref origin.Value, 4, package, information,
-                    (uint)Marshal.SizeOf<S4ULogon>(), IntPtr.Zero, ref source, out profile,
+                    (uint)informationLength, IntPtr.Zero, ref source, out profile,
                     out _, out _, out token, out _, out var subStatus);
                 if (profile != IntPtr.Zero)
                 {
@@ -654,27 +679,6 @@ internal sealed class PublicationAppLaunch : IDisposable
             {
                 Length = (ushort)bytes.Length,
                 MaximumLength = (ushort)(bytes.Length + 1),
-                Buffer = buffer
-            };
-        }
-
-        public void Dispose() => Marshal.FreeHGlobal(buffer);
-    }
-
-    private sealed class NativeUnicodeString : IDisposable
-    {
-        private readonly IntPtr buffer;
-        internal UnicodeString Value;
-
-        internal NativeUnicodeString(string value)
-        {
-            var length = Encoding.Unicode.GetByteCount(value);
-            if (length > ushort.MaxValue - 2) throw new ArgumentOutOfRangeException(nameof(value));
-            buffer = Marshal.StringToHGlobalUni(value);
-            Value = new UnicodeString
-            {
-                Length = (ushort)length,
-                MaximumLength = (ushort)(length + 2),
                 Buffer = buffer
             };
         }
