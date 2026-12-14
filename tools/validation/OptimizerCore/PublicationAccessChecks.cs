@@ -325,6 +325,8 @@ static class PublicationAccessChecks
         string? root = null;
         string? control = null;
         SquatProcess? child = null;
+        SquatProcess? ownerSaveChild = null;
+        RooIndustriesJobChild? governorSaveChild = null;
         var ownerAccountCreated = false;
         var accountCreated = false;
         var cleanupFailures = new List<string>();
@@ -412,18 +414,35 @@ static class PublicationAccessChecks
                 moves(check, ownerSid!, other);
             }
 
+            var path = Path.Combine(root, "state.json");
+            File.WriteAllText(path, "old");
+            var governorBytes = Encoding.UTF8.GetBytes("governor-new");
+            var appBytes = Encoding.UTF8.GetBytes("app-new");
+            var governorReadyPath = Path.Combine(controlPath, "governor-save.ready");
+            var governorGoPath = Path.Combine(controlPath, "governor-save.go");
+            governorSaveChild = StartGovernorSave(governor, path, governorBytes,
+                governorReadyPath, governorGoPath);
+            WaitForGovernorReady(governorSaveChild, governorReadyPath);
+            var appInputPath = Path.Combine(controlPath, "app-save.bytes");
+            var appReadyPath = Path.Combine(controlPath, "app-save.ready");
+            var appGoPath = Path.Combine(controlPath, "app-save.go");
+            var appResultPath = Path.Combine(controlPath, "app-save.error");
+            File.WriteAllBytes(appInputPath, appBytes);
+            ownerSaveChild = StartCredentialedChild(name, password, runtime,
+                "--publication-app-save-child", appInputPath, path, appReadyPath, appGoPath, appResultPath);
+            ownerSaveChild.WaitForReady(appReadyPath, TimeSpan.FromSeconds(120),
+                "The fixture owner app save child");
+
             var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]
             {
                 ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes),
                     (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes)),
-                ("governor", (path, bytes) => SaveGovernor(governor, path, bytes),
+                ("governor", (path, bytes) => SaveGovernor(governorSaveChild!, governorGoPath),
                     (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
                     Encoding.UTF8.GetString(bytes)),
-                ("app", (path, bytes) => SaveAsOwner(ownerName, ownerPassword, runtime, controlPath, path, bytes),
+                ("app", (path, bytes) => SaveAsOwner(ownerSaveChild!, appGoPath, appResultPath),
                     (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
             };
-            var path = Path.Combine(root, "state.json");
-            File.WriteAllText(path, "old");
             var blocked = new List<string>();
             foreach (var write in writes)
             {
@@ -449,6 +468,8 @@ static class PublicationAccessChecks
         }
         finally
         {
+            try { ownerSaveChild?.Dispose(); } catch { cleanupFailures.Add("process"); }
+            try { governorSaveChild?.Dispose(); } catch { cleanupFailures.Add("process"); }
             try { child?.Dispose(); } catch { cleanupFailures.Add("process"); }
             CleanupAccount(ownerName, ownerSid, ownerAccountCreated, cleanupFailures);
             CleanupAccount(name, sid, accountCreated, cleanupFailures);
@@ -491,15 +512,22 @@ static class PublicationAccessChecks
         }
     }
 
-    private static void SaveGovernor(string governor, string path, byte[] bytes)
+    private static RooIndustriesJobChild StartGovernorSave(string governor, string path, byte[] bytes,
+        string readyPath, string goPath)
     {
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',"
             + "[Reflection.BindingFlags]'NonPublic,Static')";
         var script = "$ErrorActionPreference='Stop';try{$assembly=[Reflection.Assembly]::LoadFrom("
             + RooIndustriesPowerShellText.Literal(governor) + ");$writer=$assembly." + method
-            + ";$null=$writer.Invoke($null,@(" + RooIndustriesPowerShellText.Literal(Encoding.UTF8.GetString(bytes))
-            + "," + RooIndustriesPowerShellText.Literal(path)
+            + ";if($null -eq $writer){throw 'The governor writer method is missing.'};"
+            + "[IO.File]::WriteAllText(" + RooIndustriesPowerShellText.Literal(readyPath) + ",'ready');"
+            + "$deadline=[DateTime]::UtcNow.AddSeconds(120);while(-not [IO.File]::Exists("
+            + RooIndustriesPowerShellText.Literal(goPath) + ")){if([DateTime]::UtcNow -ge $deadline){"
+            + "throw 'The governor save child timed out waiting for its go signal.'};"
+            + "Start-Sleep -Milliseconds 50};$null=$writer.Invoke($null,@("
+            + RooIndustriesPowerShellText.Literal(Encoding.UTF8.GetString(bytes)) + ","
+            + RooIndustriesPowerShellText.Literal(path)
             + "))}catch{[Console]::Error.WriteLine($_.Exception.GetBaseException().ToString());exit 1}";
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var start = new ProcessStartInfo(shell)
@@ -511,7 +539,30 @@ static class PublicationAccessChecks
         };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded })
             start.ArgumentList.Add(argument);
-        using var process = RooIndustriesJobChild.Start(start);
+        return RooIndustriesJobChild.Start(start);
+    }
+
+    private static void WaitForGovernorReady(RooIndustriesJobChild process, string readyPath)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!File.Exists(readyPath))
+        {
+            if (process.WaitForExit(0))
+            {
+                process.WaitForExit(1000);
+                var detail = (process.Error + Environment.NewLine + process.Output).Trim();
+                throw new InvalidOperationException(detail.Length == 0
+                    ? "The governor save child exited before becoming ready." : detail);
+            }
+            if (clock.Elapsed > TimeSpan.FromSeconds(120))
+                throw new TimeoutException("The governor save child did not become ready within 120 seconds.");
+            Thread.Sleep(50);
+        }
+    }
+
+    private static void SaveGovernor(RooIndustriesJobChild process, string goPath)
+    {
+        File.WriteAllText(goPath, "go");
         process.Finish(5000, "Governor save");
         var error = process.Error.Trim();
         if (process.ExitCode != 0 || error.Length != 0)
@@ -522,30 +573,32 @@ static class PublicationAccessChecks
         }
     }
 
-    private static void SaveAsOwner(string name, SecureString password, string runtime, string control,
-        string path, byte[] bytes)
+    private static void SaveAsOwner(SquatProcess process, string goPath, string resultPath)
     {
-        var input = Path.Combine(control, "app-save.bytes");
-        var result = Path.Combine(control, "app-save.error");
-        File.WriteAllBytes(input, bytes);
-        if (File.Exists(result)) File.Delete(result);
-        using var child = StartCredentialedChild(name, password, runtime,
-            "--publication-app-save-child", input, path, result);
-        var exit = child.Exited(TimeSpan.FromSeconds(5));
+        File.WriteAllText(goPath, "go");
+        var exit = process.Exited(TimeSpan.FromSeconds(5));
         if (exit == uint.MaxValue)
             throw new TimeoutException("The fixture owner app save child did not exit within 5 seconds.");
         if (exit != 0)
         {
-            var detail = File.Exists(result) ? File.ReadAllText(result)
+            var detail = File.Exists(resultPath) ? File.ReadAllText(resultPath)
                 : "The fixture owner app save child exited with code " + exit + ".";
             throw new InvalidOperationException(detail);
         }
     }
 
-    public static int OwnerSaveChild(string input, string path, string result)
+    public static int OwnerSaveChild(string input, string path, string ready, string go, string result)
     {
         try
         {
+            File.WriteAllText(ready, "ready");
+            var clock = Stopwatch.StartNew();
+            while (!File.Exists(go))
+            {
+                if (clock.Elapsed > TimeSpan.FromSeconds(120))
+                    throw new TimeoutException("The fixture owner app save child timed out waiting for its go signal.");
+                Thread.Sleep(50);
+            }
             OperationFiles.WriteBytes(path, File.ReadAllBytes(input));
             return 0;
         }
@@ -1328,6 +1381,20 @@ static class PublicationAccessChecks
     {
         public void WaitFor(string readyPath)
         {
+            WaitFor(readyPath, TimeSpan.FromSeconds(60),
+                "The disposable account's process exited with 0x", " before the squat.",
+                "The disposable account did not establish the mutex squat.");
+        }
+
+        public void WaitForReady(string readyPath, TimeSpan timeout, string label)
+        {
+            WaitFor(readyPath, timeout, label + " exited with 0x", " before becoming ready.",
+                label + " did not become ready within " + timeout.TotalSeconds.ToString("0") + " seconds.");
+        }
+
+        private void WaitFor(string readyPath, TimeSpan timeout, string exitPrefix, string exitSuffix,
+            string timeoutMessage)
+        {
             var clock = Stopwatch.StartNew();
             while (!File.Exists(readyPath))
             {
@@ -1335,10 +1402,9 @@ static class PublicationAccessChecks
                 {
                     GetExitCodeProcess(handle.DangerousGetHandle(), out var code);
                     throw new InvalidOperationException(
-                        "The disposable account's process exited with 0x" + code.ToString("X") + " before the squat.");
+                        exitPrefix + code.ToString("X") + exitSuffix);
                 }
-                if (clock.Elapsed > TimeSpan.FromSeconds(60))
-                    throw new InvalidOperationException("The disposable account did not establish the mutex squat.");
+                if (clock.Elapsed > timeout) throw new InvalidOperationException(timeoutMessage);
             }
         }
 

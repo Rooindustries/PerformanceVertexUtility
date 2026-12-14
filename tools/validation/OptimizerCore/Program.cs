@@ -31,9 +31,9 @@ if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPat
     PublicationAccessChecks.SquatChild(marker, ownerSid, readyPath);
     return;
 }
-if (args is ["--publication-app-save-child", var input, var path, var result])
+if (args is ["--publication-app-save-child", var input, var path, var ready, var go, var result])
 {
-    Environment.ExitCode = PublicationAccessChecks.OwnerSaveChild(input, path, result);
+    Environment.ExitCode = PublicationAccessChecks.OwnerSaveChild(input, path, ready, go, result);
     return;
 }
 if (args is ["--state-volume", var volumeDirectory, var volumeLabel, var volumePermissions]) { VolumeWriteChecks.Run(Check, volumeDirectory, volumeLabel, volumePermissions == "keeps-permissions"); return; }
