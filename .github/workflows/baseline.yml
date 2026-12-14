@@ -143,68 +143,19 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-          cache-dependency-path: tools/validation/requirements.txt
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-single-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-single-
-            nuget-${{ runner.os }}-
-      - run: python -m pip install -r tools/validation/requirements.txt
-      - name: Protect the app data folder as the app does on first start
+      - name: App child desktop probe
         shell: powershell
-        run: .\tools\scripts\Initialize-CiDataFolder.ps1
-      - name: Backend regression suite
-        shell: powershell
-        env:
-          SHARD_NAME: ${{ inputs.shard }}
-          TEST_NAME: ${{ inputs.test_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          @'
-          import os, re, subprocess, sys
-          from pathlib import Path
-          import yaml
-
-          shard = os.environ.get('SHARD_NAME', '').strip()
-          test_name = os.environ.get('TEST_NAME', '').strip()
-          if shard and test_name:
-              sys.exit('Pass either shard or test_name, not both.')
-          if test_name:
-              if not re.fullmatch(r'Test-[A-Za-z0-9._-]+\.ps1', test_name):
-                  sys.exit(f'Invalid test_name: {test_name!r}')
-              if not (Path('backend/scripts') / test_name).is_file():
-                  sys.exit(f'Unknown test_name: {test_name!r}')
-              args = ['-TestName', test_name]
-          else:
-              wf = yaml.safe_load(Path('.github/workflows/baseline.yml').read_text(encoding='utf-8'))
-              by_shard = {
-                  row['shard']: row['arguments'].split()
-                  for row in wf['jobs']['windows']['strategy']['matrix']['include']
-              }
-              if shard not in by_shard:
-                  sys.exit(f'Unknown shard: {shard!r}. Expected one of: {", ".join(by_shard)}')
-              args = by_shard[shard]
-          rc = subprocess.call([
-              'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-              '-File', 'tools/scripts/Test-Baseline.ps1', *args,
-          ])
-          sys.exit(rc)
-          '@ | python -
+          dotnet build tools/validation/OptimizerCore/OptimizerCore.csproj --configuration Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-validation-single
-          path: artifacts/validation/
+          $probe = Join-Path $PWD 'tools\validation\OptimizerCore\bin\Release\net8.0-windows\OptimizerCore.exe'
+          if (-not (Test-Path -LiteralPath $probe)) { throw 'The validation executable was not built.' }
+          & $probe --publication-app-desktop-probe
+          exit $LASTEXITCODE
   verify-shards:
     needs: windows
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
