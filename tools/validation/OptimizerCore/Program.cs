@@ -31,6 +31,19 @@ if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPat
     PublicationAccessChecks.SquatChild(marker, ownerSid, readyPath);
     return;
 }
+if (args is ["--publication-app-launcher", string launchDomain, string launchUser,
+    string launchRuntime, string launchInput, string launchPath, string launchReady,
+    string launchGo, string launchError, string launchResult])
+{
+    Environment.ExitCode = PublicationAppLaunch.RunLauncher(launchDomain, launchUser, launchRuntime,
+        launchInput, launchPath, launchReady, launchGo, launchError, launchResult);
+    return;
+}
+if (args is ["--publication-app-save-child", string input, string path, string ready, string go, string result])
+{
+    Environment.ExitCode = PublicationAccessChecks.OwnerSaveChild(input, path, ready, go, result);
+    return;
+}
 if (args is ["--state-volume", var volumeDirectory, var volumeLabel, var volumePermissions]) { VolumeWriteChecks.Run(Check, volumeDirectory, volumeLabel, volumePermissions == "keeps-permissions"); return; }
 if (args is ["--firmware-provider", var firmwareFixture]) { FirmwareProviderChecks.Run(Check, firmwareFixture); return; }
 if (args is ["--firmware-setup", var setupFixture]) { await ScewinSetupChecks.Run(Check, setupFixture); return; }

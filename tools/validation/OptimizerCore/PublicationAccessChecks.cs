@@ -21,8 +21,6 @@ static class PublicationAccessChecks
     {
         var assembly = Assembly.LoadFrom(governor);
         var type = assembly.GetType("RooIndustries.Storage.Publication", true)!;
-        var writer = assembly.GetType("RooIndustriesProcessGovernor", true)!
-            .GetMethod("WriteJsonFile", BindingFlags.NonPublic | BindingFlags.Static)!;
         if (folder.StartsWith(@"\\", StringComparison.Ordinal))
         {
             RefusedSaveRetry(check, folder);
@@ -50,7 +48,7 @@ static class PublicationAccessChecks
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
-        try { SecondAccountSquat(check, folder, type, user, moves, writer); }
+        try { SecondAccountSquat(check, folder, governor, moves); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
@@ -315,24 +313,23 @@ static class PublicationAccessChecks
         return Blocks(held, other);
     }
 
-    private static void SecondAccountSquat(Action<bool, string> check, string folder, Type governor,
-        SafeAccessTokenHandle ownerToken, MoveCheck? moves, MethodInfo writer)
+    private static void SecondAccountSquat(Action<bool, string> check, string folder, string governor,
+        MoveCheck? moves)
     {
         var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
         using var password = RandomPassword();
+        var runnerFacts = PublicationAppLaunch.ReadCurrentTokenFacts();
+        var ownerSid = new SecurityIdentifier(runnerFacts.UserSid);
         SecurityIdentifier? sid = null;
         string? root = null;
         string? control = null;
         SquatProcess? child = null;
+        PublicationAppLaunch? appLaunch = null;
+        RooIndustriesJobChild? governorSaveChild = null;
         var accountCreated = false;
         var cleanupFailures = new List<string>();
         try
         {
-            var ownerSid = WindowsIdentity.RunImpersonated(ownerToken, () =>
-            {
-                using var owner = WindowsIdentity.GetCurrent();
-                return owner.User ?? throw new InvalidOperationException("The fixture owner has no user SID.");
-            });
             CreateAccount(name, password);
             accountCreated = true;
             using (var token = Logon(name, password))
@@ -365,9 +362,9 @@ static class PublicationAccessChecks
                 .GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier
                 ?? throw new InvalidOperationException("The per-user save root has no owner.");
             root = fixture;
-            check(fixtureOwner == ownerSid, "The per-user save root is owned by its fixture owner");
+            check(fixtureOwner == ownerSid, "The per-user save root is owned by the runner");
             if (fixtureOwner != ownerSid)
-                throw new InvalidOperationException("The per-user save root is not owned by its fixture owner.");
+                throw new InvalidOperationException("The per-user save root is not owned by the runner.");
             Publication.Record(root, ownerSid);
             var runtime = CreateRuntimeCopy(controlPath, ownerSid, sid!);
             var marker = Publication.Marker(root);
@@ -384,30 +381,49 @@ static class PublicationAccessChecks
             SelectedFileRead(check, folder, sid!);
             OtherAccountRoot(check, sid!, name, password);
             SecondIdentityOrders(check, folder, ownerSid, name, password);
-            OtherAccountSaves(check, controlPath, ownerSid, name, password, writer);
+            OtherAccountSaves(check, controlPath, ownerSid, name, password);
             if (moves is not null)
             {
                 using var other = Logon(name, password);
                 moves(check, ownerSid, other);
             }
 
+            var path = Path.Combine(root, "state.json");
+            File.WriteAllText(path, "old");
+            var governorBytes = Encoding.UTF8.GetBytes("governor-new");
+            var appBytes = Encoding.UTF8.GetBytes("app-new");
+            var governorReadyPath = Path.Combine(controlPath, "governor-save.ready");
+            var governorGoPath = Path.Combine(controlPath, "governor-save.go");
+            var appInputPath = Path.Combine(controlPath, "app-save.bytes");
+            var appReadyPath = Path.Combine(controlPath, "app-save.ready");
+            var appGoPath = Path.Combine(controlPath, "app-save.go");
+            var appResultPath = Path.Combine(controlPath, "app-save.error");
+            File.WriteAllBytes(appInputPath, appBytes);
+            var launcherResultPath = Path.Combine(controlPath, "app-launch.result");
+            appLaunch = new PublicationAppLaunch(runtime, appInputPath, path, appReadyPath,
+                appGoPath, appResultPath, launcherResultPath);
+            appLaunch.Start();
+            var governorStarted = Stopwatch.StartNew();
+            governorSaveChild = StartGovernorSave(governor, path, governorBytes,
+                governorReadyPath, governorGoPath);
+            WaitForGovernorReady(governorSaveChild, governorReadyPath, governorStarted);
+            var appFacts = appLaunch.WaitForReady(TimeSpan.FromSeconds(120));
+            check(appFacts.UserSid == ownerSid.Value, "The app save child reports the runner SID");
+            check(!appFacts.IsElevated, "The app save child token is not elevated");
+            check(appFacts.IntegrityRid == 0x2000, "The app save child has medium integrity");
+            check(appFacts.LogonHigh != runnerFacts.LogonHigh || appFacts.LogonLow != runnerFacts.LogonLow,
+                "The app save child uses a separate logon session");
+
             var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]
             {
                 ("backend", (path, bytes) => OperationFiles.WriteBytes(path, bytes),
                     (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes)),
-                ("governor", (path, bytes) =>
-                {
-                    writer.Invoke(null, [Encoding.UTF8.GetString(bytes), path]);
-                }, (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
+                ("governor", (path, bytes) => SaveGovernor(governorSaveChild!, governorGoPath),
+                    (path, bytes) => JsonSerializer.Deserialize<string>(File.ReadAllText(path)) ==
                     Encoding.UTF8.GetString(bytes)),
-                ("app", (path, bytes) => WindowsIdentity.RunImpersonated(ownerToken, () =>
-                {
-                    OperationFiles.WriteBytes(path, bytes);
-                    return true;
-                }), (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
+                ("app", (path, bytes) => SaveAsRunner(appLaunch.Process, appGoPath, appResultPath),
+                    (path, bytes) => File.ReadAllBytes(path).SequenceEqual(bytes))
             };
-            var path = Path.Combine(root, "state.json");
-            File.WriteAllText(path, "old");
             var blocked = new List<string>();
             foreach (var write in writes)
             {
@@ -433,6 +449,8 @@ static class PublicationAccessChecks
         }
         finally
         {
+            try { appLaunch?.Dispose(); } catch { cleanupFailures.Add("launcher"); }
+            try { governorSaveChild?.Dispose(); } catch { cleanupFailures.Add("process"); }
             try { child?.Dispose(); } catch { cleanupFailures.Add("process"); }
             if (sid != null)
             {
@@ -465,6 +483,98 @@ static class PublicationAccessChecks
             check(cleanupFailures.Count == 0, cleanupFailures.Count == 0
                 ? "The disposable local account and its profile are deleted"
                 : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
+        }
+    }
+
+    private static RooIndustriesJobChild StartGovernorSave(string governor, string path, byte[] bytes,
+        string readyPath, string goPath)
+    {
+        var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',"
+            + "[Reflection.BindingFlags]'NonPublic,Static')";
+        var script = "$ErrorActionPreference='Stop';try{$assembly=[Reflection.Assembly]::LoadFrom("
+            + RooIndustriesPowerShellText.Literal(governor) + ");$writer=$assembly." + method
+            + ";if($null -eq $writer){throw 'The governor writer method is missing.'};"
+            + "[IO.File]::WriteAllText(" + RooIndustriesPowerShellText.Literal(readyPath) + ",'ready');"
+            + "while(-not [IO.File]::Exists(" + RooIndustriesPowerShellText.Literal(goPath)
+            + ")){Start-Sleep -Milliseconds 50};$null=$writer.Invoke($null,@("
+            + RooIndustriesPowerShellText.Literal(Encoding.UTF8.GetString(bytes)) + ","
+            + RooIndustriesPowerShellText.Literal(path)
+            + "))}catch{[Console]::Error.WriteLine($_.Exception.GetBaseException().ToString());exit 1}";
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        var start = new ProcessStartInfo(shell)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded })
+            start.ArgumentList.Add(argument);
+        return RooIndustriesJobChild.Start(start);
+    }
+
+    private static void WaitForGovernorReady(RooIndustriesJobChild process, string readyPath,
+        Stopwatch clock)
+    {
+        while (!File.Exists(readyPath))
+        {
+            if (process.WaitForExit(0))
+            {
+                process.WaitForExit(1000);
+                var detail = (process.Error + Environment.NewLine + process.Output).Trim();
+                throw new InvalidOperationException(detail.Length == 0
+                    ? "The governor save child exited before becoming ready." : detail);
+            }
+            if (clock.Elapsed > TimeSpan.FromSeconds(120))
+                throw new TimeoutException("The governor save child did not become ready within 120 seconds.");
+            Thread.Sleep(50);
+        }
+    }
+
+    private static void SaveGovernor(RooIndustriesJobChild process, string goPath)
+    {
+        File.WriteAllText(goPath, "go");
+        process.Finish(5000, "Governor save");
+        var error = process.Error.Trim();
+        if (process.ExitCode != 0 || error.Length != 0)
+        {
+            var detail = (error + Environment.NewLine + process.Output.Trim()).Trim();
+            throw new InvalidOperationException(detail.Length == 0
+                ? "Windows PowerShell 5.1 governor save failed." : detail);
+        }
+    }
+
+    private static void SaveAsRunner(Process process, string goPath, string resultPath)
+    {
+        File.WriteAllText(goPath, "go");
+        if (!process.WaitForExit(5000))
+            throw new TimeoutException("The app save child did not exit within 5 seconds.");
+        if (process.ExitCode != 0)
+        {
+            var detail = File.Exists(resultPath) ? File.ReadAllText(resultPath)
+                : "CreateProcessAsUser app save child exited with code 0x" +
+                    process.ExitCode.ToString("X8") + ".";
+            throw new InvalidOperationException(detail);
+        }
+    }
+
+    public static int OwnerSaveChild(string input, string path, string ready, string go, string result)
+    {
+        try
+        {
+            var temporary = ready + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(
+                PublicationAppLaunch.ReadCurrentTokenFacts()));
+            File.Move(temporary, ready);
+            while (!File.Exists(go)) Thread.Sleep(50);
+            OperationFiles.WriteBytes(path, File.ReadAllBytes(input));
+            return 0;
+        }
+        catch (Exception error)
+        {
+            File.WriteAllText(result, error.ToString());
+            return 1;
         }
     }
 
@@ -770,7 +880,7 @@ static class PublicationAccessChecks
     }
 
     private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
-        string name, SecureString password, MethodInfo writer)
+        string name, SecureString password)
     {
         using var token = Logon(name, password);
         var root = Directory.CreateDirectory(Path.Combine(parent, "move")).FullName;
@@ -1065,6 +1175,28 @@ static class PublicationAccessChecks
     private static SquatProcess StartSquatter(
         string name, SecureString password, string marker, string ownerSid, string readyPath, string runtime)
     {
+        var command = ValidationCommand(runtime,
+            "--publication-squat-child", marker, ownerSid, readyPath);
+        var commandLine = new StringBuilder(command.CommandLine);
+        if (commandLine.Length >= 1024)
+            throw new InvalidOperationException("The squatter validation command exceeds its process limit.");
+        var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
+        try
+        {
+            var startup = new StartupInfo { Size = (uint)Marshal.SizeOf<StartupInfo>() };
+            if (!CreateProcessWithLogon(name, Environment.MachineName, passwordPointer, 1,
+                command.Executable, commandLine, 0x08000400, IntPtr.Zero, runtime, ref startup,
+                out var process)) throw new Win32Exception(Marshal.GetLastWin32Error(),
+                    "CreateProcessWithLogonW failed.");
+            CloseHandle(process.Thread);
+            return new SquatProcess(new SafeProcessHandle(process.Process, true));
+        }
+        finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
+    }
+
+    internal static (string Executable, string Arguments, string CommandLine) ValidationCommand(string runtime,
+        params string[] childArguments)
+    {
         var host = Environment.ProcessPath ??
             throw new InvalidOperationException("The validation executable is unknown.");
         var dotnetHost = Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
@@ -1072,24 +1204,12 @@ static class PublicationAccessChecks
         var arguments = new List<string>();
         if (dotnetHost)
             arguments.Add(Path.Combine(runtime, Path.GetFileName(Assembly.GetEntryAssembly()!.Location)));
-        arguments.Add("--publication-squat-child");
-        arguments.Add(marker);
-        arguments.Add(ownerSid);
-        arguments.Add(readyPath);
-        var command = new StringBuilder(string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote)));
-        if (command.Length >= 1024)
-            throw new InvalidOperationException("The credentialed validation command exceeds its process limit.");
-        var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
-        try
-        {
-            var startup = new StartupInfo { Size = (uint)Marshal.SizeOf<StartupInfo>() };
-            if (!CreateProcessWithLogon(name, Environment.MachineName, passwordPointer, 1, executable,
-                command, 0x08000400, IntPtr.Zero, runtime, ref startup,
-                out var process)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            CloseHandle(process.Thread);
-            return new SquatProcess(new SafeProcessHandle(process.Process, true));
-        }
-        finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
+        arguments.AddRange(childArguments);
+        var argumentText = string.Join(" ", arguments.Select(Quote));
+        var commandLine = string.Join(" ", new[] { executable }.Concat(arguments).Select(Quote));
+        if (commandLine.Length >= 32767)
+            throw new InvalidOperationException("The validation command exceeds its process limit.");
+        return (executable, argumentText, commandLine);
     }
 
     private static string Quote(string value)
@@ -1243,7 +1363,8 @@ static class PublicationAccessChecks
                 {
                     GetExitCodeProcess(handle.DangerousGetHandle(), out var code);
                     throw new InvalidOperationException(
-                        "The disposable account's process exited with 0x" + code.ToString("X") + " before the squat.");
+                        "The disposable account's process exited with 0x" + code.ToString("X") +
+                        " before the squat.");
                 }
                 if (clock.Elapsed > TimeSpan.FromSeconds(60))
                     throw new InvalidOperationException("The disposable account did not establish the mutex squat.");
@@ -1300,7 +1421,7 @@ static class PublicationAccessChecks
     private struct LocalGroupMembersInfo0 { internal IntPtr Sid; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeSecurityAttributes
+    internal struct NativeSecurityAttributes
     {
         internal int Length;
         internal IntPtr Descriptor;
@@ -1308,7 +1429,7 @@ static class PublicationAccessChecks
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
+    internal struct StartupInfo
     {
         internal uint Size;
         internal IntPtr Reserved;
@@ -1331,7 +1452,7 @@ static class PublicationAccessChecks
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
+    internal struct ProcessInformation
     {
         internal IntPtr Process;
         internal IntPtr Thread;
@@ -1352,15 +1473,21 @@ static class PublicationAccessChecks
     internal static SafeAccessTokenHandle StandardUser()
     {
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.AllAccess);
+        return StandardUser(identity.AccessToken, false);
+    }
+
+    internal static SafeAccessTokenHandle StandardUser(SafeAccessTokenHandle source, bool luaToken)
+    {
         using var admins = new Group(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-        if (!CreateRestrictedToken(identity.AccessToken, 1, 1, [admins.Value], 0, IntPtr.Zero, 0, IntPtr.Zero,
-            out var token)) throw new Win32Exception();
+        if (!CreateRestrictedToken(source, luaToken ? 5u : 1u, 1, [admins.Value], 0, IntPtr.Zero, 0,
+            IntPtr.Zero, out var token))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateRestrictedToken failed.");
         using var medium = new Group(new SecurityIdentifier("S-1-16-8192"));
         medium.Value.Attributes = 0x20;
         if (SetTokenInformation(token, 25, ref medium.Value, Marshal.SizeOf<GroupInfo>() + medium.Length)) return token;
-        var error = new Win32Exception();
+        var error = Marshal.GetLastWin32Error();
         token.Dispose();
-        throw error;
+        throw new Win32Exception(error, "SetTokenInformation(TokenIntegrityLevel) failed.");
     }
 
     private sealed class Group : IDisposable
@@ -1381,7 +1508,7 @@ static class PublicationAccessChecks
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct GroupInfo { internal IntPtr Sid; internal uint Attributes; }
+    internal struct GroupInfo { internal IntPtr Sid; internal uint Attributes; }
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, uint count,
@@ -1422,7 +1549,7 @@ static class PublicationAccessChecks
     private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
+    internal static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
         uint revision, out IntPtr descriptor, IntPtr size);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1450,17 +1577,17 @@ static class PublicationAccessChecks
     private static extern bool ClosePrivateNamespace(IntPtr space, uint flags);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    internal static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    internal static extern bool GetExitCodeProcess(IntPtr process, out uint code);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+    internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr memory);
+    internal static extern IntPtr LocalFree(IntPtr memory);
 }
