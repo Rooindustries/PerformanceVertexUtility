@@ -452,6 +452,7 @@ function Protect-RecoveryText([string]$Text) {
         [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>';Order=2}
     )
     $identities=@($identities|Sort-Object @{Expression={([string]$_.Value).Length};Descending=$true},@{Expression={$_.Order};Ascending=$true})
+    $recoveryMatches=[Collections.Generic.List[object]]::new()
     foreach($identity in $identities){
         if([string]::IsNullOrEmpty([string]$identity.Value)){continue}
         $characters=[Collections.Generic.List[string]]::new()
@@ -474,7 +475,9 @@ function Protect-RecoveryText([string]$Text) {
             $characters.Add('(?:'+($forms -join '|')+')')
         }
         $pattern='(?i)'+($characters -join '')+'(?![\p{L}\p{N}])'
-        $Text=[regex]::Replace($Text,$pattern,$identity.Mask)
+        foreach($match in [regex]::Matches($Text,$pattern)){
+            $recoveryMatches.Add([pscustomobject][ordered]@{Index=$match.Index;Length=$match.Length;Mask=$identity.Mask;Order=$identity.Order})
+        }
     }
     $usersCharacters=[Collections.Generic.List[string]]::new()
     foreach($character in 'Users'.ToCharArray()){
@@ -489,8 +492,39 @@ function Protect-RecoveryText([string]$Text) {
     $jsonQuote=[regex]::Escape('\"')
     $unicodeQuote=[regex]::Escape('\u0022')
     $segment='(?:(?!'+$separator+'|'+$jsonQuote+'|'+$unicodeQuote+'|")(?:(?:\\u[0-9a-f]{4})|[^\\/"]))+'
-    $Text=[regex]::Replace($Text,'(?i)('+ $separator +($usersCharacters -join '')+$separator+')'+$segment,'${1}<user>')
-    [regex]::Replace($Text,'(?i)S-1-\d+(?:-\d+)+','<sid>')
+    $usersPattern='(?i)('+ $separator +($usersCharacters -join '')+$separator+')'+$segment
+    foreach($match in [regex]::Matches($Text,$usersPattern)){
+        $recoveryMatches.Add([pscustomobject][ordered]@{Index=$match.Index;Length=$match.Length;Mask=$match.Groups[1].Value+'<user>';Order=3})
+    }
+    foreach($match in [regex]::Matches($Text,'(?i)S-1-\d+(?:-\d+)+')){
+        $recoveryMatches.Add([pscustomobject][ordered]@{Index=$match.Index;Length=$match.Length;Mask='<sid>';Order=4})
+    }
+    $orderedMatches=@($recoveryMatches|Sort-Object @{Expression={$_.Index};Ascending=$true},@{Expression={$_.Length};Descending=$true},@{Expression={$_.Order};Ascending=$true})
+    $mergedMatches=[Collections.Generic.List[object]]::new()
+    foreach($candidate in $orderedMatches){
+        $lastIndex=$mergedMatches.Count-1
+        if($lastIndex -ge 0 -and $candidate.Index -lt $mergedMatches[$lastIndex].End){
+            $current=$mergedMatches[$lastIndex]
+            $candidateEnd=$candidate.Index+$candidate.Length
+            if($candidateEnd -gt $current.End){$current.End=$candidateEnd}
+            if($candidate.Length -gt $current.Length -or ($candidate.Length -eq $current.Length -and $candidate.Order -lt $current.Order)){
+                $current.Length=$candidate.Length
+                $current.Mask=$candidate.Mask
+                $current.Order=$candidate.Order
+            }
+        }else{
+            $mergedMatches.Add([pscustomobject][ordered]@{Index=$candidate.Index;End=$candidate.Index+$candidate.Length;Length=$candidate.Length;Mask=$candidate.Mask;Order=$candidate.Order})
+        }
+    }
+    $result=[Text.StringBuilder]::new()
+    $position=0
+    foreach($merged in $mergedMatches){
+        [void]$result.Append($Text.Substring($position,$merged.Index-$position))
+        [void]$result.Append($merged.Mask)
+        $position=$merged.End
+    }
+    [void]$result.Append($Text.Substring($position))
+    $result.ToString()
 }
 function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {
     $label=Protect-RecoveryText $Label

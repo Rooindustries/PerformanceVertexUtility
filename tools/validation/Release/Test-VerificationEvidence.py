@@ -77,6 +77,10 @@ for name, profile, user, machine, text, expected in (
     ('suite-redaction-profile-json-path', r"C:\Users\Client\privacyfox'badger", '', '', r'path=C:\\Users\\Client\\privacyfox\u0027badger\\Documents\\note.txt; unrelated=keep', r'path=<profile>\\Documents\\note.txt; unrelated=keep'),
     ('suite-redaction-escaped-users-segment', r'C:\Users\Client\privacycurrent', 'privacycurrent', 'privacy-machine', r'path=C:\\\u0055sers\\privacyotter\u0027lynx\\Documents; unrelated=keep', r'path=C:\\\u0055sers\\<user>\\Documents; unrelated=keep'),
     ('suite-redaction-unrelated-content', r'C:\Users\Client\privacycurrent', 'privacycurrent', 'privacy-machine', 'unrelated evidence remains byte-for-byte', 'unrelated evidence remains byte-for-byte'),
+    ('suite-redaction-sid-overlap', '', '11', '', 'id=S-1-5-21-111111111-222222222-333333333-1001', 'id=<sid>'),
+    ('suite-redaction-users-single-letter', '', 's', '', r'path=C:\\Users\\client\\x', r'path=C:\\Users\\<user>\\x'),
+    ('suite-redaction-users-suffix', '', 'ers', '', r'path=C:\\Users\\client\\x', r'path=C:\\Users\\<user>\\x'),
+    ('suite-redaction-ampersand-escape', '', 'privacybadger', '', r'a=\u0026privacybadger', r'a=\u0026<user>'),
 ):
     suite_cases[name] = ('recovery-redaction', recovery_redaction_body(profile, user, machine, text, expected), 'PASS', False)
 
