@@ -169,7 +169,7 @@ function Get-RooIndustriesGovernorRootsCleanupProblemCount([string[]]$Levels) {
                             if ($child) { $levelCount-- }
                         } finally { if ($child) { $child.Dispose() } }
                     }
-                    $problemCount += $levelCount
+                    $problemCount += [Math]::Max(0, $levelCount)
                 }
             } finally { if ($key) { $key.Dispose() } }
         }
