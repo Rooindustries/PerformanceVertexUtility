@@ -147,7 +147,7 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         try {
             if($sid){
                 $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-                if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $sid})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+                if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $sid})){$markers.DeleteValue(($name + '|protected-at'),$false);$markers.DeleteValue($name,$false)}}
                 for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
             }
         } finally {

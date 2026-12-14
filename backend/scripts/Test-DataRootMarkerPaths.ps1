@@ -1,6 +1,15 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};Write-Output ('PASS '+$Message)}
+function Get-RooIndustriesRegistryValueState([string]$Path){
+    $key=$hklm.OpenSubKey($Path)
+    if(-not $key){return $null}
+    try {
+        $state=@{}
+        foreach($name in $key.GetValueNames()){$state[$name]=$key.GetValue($name)}
+        return ,$state
+    } finally {$key.Dispose()}
+}
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $hklm=[Microsoft.Win32.Registry]::LocalMachine
@@ -8,9 +17,111 @@ $hklm=[Microsoft.Win32.Registry]::LocalMachine
 $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
 $long=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-marker-paths-'+[Guid]::NewGuid().ToString('N'))
 $names=@($long.ToUpperInvariant(),($long+'\ghost').ToUpperInvariant(),($long+'\inner').ToUpperInvariant(),($long+'\bare').ToUpperInvariant())
+$transactionRoot='SOFTWARE\RooIndustriesGovernorRootsDelete-'+[Guid]::NewGuid().ToString('N')
 $failure=$null
 $cleanupProblems=[Collections.Generic.List[string]]::new()
 try {
+    $path=$transactionRoot+'\Order7'
+    $key=$hklm.CreateSubKey($path)
+    $key.SetValue('before-lock','kept',[Microsoft.Win32.RegistryValueKind]::String)
+    $key.Dispose()
+    $callResult=$null
+    $callError=$null
+    try {$callResult=Remove-RooIndustriesGovernorRootsCreatedLevel $path} catch {$callError=$_.Exception.Message}
+    $state=Get-RooIndustriesRegistryValueState $path
+    $callOutcome=if($callError){'threw '+$callError}else{'returned '+[string]$callResult}
+    $callCode='none'
+    if($callError -match 'error code (\d+)'){$callCode=$Matches[1]}
+    Check ($callResult -ceq 'kept' -and $state -and $state.ContainsKey('before-lock') -and $state['before-lock'] -ceq 'kept') ("Order 7 BeforeLock ExistingValue: call $callOutcome; code $callCode; key keeps its value")
+
+    foreach($stage in @('AfterDelete','AfterRead')){
+        foreach($form in @('FreshCreateSubKey','PreopenedHandle')){
+            $path=$transactionRoot+'\Order8-'+$stage+'-'+$form
+            $key=$hklm.CreateSubKey($path)
+            $key.Dispose()
+            $before=Get-RooIndustriesRegistryValueState $path
+            $writeName='outside-'+$stage+'-'+$form
+            $writeValue='written-'+$stage+'-'+$form
+            $writerState=[pscustomobject]@{Error=$null}
+            $preopened=$null
+            try {
+                if($form -eq 'PreopenedHandle'){$preopened=$hklm.OpenSubKey($path,$true)}
+                $writeStage=$stage
+                $writeForm=$form
+                $writePath=$path
+                $seam={
+                    param([string]$At)
+                    if($At -ceq $writeStage){
+                        $writer=$null
+                        try {
+                            if($writeForm -eq 'FreshCreateSubKey'){
+                                $writer=$hklm.CreateSubKey($writePath)
+                                $writer.SetValue($writeName,$writeValue,[Microsoft.Win32.RegistryValueKind]::String)
+                            } else {$preopened.SetValue($writeName,$writeValue,[Microsoft.Win32.RegistryValueKind]::String)}
+                        } catch {$writerState.Error=$_.Exception.Message} finally {if($writer){$writer.Dispose()}}
+                    }
+                }.GetNewClosure()
+                $callResult=$null
+                $callError=$null
+                try {$callResult=Remove-RooIndustriesGovernorRootsCreatedLevel -Level $path -Seam $seam} catch {$callError=$_.Exception.Message}
+                $callOutcome=if($callError){'threw '+$callError}else{'returned '+[string]$callResult}
+                $callCode='none'
+                if($callError -match 'error code (\d+)'){$callCode=$Matches[1]}
+                $after=Get-RooIndustriesRegistryValueState $path
+                $expected=@{}
+                if($null -ne $before){foreach($name in $before.Keys){$expected[$name]=$before[$name]}}
+                $expected[$writeName]=$writeValue
+                $valuesMatch=($null -ne $after -and $after.Count -eq $expected.Count)
+                if($valuesMatch){foreach($name in $expected.Keys){if(-not $after.ContainsKey($name) -or $after[$name] -cne $expected[$name]){$valuesMatch=$false}}}
+                $outcomeOkay=($null -eq $callError -and $callResult -ceq 'kept') -or ($callError -and $callError -match [regex]::Escape($path) -and $callError -match 'error code \d+')
+                $writerText=if($writerState.Error){'threw '+$writerState.Error}else{'succeeded'}
+                Check ($null -eq $writerState.Error -and $outcomeOkay -and $null -ne $after -and $valuesMatch) ("Order 8 ${stage} ${form}: writer $writerText; call $callOutcome; code $callCode; committed values retained")
+            } finally {if($preopened){$preopened.Dispose()}}
+        }
+    }
+
+    $path=$transactionRoot+'\Order9'
+    $key=$hklm.CreateSubKey($path)
+    $key.Dispose()
+    $callResult=$null
+    $callError=$null
+    try {$callResult=Remove-RooIndustriesGovernorRootsCreatedLevel $path} catch {$callError=$_.Exception.Message}
+    $callOutcome=if($callError){'threw '+$callError}else{'returned '+[string]$callResult}
+    $callCode='none'
+    if($callError -match 'error code (\d+)'){$callCode=$Matches[1]}
+    $key=$hklm.CreateSubKey($path)
+    try {$key.SetValue('after-commit','new-key',[Microsoft.Win32.RegistryValueKind]::String)} finally {$key.Dispose()}
+    $state=Get-RooIndustriesRegistryValueState $path
+    Check ($callResult -ceq 'deleted' -and $state -and $state.Count -eq 1 -and $state['after-commit'] -ceq 'new-key') ("Order 9 AfterCommit FreshCreateSubKey: call $callOutcome; code $callCode; new key holds the value")
+
+    $path=$transactionRoot+'\Order10'
+    $key=$hklm.CreateSubKey($path)
+    $key.Dispose()
+    $preopened=$hklm.OpenSubKey($path,$true)
+    $callResult=$null
+    $callError=$null
+    try {$callResult=Remove-RooIndustriesGovernorRootsCreatedLevel $path} catch {$callError=$_.Exception.Message}
+    $callOutcome=if($callError){'threw '+$callError}else{'returned '+[string]$callResult}
+    $callCode='none'
+    if($callError -match 'error code (\d+)'){$callCode=$Matches[1]}
+    $writeError=$null
+    try {$preopened.SetValue('after-commit','must-fail',[Microsoft.Win32.RegistryValueKind]::String)} catch {$writeError=$_.Exception.Message} finally {$preopened.Dispose()}
+    $state=Get-RooIndustriesRegistryValueState $path
+    $writerText=if($writeError){'threw '+$writeError}else{'succeeded'}
+    Check ($callResult -ceq 'deleted' -and $writeError -and $null -eq $state) ("Order 10 AfterCommit PreopenedHandle: writer $writerText; call $callOutcome; code $callCode; deleted key stays absent")
+
+    $path=$transactionRoot+'\OrderD'
+    $key=$hklm.CreateSubKey($path)
+    $key.Dispose()
+    $callResult=$null
+    $callError=$null
+    try {$callResult=Remove-RooIndustriesGovernorRootsCreatedLevel $path} catch {$callError=$_.Exception.Message}
+    $callOutcome=if($callError){'threw '+$callError}else{'returned '+[string]$callResult}
+    $callCode='none'
+    if($callError -match 'error code (\d+)'){$callCode=$Matches[1]}
+    $state=Get-RooIndustriesRegistryValueState $path
+    Check ($callResult -ceq 'deleted' -and $null -eq $state) ("Order (d) NoWrite EmptyKey: call $callOutcome; code $callCode; committed key is gone")
+
     [IO.Directory]::CreateDirectory($long)|Out-Null
     $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
     if($short -eq $long -or $short -notmatch '~'){Write-Output 'SKIP This volume has no 8.3 short names, so a short path cannot be produced here';return}
@@ -68,6 +179,7 @@ try {
             $key.Dispose()
         }
     } catch {$cleanupProblems.Add('Marker value cleanup failed: '+$_.Exception.Message)}
+    try {$hklm.DeleteSubKeyTree($transactionRoot,$false)} catch {$cleanupProblems.Add('Transacted delete order fixture cleanup failed: '+$_.Exception.Message)}
     try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {$cleanupProblems.Add('GovernorRoots cleanup failed: '+$_.Exception.Message)}
     try {if(Test-Path -LiteralPath $long){Remove-Item -LiteralPath $long -Recurse -Force}} catch {$cleanupProblems.Add('Marker path fixture cleanup failed: '+$_.Exception.Message)}
     if($cleanupProblems.Count){
