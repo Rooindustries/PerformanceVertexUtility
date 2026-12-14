@@ -159,6 +159,7 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
             $diff=@(Compare-Object $beforeRows $afterRows -CaseSensitive|ForEach-Object {[pscustomobject][ordered]@{side=$(if($_.SideIndicator -ceq '<='){'before'}else{'after'});row=($_.InputObject|ConvertFrom-Json)}})
             $diffPath=Join-Path $Evidence ($guardId+'-diff.json');ConvertTo-Json -InputObject $diff -Depth 10|Set-Content -LiteralPath $diffPath -Encoding UTF8
             $guardDetail='before='+$beforePath+'; after='+$afterPath+'; diff='+$diffPath+'; '+(@($diff|ForEach-Object {$_.side+' '+($_.row|ConvertTo-Json -Compress)}) -join ' // ')
+            $fails++
         }
         Check $same ($Name+' left the real data folders and the protection markers as it found them') $guardDetail
     }

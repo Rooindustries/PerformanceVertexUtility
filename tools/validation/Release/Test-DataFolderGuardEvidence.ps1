@@ -43,7 +43,7 @@ try {
     Run 'unchanged' {Write-Output 'PASS the private fixture suite ran'} -GuardData
     if($script:Failures -ne 0){throw 'Unchanged private fixture guard failed'}
     Run 'planted-same-size' {[IO.File]::WriteAllText($path,'changed!');(Get-Item -LiteralPath $path).LastWriteTimeUtc=$write;Write-Output 'PASS the harmless private change was planted'} -GuardData
-    if($script:Failures -ne 1){throw 'A content-only private delta did not cause exactly one guard failure'}
+    if($script:Failures -ne 2){throw 'A content-only private delta did not cause one guard failure and one failed run summary'}
     $beforeFiles=@(Get-ChildItem -LiteralPath $Evidence -Filter '*-before.json');$afterFiles=@(Get-ChildItem -LiteralPath $Evidence -Filter '*-after.json');$diffFiles=@(Get-ChildItem -LiteralPath $Evidence -Filter '*-diff.json')
     if($beforeFiles.Count -ne 2 -or $afterFiles.Count -ne 2 -or $diffFiles.Count -ne 1){throw 'Guard did not retain both snapshots and the exact failing diff'}
     $parsedDiff=Get-Content -Raw -LiteralPath $diffFiles[0].FullName|ConvertFrom-Json;$diff=@($parsedDiff)
@@ -56,7 +56,7 @@ try {
     $results.Add(@{name='same-size content delta with restored FILETIME remains FAIL and names both rows';passed=$true;diff=$diff})
     $temporary=Join-Path $heldDirectory 'created-then-deleted.txt'
     Run 'planted-created-deleted-held' {[IO.File]::WriteAllText($temporary,'private transient entry');[IO.File]::Delete($temporary);Write-Output 'PASS the private entry was created and deleted while its directory stayed open'} -GuardData
-    if($script:Failures -ne 2 -or [IO.File]::Exists($temporary) -or $held.IsClosed){throw 'A transient entry in a held private directory did not cause exactly one additional guard failure'}
+    if($script:Failures -ne 4 -or [IO.File]::Exists($temporary) -or $held.IsClosed){throw 'A transient entry in a held private directory did not cause one additional guard failure and failed run summary'}
     $transientFiles=@(Get-ChildItem -LiteralPath $Evidence -Filter '*planted-created-deleted-held*-diff.json')
     if($transientFiles.Count -ne 1){throw 'The transient directory delta lacks an exact diff'}
     $parsedTransient=Get-Content -Raw -LiteralPath $transientFiles[0].FullName|ConvertFrom-Json;$transient=@($parsedTransient)
@@ -71,7 +71,7 @@ finally {
     $held.Dispose()
     $unknown=@(Get-ChildItem -LiteralPath $fixture -File -Recurse -Force|Where-Object {$_.FullName -cne $path})
     if($unknown.Count -or @(Get-ChildItem -LiteralPath $fixture -Recurse -Force|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count){$failure='Unknown fixture resources retained'}else{Remove-Item -LiteralPath $fixture -Recurse -Force;$removed=-not(Test-Path -LiteralPath $fixture)}
-    @{machine=$env:COMPUTERNAME;runner=$Runner;runnerSha256=(Get-FileHash -LiteralPath $Runner).Hash;realRootsRead=$false;registryWritten=$false;privateFixture=$fixture;fixtureRemoved=$removed;expectedGuardFailures=2;actualGuardFailures=$script:Failures;checks=@($results);passed=(-not$failure -and $removed);error=[string]$failure}|ConvertTo-Json -Depth 12|Set-Content -LiteralPath (Join-Path $Evidence 'result.json') -Encoding UTF8
+    @{machine=$env:COMPUTERNAME;runner=$Runner;runnerSha256=(Get-FileHash -LiteralPath $Runner).Hash;realRootsRead=$false;registryWritten=$false;privateFixture=$fixture;fixtureRemoved=$removed;expectedGuardFailures=2;actualGuardFailures=@(Get-ChildItem -LiteralPath $Evidence -Filter '*-diff.json').Count;checks=@($results);passed=(-not$failure -and $removed);error=[string]$failure}|ConvertTo-Json -Depth 12|Set-Content -LiteralPath (Join-Path $Evidence 'result.json') -Encoding UTF8
 }
 if($failure){throw $failure}
 Write-Output 'PASS strict guard names private content and transient directory changes and leaves no fixture leftovers'

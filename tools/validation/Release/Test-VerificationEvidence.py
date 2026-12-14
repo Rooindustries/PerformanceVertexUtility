@@ -35,11 +35,12 @@ summary_cases = {
     'known-skip-with-failure': (validators_log(core_skip, '2026-10-01T00:00:02Z FAIL protected-sessions exit 0 :: FAIL x\n'), 1),
 }
 suite_cases = {
-    'suite-known-skip': ('optimizer-core', f"'PASS a';'{core_skip}'", 'SKIP'),
-    'suite-unknown-skip': ('optimizer-core', "'PASS a';'SKIP an unnamed check'", 'FAIL'),
-    'suite-known-skip-with-failure': ('optimizer-core', f"'PASS a';'{core_skip}';'FAIL b'", 'FAIL'),
-    'suite-known-skip-nonzero-exit': ('optimizer-core', f"'PASS a';'{core_skip}';$global:LASTEXITCODE=1", 'FAIL'),
-    'suite-known-skip-other-suite': ('tweaks', f"'PASS a';'{share_skip}'", 'FAIL'),
+    'suite-known-skip': ('optimizer-core', f"'PASS a';'{core_skip}'", 'SKIP', False),
+    'suite-unknown-skip': ('optimizer-core', "'PASS a';'SKIP an unnamed check'", 'FAIL', False),
+    'suite-known-skip-with-failure': ('optimizer-core', f"'PASS a';'{core_skip}';'FAIL b'", 'FAIL', False),
+    'suite-known-skip-nonzero-exit': ('optimizer-core', f"'PASS a';'{core_skip}';$global:LASTEXITCODE=1", 'FAIL', False),
+    'suite-known-skip-other-suite': ('tweaks', f"'PASS a';'{share_skip}'", 'FAIL', False),
+    'suite-known-skip-guard-data-change': ('optimizer-core', f"[IO.Directory]::CreateDirectory((Join-Path $local 'RooIndustriesOptimizationSuite'))|Out-Null;[IO.File]::WriteAllText((Join-Path $local 'RooIndustriesOptimizationSuite\\guard-fixture.txt'),'fixture');'PASS a';'{core_skip}'", 'FAIL', True),
 }
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:
@@ -68,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
             failures.append(name)
     loader = "\n".join((
         "$ast=[Management.Automation.Language.Parser]::ParseFile($env:RUNNER,[ref]$null,[ref]$null)",
-        "$names=@('Log','Check','Skip','Resolve-SkipRules','Run')",
+        "$names=@('Log','Check','Skip','Resolve-SkipRules','Get-DataFolderState','Run')",
         "$functions=@($ast.FindAll({",
         "    param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and",
         "        $x.Name -in $names",
@@ -84,17 +85,21 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         "if($assignments.Count -ne $skipNames.Count -or",
         "    @($assignments.Left.Extent.Text|Select-Object -Unique).Count -ne $skipNames.Count){throw 'Skip rules'}",
         "foreach($assignment in $assignments){. ([scriptblock]::Create($assignment.Extent.Text))}",
-        "$Phase='validators';$Evidence=$env:EVIDENCE;$log=Join-Path $Evidence 'validators.log';$script:Failures=0;",
+        "$Phase='validators';$Evidence=$env:EVIDENCE;$log=Join-Path $Evidence 'validators.log';$script:Failures=0;$local=$env:USERPROFILE;$markerKey='HKEY_CURRENT_USER\\Software\\RooIndustriesGuardEvidence-'+[Guid]::NewGuid().ToString('N');",
     ))
-    for name, (suite, body, expected) in suite_cases.items():
+    for name, (suite, body, expected, guard_data) in suite_cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
-        result = subprocess.run([args.pwsh, '-NoProfile', '-Command', loader + f"Run '{suite}' {{{body}}}|Out-Null;'failures='+$script:Failures"], env=env | {'RUNNER': str(runner), 'EVIDENCE': str(evidence)}, text=True, capture_output=True)
+        guard = ' -GuardData' if guard_data else ''
+        result = subprocess.run([args.pwsh, '-NoProfile', '-Command', loader + f"Run '{suite}' {{{body}}}{guard}|Out-Null;'failures='+$script:Failures"], env=env | {'RUNNER': str(runner), 'EVIDENCE': str(evidence)}, text=True, capture_output=True)
         log = (evidence / 'validators.log').read_text(encoding='utf-8-sig') if (evidence / 'validators.log').exists() else ''
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr + log)
         lines = [line.split(' ', 1)[1] for line in log.splitlines() if ' ' in line]
-        outcome = 'SKIP' if lines and all(line.startswith(f'SKIP {suite} exit 0 ') for line in lines) and 'failures=0' in result.stdout else 'FAIL' if any(line.startswith(f'FAIL {suite} exit ') for line in lines) and 'failures=1' in result.stdout else 'other'
-        passed = result.returncode == 0 and outcome == expected and (expected != 'SKIP' or all(line.endswith(' :: ' + core_skip) for line in lines))
+        expected_failures = int(expected == 'FAIL') + int(guard_data)
+        outcome = 'SKIP' if lines and all(line.startswith(f'SKIP {suite} exit 0 ') for line in lines) and 'failures=0' in result.stdout else 'FAIL' if any(line.startswith(f'FAIL {suite} exit ') for line in lines) and f'failures={expected_failures}' in result.stdout else 'other'
+        suite_output = (evidence / ('validators-' + suite + '.txt')).read_text(encoding='utf-8-sig') if (evidence / ('validators-' + suite + '.txt')).exists() else ''
+        guard_counted = not guard_data or ('PASS lines 1, FAIL lines 1, SKIP lines 1' in log and 'FAIL ' not in suite_output and not any(line.startswith(f'SKIP {suite} exit 0 ') for line in lines))
+        passed = result.returncode == 0 and outcome == expected and guard_counted and (expected != 'SKIP' or all(line.endswith(' :: ' + core_skip) for line in lines))
         print(f'{"PASS" if passed else "FAIL"} {name}: outcome={outcome} expected={expected}')
         if not passed:
             failures.append(name)

@@ -151,7 +151,7 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
                 for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
             }
         } finally {
-            try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {Check $false 'Cleanup removes only recorded empty GovernorRoots levels' $_.Exception.Message}
+            try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {Check $false ('Cleanup removes only recorded empty GovernorRoots levels: '+$_.Exception.Message)}
         }
         if($currentUser.Count){& net.exe user $account /delete 2>&1|Out-Null}
         $accountLeft=@(Get-LocalUser -ErrorAction Stop|Where-Object Name -EQ $account).Count -gt 0

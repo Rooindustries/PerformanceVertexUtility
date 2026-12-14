@@ -4,13 +4,12 @@ function Check([bool]$Passed,[string]$Message){if(-not $Passed){throw $Message};
 if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){Write-Output 'SKIP Data folder marker lookups need administrator rights to write their own marker value';return}
 $markerKey='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
 $hklm=[Microsoft.Win32.Registry]::LocalMachine
-$created=$null
-foreach($level in 'SOFTWARE\RooIndustries','SOFTWARE\RooIndustries\OptimizationSuite',$markerKey){
-    $existing=$hklm.OpenSubKey($level)
-    if($existing){$existing.Dispose()}elseif(-not $created){$created=$level}
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
 $long=Join-Path (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp') ('roo-industries-marker-paths-'+[Guid]::NewGuid().ToString('N'))
 $names=@($long.ToUpperInvariant(),($long+'\ghost').ToUpperInvariant(),($long+'\inner').ToUpperInvariant(),($long+'\bare').ToUpperInvariant())
+$failure=$null
+$cleanupProblems=[Collections.Generic.List[string]]::new()
 try {
     [IO.Directory]::CreateDirectory($long)|Out-Null
     $short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($long).ShortPath
@@ -61,24 +60,22 @@ try {
         Check ((Get-RooIndustriesDataRootMarkerName ([IO.Path]::GetPathRoot($long))) -eq [IO.Path]::GetPathRoot($long).TrimEnd('\').ToUpperInvariant()) 'A drive root never resolves to the current folder of the process'
         Check (-not (Test-RooIndustriesWrittenAfterProtection $outside)) 'A file outside every marked folder is not recognized when the process runs inside a marked folder'
     } finally {[Environment]::CurrentDirectory=$workingFolder;Remove-Item -LiteralPath $outside -Force -ErrorAction SilentlyContinue}
-} finally {
-    $key=$hklm.OpenSubKey($markerKey,$true)
-    if($key){
-        foreach($name in $names){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
-        $key.Dispose()
-    }
-    if($created){
-        foreach($level in @('SOFTWARE\RooIndustries','SOFTWARE\RooIndustries\OptimizationSuite',$markerKey)|Where-Object{$_.Length -ge $created.Length}|Sort-Object Length -Descending){
-            $remaining=$hklm.OpenSubKey($level)
-            if(-not $remaining){continue}
-            $empty=($remaining.ValueCount+$remaining.SubKeyCount) -eq 0
-            $remaining.Dispose()
-            if(-not $empty){break}
-            $hklm.DeleteSubKey($level)
+} catch {$failure=$_} finally {
+    try {
+        $key=$hklm.OpenSubKey($markerKey,$true)
+        if($key){
+            foreach($name in $names){$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
+            $key.Dispose()
         }
+    } catch {$cleanupProblems.Add('Marker value cleanup failed: '+$_.Exception.Message)}
+    try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {$cleanupProblems.Add('GovernorRoots cleanup failed: '+$_.Exception.Message)}
+    try {if(Test-Path -LiteralPath $long){Remove-Item -LiteralPath $long -Recurse -Force}} catch {$cleanupProblems.Add('Marker path fixture cleanup failed: '+$_.Exception.Message)}
+    if($cleanupProblems.Count){
+        $message='Marker path cleanup failed: '+($cleanupProblems -join '; ')
+        if($failure){Write-Warning $message}else{throw $message}
     }
-    if(Test-Path -LiteralPath $long){Remove-Item -LiteralPath $long -Recurse -Force}
 }
+if($failure){throw $failure}
 Check (-not (Test-Path -LiteralPath $long)) 'Marker path validation removes its folder'
 $left=$hklm.OpenSubKey($markerKey)
 Check (-not $left -or -not @($left.GetValueNames()|Where-Object{$names -contains ($_ -replace '\|protected-at$','')}).Count) 'Marker path validation removes its own marker values'
