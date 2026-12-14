@@ -70,6 +70,7 @@ $log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}else
 if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
 $script:Failures=0
+$script:GovernorRootsCleanupFailures=0
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){if(-not $Ok){$script:Failures++};Log ($(if($Ok){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail)}
 function Skip([string]$Name,[string]$Detail){Log ('SKIP '+$Name+' :: '+$Detail)}
 function Resolve-SkipRules([string]$Name,[string[]]$Skips,[string[]]$EnvironmentLines){
@@ -126,6 +127,7 @@ function Get-InstallerHandoff {
 }
 function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $clock=[Diagnostics.Stopwatch]::StartNew()
+    $cleanupFailuresBefore=$script:GovernorRootsCleanupFailures
     if($GuardData){
         $guardId=$Phase+'-'+$Name+'-data-'+[Guid]::NewGuid().ToString('N')
         $beforePath=Join-Path $Evidence ($guardId+'-before.json');$afterPath=Join-Path $Evidence ($guardId+'-after.json')
@@ -138,6 +140,8 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $errors=0
     try {& $Body 2>&1|ForEach-Object {if($_ -is [Management.Automation.ErrorRecord]){$errors++};$output.Add([string]$_)};$code=$LASTEXITCODE}
     catch {$output.Add(($_|Out-String));$code=1}
+    $cleanupFailures=$script:GovernorRootsCleanupFailures-$cleanupFailuresBefore
+    if($cleanupFailures -gt 0){$output.Add('FAIL '+$Name+' GovernorRoots created-level cleanup problem count '+$cleanupFailures);if($code -eq 0){$code=1}}
     $output|Set-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$Name+'.txt')) -Encoding UTF8
     $ran=if($Name -eq 'build-host'){@($output|Where-Object {$_ -match 'Optimizer.Host ->'}).Count -gt 0 -and @($output|Where-Object {$_ -match 'Optimizer.SessionHost ->'}).Count -gt 0}elseif($Name -eq 'script-parser'){@($output|Where-Object {$_ -match 'PowerShell parser validation passed for [1-9]\d* files'}).Count -gt 0}else{@($output|Where-Object {$_ -cmatch '^PASS '}).Count -gt 0}
     $passes=@($output|Where-Object {$_ -cmatch '^PASS '}).Count
@@ -1292,7 +1296,28 @@ switch($Phase){
     'validators' {
         $env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        function Invoke-Suite([string]$Relative,[string[]]$Arguments=@()){& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1}
+        . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+        function Invoke-Suite([string]$Relative,[string[]]$Arguments=@()){
+            $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+            $suiteOutput=New-Object System.Collections.Generic.List[object]
+            $suiteExitCode=0
+            $cleanupProblems=0
+            try {
+                try {& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1|ForEach-Object {[void]$suiteOutput.Add($_)};$suiteExitCode=$LASTEXITCODE}
+                catch {[void]$suiteOutput.Add($_);$suiteExitCode=1}
+            } finally {
+                try {
+                    Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
+                    foreach($level in $createdGovernorRoots){
+                        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level)
+                        if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$cleanupProblems++}}finally{$key.Dispose()}}
+                    }
+                } catch {$cleanupProblems=[Math]::Max(1,$cleanupProblems)}
+            }
+            foreach($item in $suiteOutput){$item}
+            if($cleanupProblems -gt 0){$script:GovernorRootsCleanupFailures+=$cleanupProblems;if($suiteExitCode -eq 0){$suiteExitCode=1}}
+            $global:LASTEXITCODE=$suiteExitCode
+        }
         function Protect-RealDataFolder {
             $hostDll=Join-Path $Source 'backend\bin\optimizer\Optimizer.Host.dll'
             if(-not (Test-Path -LiteralPath $hostDll)){Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)|Out-Null}

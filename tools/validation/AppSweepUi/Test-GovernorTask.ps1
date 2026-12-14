@@ -1,5 +1,11 @@
 param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
+. (Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) 'backend\scripts\Validation.Common.ps1')
+$createdGovernorRoots = @()
+$governorRootsFailure = $null
+$governorRootsCleanupProblems = 0
+try {
+$createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
 $root = if ($PSScriptRoot) { Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent } else { Join-Path ([IO.Path]::GetTempPath()) 'roo-industries-governor-ui2' }
 $dotnet = if ($DotNetPath) { $DotNetPath } else { Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -131,3 +137,11 @@ foreach ($cleanup in { Remove-Task $currentName }, { Remove-Task $legacyName }, 
 if ($late) { throw ($failure.Exception.Message + ' Later errors: ' + ($late -join '; ')) }
 if ($failure) { throw $failure }
 'Governor task checks passed for ' + $currentName
+} catch { $governorRootsFailure = $_ } finally {
+    try {
+        Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
+        foreach($level in $createdGovernorRoots){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level);if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$governorRootsCleanupProblems++}}finally{$key.Dispose()}}}
+    } catch { $governorRootsCleanupProblems = [Math]::Max(1, $governorRootsCleanupProblems) }
+    if ($governorRootsCleanupProblems -gt 0) { Write-Output ('FAIL GovernorRoots cleanup count=' + $governorRootsCleanupProblems); if (-not $governorRootsFailure) { throw 'GovernorRoots created-level cleanup failed.' } }
+}
+if ($governorRootsFailure) { throw $governorRootsFailure }

@@ -1,5 +1,10 @@
 param([string]$DotNetPath='', [switch]$HardwareGpu, [switch]$RetainedGpu, [switch]$HighIo, [ValidateRange(0,300)][int]$InspectSeconds=0, [switch]$StartFileSharing)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $DotNetPath){$candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 & (Join-Path $PSScriptRoot 'Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
@@ -36,3 +41,11 @@ try{
   Write-Host ('File sharing put back: start type '+$type+', '+$(if($server.Running){'running'}else{'stopped'}))
  }
 }
+} catch {$governorRootsFailure=$_} finally {
+    try {
+        Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
+        foreach($level in $createdGovernorRoots){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level);if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$governorRootsCleanupProblems++}}finally{$key.Dispose()}}}
+    } catch {$governorRootsCleanupProblems=[Math]::Max(1,$governorRootsCleanupProblems)}
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

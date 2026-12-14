@@ -1,5 +1,11 @@
 param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure = $null
+$governorRootsCleanupProblems = 0
+$suiteExitCode = 0
+try {
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 $env:DOTNET_ROOT = Split-Path $DotNetPath -Parent
@@ -114,4 +120,13 @@ try {
     catch { Check $false ('Fixture cleanup removes ' + $root + ': ' + $_.Exception.Message) }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixtures are removed'
-if ($failures) { exit 1 }
+if ($failures) { $suiteExitCode = 1 }
+} catch { $governorRootsFailure = $_; $suiteExitCode = 1 } finally {
+    try {
+        Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
+        foreach($level in $createdGovernorRoots){$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level);if($key){try{if(($key.ValueCount+$key.SubKeyCount) -gt 0){$governorRootsCleanupProblems++}}finally{$key.Dispose()}}}
+    } catch { $governorRootsCleanupProblems = [Math]::Max(1, $governorRootsCleanupProblems) }
+    if ($governorRootsCleanupProblems -gt 0) { Write-Output ('FAIL GovernorRoots cleanup count=' + $governorRootsCleanupProblems); if ($suiteExitCode -eq 0) { $suiteExitCode = 1 } }
+}
+if ($governorRootsFailure) { throw $governorRootsFailure }
+exit $suiteExitCode
