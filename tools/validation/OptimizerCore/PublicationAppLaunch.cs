@@ -325,10 +325,10 @@ internal sealed class PublicationAppLaunch : IDisposable
             lines.AddRange(launcher.WaitForProbe(TimeSpan.FromMinutes(8))
                 .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries));
             failed = lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase));
-            if (lines.Any(line => line.Equals("d' DACL restored: false", StringComparison.OrdinalIgnoreCase)))
+            if (lines.Any(line => line.StartsWith("L profile unloaded: false", StringComparison.OrdinalIgnoreCase)))
             {
                 failed = true;
-                cleanup = "cleanup failed: d' DACL restore";
+                cleanup = "cleanup failed: L profile unload";
             }
         }
         catch (Exception error)
@@ -381,19 +381,25 @@ internal sealed class PublicationAppLaunch : IDisposable
 
             var rows = new[]
             {
-                new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, false, 0x08000004, true),
-                new DesktopProbeRow("P", DesktopProbeToken.System, false, false, 0x08000004, false),
-                new DesktopProbeRow("b", DesktopProbeToken.FilteredS4u, true, false, 0x08000004, true),
-                new DesktopProbeRow("f", DesktopProbeToken.UnfilteredS4u, false, false, 0x08000004, false),
-                new DesktopProbeRow("g", DesktopProbeToken.FilteredS4u, false, false, 0x0000000C, false),
-                new DesktopProbeRow("d'", DesktopProbeToken.FilteredS4u, false, true, 0x08000004, false)
+                new DesktopProbeRow("a", DesktopProbeToken.FilteredS4u, false, true),
+                new DesktopProbeRow("P", DesktopProbeToken.System, false, false),
+                new DesktopProbeRow("b", DesktopProbeToken.FilteredS4u, true, true),
+                new DesktopProbeRow("P-med", DesktopProbeToken.SystemMedium, false, false),
+                new DesktopProbeRow("f", DesktopProbeToken.UnfilteredS4u, false, false),
+                new DesktopProbeRow("f-high", DesktopProbeToken.UnfilteredS4uHigh, false, false),
+                new DesktopProbeRow("R", DesktopProbeToken.Runner, false, false),
+                new DesktopProbeRow("L", DesktopProbeToken.S4uSource, false, false)
             };
             foreach (var row in rows)
             {
                 try
                 {
-                    RunDesktopProbeRow(row, source, token, runtime, logonSid, userSid, lines,
-                        domain, user, runnerSidValue);
+                    if (row.Name == "L")
+                        RunLoadedProfileDesktopProbeRow(row, source, runtime, user, lines, domain, user,
+                            runnerSidValue);
+                    else
+                        RunDesktopProbeRow(row, source, token, runtime, logonSid, userSid, lines,
+                            domain, user, runnerSidValue);
                 }
                 catch (Exception error)
                 {
@@ -425,13 +431,19 @@ internal sealed class PublicationAppLaunch : IDisposable
         try
         {
             var token = filteredToken;
-            var rowLogonSid = logonSid;
-            var rowUserSid = userSid;
-            if (row.Token == DesktopProbeToken.System)
+            SecurityIdentifier? rowLogonSid = logonSid;
+            SecurityIdentifier? rowUserSid = userSid;
+            if (row.Token is DesktopProbeToken.System or DesktopProbeToken.SystemMedium)
             {
                 ownedToken = CreateSystemPrimaryToken();
                 token = ownedToken;
-                AppendTokenFacts("P", token, lines);
+                if (row.Token == DesktopProbeToken.SystemMedium)
+                {
+                    SetTokenIntegrityLevel(token, new SecurityIdentifier("S-1-16-8192"));
+                    AppendTokenFacts(row.Name, token, lines);
+                    lines.Add(row.Name + " IL readback: RID=0x" + ReadIntegrityRid(token).ToString("X8"));
+                }
+                else AppendTokenFacts(row.Name, token, lines);
             }
             else if (row.Token == DesktopProbeToken.UnfilteredS4u)
             {
@@ -439,13 +451,69 @@ internal sealed class PublicationAppLaunch : IDisposable
                 token = ownedToken;
                 rowLogonSid = GetLogonSid(token);
                 rowUserSid = ReadTokenUserSid(token);
-                AppendTokenFacts("f", token, lines);
+                AppendTokenFacts(row.Name, token, lines);
+                lines.Add(row.Name + " IL readback: RID=0x" + ReadIntegrityRid(token).ToString("X8"));
             }
-
-            if (row.UseServiceDesktop)
+            else if (row.Token == DesktopProbeToken.UnfilteredS4uHigh)
             {
-                RunServiceDesktopProbeRow(row, token, runtime, rowLogonSid, rowUserSid, lines, sensitive);
-                return;
+                ownedToken = DuplicatePrimaryToken(s4uToken, "high integrity S4U token");
+                try
+                {
+                    using var privilege = new PrivilegeScope("Raise validation token integrity", "SeTcbPrivilege");
+                    SetTokenIntegrityLevel(ownedToken, new SecurityIdentifier("S-1-16-12288"));
+                }
+                catch (Exception error)
+                {
+                    lines.Add(row.Name + " IL not raised: " + FormatProbeException(error, sensitive));
+                    lines.Add(row.Name + ": SKIP IL not raised");
+                    return;
+                }
+                token = ownedToken;
+                AppendTokenFacts(row.Name, token, lines);
+                lines.Add(row.Name + " IL readback: RID=0x" + ReadIntegrityRid(token).ToString("X8"));
+            }
+            else if (row.Token == DesktopProbeToken.Runner)
+            {
+                var match = FindRunnerToken(userSid);
+                if (match is null)
+                {
+                    lines.Add("R: no live process");
+                    return;
+                }
+                ownedToken = match.Token;
+                token = ownedToken;
+                lines.Add("R source: " + match.ImageName);
+                rowLogonSid = TryGetProbeLogonSid(token);
+                rowUserSid = ReadTokenUserSid(token);
+                lines.Add("R logon SID: " + (rowLogonSid is null ? "none" : "present"));
+                var session = ReadTokenValue<int>(token, 12, "TokenSessionId");
+                if (session != 0)
+                {
+                    try
+                    {
+                        using var privilege = new PrivilegeScope("Set validation token session", "SeTcbPrivilege");
+                        var targetSession = 0;
+                        if (!SetTokenInformation(token, 12, ref targetSession, sizeof(int)))
+                            throw Failure("SetTokenInformation(TokenSessionId)", Marshal.GetLastWin32Error());
+                        lines.Add("R session: " + session.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                            " -> 0");
+                    }
+                    catch (Exception error)
+                    {
+                        lines.Add("R session: " + FormatProbeException(error, sensitive));
+                        lines.Add("R: SKIP session not set");
+                        return;
+                    }
+                }
+                AppendTokenFacts(row.Name, token, lines);
+            }
+            else if (row.Token == DesktopProbeToken.S4uSource)
+            {
+                token = s4uToken;
+                rowLogonSid = GetLogonSid(token);
+                rowUserSid = ReadTokenUserSid(token);
+                AppendTokenFacts(row.Name, token, lines);
+                lines.Add(row.Name + " IL readback: RID=0x" + ReadIntegrityRid(token).ToString("X8"));
             }
 
             using var securityPrivilege = row.ReadLabels
@@ -453,14 +521,17 @@ internal sealed class PublicationAppLaunch : IDisposable
                 : null;
             var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
             var desktopName = "Publication-" + Guid.NewGuid().ToString("N");
-            using var station = CreateStation(stationName, rowLogonSid,
-                labelAccess: row.ReadLabels, probeAccess: true);
-            using var desktop = CreateDesktopOnStation(station, desktopName, rowLogonSid,
-                labelAccess: row.ReadLabels, probeAccess: true);
+            using var station = row.Token == DesktopProbeToken.Runner
+                ? CreateProbeStation(stationName, rowLogonSid, rowUserSid!, row.ReadLabels)
+                : CreateStation(stationName, rowLogonSid!, labelAccess: row.ReadLabels, probeAccess: true);
+            using var desktop = row.Token == DesktopProbeToken.Runner
+                ? CreateProbeDesktopOnStation(station, desktopName, rowLogonSid, rowUserSid!, row.ReadLabels)
+                : CreateDesktopOnStation(station, desktopName, rowLogonSid!,
+                    labelAccess: row.ReadLabels, probeAccess: true);
 
             if (row.Name == "a")
                 lines.Add("logon SID == station DACL ACE SID: " +
-                    ReadDaclContainsSid(station, rowLogonSid).ToString().ToLowerInvariant());
+                    ReadDaclContainsSid(station, rowLogonSid!).ToString().ToLowerInvariant());
 
             if (row.AddMediumLabel)
             {
@@ -503,6 +574,74 @@ internal sealed class PublicationAppLaunch : IDisposable
         finally { ownedToken?.Dispose(); }
     }
 
+    private static void RunLoadedProfileDesktopProbeRow(DesktopProbeRow row, SafeAccessTokenHandle token,
+        string runtime, string user, List<string> lines, params string[] sensitive)
+    {
+        IntPtr profile = IntPtr.Zero;
+        try
+        {
+            var info = new ProfileInfo
+            {
+                Size = Marshal.SizeOf<ProfileInfo>(),
+                Flags = 1,
+                UserName = user
+            };
+            try
+            {
+                using var privilege = new PrivilegeScope("Load validation user profile",
+                    "SeRestorePrivilege", "SeBackupPrivilege");
+                if (LoadUserProfile(token, ref info))
+                {
+                    profile = info.Profile;
+                    if (profile == IntPtr.Zero)
+                        lines.Add("L profile loaded: false; " + FormatProbeException(
+                            new InvalidOperationException("PROFILEINFO returned no profile handle."), sensitive));
+                    else
+                        lines.Add("L profile loaded: true");
+                }
+                else
+                {
+                    var code = Marshal.GetLastWin32Error();
+                    lines.Add("L profile loaded: false; " + FormatProbeException(
+                        Failure("LoadUserProfileW", code), sensitive));
+                }
+            }
+            catch (Exception error)
+            {
+                lines.Add("L profile loaded: false; " + FormatProbeException(error, sensitive));
+            }
+            RunDesktopProbeRow(row, token, token, runtime, GetLogonSid(token), ReadTokenUserSid(token),
+                lines, sensitive);
+        }
+        finally
+        {
+            if (profile == IntPtr.Zero)
+            {
+                lines.Add("L profile unloaded: true (no profile handle)");
+            }
+            else
+            {
+                try
+                {
+                    using var privilege = new PrivilegeScope("Unload validation user profile",
+                        "SeRestorePrivilege", "SeBackupPrivilege");
+                    if (UnloadUserProfile(token, profile))
+                        lines.Add("L profile unloaded: true");
+                    else
+                    {
+                        var code = Marshal.GetLastWin32Error();
+                        lines.Add("L profile unloaded: false; " + FormatProbeException(
+                            Failure("UnloadUserProfile", code), sensitive));
+                    }
+                }
+                catch (Exception error)
+                {
+                    lines.Add("L profile unloaded: false; " + FormatProbeException(error, sensitive));
+                }
+            }
+        }
+    }
+
     private static void LaunchDesktopProbeChild(DesktopProbeRow row, SafeAccessTokenHandle token, string runtime,
         string desktopName, List<string> lines, params string[] sensitive)
     {
@@ -525,7 +664,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege"))
             {
                 if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero,
-                    IntPtr.Zero, false, row.CreationFlags, IntPtr.Zero, runtime, ref startup, out info))
+                    IntPtr.Zero, false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
                     createError = Marshal.GetLastWin32Error();
                 else
                 {
@@ -586,23 +725,6 @@ internal sealed class PublicationAppLaunch : IDisposable
             if (cleanupError is not null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupError).Throw();
         }
-    }
-
-    private static string ServiceDesktopPath()
-    {
-        var station = GetProcessWindowStation();
-        if (station == IntPtr.Zero) throw Failure("GetProcessWindowStation", Marshal.GetLastWin32Error());
-        var desktop = GetThreadDesktop(GetCurrentThreadId());
-        if (desktop == IntPtr.Zero) throw Failure("GetThreadDesktop", Marshal.GetLastWin32Error());
-        return GetUserObjectName(station) + "\\" + GetUserObjectName(desktop);
-    }
-
-    private static string GetUserObjectName(IntPtr handle)
-    {
-        var value = new StringBuilder(256);
-        if (!GetUserObjectInformation(handle, 2, value, value.Capacity * 2, out _))
-            throw Failure("GetUserObjectInformation(UOI_NAME)", Marshal.GetLastWin32Error());
-        return value.ToString();
     }
 
     private static void AppendTokenFacts(string name, SafeAccessTokenHandle token, List<string> lines)
@@ -708,19 +830,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         var token = DuplicatePrimaryToken(source, "S4U token");
         try
         {
-            var integrity = new SecurityIdentifier("S-1-16-8192");
-            var sidBytes = new byte[integrity.BinaryLength];
-            integrity.GetBinaryForm(sidBytes, 0);
-            var sid = Marshal.AllocHGlobal(sidBytes.Length);
-            try
-            {
-                Marshal.Copy(sidBytes, 0, sid, sidBytes.Length);
-                var label = new PublicationAccessChecks.GroupInfo { Sid = sid, Attributes = 0x20 };
-                if (!SetTokenInformation(token, 25, ref label,
-                    Marshal.SizeOf<PublicationAccessChecks.GroupInfo>() + sidBytes.Length))
-                    throw Failure("SetTokenInformation(TokenIntegrityLevel)", Marshal.GetLastWin32Error());
-            }
-            finally { Marshal.FreeHGlobal(sid); }
+            SetTokenIntegrityLevel(token, new SecurityIdentifier("S-1-16-8192"));
             return token;
         }
         catch
@@ -730,6 +840,22 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
     }
 
+    private static void SetTokenIntegrityLevel(SafeAccessTokenHandle token, SecurityIdentifier integrity)
+    {
+        var sidBytes = new byte[integrity.BinaryLength];
+        integrity.GetBinaryForm(sidBytes, 0);
+        var sid = Marshal.AllocHGlobal(sidBytes.Length);
+        try
+        {
+            Marshal.Copy(sidBytes, 0, sid, sidBytes.Length);
+            var label = new PublicationAccessChecks.GroupInfo { Sid = sid, Attributes = 0x20 };
+            if (!SetTokenInformation(token, 25, ref label,
+                Marshal.SizeOf<PublicationAccessChecks.GroupInfo>() + sidBytes.Length))
+                throw Failure("SetTokenInformation(TokenIntegrityLevel)", Marshal.GetLastWin32Error());
+        }
+        finally { Marshal.FreeHGlobal(sid); }
+    }
+
     private static SafeAccessTokenHandle DuplicatePrimaryToken(SafeAccessTokenHandle source, string name)
     {
         if (!DuplicateTokenEx(source, 0x0000008B, IntPtr.Zero, 2, 1, out var token))
@@ -737,6 +863,61 @@ internal sealed class PublicationAppLaunch : IDisposable
         if (!token.IsInvalid) return token;
         token.Dispose();
         throw new InvalidOperationException("DuplicateTokenEx(" + name + ") returned an invalid token.");
+    }
+
+    private static SafeAccessTokenHandle DuplicateProbePrimaryToken(SafeAccessTokenHandle source,
+        string name, uint desiredAccess)
+    {
+        if (!DuplicateTokenEx(source, desiredAccess, IntPtr.Zero, 2, 1, out var token))
+            throw Failure("DuplicateTokenEx(" + name + ")", Marshal.GetLastWin32Error());
+        if (!token.IsInvalid) return token;
+        token.Dispose();
+        throw new InvalidOperationException("DuplicateTokenEx(" + name + ") returned an invalid token.");
+    }
+
+    private static RunnerTokenSource? FindRunnerToken(SecurityIdentifier userSid)
+    {
+        Process[] processes;
+        try { processes = Process.GetProcesses(); }
+        catch { return null; }
+        try
+        {
+            foreach (var process in processes)
+            {
+                if (process.Id == Environment.ProcessId) continue;
+                SafeProcessHandle processHandle;
+                try { processHandle = OpenProcess(0x1000, false, checked((uint)process.Id)); }
+                catch { continue; }
+                using (processHandle)
+                {
+                    if (processHandle.IsInvalid) continue;
+                    if (!OpenProcessToken(processHandle.DangerousGetHandle(), 0x0000000A, out var source))
+                    {
+                        source?.Dispose();
+                        continue;
+                    }
+                    using (source)
+                    {
+                        try
+                        {
+                            if (ReadTokenUserSid(source) != userSid) continue;
+                        }
+                        catch { continue; }
+                        var name = "unknown";
+                        try { name = Path.GetFileName(process.ProcessName) ?? "unknown"; }
+                        catch (InvalidOperationException) { name = "unknown"; }
+                        catch (Win32Exception) { name = "unknown"; }
+                        return new RunnerTokenSource(
+                            DuplicateProbePrimaryToken(source, "runner process token", 0x0000018B), name);
+                    }
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            foreach (var process in processes) process.Dispose();
+        }
     }
 
     private static bool ReadDaclContainsSid(SafeHandle handle, SecurityIdentifier target)
@@ -774,137 +955,6 @@ internal sealed class PublicationAppLaunch : IDisposable
         var flags = unchecked((uint)Marshal.ReadInt32(ace, 8));
         var sidOffset = 12 + ((flags & 1) != 0 ? 16 : 0) + ((flags & 2) != 0 ? 16 : 0);
         return aceSize >= sidOffset + 8 ? sidOffset : -1;
-    }
-
-    private static void RunServiceDesktopProbeRow(DesktopProbeRow row, SafeAccessTokenHandle token,
-        string runtime, SecurityIdentifier logonSid, SecurityIdentifier userSid, List<string> lines,
-        params string[] sensitive)
-    {
-        SafeWindowStationHandle? station = null;
-        SafeDesktopHandle? desktop = null;
-        ProbeDaclSnapshot? stationDacl = null;
-        ProbeDaclSnapshot? desktopDacl = null;
-        IntPtr stationGrantedDacl = IntPtr.Zero;
-        IntPtr desktopGrantedDacl = IntPtr.Zero;
-        var granted = false;
-        var restored = true;
-        try
-        {
-            var path = ServiceDesktopPath();
-            var separator = path.IndexOf('\\');
-            if (separator <= 0 || separator == path.Length - 1)
-                throw new InvalidOperationException("The service desktop path is invalid.");
-            var stationName = path[..separator];
-            var desktopName = path[(separator + 1)..];
-            station = OpenWindowStationNative(stationName, false, 0x00060000);
-            if (station.IsInvalid) throw Failure("OpenWindowStationW(service)", Marshal.GetLastWin32Error());
-            desktop = OpenDesktopNative(desktopName, 0, false, 0x00060000);
-            if (desktop.IsInvalid) throw Failure("OpenDesktopW(service)", Marshal.GetLastWin32Error());
-            stationDacl = CaptureProbeDacl(station, 6, "service window station");
-            desktopDacl = CaptureProbeDacl(desktop, 6, "service desktop");
-            stationGrantedDacl = AddProbeAccess(stationDacl.Dacl, userSid, logonSid, 0x37f);
-            desktopGrantedDacl = AddProbeAccess(desktopDacl.Dacl, userSid, logonSid, 0x1ff);
-            SetProbeDacl(stationDacl, stationGrantedDacl, "service window station");
-            SetProbeDacl(desktopDacl, desktopGrantedDacl, "service desktop");
-            granted = true;
-            lines.Add("d' granted: true");
-            LaunchDesktopProbeChild(row, token, runtime, path, lines, sensitive);
-        }
-        catch (Exception error)
-        {
-            if (granted)
-                lines.Add("d': " + FormatProbeException(error, sensitive) + "; child exit code unavailable");
-            else
-            {
-                lines.Add("d' granted: false; " + FormatProbeException(error, sensitive));
-                lines.Add("d': SKIP not granted");
-            }
-        }
-        finally
-        {
-            foreach (var snapshot in new[] { desktopDacl, stationDacl })
-            {
-                if (snapshot is null) continue;
-                try { SetProbeDacl(snapshot, snapshot.Dacl, snapshot.Name); }
-                catch (Exception error)
-                {
-                    restored = false;
-                    lines.Add("d' DACL restore failed: " + FormatProbeException(error, sensitive));
-                }
-            }
-            lines.Add("d' DACL restored: " + restored.ToString().ToLowerInvariant());
-            if (desktopGrantedDacl != IntPtr.Zero) LocalFreeNative(desktopGrantedDacl);
-            if (stationGrantedDacl != IntPtr.Zero) LocalFreeNative(stationGrantedDacl);
-            desktopDacl?.Dispose();
-            stationDacl?.Dispose();
-            desktop?.Dispose();
-            station?.Dispose();
-        }
-    }
-
-    private static ProbeDaclSnapshot CaptureProbeDacl(SafeHandle handle, uint objectType, string name)
-    {
-        var error = GetSecurityInfo(handle, objectType, 0x4, out _, out _, out var dacl, out _,
-            out var descriptor);
-        if (error != 0)
-        {
-            if (descriptor != IntPtr.Zero) LocalFreeNative(descriptor);
-            throw ProbeWin32Failure("GetSecurityInfo(" + name + " DACL)", (int)error,
-                "GetSecurityInfo(" + name + " DACL) failed.");
-        }
-        return new ProbeDaclSnapshot(handle, objectType, name, descriptor, dacl);
-    }
-
-    private static IntPtr AddProbeAccess(IntPtr oldDacl, SecurityIdentifier userSid,
-        SecurityIdentifier logonSid, uint access)
-    {
-        var userBytes = new byte[userSid.BinaryLength];
-        var logonBytes = new byte[logonSid.BinaryLength];
-        userSid.GetBinaryForm(userBytes, 0);
-        logonSid.GetBinaryForm(logonBytes, 0);
-        var userBuffer = Marshal.AllocHGlobal(userBytes.Length);
-        var logonBuffer = Marshal.AllocHGlobal(logonBytes.Length);
-        try
-        {
-            Marshal.Copy(userBytes, 0, userBuffer, userBytes.Length);
-            Marshal.Copy(logonBytes, 0, logonBuffer, logonBytes.Length);
-            var entries = new[]
-            {
-                MakeExplicitAccess(access, userBuffer),
-                MakeExplicitAccess(access, logonBuffer)
-            };
-            var error = SetEntriesInAcl(2, entries, oldDacl, out var newDacl);
-            if (error != 0)
-            {
-                if (newDacl != IntPtr.Zero) LocalFreeNative(newDacl);
-                throw ProbeWin32Failure("SetEntriesInAclW", (int)error, "SetEntriesInAclW failed.");
-            }
-            if (newDacl == IntPtr.Zero)
-                throw new InvalidOperationException("SetEntriesInAclW returned no DACL.");
-            return newDacl;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(logonBuffer);
-            Marshal.FreeHGlobal(userBuffer);
-        }
-    }
-
-    private static ExplicitAccess MakeExplicitAccess(uint access, IntPtr sid) => new()
-    {
-        Permissions = access,
-        AccessMode = 1,
-        Inheritance = 0,
-        Trustee = new Trustee { Form = 0, Type = 0, Name = sid }
-    };
-
-    private static void SetProbeDacl(ProbeDaclSnapshot snapshot, IntPtr dacl, string name)
-    {
-        var error = SetSecurityInfo(snapshot.Handle, snapshot.ObjectType, 0x4, IntPtr.Zero, IntPtr.Zero,
-            dacl, IntPtr.Zero);
-        if (error != 0)
-            throw ProbeWin32Failure("SetSecurityInfo(" + name + " DACL)", (int)error,
-                "SetSecurityInfo(" + name + " DACL) failed.");
     }
 
     private static SecurityIdentifier ReadTokenUserSid(SafeAccessTokenHandle token)
@@ -1065,11 +1115,17 @@ internal sealed class PublicationAppLaunch : IDisposable
     {
         FilteredS4u,
         System,
-        UnfilteredS4u
+        SystemMedium,
+        UnfilteredS4u,
+        UnfilteredS4uHigh,
+        Runner,
+        S4uSource
     }
 
     private sealed record DesktopProbeRow(string Name, DesktopProbeToken Token, bool AddMediumLabel,
-        bool UseServiceDesktop, uint CreationFlags, bool ReadLabels);
+        bool ReadLabels);
+
+    private sealed record RunnerTokenSource(SafeAccessTokenHandle Token, string ImageName);
 
     private static SafeAccessTokenHandle CreateS4UToken(string domain, string user)
     {
@@ -1247,6 +1303,84 @@ internal sealed class PublicationAppLaunch : IDisposable
         return descriptor;
     }
 
+    private static SafeWindowStationHandle CreateProbeStation(string name, SecurityIdentifier? logonSid,
+        SecurityIdentifier userSid, bool labelAccess)
+    {
+        var descriptor = CreateProbeDescriptor(logonSid, userSid, 0x37f);
+        try
+        {
+            var attributes = new PublicationAccessChecks.NativeSecurityAttributes
+            {
+                Length = Marshal.SizeOf<PublicationAccessChecks.NativeSecurityAttributes>(),
+                Descriptor = descriptor
+            };
+            var station = CreateWindowStationNative(name, 0,
+                0x37fu | 0x000A0000u | (labelAccess ? 0x01000000u : 0u), ref attributes);
+            if (station.IsInvalid) throw Failure("CreateWindowStationW", Marshal.GetLastWin32Error());
+            return station;
+        }
+        finally { PublicationAccessChecks.LocalFree(descriptor); }
+    }
+
+    private static SafeDesktopHandle CreateProbeDesktopOnStation(SafeWindowStationHandle station,
+        string desktopName, SecurityIdentifier? logonSid, SecurityIdentifier userSid, bool labelAccess)
+    {
+        var previous = GetProcessWindowStation();
+        if (previous == IntPtr.Zero) throw Failure("GetProcessWindowStation", Marshal.GetLastWin32Error());
+        if (!SetProcessWindowStation(station.DangerousGetHandle()))
+            throw Failure("SetProcessWindowStation(private)", Marshal.GetLastWin32Error());
+        SafeDesktopHandle? desktop = null;
+        Exception? failure = null;
+        try
+        {
+            var descriptor = CreateProbeDescriptor(logonSid, userSid, 0x1ff);
+            try
+            {
+                var attributes = new PublicationAccessChecks.NativeSecurityAttributes
+                {
+                    Length = Marshal.SizeOf<PublicationAccessChecks.NativeSecurityAttributes>(),
+                    Descriptor = descriptor
+                };
+                desktop = CreateDesktopNative(desktopName, IntPtr.Zero, IntPtr.Zero,
+                    0, 0x1ffu | 0x000A0000u | (labelAccess ? 0x01000000u : 0u), ref attributes);
+                if (desktop.IsInvalid)
+                    throw Failure("CreateDesktopW", Marshal.GetLastWin32Error());
+            }
+            finally { PublicationAccessChecks.LocalFree(descriptor); }
+        }
+        catch (Exception error) { failure = error; }
+        if (failure is not null) failure = DisposeOwned(failure, desktop);
+        var restoreFailedWithoutOriginal = failure is null;
+        try
+        {
+            if (!SetProcessWindowStation(previous))
+                throw Failure("SetProcessWindowStation(restore)", Marshal.GetLastWin32Error());
+        }
+        catch (Exception error)
+        {
+            failure = CombineFailure(failure, error);
+            if (restoreFailedWithoutOriginal) failure = DisposeOwned(failure, desktop);
+        }
+        if (failure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return desktop!;
+    }
+
+    private static IntPtr CreateProbeDescriptor(SecurityIdentifier? logonSid, SecurityIdentifier userSid,
+        uint access)
+    {
+        var sddl = "D:P";
+        if (logonSid is not null)
+            sddl += "(A;;0x" + access.ToString("X8") + ";;;" + logonSid.Value + ")";
+        sddl += "(A;;0x" + access.ToString("X8") + ";;;" + userSid.Value + ")";
+        sddl += "(A;;0x" + (access | 0x000A0000u).ToString("X8") + ";;;SY)";
+        if (!PublicationAccessChecks.ConvertStringSecurityDescriptorToSecurityDescriptor(
+            sddl, 1, out var descriptor, IntPtr.Zero))
+            throw Failure("ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                Marshal.GetLastWin32Error());
+        return descriptor;
+    }
+
     private static IDisposable OwnJob(SafeProcessHandle process)
     {
         try { return ProcessJob.OwnRead(process); }
@@ -1293,6 +1427,29 @@ internal sealed class PublicationAppLaunch : IDisposable
                     return new SecurityIdentifier(entry.Sid);
             }
             throw new InvalidOperationException("The S4U token has no logon SID.");
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static SecurityIdentifier? TryGetProbeLogonSid(SafeAccessTokenHandle token)
+    {
+        var size = GetTokenInfoSize(token, 2, "TokenGroups");
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!GetTokenInformation(token, 2, buffer, size, out _))
+                throw Failure("GetTokenInformation(TokenGroups)", Marshal.GetLastWin32Error());
+            var count = Marshal.ReadInt32(buffer);
+            var offset = Marshal.OffsetOf<TokenGroupsHeader>(nameof(TokenGroupsHeader.First)).ToInt32();
+            var entrySize = Marshal.SizeOf<PublicationAccessChecks.GroupInfo>();
+            for (var index = 0; index < count; index++)
+            {
+                var entry = Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(
+                    IntPtr.Add(buffer, offset + index * entrySize));
+                if ((entry.Attributes & 0xc0000000) == 0xc0000000)
+                    return new SecurityIdentifier(entry.Sid);
+            }
+            return null;
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
@@ -1483,21 +1640,6 @@ internal sealed class PublicationAppLaunch : IDisposable
         internal uint? NativeStatus { get; } = nativeStatus;
     }
 
-    private sealed class ProbeDaclSnapshot(SafeHandle handle, uint objectType, string name,
-        IntPtr descriptor, IntPtr dacl) : IDisposable
-    {
-        internal SafeHandle Handle { get; } = handle;
-        internal uint ObjectType { get; } = objectType;
-        internal string Name { get; } = name;
-        internal IntPtr Descriptor { get; } = descriptor;
-        internal IntPtr Dacl { get; } = dacl;
-
-        public void Dispose()
-        {
-            if (Descriptor != IntPtr.Zero) LocalFreeNative(Descriptor);
-        }
-    }
-
     private sealed class NativeLsaString : IDisposable
     {
         private readonly IntPtr buffer;
@@ -1583,27 +1725,21 @@ internal sealed class PublicationAppLaunch : IDisposable
         internal PrivilegeChecks.PrivilegeLuid ModifiedId;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProfileInfo
+    {
+        internal int Size;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? UserName;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? ProfilePath;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? DefaultPath;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? ServerName;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? PolicyPath;
+        internal IntPtr Profile;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct TokenGroupsHeader { internal uint Count; internal PublicationAccessChecks.GroupInfo First; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Trustee
-    {
-        internal IntPtr MultipleTrustee;
-        internal int MultipleTrusteeOperation;
-        internal int Form;
-        internal int Type;
-        internal IntPtr Name;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ExplicitAccess
-    {
-        internal uint Permissions;
-        internal int AccessMode;
-        internal uint Inheritance;
-        internal Trustee Trustee;
-    }
 
     [DllImport("secur32.dll", SetLastError = false)]
     private static extern uint LsaRegisterLogonProcess(ref LsaString name, out IntPtr handle,
@@ -1635,6 +1771,10 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool OpenProcessToken(IntPtr process, uint desiredAccess,
         out SafeAccessTokenHandle token);
@@ -1646,6 +1786,10 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int informationClass,
         ref PublicationAccessChecks.GroupInfo information, int informationLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int informationClass,
+        ref int information, int informationLength);
 
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode,
         SetLastError = true)]
@@ -1665,16 +1809,6 @@ internal sealed class PublicationAppLaunch : IDisposable
     private static extern SafeDesktopHandle CreateDesktopNative(string name, IntPtr device,
         IntPtr mode, uint flags, uint desiredAccess,
         ref PublicationAccessChecks.NativeSecurityAttributes attributes);
-
-    [DllImport("user32.dll", EntryPoint = "OpenWindowStationW", CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    private static extern SafeWindowStationHandle OpenWindowStationNative(string name,
-        [MarshalAs(UnmanagedType.Bool)] bool inherit, uint desiredAccess);
-
-    [DllImport("user32.dll", EntryPoint = "OpenDesktopW", CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    private static extern SafeDesktopHandle OpenDesktopNative(string name, uint flags,
-        [MarshalAs(UnmanagedType.Bool)] bool inherit, uint desiredAccess);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr GetProcessWindowStation();
@@ -1706,10 +1840,6 @@ internal sealed class PublicationAppLaunch : IDisposable
     private static extern uint SetSecurityInfo(SafeHandle handle, uint objectType,
         uint securityInformation, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
 
-    [DllImport("advapi32.dll", EntryPoint = "SetEntriesInAclW", CharSet = CharSet.Unicode)]
-    private static extern uint SetEntriesInAcl(uint count, [In] ExplicitAccess[] entries, IntPtr oldAcl,
-        out IntPtr newAcl);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool InitializeAcl(IntPtr acl, uint length, uint revision);
@@ -1719,17 +1849,15 @@ internal sealed class PublicationAppLaunch : IDisposable
     private static extern bool AddMandatoryAce(IntPtr acl, uint revision, uint aceFlags,
         uint mandatoryPolicy, IntPtr sid);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr GetThreadDesktop(uint threadId);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DllImport("userenv.dll", EntryPoint = "LoadUserProfileW", CharSet = CharSet.Unicode,
+        SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetUserObjectInformation(IntPtr handle, int index,
-        StringBuilder value, int length, out int needed);
+    private static extern bool LoadUserProfile(SafeAccessTokenHandle token, ref ProfileInfo profile);
 
-    [DllImport("kernel32.dll")]
+    [DllImport("userenv.dll", EntryPoint = "UnloadUserProfile", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnloadUserProfile(SafeAccessTokenHandle token, IntPtr profile);
+
+    [DllImport("kernel32.dll", EntryPoint = "LocalFree")]
     private static extern IntPtr LocalFreeNative(IntPtr memory);
 }
