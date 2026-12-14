@@ -46,12 +46,12 @@ suite_cases = {
 def powershell_literal(value):
     return "'" + value.replace("'", "''") + "'"
 
-def recovery_redaction_body(profile, user, machine, text, expected):
+def recovery_redaction_body(profile, user, machine, text, expected, dns=''):
     return "\n".join((
         f"$env:USERPROFILE={powershell_literal(profile)}",
         f"$env:USERNAME={powershell_literal(user)}",
         f"$env:COMPUTERNAME={powershell_literal(machine)}",
-        f"$actual=Protect-RecoveryText {powershell_literal(text)}",
+        f"$actual=Protect-RecoveryText {powershell_literal(text)} -DnsHostName {powershell_literal(dns)}",
         f"if($actual -cne {powershell_literal(expected)}){{throw 'Recovery text differs from the expected redaction'}}",
         "'PASS recovery text redaction'",
     ))
@@ -83,6 +83,27 @@ for name, profile, user, machine, text, expected in (
     ('suite-redaction-ampersand-escape', '', 'privacybadger', '', r'a=\u0026privacybadger', r'a=\u0026<user>'),
 ):
     suite_cases[name] = ('recovery-redaction', recovery_redaction_body(profile, user, machine, text, expected), 'PASS', False)
+
+for name, profile, user, machine, dns, text, expected in (
+    ('suite-redaction-dns-machine-longer', '', '', 'PRIVACY-WORKSTA', 'privacy-workstation01', 'host=privacy-workstation01; unrelated=keep', 'host=<machine>; unrelated=keep'),
+    ('suite-redaction-dns-machine-equal', '', '', 'PRIVACY-PC', 'privacy-pc', 'host=privacy-pc; unrelated=keep', 'host=<machine>; unrelated=keep'),
+):
+    suite_cases[name] = ('recovery-redaction', recovery_redaction_body(profile, user, machine, text, expected, dns), 'PASS', False)
+
+long_run_text = 'a' + '\\' * 20000 + 'b'
+long_run_body = "\n".join((
+    "$env:USERPROFILE=''",
+    "$env:USERNAME=''",
+    "$env:COMPUTERNAME=''",
+    f"$text={powershell_literal(long_run_text)}",
+    "$timer=[Diagnostics.Stopwatch]::StartNew()",
+    "$actual=Protect-RecoveryText $text -DnsHostName ''",
+    "$timer.Stop()",
+    "if($actual -cne $text){throw 'Recovery text differs from the expected redaction'}",
+    "if($timer.Elapsed.TotalMilliseconds -gt 1000){throw ('Recovery text redaction exceeded 1000 ms: '+$timer.Elapsed.TotalMilliseconds.ToString('F3')+' ms')}",
+    "'PASS recovery text long backslash run elapsed='+$timer.Elapsed.TotalMilliseconds.ToString('F3')+' ms'",
+))
+suite_cases['suite-redaction-long-backslash-run'] = ('recovery-redaction', long_run_body, 'PASS', False)
 
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:

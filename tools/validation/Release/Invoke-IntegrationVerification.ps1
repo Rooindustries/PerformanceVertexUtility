@@ -445,11 +445,12 @@ function Get-RecoveryRows([string]$Path) {
 function Recovery-Lines($Rows,[switch]$DataOnly) {
     @($Rows|ForEach-Object {if($DataOnly){[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256}|ConvertTo-Json -Compress}else{[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256;sddl=$_.sddl;control=$_.control}|ConvertTo-Json -Compress}})
 }
-function Protect-RecoveryText([string]$Text) {
+function Protect-RecoveryText([string]$Text,[string]$DnsHostName=[System.Net.Dns]::GetHostName()) {
     $identities=@(
         [pscustomobject]@{Value=$env:USERPROFILE;Mask='<profile>';Order=0},
         [pscustomobject]@{Value=$env:USERNAME;Mask='<user>';Order=1},
-        [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>';Order=2}
+        [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>';Order=2},
+        [pscustomobject]@{Value=$DnsHostName;Mask='<machine>';Order=2}
     )
     $identities=@($identities|Sort-Object @{Expression={([string]$_.Value).Length};Descending=$true},@{Expression={$_.Order};Ascending=$true})
     $recoveryMatches=[Collections.Generic.List[object]]::new()
@@ -488,7 +489,7 @@ function Protect-RecoveryText([string]$Text) {
         foreach($code in $codes){$forms.Add([regex]::Escape(('\u'+$code.ToString('x4'))))}
         $usersCharacters.Add('(?:'+($forms -join '|')+')')
     }
-    $separator='(?:\\u005c|\\u002f|\\/|\\+(?!u[0-9a-f]{4})|/)'
+    $separator='(?:\\u005c|\\u002f|\\/|(?<!\\)\\+(?!u[0-9a-f]{4})|/)'
     $jsonQuote=[regex]::Escape('\"')
     $unicodeQuote=[regex]::Escape('\u0022')
     $segment='(?:(?!'+$separator+'|'+$jsonQuote+'|'+$unicodeQuote+'|")(?:(?:\\u[0-9a-f]{4})|[^\\/"]))+'
