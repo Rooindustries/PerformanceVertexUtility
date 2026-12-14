@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -25,6 +24,7 @@ internal sealed class PublicationAppLaunch : IDisposable
     private readonly string errorPath;
     private readonly string launchResultPath;
     private readonly string taskName = "RooIndustries-Publication-" + Guid.NewGuid().ToString("N");
+    private readonly List<object> parts = new();
     private object? scheduler;
     private object? folder;
     private object? registeredTask;
@@ -55,59 +55,43 @@ internal sealed class PublicationAppLaunch : IDisposable
         var command = PublicationAccessChecks.ValidationCommand(runtime,
             "--publication-app-launcher", account.Domain, account.User, runtime, inputPath, savePath,
             readyPath, goPath, errorPath, launchResultPath);
-        object? definition = null;
-        object? registrationInfo = null;
-        object? principal = null;
-        object? settings = null;
-        object? actions = null;
-        object? action = null;
-        try
-        {
-            var type = Type.GetTypeFromProgID("Schedule.Service", true)!;
-            scheduler = Activator.CreateInstance(type) ??
-                throw new InvalidOperationException("Task Scheduler could not be created.");
-            Call(scheduler, "Connect");
-            folder = Call(scheduler, "GetFolder", @"\") ??
-                throw new InvalidOperationException("Task Scheduler returned no root folder.");
-            definition = Call(scheduler, "NewTask", 0) ??
-                throw new InvalidOperationException("Task Scheduler returned no task definition.");
-            registrationInfo = Get(definition, "RegistrationInfo");
-            Set(registrationInfo, "Description", "Publication access validation launcher");
-            principal = Get(definition, "Principal");
-            Set(principal, "UserId", "SYSTEM");
-            Set(principal, "LogonType", 5);
-            Set(principal, "RunLevel", 1);
-            settings = Get(definition, "Settings");
-            Set(settings, "Enabled", true);
-            Set(settings, "AllowDemandStart", true);
-            Set(settings, "DisallowStartIfOnBatteries", false);
-            Set(settings, "StopIfGoingOnBatteries", false);
-            Set(settings, "ExecutionTimeLimit", "PT10M");
-            Set(settings, "MultipleInstances", 2);
-            actions = Get(definition, "Actions") ??
-                throw new InvalidOperationException("Task Scheduler returned no actions.");
-            action = Call(actions, "Create", 0);
-            Set(action, "Path", command.Executable);
-            Set(action, "Arguments", command.Arguments);
-            Set(action, "WorkingDirectory", runtime);
-            registeredTask = Call(folder, "RegisterTaskDefinition", taskName, definition, 2,
-                "SYSTEM", null, 5, null) ??
-                throw new InvalidOperationException("Task Scheduler returned no registered task.");
-            registered = true;
-            started = Stopwatch.StartNew();
-            runRequested = true;
-            runningTask = Call(registeredTask, "Run", new object?[] { null }) ??
-                throw new InvalidOperationException("Task Scheduler returned no running task.");
-        }
-        finally
-        {
-            Release(action);
-            Release(actions);
-            Release(settings);
-            Release(principal);
-            Release(registrationInfo);
-            Release(definition);
-        }
+        var type = Type.GetTypeFromProgID("Schedule.Service", true)!;
+        scheduler = Own(Activator.CreateInstance(type) ??
+            throw new InvalidOperationException("Task Scheduler could not be created."));
+        RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "Connect");
+        folder = Own(RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "GetFolder", @"\") ??
+            throw new InvalidOperationException("Task Scheduler returned no root folder."));
+        var definition = Own(RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "NewTask", 0) ??
+            throw new InvalidOperationException("Task Scheduler returned no task definition."));
+        var registrationInfo = Part(definition, "RegistrationInfo", "Description");
+        RooIndustriesTaskSchedulerTypeInfo.Set(registrationInfo, "Description",
+            "Publication access validation launcher");
+        var principal = Part(definition, "Principal", "UserId");
+        RooIndustriesTaskSchedulerTypeInfo.Set(principal, "UserId", "SYSTEM");
+        RooIndustriesTaskSchedulerTypeInfo.Set(principal, "LogonType", 5);
+        RooIndustriesTaskSchedulerTypeInfo.Set(principal, "RunLevel", 1);
+        var settings = Part(definition, "Settings", "Enabled");
+        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "Enabled", true);
+        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "AllowDemandStart", true);
+        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "DisallowStartIfOnBatteries", false);
+        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "StopIfGoingOnBatteries", false);
+        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "ExecutionTimeLimit", "PT10M");
+        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "MultipleInstances", 2);
+        var actions = Own(RooIndustriesTaskSchedulerTypeInfo.Get(definition, "Actions") ??
+            throw new InvalidOperationException("Task Scheduler returned no actions."));
+        var action = Own(RooIndustriesTaskSchedulerTypeInfo.Call(actions, "Create", 0) ??
+            throw new InvalidOperationException("Task Scheduler returned no Path."));
+        RooIndustriesTaskSchedulerTypeInfo.Set(action, "Path", command.Executable);
+        RooIndustriesTaskSchedulerTypeInfo.Set(action, "Arguments", command.Arguments);
+        RooIndustriesTaskSchedulerTypeInfo.Set(action, "WorkingDirectory", runtime);
+        registeredTask = Own(RooIndustriesTaskSchedulerTypeInfo.Call(folder, "RegisterTaskDefinition", taskName,
+            definition, 2, "SYSTEM", null, 5, null) ??
+            throw new InvalidOperationException("Task Scheduler returned no registered task."));
+        registered = true;
+        started = Stopwatch.StartNew();
+        runRequested = true;
+        runningTask = Own(RooIndustriesTaskSchedulerTypeInfo.Call(registeredTask, "Run", new object?[] { null }) ??
+            throw new InvalidOperationException("Task Scheduler returned no running task."));
     }
 
     internal PublicationTokenFacts WaitForReady(TimeSpan timeout)
@@ -194,14 +178,6 @@ internal sealed class PublicationAppLaunch : IDisposable
             using var station = CreateStation(stationName, logonSid);
             stage = "SetProcessWindowStation";
             using var desktop = CreateDesktopOnStation(station, desktopName, logonSid);
-            stage = "CreateJobObjectW";
-            using var job = CreateJob();
-            var limits = new JobExtendedLimitInformation();
-            limits.Basic.LimitFlags = 0x2000;
-            if (!SetInformationJobObject(job, 9, ref limits,
-                Marshal.SizeOf<JobExtendedLimitInformation>()))
-                throw Failure("SetInformationJobObject", Marshal.GetLastWin32Error());
-
             stage = "CreateProcessAsUserW";
             var command = PublicationAccessChecks.ValidationCommand(runtime,
                 "--publication-app-save-child", inputPath, savePath, readyPath, goPath, errorPath);
@@ -209,12 +185,12 @@ internal sealed class PublicationAppLaunch : IDisposable
             var desktopPath = Marshal.StringToHGlobalUni(stationName + "\\" + desktopName);
             try
             {
-                var startup = new StartupInfo
+                var startup = new PublicationAccessChecks.StartupInfo
                 {
-                    Size = (uint)Marshal.SizeOf<StartupInfo>(),
+                    Size = (uint)Marshal.SizeOf<PublicationAccessChecks.StartupInfo>(),
                     Desktop = desktopPath
                 };
-                ProcessInformation info;
+                PublicationAccessChecks.ProcessInformation info;
                 using (new PrivilegeScope("Create a validation app child", "SeAssignPrimaryTokenPrivilege",
                     "SeIncreaseQuotaPrivilege"))
                 {
@@ -222,21 +198,10 @@ internal sealed class PublicationAppLaunch : IDisposable
                         false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
                         throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
                 }
-                using var process = new SafeKernelHandle(info.Process);
-                using var thread = new SafeKernelHandle(info.Thread);
+                using var process = new SafeProcessHandle(info.Process, true);
+                using var thread = new SafeWaitHandle(info.Thread, true);
                 stage = "AssignProcessToJobObject";
-                if (!AssignProcessToJobObject(job, process))
-                {
-                    var error = Marshal.GetLastWin32Error();
-                    if (!TerminateProcess(process, 1))
-                        throw new AggregateException(Failure("AssignProcessToJobObject", error),
-                            Failure("TerminateProcess(app child)", Marshal.GetLastWin32Error()));
-                    var terminated = WaitForSingleObject(process, uint.MaxValue);
-                    if (terminated != 0)
-                        throw new AggregateException(Failure("AssignProcessToJobObject", error),
-                            Failure("WaitForSingleObject(terminated app child)", Marshal.GetLastWin32Error()));
-                    throw Failure("AssignProcessToJobObject", error);
-                }
+                using var job = OwnJob(process);
                 stage = "Write launcher process ID";
                 WriteResult(launchResultPath,
                     new PublicationLaunchResult((int)info.ProcessId, false, null, null, null, null, null));
@@ -244,10 +209,10 @@ internal sealed class PublicationAppLaunch : IDisposable
                 if (ResumeThread(thread) == uint.MaxValue)
                     throw Failure("ResumeThread", Marshal.GetLastWin32Error());
                 stage = "WaitForSingleObject(app child)";
-                var wait = WaitForSingleObject(process, uint.MaxValue);
+                var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), uint.MaxValue);
                 if (wait != 0) throw Failure("WaitForSingleObject(app child)", Marshal.GetLastWin32Error());
                 stage = "GetExitCodeProcess(app child)";
-                if (!GetExitCodeProcess(process, out var exitCode))
+                if (!PublicationAccessChecks.GetExitCodeProcess(process.DangerousGetHandle(), out var exitCode))
                     throw Failure("GetExitCodeProcess(app child)", Marshal.GetLastWin32Error());
                 stage = "Write launcher exit result";
                 WriteResult(launchResultPath,
@@ -368,16 +333,16 @@ internal sealed class PublicationAppLaunch : IDisposable
         var descriptor = CreateDescriptor(logonSid, 0x37f);
         try
         {
-            var attributes = new SecurityAttributes
+            var attributes = new PublicationAccessChecks.NativeSecurityAttributes
             {
-                Length = Marshal.SizeOf<SecurityAttributes>(),
+                Length = Marshal.SizeOf<PublicationAccessChecks.NativeSecurityAttributes>(),
                 Descriptor = descriptor
             };
             var station = CreateWindowStationNative(name, 0, 0x37f, ref attributes);
             if (station.IsInvalid) throw Failure("CreateWindowStationW", Marshal.GetLastWin32Error());
             return station;
         }
-        finally { LocalFree(descriptor); }
+        finally { PublicationAccessChecks.LocalFree(descriptor); }
     }
 
     private static SafeDesktopHandle CreateDesktopOnStation(SafeWindowStationHandle station,
@@ -385,7 +350,7 @@ internal sealed class PublicationAppLaunch : IDisposable
     {
         var previous = GetProcessWindowStation();
         if (previous == IntPtr.Zero) throw Failure("GetProcessWindowStation", Marshal.GetLastWin32Error());
-        if (!SetProcessWindowStation(station))
+        if (!SetProcessWindowStation(station.DangerousGetHandle()))
             throw Failure("SetProcessWindowStation(private)", Marshal.GetLastWin32Error());
         SafeDesktopHandle? desktop = null;
         try
@@ -393,9 +358,9 @@ internal sealed class PublicationAppLaunch : IDisposable
             var descriptor = CreateDescriptor(logonSid, 0x1ff);
             try
             {
-                var attributes = new SecurityAttributes
+                var attributes = new PublicationAccessChecks.NativeSecurityAttributes
                 {
-                    Length = Marshal.SizeOf<SecurityAttributes>(),
+                    Length = Marshal.SizeOf<PublicationAccessChecks.NativeSecurityAttributes>(),
                     Descriptor = descriptor
                 };
                 desktop = CreateDesktopNative(desktopName, IntPtr.Zero, IntPtr.Zero,
@@ -403,7 +368,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 if (desktop.IsInvalid)
                     throw Failure("CreateDesktopW", Marshal.GetLastWin32Error());
             }
-            finally { LocalFree(descriptor); }
+            finally { PublicationAccessChecks.LocalFree(descriptor); }
         }
         catch
         {
@@ -426,17 +391,27 @@ internal sealed class PublicationAppLaunch : IDisposable
     {
         var sddl = "D:P(A;;0x" + access.ToString("X8") + ";;;" + logonSid.Value +
             ")(A;;0x" + access.ToString("X8") + ";;;SY)";
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var descriptor, out _))
+        if (!PublicationAccessChecks.ConvertStringSecurityDescriptorToSecurityDescriptor(
+            sddl, 1, out var descriptor, IntPtr.Zero))
             throw Failure("ConvertStringSecurityDescriptorToSecurityDescriptorW",
                 Marshal.GetLastWin32Error());
         return descriptor;
     }
 
-    private static SafeJobHandle CreateJob()
+    private static IDisposable OwnJob(SafeProcessHandle process)
     {
-        var job = CreateJobObject(IntPtr.Zero, null);
-        if (job.IsInvalid) throw Failure("CreateJobObjectW", Marshal.GetLastWin32Error());
-        return job;
+        try { return ProcessJob.OwnRead(process); }
+        catch (Exception error)
+        {
+            var handle = process.DangerousGetHandle();
+            if (!PublicationAccessChecks.TerminateProcess(handle, 1))
+                throw new AggregateException(error,
+                    Failure("TerminateProcess(app child)", Marshal.GetLastWin32Error()));
+            if (PublicationAccessChecks.WaitForSingleObject(handle, uint.MaxValue) != 0)
+                throw new AggregateException(error,
+                    Failure("WaitForSingleObject(terminated app child)", Marshal.GetLastWin32Error()));
+            throw;
+        }
     }
 
     private static SecurityIdentifier GetLogonSid(SafeAccessTokenHandle token)
@@ -563,95 +538,71 @@ internal sealed class PublicationAppLaunch : IDisposable
         File.Move(temporary, path, true);
     }
 
-    private static object? Call(object target, string name, params object?[] arguments)
+    private object Own(object value)
     {
-        try
-        {
-            return target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target, arguments);
-        }
-        catch (Exception error) { throw SchedulerFailure(name, error); }
+        if (!parts.Any(item => ReferenceEquals(item, value))) parts.Add(value);
+        return value;
     }
 
-    private static object? Get(object target, string name)
-    {
-        try { return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null); }
-        catch (Exception error) { throw SchedulerFailure(name, error); }
-    }
-
-    private static void Set(object? target, string name, object? value)
-    {
-        if (target is null) throw new InvalidOperationException("Task Scheduler returned no " + name + ".");
-        try
-        {
-            target.GetType().InvokeMember(name, BindingFlags.SetProperty, null, target, [value]);
-        }
-        catch (Exception error) { throw SchedulerFailure(name, error); }
-    }
-
-    private static InvalidOperationException SchedulerFailure(string operation, Exception error)
-    {
-        var inner = error is TargetInvocationException { InnerException: Exception cause }
-            ? cause : error;
-        return new InvalidOperationException("Task Scheduler " + operation +
-            " failed with HRESULT 0x" + inner.HResult.ToString("X8") + ".", inner);
-    }
-
-    private static void Release(object? value)
-    {
-        if (value is not null && Marshal.IsComObject(value)) Marshal.FinalReleaseComObject(value);
-    }
+    private object Part(object target, string member, string missing) =>
+        Own(RooIndustriesTaskSchedulerTypeInfo.Get(target, member) ??
+            throw new InvalidOperationException("Task Scheduler returned no " + missing + "."));
 
     public void Dispose()
     {
         var errors = new List<Exception>();
-        if (process is not null)
+        try
         {
-            try
+            if (process is not null)
             {
-                if (!process.HasExited)
+                try
                 {
-                    process.Kill(true);
-                    if (!process.WaitForExit(10000))
-                        throw new TimeoutException("The publication app child did not stop.");
-                }
-            }
-            catch (Exception error) { errors.Add(error); }
-            finally { process.Dispose(); process = null; }
-        }
-        var task = runningTask ?? registeredTask;
-        if (task is not null && runRequested)
-        {
-            try
-            {
-                var state = Convert.ToInt32(Get(task, "State"));
-                if (state is 2 or 4)
-                {
-                    Call(task, "Stop", 0);
-                    var stopped = Stopwatch.StartNew();
-                    while (state is 2 or 4 && stopped.Elapsed < TimeSpan.FromSeconds(10))
+                    if (!process.HasExited)
                     {
-                        Thread.Sleep(50);
-                        state = Convert.ToInt32(Get(task, "State"));
+                        process.Kill(true);
+                        if (!process.WaitForExit(10000))
+                            throw new TimeoutException("The publication app child did not stop.");
                     }
-                    if (state is 2 or 4)
-                        throw new TimeoutException("The SYSTEM publication task did not stop.");
                 }
+                catch (Exception error) { errors.Add(error); }
+                finally { process.Dispose(); process = null; }
             }
-            catch (Exception error) { errors.Add(error); }
+            var task = runningTask ?? registeredTask;
+            if (task is not null && runRequested)
+            {
+                try
+                {
+                    var state = Convert.ToInt32(RooIndustriesTaskSchedulerTypeInfo.Get(task, "State"));
+                    if (state is 2 or 4)
+                    {
+                        RooIndustriesTaskSchedulerTypeInfo.Call(task, "Stop", 0);
+                        var stopped = Stopwatch.StartNew();
+                        while (state is 2 or 4 && stopped.Elapsed < TimeSpan.FromSeconds(10))
+                        {
+                            Thread.Sleep(50);
+                            state = Convert.ToInt32(RooIndustriesTaskSchedulerTypeInfo.Get(task, "State"));
+                        }
+                        if (state is 2 or 4)
+                            throw new TimeoutException("The SYSTEM publication task did not stop.");
+                    }
+                }
+                catch (Exception error) { errors.Add(error); }
+            }
+            if (registered && folder is not null)
+            {
+                try { RooIndustriesTaskSchedulerTypeInfo.Call(folder, "DeleteTask", taskName, 0); }
+                catch (Exception error) { errors.Add(error); }
+            }
         }
-        if (registered && folder is not null)
+        finally
         {
-            try { Call(folder, "DeleteTask", taskName, 0); }
-            catch (Exception error) { errors.Add(error); }
+            foreach (var part in parts.AsEnumerable().Reverse()) Marshal.FinalReleaseComObject(part);
+            parts.Clear();
+            runningTask = null;
+            registeredTask = null;
+            folder = null;
+            scheduler = null;
         }
-        Release(runningTask);
-        Release(registeredTask);
-        Release(folder);
-        Release(scheduler);
-        runningTask = null;
-        registeredTask = null;
-        folder = null;
-        scheduler = null;
         if (errors.Count != 0)
             throw new AggregateException("The publication app launcher cleanup failed.", errors);
     }
@@ -684,18 +635,6 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
 
         public void Dispose() => Marshal.FreeHGlobal(buffer);
-    }
-
-    private sealed class SafeKernelHandle : SafeHandleZeroOrMinusOneIsInvalid
-    {
-        internal SafeKernelHandle(IntPtr handle) : base(true) => SetHandle(handle);
-        protected override bool ReleaseHandle() => CloseHandle(handle);
-    }
-
-    private sealed class SafeJobHandle : SafeHandleZeroOrMinusOneIsInvalid
-    {
-        internal SafeJobHandle() : base(true) { }
-        protected override bool ReleaseHandle() => CloseHandle(handle);
     }
 
     private sealed class SafeWindowStationHandle : SafeHandleZeroOrMinusOneIsInvalid
@@ -770,82 +709,6 @@ internal sealed class PublicationAppLaunch : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct TokenGroupsHeader { internal uint Count; internal SidAndAttributes First; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SecurityAttributes
-    {
-        internal int Length;
-        internal IntPtr Descriptor;
-        internal int Inherit;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfo
-    {
-        internal uint Size;
-        internal IntPtr Reserved;
-        internal IntPtr Desktop;
-        internal IntPtr Title;
-        internal uint X;
-        internal uint Y;
-        internal uint XSize;
-        internal uint YSize;
-        internal uint XCountChars;
-        internal uint YCountChars;
-        internal uint FillAttribute;
-        internal uint Flags;
-        internal ushort ShowWindow;
-        internal ushort Reserved2;
-        internal IntPtr Reserved2Pointer;
-        internal IntPtr StandardInput;
-        internal IntPtr StandardOutput;
-        internal IntPtr StandardError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
-    {
-        internal IntPtr Process;
-        internal IntPtr Thread;
-        internal uint ProcessId;
-        internal uint ThreadId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobBasicLimitInformation
-    {
-        internal long PerProcessUserTimeLimit;
-        internal long PerJobUserTimeLimit;
-        internal uint LimitFlags;
-        internal UIntPtr MinimumWorkingSetSize;
-        internal UIntPtr MaximumWorkingSetSize;
-        internal uint ActiveProcessLimit;
-        internal UIntPtr Affinity;
-        internal uint PriorityClass;
-        internal uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobIoCounters
-    {
-        internal ulong ReadOperationCount;
-        internal ulong WriteOperationCount;
-        internal ulong OtherOperationCount;
-        internal ulong ReadTransferCount;
-        internal ulong WriteTransferCount;
-        internal ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobExtendedLimitInformation
-    {
-        internal JobBasicLimitInformation Basic;
-        internal JobIoCounters Io;
-        internal UIntPtr ProcessMemoryLimit;
-        internal UIntPtr JobMemoryLimit;
-        internal UIntPtr PeakProcessMemoryUsed;
-        internal UIntPtr PeakJobMemoryUsed;
-    }
-
     [DllImport("secur32.dll", SetLastError = false)]
     private static extern uint LsaRegisterLogonProcess(ref LsaString name, out IntPtr handle,
         out uint securityMode);
@@ -873,36 +736,27 @@ internal sealed class PublicationAppLaunch : IDisposable
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass,
         IntPtr information, int informationLength, out int returnedLength);
 
-    [DllImport("advapi32.dll", EntryPoint = "ConvertStringSecurityDescriptorToSecurityDescriptorW",
-        CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
-        uint revision, out IntPtr descriptor, out uint size);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr LocalFree(IntPtr memory);
-
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode,
         SetLastError = true)]
     private static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application,
         StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,
-        uint creationFlags, IntPtr environment, string currentDirectory, ref StartupInfo startup,
-        out ProcessInformation process);
+        uint creationFlags, IntPtr environment, string currentDirectory,
+        ref PublicationAccessChecks.StartupInfo startup,
+        out PublicationAccessChecks.ProcessInformation process);
 
     [DllImport("advapi32.dll", EntryPoint = "CreateWindowStationW", CharSet = CharSet.Unicode,
         SetLastError = true)]
     private static extern SafeWindowStationHandle CreateWindowStationNative(string name, uint flags,
-        uint desiredAccess, ref SecurityAttributes attributes);
+        uint desiredAccess, ref PublicationAccessChecks.NativeSecurityAttributes attributes);
 
     [DllImport("user32.dll", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode,
         SetLastError = true)]
     private static extern SafeDesktopHandle CreateDesktopNative(string name, IntPtr device,
-        IntPtr mode, uint flags, uint desiredAccess, ref SecurityAttributes attributes);
+        IntPtr mode, uint flags, uint desiredAccess,
+        ref PublicationAccessChecks.NativeSecurityAttributes attributes);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr GetProcessWindowStation();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetProcessWindowStation(SafeWindowStationHandle station);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetProcessWindowStation(IntPtr station);
@@ -913,31 +767,8 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool CloseDesktop(IntPtr desktop);
 
-    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    private static extern SafeJobHandle CreateJobObject(IntPtr attributes, string? name);
-
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetInformationJobObject(SafeJobHandle job, int informationClass,
-        ref JobExtendedLimitInformation information, int informationLength);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool AssignProcessToJobObject(SafeJobHandle job, SafeKernelHandle process);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool TerminateProcess(SafeKernelHandle process, uint exitCode);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint ResumeThread(SafeKernelHandle thread);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(SafeKernelHandle handle, uint milliseconds);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetExitCodeProcess(SafeKernelHandle process, out uint exitCode);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr handle);
+    private static extern uint ResumeThread(SafeWaitHandle thread);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);

@@ -1421,7 +1421,7 @@ static class PublicationAccessChecks
     private struct LocalGroupMembersInfo0 { internal IntPtr Sid; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeSecurityAttributes
+    internal struct NativeSecurityAttributes
     {
         internal int Length;
         internal IntPtr Descriptor;
@@ -1429,7 +1429,7 @@ static class PublicationAccessChecks
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
+    internal struct StartupInfo
     {
         internal uint Size;
         internal IntPtr Reserved;
@@ -1452,7 +1452,7 @@ static class PublicationAccessChecks
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
+    internal struct ProcessInformation
     {
         internal IntPtr Process;
         internal IntPtr Thread;
@@ -1549,7 +1549,7 @@ static class PublicationAccessChecks
     private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
+    internal static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
         uint revision, out IntPtr descriptor, IntPtr size);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1577,17 +1577,17 @@ static class PublicationAccessChecks
     private static extern bool ClosePrivateNamespace(IntPtr space, uint flags);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    internal static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    internal static extern bool GetExitCodeProcess(IntPtr process, out uint code);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+    internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr handle);
+    internal static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr memory);
+    internal static extern IntPtr LocalFree(IntPtr memory);
 }
