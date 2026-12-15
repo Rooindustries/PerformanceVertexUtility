@@ -368,7 +368,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             Directory.Delete(appSaveDirectory, true);
             failed |= lines.Any(line => line.StartsWith("probe failed:", StringComparison.OrdinalIgnoreCase) ||
                 line.StartsWith("BLOCKED:", StringComparison.OrdinalIgnoreCase));
-            var expectedRows = new[] { "a", "P", "T", "R1", "F", "N", "PWA", "WDR", "NS" };
+            var expectedRows = new[] { "a", "P", "T", "R1", "F", "F0", "F1", "F4", "WDR", "NS" };
             var missingRows = expectedRows.Where(row => !lines.Any(line => row switch
             {
                 "T" => line.StartsWith("T ", StringComparison.OrdinalIgnoreCase),
@@ -1282,34 +1282,13 @@ internal sealed class PublicationAppLaunch : IDisposable
             var detail = FormatProbeException(error, sensitive);
             lines.Add("R1: " + detail);
             lines.Add("F: " + detail);
-            lines.Add("N: " + detail);
-            AppendDesktopProbeWdaFailure(lines, "PWA", detail);
+            lines.Add("F0: " + detail);
+            lines.Add("F1: " + detail);
+            lines.Add("F4: " + detail);
             return;
         }
 
-        var probeDirectory = Path.GetDirectoryName(probeResultPath) ??
-            throw new InvalidOperationException("The desktop probe result directory is unknown.");
-        var sidPath = Path.Combine(probeDirectory, "wd-logon-sids.txt");
-        var fileSensitive = sensitive.Append(sidPath).Append(Environment.MachineName).ToArray();
-        SecurityIdentifier? nLogonSid = null;
-        SecurityIdentifier? pwaLogonSid = null;
-        var sidFileOkay = false;
-        try
-        {
-            var sidValues = File.ReadAllLines(sidPath);
-            fileSensitive = fileSensitive.Concat(sidValues).ToArray();
-            if (sidValues.Length != 2)
-                throw new InvalidOperationException("The desktop probe SID file has an invalid line count.");
-            nLogonSid = new SecurityIdentifier(sidValues[0]);
-            pwaLogonSid = new SecurityIdentifier(sidValues[1]);
-            fileSensitive = fileSensitive.Concat(new[] { nLogonSid.Value, pwaLogonSid.Value }).ToArray();
-            sidFileOkay = true;
-        }
-        catch
-        {
-            nLogonSid = null;
-            pwaLogonSid = null;
-        }
+        var fileSensitive = sensitive.Append(Environment.MachineName).ToArray();
 
         RunnerTokenSource? live = null;
         SecurityIdentifier? liveSid = null;
@@ -1322,11 +1301,17 @@ internal sealed class PublicationAppLaunch : IDisposable
         {
             lines.Add("R1: " + liveFailure);
             lines.Add("F: " + liveFailure);
+            lines.Add("F0: " + liveFailure);
+            lines.Add("F1: " + liveFailure);
+            lines.Add("F4: " + liveFailure);
         }
         else if (live is null)
         {
             lines.Add("R1: no live process in console session");
             lines.Add("F: SKIP no live token");
+            lines.Add("F0: SKIP no live token");
+            lines.Add("F1: SKIP no live token");
+            lines.Add("F4: SKIP no live token");
         }
         else
         {
@@ -1343,6 +1328,9 @@ internal sealed class PublicationAppLaunch : IDisposable
                 var detail = FormatInteractiveProbeException(error, fileSensitive);
                 lines.Add("R1: " + detail);
                 lines.Add("F: " + detail);
+                lines.Add("F0: " + detail);
+                lines.Add("F1: " + detail);
+                lines.Add("F4: " + detail);
                 live.Token.Dispose();
                 live = null;
             }
@@ -1370,186 +1358,46 @@ internal sealed class PublicationAppLaunch : IDisposable
                 {
                     lines.Add("F: " + FormatInteractiveProbeException(error, fileSensitive));
                 }
-            }
-        }
 
-        var accountName = "pvu" + RandomNumberGenerator.GetHexString(12, true);
-        var accountSensitive = fileSensitive.Append(accountName).ToArray();
-        IntPtr passwordBuffer = IntPtr.Zero;
-        SafeAccessTokenHandle? nRaw = null;
-        SafeAccessTokenHandle? pwaRaw = null;
-        var accountCreated = false;
-        var zeroed = false;
-        var nAdmin = false;
-        var nAdminKnown = false;
-        var nAdminCheckFailed = false;
-        string? nLogonFailure = null;
-        try
-        {
-            try
-            {
-                passwordBuffer = Marshal.AllocHGlobal(66);
-                FillPasswordBuffer(passwordBuffer, accountName);
-                var information = new UserInfo1
-                {
-                    usri1_name = accountName,
-                    usri1_password = passwordBuffer,
-                    usri1_priv = 1,
-                    usri1_flags = 0x00010201
-                };
-                var status = NetUserAdd(null, 1, ref information, out var parameterError);
-                if (status == 0)
-                {
-                    accountCreated = true;
-                    lines.Add("N account: created");
-                }
-                else
-                {
-                    lines.Add("N account: NERR " + status.ToString(
-                        System.Globalization.CultureInfo.InvariantCulture) + " parm " + parameterError.ToString(
-                        System.Globalization.CultureInfo.InvariantCulture));
-                }
-
-                if (accountCreated && sidFileOkay)
-                {
-                    nRaw = TryCreateInteractiveToken("N", Environment.MachineName, accountName,
-                        nLogonSid!, passwordBuffer, lines, out nLogonFailure, accountSensitive);
-                    pwaRaw = TryCreateInteractiveToken("PWA", Environment.MachineName, accountName,
-                        pwaLogonSid!, passwordBuffer, lines, out _, accountSensitive);
-                }
-            }
-            catch (Exception error)
-            {
-                lines.Add("N: " + FormatInteractiveProbeException(error, accountSensitive));
-            }
-            finally
-            {
-                if (passwordBuffer != IntPtr.Zero)
-                {
-                    try
-                    {
-                        for (var index = 0; index < 66; index++) Marshal.WriteByte(passwordBuffer, index, 0);
-                        zeroed = true;
-                        for (var index = 0; index < 66; index++)
-                        {
-                            if (Marshal.ReadByte(passwordBuffer, index) == 0) continue;
-                            zeroed = false;
-                            break;
-                        }
-                    }
-                    catch { zeroed = false; }
-                    finally
-                    {
-                        Marshal.FreeHGlobal(passwordBuffer);
-                        passwordBuffer = IntPtr.Zero;
-                    }
-                }
-                lines.Add("N zeroed: " + zeroed.ToString().ToLowerInvariant());
-                lines.Add("N password: CSPRNG per run, memory only, zeroed after logon, never printed or passed in args, env or files");
-            }
-
-            if (!sidFileOkay) lines.Add("N: SKIP no logon SID file");
-            if (!accountCreated) lines.Add("N: SKIP account not created");
-
-            if (nRaw is not null)
-            {
                 try
                 {
-                    nAdmin = TokenContainsGroup(nRaw,
-                        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-                    nAdminKnown = true;
+                    var raw = DuplicateProbePrimaryToken(live.Token, "live runner token", 0x0000018B);
+                    RunInteractiveProbeDesktopRow("F0", raw, liveSid, targetSession, runtime, lines,
+                        filter: true, liveLuid: liveLuid, probeFlags: 0, sensitive: fileSensitive);
                 }
                 catch (Exception error)
                 {
-                    nAdminCheckFailed = true;
-                    lines.Add("N admin: unknown");
-                    lines.Add("N: " + FormatInteractiveProbeException(error, accountSensitive));
+                    lines.Add("F0: " + FormatInteractiveProbeException(error, fileSensitive));
                 }
-            }
 
-            if (!nAdminCheckFailed)
-                lines.Add("N admin: " + (nAdminKnown ? nAdmin.ToString().ToLowerInvariant() :
-                    accountCreated ? "unknown" : "none"));
-
-            if (nAdmin)
-                lines.Add("N: BLOCKED account is admin");
-            else if (!nAdminCheckFailed && nRaw is not null)
-            {
-                var raw = nRaw;
-                nRaw = null;
-                RunInteractiveProbeDesktopRow("N", raw, nLogonSid!, targetSession, runtime, lines,
-                    filter: false, liveLuid: liveLuid, sensitive: accountSensitive);
-            }
-            else if (!nAdminCheckFailed && accountCreated && sidFileOkay)
-                lines.Add("N: " + (nLogonFailure ?? "SKIP logon failed"));
-
-            var fSucceeded = lines.Any(line => string.Equals(line,
-                "F: CreateProcessAsUserW ok; child exit code 0x00000000", StringComparison.Ordinal));
-            var nSucceeded = lines.Any(line => string.Equals(line,
-                "N: CreateProcessAsUserW ok; child exit code 0x00000000", StringComparison.Ordinal));
-            var pwaShape = fSucceeded ? "F" :
-                nSucceeded && pwaRaw is not null && !nAdmin && !nAdminCheckFailed ? "N" : "none";
-            lines.Add("PWA shape: " + pwaShape);
-            if (pwaShape == "F")
-            {
-                lines.Add("PWA note: F shape shares the runner logon session; LUID!=runner is false by construction");
                 try
                 {
-                    var raw = DuplicateProbePrimaryToken(live!.Token, "live runner token", 0x0000018B);
-                    RunInteractiveProbeAppSaveSplitRow(raw, liveSid!, targetSession, liveLuid, runtime,
-                        probeResultPath, lines, true, accountSensitive);
+                    var raw = DuplicateProbePrimaryToken(live.Token, "live runner token", 0x0000018B);
+                    RunInteractiveProbeDesktopRow("F1", raw, liveSid, targetSession, runtime, lines,
+                        filter: true, liveLuid: liveLuid, probeFlags: 1, sensitive: fileSensitive);
                 }
                 catch (Exception error)
                 {
-                    AppendDesktopProbeWdaFailure(lines, "PWA",
-                        FormatInteractiveProbeException(error, accountSensitive));
+                    lines.Add("F1: " + FormatInteractiveProbeException(error, fileSensitive));
                 }
-            }
-            else if (pwaShape == "N")
-            {
-                lines.Add("PWA note: N shape is another account; SID==runner is false by construction");
-                var raw = pwaRaw!;
-                pwaRaw = null;
-                RunInteractiveProbeAppSaveSplitRow(raw, pwaLogonSid!, targetSession, liveLuid, runtime,
-                    probeResultPath, lines, false, accountSensitive);
-            }
-            else
-            {
-                AppendDesktopProbeWdaFailure(lines, "PWA", "not run, neither F nor N reached exit 0");
-            }
-        }
-        finally
-        {
-            Exception? cleanupError = null;
-            cleanupError = DisposeOwned(cleanupError, nRaw);
-            cleanupError = DisposeOwned(cleanupError, pwaRaw);
-            cleanupError = DisposeOwned(cleanupError, live?.Token);
-            if (cleanupError is not null)
-                lines.Add("cleanup failed: interactive split " + FormatProbeException(cleanupError, accountSensitive));
 
-            if (accountCreated)
-            {
-                var deleteStatus = NetUserDel(null, accountName);
-                var deleted = deleteStatus == 0;
-                lines.Add("N account deleted: " + (deleted ? "ok" : "NERR " + deleteStatus.ToString(
-                    System.Globalization.CultureInfo.InvariantCulture)));
-                IntPtr accountBuffer = IntPtr.Zero;
-                var gone = false;
-                var getStatus = NetUserGetInfo(null, accountName, 0, out accountBuffer);
-                try { gone = getStatus == 2221; }
-                finally
+                try
                 {
-                    if (accountBuffer != IntPtr.Zero) NetApiBufferFree(accountBuffer);
+                    var raw = DuplicateProbePrimaryToken(live.Token, "live runner token", 0x0000018B);
+                    RunInteractiveProbeDesktopRow("F4", raw, liveSid, targetSession, runtime, lines,
+                        filter: true, liveLuid: liveLuid, probeFlags: 4, sensitive: fileSensitive);
                 }
-                lines.Add("N account gone: " + gone.ToString().ToLowerInvariant());
-                if (!deleted || !gone) lines.Add("cleanup failed: N account");
-            }
-            else
-            {
-                lines.Add("N account deleted: none");
-                lines.Add("N account gone: none");
+                catch (Exception error)
+                {
+                    lines.Add("F4: " + FormatInteractiveProbeException(error, fileSensitive));
+                }
             }
         }
+
+        Exception? cleanupError = null;
+        cleanupError = DisposeOwned(cleanupError, live?.Token);
+        if (cleanupError is not null)
+            lines.Add("cleanup failed: interactive split " + FormatProbeException(cleanupError, fileSensitive));
     }
 
     private static void RunInteractiveProbeAppSaveSplitRow(SafeAccessTokenHandle raw,
@@ -1805,13 +1653,14 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static void RunInteractiveProbeDesktopRow(string rowName, SafeAccessTokenHandle raw,
         SecurityIdentifier parentLogonSid, int targetSession, string runtime, List<string> lines,
-        bool filter, PrivilegeChecks.PrivilegeLuid? liveLuid, params string[] sensitive)
+        bool filter, PrivilegeChecks.PrivilegeLuid? liveLuid, uint? probeFlags = null,
+        params string[] sensitive)
     {
         SafeAccessTokenHandle? primary = null;
         try
         {
             primary = CreateInteractiveProbePrimary(rowName, raw, parentLogonSid, targetSession, lines,
-                filter, liveLuid);
+                filter, liveLuid, probeFlags);
             var row = new DesktopProbeRow(rowName, DesktopProbeToken.FilteredS4u, false, false,
                 NoPrivateStation: true, RunnerDefaultDesktop: true);
             RunDesktopProbeRow(row, primary, runtime, GetLogonSid(primary), ReadTokenUserSid(primary),
@@ -1859,9 +1708,42 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
     }
 
+    private static SafeAccessTokenHandle FilterProbeToken(SafeAccessTokenHandle raw, uint flags)
+    {
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var sidBytes = new byte[administrators.BinaryLength];
+        administrators.GetBinaryForm(sidBytes, 0);
+        var sid = Marshal.AllocHGlobal(sidBytes.Length);
+        try
+        {
+            Marshal.Copy(sidBytes, 0, sid, sidBytes.Length);
+            var ba = new PublicationAccessChecks.GroupInfo { Sid = sid, Attributes = 0 };
+            if (!CreateRestrictedTokenProbe(raw, flags, 1, [ba], 0, IntPtr.Zero, 0, IntPtr.Zero,
+                out var token))
+            {
+                var error = Marshal.GetLastWin32Error();
+                token.Dispose();
+                throw Failure("CreateRestrictedToken", error);
+            }
+
+            try
+            {
+                SetTokenIntegrityLevel(token, new SecurityIdentifier("S-1-16-8192"));
+                return token;
+            }
+            catch
+            {
+                token.Dispose();
+                throw;
+            }
+        }
+        finally { Marshal.FreeHGlobal(sid); }
+    }
+
     private static SafeAccessTokenHandle CreateInteractiveProbePrimary(string rowName,
         SafeAccessTokenHandle raw, SecurityIdentifier parentLogonSid, int targetSession,
-        List<string> lines, bool filter, PrivilegeChecks.PrivilegeLuid? liveLuid)
+        List<string> lines, bool filter, PrivilegeChecks.PrivilegeLuid? liveLuid,
+        uint? probeFlags = null)
     {
         SafeAccessTokenHandle? filtered = null;
         SafeAccessTokenHandle? primary = null;
@@ -1871,7 +1753,9 @@ internal sealed class PublicationAppLaunch : IDisposable
             var source = raw;
             if (filter)
             {
-                filtered = PublicationAccessChecks.StandardUser(raw, true);
+                filtered = probeFlags.HasValue
+                    ? FilterProbeToken(raw, probeFlags.Value)
+                    : PublicationAccessChecks.StandardUser(raw, true);
                 source = filtered;
             }
             primary = DuplicateProbePrimaryToken(source, "interactive probe token", 0x0000018B);
@@ -1881,6 +1765,8 @@ internal sealed class PublicationAppLaunch : IDisposable
                     throw Failure("SetTokenInformation(TokenSessionId)", Marshal.GetLastWin32Error());
             }
             var finalElevation = ReadTokenValue<int>(primary, 18, "TokenElevationType");
+            var elevated = ReadTokenValue<int>(primary, 20, "TokenElevation") != 0;
+            var appliedFlags = filter ? probeFlags ?? 5u : (uint?)null;
             var authenticationId = ReadTokenValue<TokenStatistics>(primary, 10, "TokenStatistics").AuthenticationId;
             var session = liveLuid is null ? "unknown" :
                 authenticationId.High == liveLuid.Value.High && authenticationId.Low == liveLuid.Value.Low
@@ -1893,6 +1779,9 @@ internal sealed class PublicationAppLaunch : IDisposable
             lines.Add(rowName + " facts: elevation raw " + rawElevation.ToString(
                 System.Globalization.CultureInfo.InvariantCulture) + " final " + finalElevation.ToString(
                 System.Globalization.CultureInfo.InvariantCulture) + "; filtered " + (filter ? "y" : "n") +
+                "; flags " + (appliedFlags.HasValue ? "0x" + appliedFlags.Value.ToString("X8",
+                    System.Globalization.CultureInfo.InvariantCulture) : "none") + "; elevated " +
+                elevated.ToString().ToLowerInvariant() +
                 "; session " + session + "; IL 0x" + integrity.ToString("X8") + "; IU " +
                 (interactive ? "present" : "absent") + "; LOCAL " + (local ? "present" : "absent") +
                 "; logon SID is parent SID " + parentSidMatches.ToString().ToLowerInvariant());
@@ -2796,9 +2685,9 @@ internal sealed class PublicationAppLaunch : IDisposable
             }
             if (process is null || thread is null)
                 throw new InvalidOperationException("CreateProcessAsUserW returned incomplete process handles.");
-            if (row is "a" or "P" or "S5" or "X1" or "S4S" or "WD" or "R1" or "F" or "N")
+            if (row is "a" or "P" or "S5" or "X1" or "S4S" or "WD" or "R1" or "F" or "F0" or "F1" or "F4" or "N")
                 AppendChildJobFacts(row, process, lines);
-            if (row is "a" or "P" or "S5" or "X1" or "S4S" or "WD" or "R1" or "F" or "N")
+            if (row is "a" or "P" or "S5" or "X1" or "S4S" or "WD" or "R1" or "F" or "F0" or "F1" or "F4" or "N")
                 AppendChildTokenFacts(row, process, info.ProcessId, lines, sensitive);
             if (ResumeThread(thread) == uint.MaxValue)
                 throw Failure("ResumeThread", Marshal.GetLastWin32Error());
@@ -5595,6 +5484,11 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("advapi32.dll", EntryPoint = "DuplicateTokenEx", SetLastError = true)]
     private static extern bool DuplicateTokenEx(SafeAccessTokenHandle existingToken, uint desiredAccess,
         IntPtr tokenAttributes, int impersonationLevel, int tokenType, out SafeAccessTokenHandle newToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CreateRestrictedTokenProbe(SafeAccessTokenHandle token, uint flags,
+        uint count, PublicationAccessChecks.GroupInfo[] disable, uint delete, IntPtr privileges,
+        uint restrict, IntPtr groups, out SafeAccessTokenHandle user);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int informationClass,
