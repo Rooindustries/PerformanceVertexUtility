@@ -5485,7 +5485,7 @@ internal sealed class PublicationAppLaunch : IDisposable
     private static extern bool DuplicateTokenEx(SafeAccessTokenHandle existingToken, uint desiredAccess,
         IntPtr tokenAttributes, int impersonationLevel, int tokenType, out SafeAccessTokenHandle newToken);
 
-    [DllImport("advapi32.dll", SetLastError = true)]
+    [DllImport("advapi32.dll", EntryPoint = "CreateRestrictedToken", SetLastError = true)]
     private static extern bool CreateRestrictedTokenProbe(SafeAccessTokenHandle token, uint flags,
         uint count, PublicationAccessChecks.GroupInfo[] disable, uint delete, IntPtr privileges,
         uint restrict, IntPtr groups, out SafeAccessTokenHandle user);
