@@ -542,7 +542,7 @@ static class PublicationAccessChecks
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',"
             + "[Reflection.BindingFlags]'NonPublic,Static')";
-        var script = "$ErrorActionPreference='Stop';try{$assembly=[Reflection.Assembly]::LoadFrom("
+        var script = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';try{$assembly=[Reflection.Assembly]::LoadFrom("
             + RooIndustriesPowerShellText.Literal(governor) + ");$writer=$assembly." + method
             + ";if($null -eq $writer){throw 'The governor writer method is missing.'};"
             + "[IO.File]::WriteAllText(" + RooIndustriesPowerShellText.Literal(readyPath) + ",'ready');"

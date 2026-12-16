@@ -187,7 +187,9 @@ function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
 
 function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKey='') {
     $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
-    return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if($null -eq $key){return $false}
+    $saved=$key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames')
+    return $saved -is [string] -and $saved -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
 function Assert-RooIndustriesProtectedFolder([string]$Path) {

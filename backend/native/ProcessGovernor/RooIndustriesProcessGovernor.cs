@@ -560,7 +560,17 @@ public sealed partial class RooIndustriesProcessGovernor
 
             if (confirmApply)
             {
-                WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
+                try
+                {
+                    WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
+                }
+                catch (Exception error)
+                {
+                    if (!restoreOnExit) throw;
+                    List<string> blocked = RestoreActive(active, restoredItems);
+                    if (blocked.Count == 0) throw;
+                    throw new InvalidOperationException(error.Message + " Restore on exit was blocked for " + String.Join("; ", blocked.ToArray()) + ".", error);
+                }
             }
 
             int remainingMs = (int)Math.Round((maxDurationSeconds - timer.Elapsed.TotalSeconds) * 1000.0);
@@ -575,12 +585,7 @@ public sealed partial class RooIndustriesProcessGovernor
 
         if (confirmApply && restoreOnExit)
         {
-            foreach (BackupSnapshot snapshot in new List<BackupSnapshot>(active.Values))
-            {
-                Dictionary<string, object> restored = RestoreSnapshot(snapshot, restoredItems.Count + 1);
-                restoredItems.Add(restored);
-            }
-            active.Clear();
+            RestoreActive(active, restoredItems);
         }
 
         string completedAtUtc = UtcNow();
@@ -1071,6 +1076,22 @@ public sealed partial class RooIndustriesProcessGovernor
             changes[i]["state"] = "applied";
             checkpoint();
         }
+    }
+
+    private static List<string> RestoreActive(Dictionary<string, BackupSnapshot> active, List<Dictionary<string, object>> restoredItems)
+    {
+        List<string> blocked = new List<string>();
+        foreach (BackupSnapshot snapshot in new List<BackupSnapshot>(active.Values))
+        {
+            Dictionary<string, object> restored = RestoreSnapshot(snapshot, restoredItems.Count + 1);
+            restoredItems.Add(restored);
+            if (AsBool(restored, "blocked", false))
+            {
+                blocked.Add(snapshot.processName + " (" + snapshot.processId + "): " + AsString(restored, "reason"));
+            }
+        }
+        active.Clear();
+        return blocked;
     }
 
     private static Dictionary<string, object> RestoreSnapshot(BackupSnapshot snapshot, int restoreIndex)

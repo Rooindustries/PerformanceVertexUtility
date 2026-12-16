@@ -491,6 +491,10 @@ try {
         $mappedSaved = Save-Record ($mapDrive + '\mapped-data')
         $mappedLeft = @(Get-ChildItem -LiteralPath $mappedData -Force).Count
         Check ($mappedSaved -like ('*The drive ' + $mapDrive + '\ is substituted or mapped and has no owner*') -and $mappedLeft -eq 0) ('A lock record saved on a drive mapped to a network share is refused naming the drive and leaves nothing on the share: ' + $mappedSaved)
+        $DataRoot = $mapDrive + '\mapped-data'
+        Write-JsonFile @{number=5} ($DataRoot + '\harness.json')
+        $mappedNames = @(Get-ChildItem -LiteralPath $mappedData -Force | ForEach-Object { $_.Name }) -join ','
+        Check ($mappedNames -eq 'harness.json') ('A harness save under a data folder on a mapped drive is published by rename and records nothing on the share: ' + $mappedNames)
     } else { Write-Output ('SKIP mapped drive: net use could not map the fixture share (' + ($out -join ' ') + '); the redirector prefix test in Publication.Device covers it') }
 } finally {
     if ($mapped) {

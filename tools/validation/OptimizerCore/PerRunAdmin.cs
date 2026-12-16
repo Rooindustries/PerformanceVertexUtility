@@ -17,13 +17,15 @@ internal sealed class PerRunAdmin : IDisposable
     private static readonly string WindowMarker = Path.Combine(Records, "window-access");
 
     private readonly string record;
+    private readonly FileStream hold;
     private readonly bool granted;
     private SecurityIdentifier? sid;
 
-    private PerRunAdmin(string name, string record, SecureString password, bool granted)
+    private PerRunAdmin(string name, string record, FileStream hold, SecureString password, bool granted)
     {
         Name = name;
         this.record = record;
+        this.hold = hold;
         Password = password;
         this.granted = granted;
     }
@@ -37,7 +39,7 @@ internal sealed class PerRunAdmin : IDisposable
         OpenRecords();
         var name = "RooValAdmin" + RandomNumberGenerator.GetHexString(8, true);
         var record = Path.Combine(Records, name);
-        new FileStream(record, FileMode.CreateNew, FileAccess.Write).Dispose();
+        var hold = new FileStream(record, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         var password = PublicationAccessChecks.RandomPassword();
         try { PublicationAccessChecks.CreateAccount(name, password); }
         catch (Exception error)
@@ -47,16 +49,21 @@ internal sealed class PerRunAdmin : IDisposable
             var refused = new InvalidOperationException(
                 "NetUserAdd refused the per-run admin account with status " + status + ", so no account was removed.",
                 error);
-            try { File.Delete(record); }
+            try
+            {
+                hold.Dispose();
+                File.Delete(record);
+            }
             catch (Exception cleanup) { throw new AggregateException(refused, cleanup); }
             throw refused;
         }
-        var admin = new PerRunAdmin(name, record, password, grantRights);
+        var admin = new PerRunAdmin(name, record, hold, password, grantRights);
         try
         {
             admin.sid = (SecurityIdentifier)new NTAccount(Environment.MachineName, name)
                 .Translate(typeof(SecurityIdentifier));
-            File.WriteAllText(record, admin.sid.Value);
+            hold.Write(Encoding.ASCII.GetBytes(admin.sid.Value));
+            hold.Flush(true);
             PublicationAccessChecks.AddToGroup(admin.sid, WellKnownSidType.BuiltinAdministratorsSid);
             if (grantRights) Grant(admin.sid);
             return admin;
@@ -75,6 +82,7 @@ internal sealed class PerRunAdmin : IDisposable
         if (granted && sid is not null) Step(failures, "rights", () => RemoveRights(sid));
         if (sid is not null) Step(failures, "profile", () => DeleteProfile(sid));
         Step(failures, "account", () => DeleteAccount(Name));
+        hold.Dispose();
         if (failures.Count == 0) Step(failures, "record", () => File.Delete(record));
         Password.Dispose();
         if (failures.Count != 0)
@@ -84,19 +92,19 @@ internal sealed class PerRunAdmin : IDisposable
     internal static void MarkWindowAccess(SecurityIdentifier logonSid, uint session)
     {
         OpenRecords();
-        FileStream marker;
-        try { marker = new FileStream(WindowMarker, FileMode.CreateNew, FileAccess.Write); }
-        catch (IOException error) when (File.Exists(WindowMarker))
-        {
-            throw new InvalidOperationException("A window access marker from an earlier run is still present.", error);
-        }
+        var temporary = WindowMarker + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (marker) marker.Write(Encoding.ASCII.GetBytes(logonSid.Value + " " + session));
+            File.WriteAllBytes(temporary, Encoding.ASCII.GetBytes(logonSid.Value + " " + session));
+            try { File.Move(temporary, WindowMarker); }
+            catch (IOException error) when (File.Exists(WindowMarker))
+            {
+                throw new InvalidOperationException("A window access marker from an earlier run is still present.", error);
+            }
         }
         catch (Exception error)
         {
-            try { File.Delete(WindowMarker); }
+            try { File.Delete(temporary); }
             catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
             throw;
         }
@@ -115,7 +123,17 @@ internal sealed class PerRunAdmin : IDisposable
         {
             Step(failures, "record read", () =>
             {
-                var text = File.ReadAllText(file.FullName).Trim();
+                string text;
+                try
+                {
+                    using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.None);
+                    text = new StreamReader(stream).ReadToEnd().Trim();
+                }
+                catch (IOException error) when ((error.HResult & 0xFFFF) == 32)
+                {
+                    Console.WriteLine("KEPT a per-run admin record that a running harness still holds");
+                    return;
+                }
                 try { saved.Add((file.FullName, new SecurityIdentifier(text))); }
                 catch (ArgumentException) { Console.WriteLine("KEPT a per-run admin record with no saved SID"); }
             });
