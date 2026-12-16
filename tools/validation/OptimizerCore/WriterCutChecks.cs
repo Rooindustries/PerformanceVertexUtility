@@ -17,6 +17,8 @@ static class WriterCutChecks
     private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
     private static readonly byte[] SetupMoveSeed = Encoding.UTF8.GetBytes("{\"generation\":2,\"check\":2}");
     private const string SetupMoveName = "123456789.tmp";
+    private const string Displaced = "The replacement failed after displacing its target.";
+    private const string FirstSaveRefused = "The first save was refused before moving its temporary file.";
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
     public static void Child(string path, bool bytes)
@@ -25,8 +27,17 @@ static class WriterCutChecks
         {
             Console.WriteLine("ready " + GetCurrentThreadId());
             Console.ReadLine();
-            Write(path, 2, bytes);
-            Console.WriteLine("done");
+            try
+            {
+                Write(path, 2, bytes);
+                Console.WriteLine("done");
+            }
+            catch (Exception error)
+            {
+                var messages = new List<string>();
+                for (var inner = error; inner is not null; inner = inner.InnerException) messages.Add(inner.Message);
+                Console.WriteLine("threw " + string.Join(" | ", messages).ReplaceLineEndings(" "));
+            }
             Console.ReadLine();
             return;
         }
@@ -141,7 +152,12 @@ static class WriterCutChecks
                 {
                     Console.WriteLine(
                         $"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end");
-                    if (name == "setup fallback move") RemoveFixtureFile(SetupMoveTemporary(path), SetupMoveSeed);
+                    if (name == "setup fallback move")
+                    {
+                        check(Saved(name, path) == "new" && !File.Exists(SetupMoveTemporary(path)),
+                            $"{label} {name}: the uncut move publishes generation 2 and leaves no source file");
+                        RemoveFixtureFile(SetupMoveTemporary(path), SetupMoveSeed);
+                    }
                     CheckCutTemporary(check, directory, label, name, at, path, traced.Temporary, links, false);
                     break;
                 }
@@ -333,13 +349,13 @@ static class WriterCutChecks
         });
         var native = new Func<string, ProcessStartInfo>(path => GovernorSingleWriter(shell, hookedGovernor, method, path));
         var coreResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
-            directory, "core", code, core, path => Write(path, 2, false), true)).ToArray();
+            directory, "core", code, core, path => { Write(path, 2, false); return true; }, true)).ToArray();
         var nativeResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
             directory, "governor", code, native,
-            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0), false)).ToArray();
-        var coreFirstSave = RefusedFirstSave(directory, "core", core, path => Write(path, 2, false));
+            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0).Ended == "done", false)).ToArray();
+        var coreFirstSave = RefusedFirstSave(directory, "core", core, path => { Write(path, 2, false); return true; });
         var nativeFirstSave = RefusedFirstSave(directory, "governor", native,
-            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0));
+            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0).Ended == "done");
         var coreOk = coreResults.All(result => result);
         var nativeOk = nativeResults.All(result => result);
         var coreOld = TargetPresent(directory, "core", core);
@@ -355,7 +371,7 @@ static class WriterCutChecks
     }
 
     private static bool DisplacedFailure(string directory, string writer, int error,
-        Func<string, ProcessStartInfo> start, Action<string> retry, bool retiresTemporary)
+        Func<string, ProcessStartInfo> start, Func<string, bool> retry, bool retiresTemporary)
     {
         var folder = Directory.CreateDirectory(Path.Combine(directory,
             "displaced-" + writer + "-" + error)).FullName;
@@ -370,15 +386,15 @@ static class WriterCutChecks
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "target-missing";
             var trace = Cut(process, 0, "displaced " + error);
             var temporary = Directory.GetFiles(folder, "*.tmp").SingleOrDefault();
-            var preserved = trace.Cut == "both renames refused" && Directory.Exists(path)
+            var preserved = trace.Cut == "both renames refused" && Threw(trace.Ended) && Directory.Exists(path)
                 && !File.Exists(path) && File.Exists(path + ".displaced")
                 && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
                 && temporary is not null && Outcome(temporary) == "new";
             if (!preserved) return false;
             Directory.Delete(path);
-            retry(path);
+            var retried = retry(path);
             var remaining = Directory.GetFiles(folder, "*.tmp");
-            var clean = Outcome(path) == "new" && (retiresTemporary
+            var clean = retried && Outcome(path) == "new" && (retiresTemporary
                 ? remaining.Length == 0
                 : remaining.All(file => String.Equals(file, temporary, StringComparison.OrdinalIgnoreCase)));
             if (temporary is not null && File.Exists(temporary)) File.Delete(temporary);
@@ -400,7 +416,7 @@ static class WriterCutChecks
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "target-present";
             var trace = Cut(process, 0, "displaced 87");
-            return trace.Cut == "both renames refused" && File.Exists(path)
+            return trace.Cut == "both renames refused" && Threw(trace.Ended, Displaced) && File.Exists(path)
                 && File.ReadAllBytes(path).SequenceEqual(old)
                 && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
         }
@@ -408,7 +424,7 @@ static class WriterCutChecks
     }
 
     private static bool RefusedFirstSave(string directory, string writer,
-        Func<string, ProcessStartInfo> start, Action<string> retry)
+        Func<string, ProcessStartInfo> start, Func<string, bool> retry)
     {
         var folder = Directory.CreateDirectory(Path.Combine(directory, "first-save-" + writer)).FullName;
         var path = Path.Combine(folder, "state.json");
@@ -419,14 +435,16 @@ static class WriterCutChecks
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "first-save";
             var trace = Cut(process, 0, "refused first save");
-            var refused = trace.Cut == "both renames refused" && !File.Exists(path)
+            var refused = trace.Cut == "both renames refused" && Threw(trace.Ended, FirstSaveRefused) && !File.Exists(path)
                 && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
             if (!refused) return false;
-            retry(path);
-            return Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();
+            return retry(path) && Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
+
+    private static bool Threw(string? ended, string expected = "") =>
+        ended is not null && ended.StartsWith("threw ", StringComparison.Ordinal) && ended.Contains(expected, StringComparison.Ordinal);
 
     private static ProcessStartInfo GovernorSingleWriter(string shell, string governor,
         string method, string path)
@@ -442,8 +460,9 @@ static class WriterCutChecks
     {
         var text = "$ErrorActionPreference='Stop'\n" + setup
             + "\n[Console]::Out.WriteLine('ready '+[AppDomain]::GetCurrentThreadId())"
-            + "\n$null=[Console]::In.ReadLine()\n" + write
-            + "\n[Console]::Out.WriteLine('done')\n$null=[Console]::In.ReadLine()";
+            + "\n$null=[Console]::In.ReadLine()\ntry{" + write
+            + "\n[Console]::Out.WriteLine('done')}catch{$m=@();for($e=$_.Exception;$e;$e=$e.InnerException){$m+=$e.Message}"
+            + "\n[Console]::Out.WriteLine('threw '+(($m -join ' | ') -replace '\\r?\\n',' '))}\n$null=[Console]::In.ReadLine()";
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(text));
         return new ProcessStartInfo(shell)
         {
@@ -580,7 +599,7 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted, string? Temporary) Cut(
+    private static (List<string> Labels, string Cut, string? Planted, string? Temporary, string? Ended) Cut(
         ProcessStartInfo start, int at, string mode = "")
     {
         start.UseShellExecute = false;
@@ -596,15 +615,21 @@ static class WriterCutChecks
             if (!ready.StartsWith("ready ", StringComparison.Ordinal)) throw new InvalidOperationException("The writer printed: " + ready);
             var writer = int.Parse(ready[6..]);
             var done = new ManualResetEventSlim();
+            string? ended = null;
             var output = child.StandardOutput;
             new Thread(() =>
             {
-                try { while (output.ReadLine() is { } line) if (line == "done") done.Set(); }
+                try
+                {
+                    while (output.ReadLine() is { } line)
+                        if (line == "done" || line.StartsWith("threw ", StringComparison.Ordinal)) { ended = line; done.Set(); }
+                }
                 catch (Exception error) when (error is ObjectDisposedException or IOException) { }
             }) { IsBackground = true }.Start();
             if (!DebugActiveProcess(child.Id)) throw new Win32Exception();
             attached = true;
-            return Trace(child, writer, done, at, mode);
+            var (labels, cut, planted, temporary) = Trace(child, writer, done, at, mode);
+            return (labels, cut, planted, temporary, done.IsSet ? ended : null);
         }
         finally
         {
