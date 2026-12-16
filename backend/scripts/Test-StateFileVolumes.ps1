@@ -46,7 +46,9 @@ function Test-SharedPublication {
     try {
         Copy-Item (Join-Path $PSScriptRoot 'OperationState.Common.ps1') $directory
         Copy-Item (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') $directory
-        Copy-Item (Join-Path $repo 'backend\native\Storage\RooIndustriesPublication.cs') $directory
+        $publication = [IO.File]::ReadAllText((Join-Path $repo 'backend\native\Storage\RooIndustriesPublication.cs'))
+        [IO.File]::WriteAllText((Join-Path $directory 'RooIndustriesPublication.cs'), "#define GOVERNOR_TEST_HOOKS`r`n" + $publication +
+            "`r`nnamespace RooIndustries.Optimizer { static class PolicyRootSecurity { public static string MarkerKey { get { return RooIndustries.Storage.Publication.MarkerKey; } } } }")
         $data = Join-Path $directory 'baselines'
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users,'Modify',$inherit,'None','Allow'))
         [void][IO.Directory]::CreateDirectory($data, $acl)
@@ -67,6 +69,10 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 2 }
 $path = Join-Path $PSScriptRoot ('baselines\' + $Slot + '.json')
+Import-RooIndustriesTemporaryFile
+$blocked = Join-Path $env:TMP ($Slot + '.blocked')
+$step = [Action[string]]({ param($phase) if ($phase -eq 'waiting') { [IO.File]::WriteAllText($blocked, '') } }.GetNewClosure())
+[RooIndustries.Storage.Publication].GetField('Step', [Reflection.BindingFlags]'NonPublic,Static').SetValue($null, $step)
 [IO.File]::WriteAllText((Join-Path $env:TMP ($Slot + '.waiting')), '')
 while (-not (Test-Path -LiteralPath (Join-Path $env:TMP 'go'))) { Start-Sleep -Milliseconds 50 }
 Write-RooIndustriesOperationJson @{ writer = $Slot } $path
@@ -97,9 +103,10 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
         while (-not ((Test-Path -LiteralPath (Join-Path $scratch 'first.waiting')) -and (Test-Path -LiteralPath (Join-Path $scratch 'second.waiting'))) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 100 }
         [void]$gate.WaitOne()
         [IO.File]::WriteAllText((Join-Path $scratch 'go'), '')
-        Start-Sleep -Seconds 2
-        $waiting = (Test-Path -LiteralPath (Join-Path $scratch 'first.waiting')) -and (Test-Path -LiteralPath (Join-Path $scratch 'second.waiting')) -and
-            @($writers | Where-Object HasExited).Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $data 'first.json')) -and -not (Test-Path -LiteralPath (Join-Path $data 'second.json'))
+        $blocked = { (Test-Path -LiteralPath (Join-Path $scratch 'first.blocked')) -and (Test-Path -LiteralPath (Join-Path $scratch 'second.blocked')) }
+        $clock.Restart()
+        while (-not (& $blocked) -and $clock.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 50 }
+        $waiting = (& $blocked) -and -not (Test-Path -LiteralPath (Join-Path $data 'first.json')) -and -not (Test-Path -LiteralPath (Join-Path $data 'second.json'))
         Check $waiting 'Two standard accounts wait on the shared baseline lock while the runner holds it'
         $gate.ReleaseMutex()
         Write-RooIndustriesOperationJson @{ writer = 'runner' } (Join-Path $data 'runner.json')
