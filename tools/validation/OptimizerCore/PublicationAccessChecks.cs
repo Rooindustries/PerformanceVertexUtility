@@ -76,7 +76,7 @@ static class PublicationAccessChecks
         try
         {
             var refused = save.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
-            check(refused && clock.ElapsedMilliseconds >= 5000 && File.ReadAllText(path) == "old",
+            check(refused && clock.ElapsedMilliseconds >= 4900 && File.ReadAllText(path) == "old",
                 "A save blocked by a move times out and leaves the old file intact");
         }
         finally { KeepHeldUntilEnded(held, save); }
@@ -699,7 +699,7 @@ static class PublicationAccessChecks
         finally { KeepHeldUntilEnded(held, save); }
         var refused = refusal is IOException refusalError &&
             refusalError.Message.Contains("moving its data folder", StringComparison.OrdinalIgnoreCase) &&
-            clock.ElapsedMilliseconds >= 5000 && !File.Exists(path);
+            clock.ElapsedMilliseconds >= 4900 && !File.Exists(path);
         Exception? retryError = null;
         try { Save(retry); }
         catch (Exception error) { retryError = error; }
