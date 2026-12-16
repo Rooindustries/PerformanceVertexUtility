@@ -364,6 +364,7 @@ try {
             Note ('refusedStart'+$case.problem) ([ordered]@{freshUntouched=(Same (Read-Controls $fresh) $freshBefore);exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.type});treeUnchanged=$treeSame;loggedOnce=$loggedOnce;logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
             Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 3 -and $treeSame -and ($case.logged -eq 0 -or $loggedOnce) -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq $case.logged -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice and once for a set time on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, changes no state and applies or puts back nothing, logs it '+$case.logged+' time(s) and its status shows it')
             $markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
+            Stop-Fixture $fresh;$fresh.Dispose();$null=$probes.Remove($fresh)
         }
         $markers.DeleteValue($markerName)
         $identity=Get-WorkerIdentity
