@@ -19,7 +19,7 @@ if($Evidence){
 $suiteExitCode=$LASTEXITCODE
 } catch {$governorRootsFailure=$_;$suiteExitCode=1} finally {
     $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
-    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if($suiteExitCode -eq 0){$suiteExitCode=1}}
+    if($governorRootsCleanupProblems -gt 0){if($Evidence){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems)|Tee-Object -FilePath $Evidence -Append}else{Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems)};if($suiteExitCode -eq 0){$suiteExitCode=1}}
 }
 if($governorRootsFailure){throw $governorRootsFailure}
 exit $suiteExitCode
