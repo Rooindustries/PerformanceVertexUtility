@@ -96,7 +96,7 @@ function Start-WorkerProcess([string]$Arguments,$Request,$StartupFailures=$null,
     $probes.Add($process)
     $output=$process.StandardOutput.ReadToEndAsync()
     $stderr=$process.StandardError.ReadToEndAsync()
-    if($null -ne $Request){$process.StandardInput.WriteLine($Request);$process.StandardInput.Close()}
+    if($null -ne $Request){$bytes=[Text.UTF8Encoding]::new($false).GetBytes($Request+[Environment]::NewLine);$process.StandardInput.BaseStream.Write($bytes,0,$bytes.Length);$process.StandardInput.Close()}
     return [pscustomobject]@{Process=$process;Output=$output;Stderr=$stderr}
 }
 function Complete-WorkerProcess($Run,[int]$Seconds){
