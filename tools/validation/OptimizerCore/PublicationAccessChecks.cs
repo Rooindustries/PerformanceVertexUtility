@@ -423,8 +423,14 @@ static class PublicationAccessChecks
             var runtime = CreateRuntimeCopy(controlPath, ownerSid, sid!);
             var marker = Publication.Marker(root);
             var readyPath = Path.Combine(control, "ready.json");
-            child = StartSquatter(name, password, marker, ownerSid.Value, readyPath, runtime);
-            child.WaitFor(readyPath);
+            using (var legacy = CreateMutex(OldMutexName(marker), sid!))
+            {
+                if (legacy.IsInvalid || Marshal.GetLastWin32Error() == 183)
+                    throw new Win32Exception(Marshal.GetLastWin32Error(),
+                        "The legacy global save name could not be created for the squatter.");
+                child = StartSquatter(name, password, marker, ownerSid.Value, readyPath, runtime);
+                child.WaitFor(readyPath);
+            }
             var ready = JsonSerializer.Deserialize<SquatReady>(File.ReadAllText(readyPath)) ??
                 throw new InvalidOperationException("The disposable account returned no mutex squat result.");
             check(ready.Standard && ready.DifferentUser, "The squatter process has a distinct standard token");
@@ -1348,7 +1354,7 @@ static class PublicationAccessChecks
         return result.ToString();
     }
 
-    private static SafeWaitHandle? HoldMutex(string name, SecurityIdentifier sid)
+    private static SafeWaitHandle CreateMutex(string name, SecurityIdentifier sid)
     {
         var descriptor = Descriptor("D:(A;;GA;;;" + sid.Value + ")");
         try
@@ -1358,13 +1364,18 @@ static class PublicationAccessChecks
                 Length = Marshal.SizeOf<NativeSecurityAttributes>(),
                 Descriptor = descriptor
             };
-            var mutex = CreateMutexEx(ref attributes, name, 0, 0x100001);
-            if (mutex.IsInvalid) { mutex.Dispose(); return null; }
-            var wait = WaitForSingleObject(mutex.DangerousGetHandle(), 0);
-            if (wait != 0 && wait != 0x80) { mutex.Dispose(); return null; }
-            return mutex;
+            return CreateMutexEx(ref attributes, name, 0, 0x100001);
         }
         finally { LocalFree(descriptor); }
+    }
+
+    private static SafeWaitHandle? HoldMutex(string name, SecurityIdentifier sid)
+    {
+        var mutex = CreateMutex(name, sid);
+        if (mutex.IsInvalid) { mutex.Dispose(); return null; }
+        var wait = WaitForSingleObject(mutex.DangerousGetHandle(), 0);
+        if (wait != 0 && wait != 0x80) { mutex.Dispose(); return null; }
+        return mutex;
     }
 
     private static SquatNamespaceHandle? HoldPrivateNamespace(
