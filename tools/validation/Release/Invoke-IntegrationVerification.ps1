@@ -23,6 +23,9 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
 if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not$PSBoundParameters.ContainsKey('Evidence')){$Evidence=Join-Path $env:ROO_INDUSTRIES_HARNESS_ROOT 'integration-evidence'}
+$BackupRoot,$Evidence=@($BackupRoot,$Evidence)|ForEach-Object {if($_ -and $_ -notlike '\\*'){$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_)}else{$_}}
+$separator=[IO.Path]::DirectorySeparatorChar;$backupPath,$evidencePath,$frameRoot=@($BackupRoot,$Evidence,$env:ROO_INDUSTRIES_HARNESS_ROOT)|ForEach-Object {if($_){[IO.Path]::GetFullPath(($_ -replace '^\\\\\?\\UNC\\','\\' -replace '^\\\\\?\\','')).TrimEnd($separator)}else{''}}
+if([string]::Equals($backupPath,$evidencePath,[StringComparison]::OrdinalIgnoreCase) -or $backupPath.StartsWith($evidencePath+$separator,[StringComparison]::OrdinalIgnoreCase) -or ($frameRoot -and $backupPath.StartsWith($frameRoot+$separator,[StringComparison]::OrdinalIgnoreCase) -and -not[string]::Equals([IO.Path]::GetDirectoryName($backupPath),$frameRoot,[StringComparison]::OrdinalIgnoreCase))){throw '-BackupRoot must lie outside the evidence folder and, if it lies inside the frame, directly under the frame root.'}
 if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')

@@ -181,6 +181,20 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} original preserved={sentinel.exists()}')
         if not passed:
             failures.append(name)
+    refusal = '-BackupRoot must lie outside the evidence folder and, if it lies inside the frame, directly under the frame root.'
+    for name, nested, mode in [('backup-inside-evidence', 'backup', ''), ('backup-nested-in-frame', 'nested', 'frame'), ('backup-in-relative-evidence', 'evidence', 'relative')]:
+        root = Path(scratch) / name
+        (root / nested).mkdir(parents=True)
+        sentinel = root / nested / 'keep-original.txt'
+        sentinel.write_text('original bytes')
+        backup = root / nested / 'backup' if mode else root / 'backup'
+        launch = {'': ['-File', str(runner), '-Phase', 'cleanup', '-Evidence', str(root), '-BackupRoot', str(backup)], 'frame': ['-File', str(runner), '-Phase', 'cleanup', '-BackupRoot', str(backup)], 'relative': ['-Command', 'Set-Location -LiteralPath $env:CASE_ROOT; & $env:RUNNER -Phase cleanup -Evidence evidence -BackupRoot $env:CASE_BACKUP; exit $LASTEXITCODE']}[mode]
+        result = subprocess.run([args.pwsh, '-NoProfile', *launch], cwd=scratch, env=env | {'RUNNER': str(runner), 'CASE_ROOT': str(root), 'CASE_BACKUP': str(backup)} | ({'ROO_INDUSTRIES_HARNESS_ROOT': str(root)} if mode == 'frame' else {}), text=True, capture_output=True)
+        (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
+        passed = result.returncode == 1 and 'FAIL unhandled exception' in result.stdout and refusal in result.stdout and sentinel.read_text() == 'original bytes' and sorted(str(p.relative_to(root)) for p in root.rglob('*')) == sorted([nested, str(Path(nested) / 'keep-original.txt')])
+        print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} original preserved={sentinel.exists()}')
+        if not passed:
+            failures.append(name)
     driver = runner.with_name('Run-FinalVerification.sh')
     adapter = Path(scratch) / 'python-adapter'
     adapter.write_text('#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec python3 "$@"\n')
