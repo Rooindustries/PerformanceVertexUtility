@@ -23,6 +23,10 @@ internal sealed record PublicationAppRequest(string Runtime, string Input, strin
 
 internal sealed record PublicationAppStart(int ProcessId, PublicationTokenFacts? Launcher, string? Error);
 
+internal sealed record PublicationSquatRequest(string Runtime, string Marker, string OwnerSid, string Ready, long Token);
+
+internal sealed record PublicationSquatStart(long Handle, string? Error);
+
 internal sealed class PublicationAppLaunch : IDisposable
 {
     private const string LaunchFile = "launch.json";
@@ -30,6 +34,8 @@ internal sealed class PublicationAppLaunch : IDisposable
     private const string ResultFile = "result.json";
     private const string AppRequestFile = "app-request.json";
     private const string AppStartFile = "app-start.json";
+    private const string SquatRequestFile = "squat-request.json";
+    private const string SquatStartFile = "squat-start.json";
     private static readonly TimeSpan HarnessLimit = TimeSpan.FromMinutes(25);
     private const string TaskLimit = "PT30M";
     private static readonly TimeSpan RunnerLimit = TimeSpan.FromMinutes(35);
@@ -82,6 +88,24 @@ internal sealed class PublicationAppLaunch : IDisposable
         process = opened;
         job = OwnJob(process);
         return launcher;
+    }
+
+    internal static SafeProcessHandle StartSquatter(string control, PublicationSquatRequest request)
+    {
+        var clock = Stopwatch.StartNew();
+        var reply = Path.Combine(control, SquatStartFile);
+        WriteResult(Path.Combine(control, SquatRequestFile), request);
+        while (!File.Exists(reply))
+        {
+            if (clock.Elapsed >= TimeSpan.FromSeconds(60))
+                throw new TimeoutException("The SYSTEM launcher did not answer the squatter start request in 60 seconds.");
+            Thread.Sleep(50);
+        }
+        var answer = JsonSerializer.Deserialize<PublicationSquatStart>(File.ReadAllText(reply));
+        if (answer is null || answer.Handle == 0)
+            throw new InvalidOperationException("The SYSTEM launcher did not start the squatter: " +
+                (answer?.Error ?? "empty reply") + ".");
+        return new SafeProcessHandle(new IntPtr(answer.Handle), true);
     }
 
     internal PublicationTokenFacts WaitForReady(TimeSpan timeout)
@@ -159,10 +183,10 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static (SafeProcessHandle Process, IDisposable Job) StartInJob(SafeAccessTokenHandle token,
         (string Executable, string Arguments, string CommandLine) command, string directory, string outputPath,
-        IntPtr environment, SafeHandle? inherited)
+        IntPtr environment, SafeHandle? inherited, string station = "winsta0\\default")
     {
         var commandLine = new StringBuilder(command.CommandLine);
-        var desktop = Marshal.StringToHGlobalUni("winsta0\\default");
+        var desktop = Marshal.StringToHGlobalUni(station);
         var attributeList = IntPtr.Zero;
         var handleList = IntPtr.Zero;
         var attributesInitialized = false;
@@ -341,6 +365,8 @@ internal sealed class PublicationAppLaunch : IDisposable
         IDisposable? harnessJob = null;
         SafeProcessHandle? appProcess = null;
         IDisposable? appJob = null;
+        SafeProcessHandle? squatProcess = null;
+        IDisposable? squatJob = null;
         try
         {
             using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
@@ -391,8 +417,41 @@ internal sealed class PublicationAppLaunch : IDisposable
                 var running = Stopwatch.StartNew();
                 var request = Path.Combine(control, AppRequestFile);
                 var reply = Path.Combine(control, AppStartFile);
+                var squatRequest = Path.Combine(control, SquatRequestFile);
+                var squatReply = Path.Combine(control, SquatStartFile);
                 while (!Exited(harness, "harness", 100) && running.Elapsed < HarnessLimit)
                 {
+                    if (!File.Exists(squatReply) && File.Exists(squatRequest))
+                    {
+                        PublicationSquatStart squat;
+                        try
+                        {
+                            var asked = JsonSerializer.Deserialize<PublicationSquatRequest>(
+                                File.ReadAllText(squatRequest)) ??
+                                throw new InvalidOperationException("The squatter start request is empty.");
+                            if (!DuplicateHandle(harness.DangerousGetHandle(), new IntPtr(asked.Token),
+                                GetCurrentProcess(), out var held, 0, false, 2))
+                                throw Failure("DuplicateHandle(squatter token)", Marshal.GetLastWin32Error());
+                            using var squatLogon = new SafeAccessTokenHandle(held);
+                            using var squatToken = DuplicatePrimary(squatLogon);
+                            SetSession(squatToken, 0, "squatter");
+                            var squatEnvironment = HarnessEnvironment(squatToken, new());
+                            try
+                            {
+                                (squatProcess, squatJob) = StartInJob(squatToken,
+                                    PublicationAccessChecks.ValidationCommand(asked.Runtime,
+                                    "--publication-squat-child", asked.Marker, asked.OwnerSid, asked.Ready),
+                                    asked.Runtime, asked.Ready + ".stderr", squatEnvironment, null, "");
+                            }
+                            finally { Marshal.FreeHGlobal(squatEnvironment); }
+                            if (!DuplicateHandle(GetCurrentProcess(), squatProcess.DangerousGetHandle(),
+                                harness.DangerousGetHandle(), out var shared, 0x00101001, false, 0))
+                                throw Failure("DuplicateHandle(squatter)", Marshal.GetLastWin32Error());
+                            squat = new PublicationSquatStart(shared.ToInt64(), null);
+                        }
+                        catch (Exception error) { squat = new PublicationSquatStart(0, PerRunAdmin.Describe(error)); }
+                        WriteResult(squatReply, squat);
+                    }
                     if (File.Exists(reply) || !File.Exists(request)) continue;
                     PublicationAppStart answer;
                     try
@@ -427,6 +486,10 @@ internal sealed class PublicationAppLaunch : IDisposable
         PerRunAdmin.Step(failures, "app child", () =>
         {
             if (CloseJob(appJob, appProcess, "app child") is { } failure) throw failure;
+        });
+        PerRunAdmin.Step(failures, "squatter", () =>
+        {
+            if (CloseJob(squatJob, squatProcess, "squatter") is { } failure) throw failure;
         });
         if (profile != IntPtr.Zero)
             PerRunAdmin.Step(failures, "profile unload", () =>
@@ -1142,6 +1205,13 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern int GetProcessId(SafeProcessHandle process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess,
+        out IntPtr target, uint access, bool inherit, uint options);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
 
     [DllImport("kernel32.dll", EntryPoint = "SetHandleInformation", SetLastError = true)]
     private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);

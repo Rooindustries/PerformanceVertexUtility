@@ -424,14 +424,10 @@ static class PublicationAccessChecks
             var runtime = CreateRuntimeCopy(controlPath, ownerSid, sid!);
             var marker = Publication.Marker(root);
             var readyPath = Path.Combine(control, "ready.json");
-            using (var legacy = CreateMutex(OldMutexName(marker), sid!))
-            {
-                if (legacy.IsInvalid || Marshal.GetLastWin32Error() == 183)
-                    throw new Win32Exception(Marshal.GetLastWin32Error(),
-                        "The legacy global save name could not be created for the squatter.");
-                child = StartSquatter(name, password, marker, ownerSid.Value, readyPath, runtime);
-                child.WaitFor(readyPath);
-            }
+            using (var squatToken = Logon(name, password))
+                child = new SquatProcess(PublicationAppLaunch.StartSquatter(launcher, new PublicationSquatRequest(
+                    runtime, marker, ownerSid.Value, readyPath, squatToken.DangerousGetHandle().ToInt64())));
+            child.WaitFor(readyPath);
             var ready = JsonSerializer.Deserialize<SquatReady>(File.ReadAllText(readyPath)) ??
                 throw new InvalidOperationException("The disposable account returned no mutex squat result.");
             check(ready.Standard && ready.DifferentUser, "The squatter process has a distinct standard token");
@@ -1295,28 +1291,6 @@ static class PublicationAccessChecks
         finally { Marshal.FreeHGlobal(pointer); }
     }
 
-    private static SquatProcess StartSquatter(
-        string name, SecureString password, string marker, string ownerSid, string readyPath, string runtime)
-    {
-        var command = ValidationCommand(runtime,
-            "--publication-squat-child", marker, ownerSid, readyPath);
-        var commandLine = new StringBuilder(command.CommandLine);
-        if (commandLine.Length >= 1024)
-            throw new InvalidOperationException("The squatter validation command exceeds its process limit.");
-        var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
-        try
-        {
-            var startup = new StartupInfo { Size = (uint)Marshal.SizeOf<StartupInfo>() };
-            if (!CreateProcessWithLogon(name, Environment.MachineName, passwordPointer, 1,
-                command.Executable, commandLine, 0x08000400, IntPtr.Zero, runtime, ref startup,
-                out var process)) throw new Win32Exception(Marshal.GetLastWin32Error(),
-                    "CreateProcessWithLogonW failed.");
-            CloseHandle(process.Thread);
-            return new SquatProcess(new SafeProcessHandle(process.Process, true));
-        }
-        finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
-    }
-
     internal static (string Executable, string Arguments, string CommandLine) ValidationCommand(string runtime,
         params string[] childArguments)
     {
@@ -1355,7 +1329,7 @@ static class PublicationAccessChecks
         return result.ToString();
     }
 
-    private static SafeWaitHandle CreateMutex(string name, SecurityIdentifier sid)
+    private static SafeWaitHandle? HoldMutex(string name, SecurityIdentifier sid)
     {
         var descriptor = Descriptor("D:(A;;GA;;;" + sid.Value + ")");
         try
@@ -1365,18 +1339,13 @@ static class PublicationAccessChecks
                 Length = Marshal.SizeOf<NativeSecurityAttributes>(),
                 Descriptor = descriptor
             };
-            return CreateMutexEx(ref attributes, name, 0, 0x100001);
+            var mutex = CreateMutexEx(ref attributes, name, 0, 0x100001);
+            if (mutex.IsInvalid) { mutex.Dispose(); return null; }
+            var wait = WaitForSingleObject(mutex.DangerousGetHandle(), 0);
+            if (wait != 0 && wait != 0x80) { mutex.Dispose(); return null; }
+            return mutex;
         }
         finally { LocalFree(descriptor); }
-    }
-
-    private static SafeWaitHandle? HoldMutex(string name, SecurityIdentifier sid)
-    {
-        var mutex = CreateMutex(name, sid);
-        if (mutex.IsInvalid) { mutex.Dispose(); return null; }
-        var wait = WaitForSingleObject(mutex.DangerousGetHandle(), 0);
-        if (wait != 0 && wait != 0x80) { mutex.Dispose(); return null; }
-        return mutex;
     }
 
     private static SquatNamespaceHandle? HoldPrivateNamespace(
@@ -1628,12 +1597,6 @@ static class PublicationAccessChecks
         uint logonType, uint logonProvider, IntPtr tokenGroups, out SafeAccessTokenHandle token,
         IntPtr logonSid, IntPtr profileBuffer, IntPtr profileLength, IntPtr quotaLimits);
 
-    [DllImport("advapi32.dll", EntryPoint = "CreateProcessWithLogonW", CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    private static extern bool CreateProcessWithLogon(string user, string domain, IntPtr password,
-        uint logonFlags, string application, StringBuilder command, uint creationFlags, IntPtr environment,
-        string? currentDirectory, ref StartupInfo startup, out ProcessInformation process);
-
     [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
 
@@ -1673,9 +1636,6 @@ static class PublicationAccessChecks
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool TerminateProcess(IntPtr process, uint exitCode);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("kernel32.dll")]
     internal static extern IntPtr LocalFree(IntPtr memory);
