@@ -69,11 +69,6 @@ $requiredChecks=@{
 }
 $noSuch='C:\RooIndustriesNoSuchFolder'
 $dotnet=@((Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
-if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Evidence 'evidence'|Out-Null;if($Phase -eq 'preflight' -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){$previous=Join-Path $Evidence ('previous-'+[DateTime]::UtcNow.Ticks);New-FrameAwareDirectory $previous 'evidence'|Out-Null;Get-ChildItem -LiteralPath $Evidence -Force|Where-Object FullName -ne $previous|Move-Item -Destination $previous}}
-else{if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)};New-FrameAwareDirectory $Evidence 'evidence'|Out-Null}
-if($env:ROO_INDUSTRIES_HARNESS_ROOT){Initialize-HarnessBuildFolders $Source}
-$log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
-if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
 $script:Failures=0
 $script:GovernorRootsCleanupFailures=0
@@ -1269,6 +1264,12 @@ function Invoke-Helper([string]$Path,[string[]]$Arguments,[hashtable]$Environmen
     }
 }
 
+if($Phase -eq 'preflight'){Assert-PlainRecoveryPath $backupPath;Assert-PlainRecoveryPath $evidencePath}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Evidence 'evidence'|Out-Null;if($Phase -eq 'preflight' -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){$previous=Join-Path $Evidence ('previous-'+[DateTime]::UtcNow.Ticks);New-FrameAwareDirectory $previous 'evidence'|Out-Null;Get-ChildItem -LiteralPath $Evidence -Force|Where-Object FullName -ne $previous|Move-Item -Destination $previous}}
+else{if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)};New-FrameAwareDirectory $Evidence 'evidence'|Out-Null}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){Initialize-HarnessBuildFolders $Source}
+$log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
+if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','validators','scenario','static-checks','setup-fallbacks'){
     $baselinePath=Join-Path $backup 'machine-state.json'
     if(-not (Test-Path -LiteralPath $baselinePath)){throw 'No baseline machine-state.json; this phase refuses to alter the PC.'}
