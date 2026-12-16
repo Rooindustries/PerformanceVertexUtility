@@ -643,18 +643,30 @@ static class GovernorRestoreChecks
             return probe.PriorityClass == ProcessPriorityClass.BelowNormal;
         }
         int Lines() => File.Exists(log) ? File.ReadLines(log).Count(line => line.Contains(Ignored)) : 0;
+        var loose = false;
         PolicyHostState Running(Action<Task<PolicyHostState>> during)
         {
             using var cancel = new CancellationTokenSource();
             var run = Task.Run(() => Host(store).Run(cancel.Token, TimeSpan.FromMinutes(2)));
+            Exception? failed = null;
             try
             {
                 for (var waited = 0; !Applied() && !run.IsCompleted && waited < 60000; waited += 100) Thread.Sleep(100);
                 if (!Applied()) throw new InvalidOperationException("the rule was not applied");
                 during(run);
             }
-            finally { cancel.Cancel(); }
-            return run.Wait(60000) ? run.Result : throw new TimeoutException("the governor did not end");
+            catch (Exception error)
+            {
+                failed = error;
+                throw;
+            }
+            finally
+            {
+                cancel.Cancel();
+                loose = Task.WaitAny([run], 60000) < 0;
+                if (loose) throw new TimeoutException("the governor did not end" + (failed is null ? "" : " after " + failed.GetType().Name + ": " + failed.Message), failed);
+            }
+            return run.Result;
         }
         using var owned = OwnedRegistryKey.Create(Registry.LocalMachine, fixture);
         try
@@ -680,7 +692,7 @@ static class GovernorRestoreChecks
                     var logged = Lines() - before;
                     check(kept && logged == 1, message + (kept && logged == 1 ? "" : " (kept running " + kept + ", logged " + logged + ")"));
                 }
-                catch (Exception error)
+                catch (Exception error) when (!loose)
                 {
                     check(false, message + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
                 }
@@ -700,7 +712,7 @@ static class GovernorRestoreChecks
                 var restored = probe.PriorityClass == ProcessPriorityClass.Normal && state.Status == "stopped" && Lines() == before;
                 check(ended && restored, Own + (ended && restored ? "" : " (ended " + ended + ", " + probe.PriorityClass + ", " + state.Status + ")"));
             }
-            catch (Exception error)
+            catch (Exception error) when (!loose)
             {
                 check(false, Own + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
             }
