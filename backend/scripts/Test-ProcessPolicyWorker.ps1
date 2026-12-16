@@ -419,6 +419,7 @@ try {
         $user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $log=Join-Path $policyRoot 'logs\governor.log'
         $missingLines={@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Encoding UTF8|Where-Object {$_ -like '*lock record was refused: {"problem":"Missing"*'}}).Count}
+        $hostState=Join-Path $policyRoot 'host.json';$keptState=Join-Path $root 'host.json.kept';$operations=Join-Path $policyRoot 'operations'
         try {
             [void](New-Item -ItemType Junction -Path $linked -Target $policyParent)
             Set-LinkOwner $linked 'S-1-5-32-544'
@@ -427,6 +428,8 @@ try {
             $adminRefused=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json;logged=(& $missingLines)-$linesBefore}
             $markers.SetValue($linkedMarker,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
             $stateBefore=(Get-FileHash -LiteralPath (Join-Path $policyRoot 'host.json')).Hash
+            $operationsBefore=@(Get-ChildItem -LiteralPath $operations -Directory -Name)
+            Move-Item -LiteralPath $hostState -Destination $keptState
             $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
             $adminSave=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json;saved=((Get-FileHash -LiteralPath (Join-Path $policyRoot 'host.json')).Hash -ne $stateBefore)}
             $markers.DeleteValue($linkedMarker)
@@ -456,7 +459,15 @@ try {
             Note 'linkedParentSave' ([ordered]@{exit=$linkedSave.exit;message=$linkedSave.result.error.type;treeUnchanged=$linkedSave.treeUnchanged})
             Assert ($linkedSave.exit -eq 1 -and $linkedSave.result.error.message -like ('*The link '+$linked+' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $linkedSave.treeUnchanged) 'A recorded governor reached through a link above its rules folder that this user owns refuses its first save naming the link and leaves the rules folder byte for byte'
         } finally {
-            try {$markers.DeleteValue($linkedMarker,$false)} finally {if(Test-Path -LiteralPath $linked){[IO.Directory]::Delete($linked,$false)}}
+            try {
+                try {$markers.DeleteValue($linkedMarker,$false)} finally {if(Test-Path -LiteralPath $linked){[IO.Directory]::Delete($linked,$false)}}
+            } finally {
+                if(Test-Path -LiteralPath $keptState){
+                    if(Test-Path -LiteralPath $hostState){[IO.File]::Delete($hostState)}
+                    Move-Item -LiteralPath $keptState -Destination $hostState
+                    Get-ChildItem -LiteralPath $operations -Directory|Where-Object {$_.Name -notin $operationsBefore}|Remove-Item -Recurse -Force
+                }
+            }
         }
     } finally {
         try {
