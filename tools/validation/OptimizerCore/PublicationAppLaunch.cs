@@ -459,11 +459,11 @@ internal sealed class PublicationAppLaunch : IDisposable
                         var app = JsonSerializer.Deserialize<PublicationAppRequest>(File.ReadAllText(request)) ??
                             throw new InvalidOperationException("The app start request is empty.");
                         using var appToken = DuplicatePrimary(logon);
-                        SetSession(appToken, checked((int)session), "app child");
+                        SetSession(appToken, 0, "app child");
                         var facts = ReadCurrentTokenFacts();
                         (appProcess, appJob) = StartInJob(appToken, PublicationAccessChecks.ValidationCommand(
                             app.Runtime, "--publication-app-save-child", app.Input, app.Save, app.Ready, app.Go,
-                            app.Error), app.Runtime, app.Error + ".stderr", environment, null);
+                            app.Error), app.Runtime, app.Error + ".stderr", environment, null, "");
                         answer = new PublicationAppStart(GetProcessId(appProcess), facts, null);
                     }
                     catch (Exception error) { answer = new PublicationAppStart(0, null, PerRunAdmin.Describe(error)); }
