@@ -160,7 +160,7 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
             $(if ($cleanup.Count) { ': ' + ($cleanup -join ', ') } else { '' }))
     }
 }
-function Test-UnrecordedDataRoot {
+function Test-UnrecordedDataRoot([Security.AccessControl.FileSystemRights]$RootRights, [string]$Label) {
     $directory = Join-Path $env:ProgramData ('data-root-' + [Guid]::NewGuid().ToString('N'))
     $root = Join-Path $directory 'data'
     $baselines = Join-Path $root 'baselines'
@@ -180,6 +180,7 @@ function Test-UnrecordedDataRoot {
     $cleanup = @()
     $fixture = [IO.Directory]::CreateDirectory($directory, $acl)
     try {
+        $acl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users,$RootRights,$inherit,'None','Allow'))
         [void][IO.Directory]::CreateDirectory($root, $acl)
         $scripts = [IO.Directory]::CreateDirectory((Join-Path $directory 'app\backend\scripts')).FullName
         Copy-Item (Join-Path $repo 'LeanClientOptimizer.ps1') (Join-Path $directory 'app')
@@ -235,7 +236,7 @@ catch { $result = $_.Exception.GetBaseException().GetType().FullName }
             $reasons += 'no readable baseline'
         }
         if ((@(Get-ChildItem -LiteralPath $root -Force).Name -join ',') -cne 'baselines' -or $left.Count -ne 1) { $reasons += 'a lock record or temporary file was left' }
-        Check ($reasons.Count -eq 0) ('A standard account saves a baseline into an administrator-provisioned data root without a lock record' +
+        Check ($reasons.Count -eq 0) ('A standard account saves a baseline into an administrator-provisioned data root without a lock record' + $Label +
             $(if ($reasons.Count) { ': ' + ($reasons -join ', ') } else { '' }))
     } catch {
         Check $false ('The unrecorded data root check stopped: ' + $_.Exception.GetBaseException().GetType().FullName)
@@ -440,7 +441,8 @@ try {
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Test-SharedPublication
-    Test-UnrecordedDataRoot
+    Test-UnrecordedDataRoot 'ReadAndExecute'
+    Test-UnrecordedDataRoot 'ListDirectory, ReadAttributes, ReadExtendedAttributes, Traverse, Synchronize' ', even when it cannot read the root''s permissions'
     $recordTarget = Join-Path $root 'record-target'
     $recordData = Join-Path $recordTarget 'data'
     $recordLink = Join-Path $root ('record-link-' + [Guid]::NewGuid().ToString('N'))

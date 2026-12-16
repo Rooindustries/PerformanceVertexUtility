@@ -41,12 +41,14 @@ function Register-DataRoot {
     if (-not $Root.StartsWith('\\') -and [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root)).DriveType -eq 'Network') { return }
     Import-RooIndustriesTemporaryFile
     if ($null -ne [RooIndustries.Storage.Publication]::Recorded([RooIndustries.Storage.Publication]::Marker($Folder))) { return }
-    $boundary = if ($Root -ieq 'C:\ProgramData\LeanClientOptimizer') {
-        [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
-    } else { [RooIndustries.Storage.Publication]::Classify($Root) }
-    if ($boundary.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid) -and
-        -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return }
-    try { [RooIndustries.Storage.Publication]::Record($Root, $boundary) }
+    try {
+        $boundary = if ($Root -ieq 'C:\ProgramData\LeanClientOptimizer') {
+            [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+        } else { [RooIndustries.Storage.Publication]::Classify($Root) }
+        if ($boundary.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid) -and
+            -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return }
+        [RooIndustries.Storage.Publication]::Record($Root, $boundary)
+    }
     catch { if (-not [RooIndustries.Storage.Publication]::RecordDenied($_.Exception.InnerException)) { throw } }
 }
 

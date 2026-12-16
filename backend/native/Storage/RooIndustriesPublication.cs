@@ -653,13 +653,7 @@ namespace RooIndustries.Storage
                 string expected = Resolve(temporary, folder);
                 using (var handle = CreateFile(temporary, 0x40000000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
                 {
-                    if (handle.IsInvalid)
-                    {
-                        if (Marshal.GetLastWin32Error() != 5) Fail();
-                        var denied = Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
-                        denied.Data[DeniedKey] = true;
-                        throw denied;
-                    }
+                    if (handle.IsInvalid) FailDenied();
                     if (!OpenedAt(handle, expected)) throw Redirected(path);
                     using (var stream = new FileStream(handle, FileAccess.Write))
                     {
@@ -679,12 +673,20 @@ namespace RooIndustries.Storage
             }
         }
 
+        static void FailDenied()
+        {
+            if (Marshal.GetLastWin32Error() != 5) Fail();
+            var denied = Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
+            denied.Data[DeniedKey] = true;
+            throw denied;
+        }
+
         private static RawSecurityDescriptor FolderSecurity(string folder)
         {
             using (var handle = CreateFile(folder, 0x20000, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
                 FileMode.Open, 0x02000000, IntPtr.Zero))
             {
-                if (handle.IsInvalid) Fail();
+                if (handle.IsInvalid) FailDenied();
                 return Security(handle);
             }
         }
