@@ -60,8 +60,8 @@ try {
             $key.Dispose()
         }
     } finally {
-        try { Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots }
-        catch { $cleanupProblems.Add('Governor roots: '+$_.Exception.Message); Write-Output ('Cleanup: '+$_.Exception.Message) }
+        $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+        if($governorRootsCleanupProblems -gt 0){ $cleanupProblems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems); Write-Output ('Cleanup: GovernorRoots cleanup count='+$governorRootsCleanupProblems) }
     }
     foreach($path in @($data,$hostDirectory)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
     foreach($leftover in @(Get-ChildItem -LiteralPath $local -Directory -Filter ('RooIndustriesDataFix-gate-'+$id+'*') -ErrorAction SilentlyContinue)){Remove-Item -LiteralPath $leftover.FullName -Recurse -Force}

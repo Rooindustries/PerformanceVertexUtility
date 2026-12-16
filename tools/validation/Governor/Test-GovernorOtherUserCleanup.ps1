@@ -50,10 +50,11 @@ function Remove-RooIndustriesGovernorRootMarkersForSid([string]$Sid) {
     $script:fixture.markerSid=$Sid
     if($Sid -cne $script:fixture.sid){throw 'Unexpected fixture marker SID'}
 }
-function Remove-RooIndustriesGovernorRootsCreatedLevels([string[]]$Levels) {
+function Get-RooIndustriesGovernorRootsCleanupProblemCount([string[]]$Levels) {
     $script:fixture.levelCleanupCalls++
     if($Levels.Count -ne 1 -or $Levels[0] -cne 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'){throw ('Unexpected fixture GovernorRoots cleanup record: '+$Levels.Count+' '+(@($Levels)-join '|'))}
-    if($script:fixture.fault -eq 'level-cleanup' -and -not $script:fixture.levelFailureInjected){$script:fixture.levelFailureInjected=$true;throw 'Injected GovernorRoots cleanup failure'}
+    if($script:fixture.fault -eq 'level-cleanup' -and -not $script:fixture.levelFailureInjected){$script:fixture.levelFailureInjected=$true;return 1}
+    return 0
 }
 function Start-Sleep {param([int]$Seconds)}
 function net.exe {

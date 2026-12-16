@@ -1261,8 +1261,8 @@ try {
             Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    try { Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots }
-    catch { Add-Failure "Governor roots cleanup failed: $($_.Exception.Message)" }
+    $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if ($governorRootsCleanupProblems -gt 0) { Add-Failure "GovernorRoots cleanup count=$governorRootsCleanupProblems" }
 }
 
 Write-Host ''

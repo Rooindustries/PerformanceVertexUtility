@@ -240,7 +240,8 @@ function Exit-Scenario {
     } catch {$problems.Add('Governor marker cleanup: '+$_.Exception.Message)}
     finally {
         try {if($markers){$markers.Dispose()}} catch {$problems.Add('Governor marker handle cleanup: '+$_.Exception.Message)}
-        try {Remove-RooIndustriesGovernorRootsCreatedLevels $script:createdGovernorRoots} catch {$problems.Add('Governor roots key cleanup: '+$_.Exception.Message)}
+        $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $script:createdGovernorRoots
+        if($governorRootsCleanupProblems -gt 0){$problems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems)}
     }
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
         try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}

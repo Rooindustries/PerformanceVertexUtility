@@ -876,8 +876,8 @@ public static class SecondAccountNative {
         }
         try { Cleanup-Secondary } catch { Check $false 'B fixture cleanup completed without foreign deletion' ($_ | Out-String) }
         finally {
-            try { Remove-RooIndustriesGovernorRootsCreatedLevels $script:createdGovernorRoots }
-            catch { Check $false 'B cleanup removes only recorded empty GovernorRoots levels' $_.Exception.Message }
+            $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $script:createdGovernorRoots
+            if ($governorRootsCleanupProblems -gt 0) { Check $false 'B cleanup removes only recorded empty GovernorRoots levels' ('GovernorRoots cleanup count=' + $governorRootsCleanupProblems) }
         }
         for ($i = $script:DesktopGrants.Count - 1; $i -ge 0; $i--) {
             try { [SecondAccountNative]::Restore($script:DesktopGrants[$i]); Check $true 'the owned desktop grant restored its exact original DACL' }

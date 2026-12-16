@@ -151,7 +151,8 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
             }
         } finally {
             $levelCleanupFailed=$false
-            try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {$levelCleanupFailed=$true;Check $false ('Cleanup removes only recorded empty GovernorRoots levels: '+$_.Exception.Message)}
+            $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+            if($governorRootsCleanupProblems -gt 0){$levelCleanupFailed=$true;Check $false ('Cleanup removes only recorded empty GovernorRoots levels: GovernorRoots cleanup count='+$governorRootsCleanupProblems)}
         }
         if($currentUser.Count){& net.exe user $account /delete 2>&1|Out-Null}
         $accountLeft=@(Get-LocalUser -ErrorAction Stop|Where-Object Name -EQ $account).Count -gt 0

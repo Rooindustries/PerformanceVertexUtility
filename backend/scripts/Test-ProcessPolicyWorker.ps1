@@ -1055,8 +1055,8 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
         if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
     } finally {
-        try { Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots }
-        catch { $cleanupProblems.Add('Governor roots: '+$_.Exception.Message); Write-Output ('Cleanup: '+$_.Exception.Message) }
+        $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+        if($governorRootsCleanupProblems -gt 0){ $cleanupProblems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems); Write-Output ('Cleanup: GovernorRoots cleanup count='+$governorRootsCleanupProblems) }
     }
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')

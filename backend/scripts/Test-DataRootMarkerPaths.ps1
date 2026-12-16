@@ -180,7 +180,8 @@ try {
         }
     } catch {$cleanupProblems.Add('Marker value cleanup failed: '+$_.Exception.Message)}
     try {$hklm.DeleteSubKeyTree($transactionRoot,$false)} catch {$cleanupProblems.Add('Transacted delete order fixture cleanup failed: '+$_.Exception.Message)}
-    try {Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots} catch {$cleanupProblems.Add('GovernorRoots cleanup failed: '+$_.Exception.Message)}
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){$cleanupProblems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems)}
     try {if(Test-Path -LiteralPath $long){Remove-Item -LiteralPath $long -Recurse -Force}} catch {$cleanupProblems.Add('Marker path fixture cleanup failed: '+$_.Exception.Message)}
     if($cleanupProblems.Count){
         $message='Marker path cleanup failed: '+($cleanupProblems -join '; ')
