@@ -54,12 +54,31 @@ static class ReplaceRaceChecks
         var clock = new Stopwatch();
         void Row(Action<string> row) => InFolder(Path.GetTempPath(), "roo-industries-mapped-replace",
             root => row(Path.Combine(root, "state.json")));
+        bool Retrying(string path, int thread)
+        {
+            if (thread == 0 || !Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.tmp").Any()) return false;
+            using var self = Process.GetCurrentProcess();
+            using var writer = self.Threads.Cast<ProcessThread>().FirstOrDefault(item => item.Id == thread);
+            return writer is { ThreadState: System.Diagnostics.ThreadState.Wait, WaitReason: ThreadWaitReason.ExecutionDelay };
+        }
         Row(path =>
         {
             string outcome;
-            using (Image(path, 300)) outcome = Replace(path);
-            check(outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
-                "A replace waits for an image mapping to close and publishes the new file: " + outcome);
+            bool refused;
+            using (var image = Image(path, 300, hold: true))
+            {
+                var thread = 0;
+                var write = Task.Run(() => { Volatile.Write(ref thread, GetCurrentThreadId()); return Replace(path); });
+                try { refused = SpinWait.SpinUntil(() => Retrying(path, Volatile.Read(ref thread)), 10000); }
+                finally
+                {
+                    image.Release();
+                    outcome = write.Result;
+                }
+            }
+            check(refused && outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
+                "A replace waits for an image mapping to close and publishes the new file: " + outcome
+                + (refused ? "" : " (the writer never reached its mapped-file retry)"));
         });
         Row(path =>
         {
@@ -137,19 +156,23 @@ static class ReplaceRaceChecks
             ArgumentList = { "--image-holder", path, milliseconds.ToString() }
         };
         var process = Process.Start(start)!;
-        var reading = process.StandardOutput.ReadLineAsync();
-        var line = reading.Wait(15000) ? reading.Result : "timed out waiting for the image holder";
-        var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
-        if (fault is not null)
+        try
+        {
+            var reading = process.StandardOutput.ReadLineAsync();
+            var line = reading.Wait(15000) ? reading.Result : "timed out waiting for the image holder";
+            var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
+            if (fault is not null) throw new InvalidOperationException("Image mapping failed: " + fault);
+            var holder = new Holder(process);
+            if (!hold) holder.Release();
+            return holder;
+        }
+        catch
         {
             process.Kill();
             if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
             process.Dispose();
-            throw new InvalidOperationException("Image mapping failed: " + fault);
+            throw;
         }
-        var holder = new Holder(process);
-        if (!hold) holder.Release();
-        return holder;
     }
 
     public static void HoldImage(string path, int milliseconds)
@@ -195,6 +218,8 @@ static class ReplaceRaceChecks
     private static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
     [DllImport("kernel32.dll")]
     private static extern bool FreeLibrary(IntPtr module);
+    [DllImport("kernel32.dll")]
+    private static extern int GetCurrentThreadId();
 
     private static void Race(Action<bool, string> check, string name, Action<string> read)
     {
