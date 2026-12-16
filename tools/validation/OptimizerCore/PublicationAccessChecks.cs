@@ -64,20 +64,21 @@ static class PublicationAccessChecks
 #endif
         var path = Path.Combine(folder, "timeout.json");
         File.WriteAllText(path, "old");
-        using var held = Secure();
+        var held = Secure();
         held.WaitOne();
+        var clock = Stopwatch.StartNew();
+        var save = Task.Factory.StartNew(() =>
+        {
+            try { OperationFiles.WriteBytes(path, "new"u8.ToArray()); return false; }
+            catch (IOException error) { return error.Message.Contains("moving its data folder"); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
-            var clock = Stopwatch.StartNew();
-            var refused = Task.Run(() =>
-            {
-                try { OperationFiles.WriteBytes(path, "new"u8.ToArray()); return false; }
-                catch (IOException error) { return error.Message.Contains("moving its data folder"); }
-            }).WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            var refused = save.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
             check(refused && clock.ElapsedMilliseconds >= 5000 && File.ReadAllText(path) == "old",
                 "A save blocked by a move times out and leaves the old file intact");
         }
-        finally { held.ReleaseMutex(); }
+        finally { KeepHeldUntilEnded(held, save); }
     }
 
     private sealed class FolderAccess : IDisposable
@@ -641,6 +642,17 @@ static class PublicationAccessChecks
         }
     }
 
+    private static void KeepHeldUntilEnded(Publication.Gate held, Task save)
+    {
+        if (!save.IsCompleted)
+        {
+            save.ContinueWith(_ => held.Dispose(), TaskScheduler.Default);
+            return;
+        }
+        try { held.ReleaseMutex(); }
+        finally { held.Dispose(); }
+    }
+
     private static void RefusedSaveRetry(Action<bool, string> check, string folder)
     {
         var retryFolder = Path.Combine(folder, "refused-save-retry");
@@ -669,20 +681,19 @@ static class PublicationAccessChecks
         Exception? refusal;
         bool noTemporaryAfterRefusal;
         var clock = Stopwatch.StartNew();
-        using (var held = Publication.Open(PolicyRootSecurity.MarkerName(retryFolder)))
+        var held = Publication.Open(PolicyRootSecurity.MarkerName(retryFolder));
+        held.WaitOne();
+        var save = Task.Factory.StartNew<Exception?>(() =>
         {
-            held.WaitOne();
-            try
-            {
-                refusal = Task.Run<Exception?>(() =>
-                {
-                    try { Save(first); return null; }
-                    catch (Exception error) { return error; }
-                }).WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
-                noTemporaryAfterRefusal = Directory.GetFiles(retryFolder, "*.tmp").Length == 0;
-            }
-            finally { held.ReleaseMutex(); }
+            try { Save(first); return null; }
+            catch (Exception error) { return error; }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            refusal = save.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            noTemporaryAfterRefusal = Directory.GetFiles(retryFolder, "*.tmp").Length == 0;
         }
+        finally { KeepHeldUntilEnded(held, save); }
         var refused = refusal is IOException refusalError &&
             refusalError.Message.Contains("moving its data folder", StringComparison.OrdinalIgnoreCase) &&
             clock.ElapsedMilliseconds >= 5000 && !File.Exists(path);
