@@ -679,6 +679,8 @@ internal sealed class PublicationAppLaunch : IDisposable
         private object? folder;
         private object? task;
 
+        internal bool Ended { get; private set; }
+
         internal void Run((string Executable, string Arguments, string CommandLine) command, string directory,
             string limit)
         {
@@ -742,9 +744,10 @@ internal sealed class PublicationAppLaunch : IDisposable
                         while (Running && stopped.Elapsed < TimeSpan.FromSeconds(10)) Thread.Sleep(50);
                         if (Running) throw new TimeoutException("The SYSTEM publication task did not stop.");
                     }
+                    Ended = true;
                 }
                 catch (Exception error) { errors.Add(error); }
-                if (folder is not null)
+                if (Ended && folder is not null)
                 {
                     try
                     {
@@ -794,6 +797,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         string? control = null;
         WindowAccess? access = null;
         SystemTask? task = null;
+        var recorded = File.Exists(Path.Combine(folder, Publication.RecordFile));
         try
         {
             PerRunAdmin.Sweep();
@@ -838,9 +842,9 @@ internal sealed class PublicationAppLaunch : IDisposable
             failures.AddRange(result.Failures);
         }
         catch (Exception error) { failures.Add(PerRunAdmin.Describe(error)); }
-        if (task is not null)
-        {
-            PerRunAdmin.Step(failures, "SYSTEM task", task.Dispose);
+        if (task is not null) PerRunAdmin.Step(failures, "SYSTEM task", task.Dispose);
+        var running = task is { Ended: false };
+        if (task is not null && !running && !recorded && File.Exists(Path.Combine(folder, Publication.RecordFile)))
             PerRunAdmin.Step(failures, "lock record", () =>
             {
                 File.Delete(Path.Combine(folder, Publication.RecordFile));
@@ -849,7 +853,6 @@ internal sealed class PublicationAppLaunch : IDisposable
                 if (Publication.Recorded(Publication.Marker(folder)) != runner.User)
                     throw new InvalidOperationException("The test folder's lock record does not name the runner.");
             });
-        }
         if (control is not null)
             PerRunAdmin.Step(failures, "harness output", () =>
             {
@@ -861,15 +864,21 @@ internal sealed class PublicationAppLaunch : IDisposable
                 log.CopyTo(stdout);
                 stdout.Flush();
             });
-        if (access is not null) PerRunAdmin.Step(failures, "window access", access.Dispose);
-        PerRunAdmin.Step(failures, "sweep", PerRunAdmin.Sweep);
-        if (control is not null)
-            PerRunAdmin.Step(failures, "control folder", () =>
-            {
-                Directory.Delete(control, true);
-                if (Directory.Exists(control))
-                    throw new InvalidOperationException("The control folder remains after removal.");
-            });
+        if (running)
+            failures.Add("the SYSTEM task still runs, so its lock record, window access, per-run accounts and " +
+                "control folder were left in place");
+        else
+        {
+            if (access is not null) PerRunAdmin.Step(failures, "window access", access.Dispose);
+            PerRunAdmin.Step(failures, "sweep", PerRunAdmin.Sweep);
+            if (control is not null)
+                PerRunAdmin.Step(failures, "control folder", () =>
+                {
+                    Directory.Delete(control, true);
+                    if (Directory.Exists(control))
+                        throw new InvalidOperationException("The control folder remains after removal.");
+                });
+        }
         var exitCode = result?.ExitCode ?? 1;
         if (failures.Count == 0) return exitCode;
         check(false, "The per-run admin harness run failed: " + string.Join("; ", failures) + ".");
@@ -894,16 +903,13 @@ internal sealed class PublicationAppLaunch : IDisposable
     {
         private readonly SafeWindowStationHandle station;
         private readonly SafeDesktopHandle desktop;
-        private readonly RawSecurityDescriptor stationPre;
-        private readonly RawSecurityDescriptor desktopPre;
+        private readonly SecurityIdentifier sid;
 
-        private WindowAccess(SafeWindowStationHandle station, SafeDesktopHandle desktop,
-            RawSecurityDescriptor stationPre, RawSecurityDescriptor desktopPre)
+        private WindowAccess(SafeWindowStationHandle station, SafeDesktopHandle desktop, SecurityIdentifier sid)
         {
             this.station = station;
             this.desktop = desktop;
-            this.stationPre = stationPre;
-            this.desktopPre = desktopPre;
+            this.sid = sid;
         }
 
         internal static WindowAccess Grant(SecurityIdentifier logonSid, uint session)
@@ -918,7 +924,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                     throw new InvalidOperationException("WinSta0 or its Default desktop has no DACL, so no window " +
                         "access was added.");
                 PerRunAdmin.MarkWindowAccess(logonSid, session);
-                access = new WindowAccess(station, desktop, stationPre, desktopPre);
+                access = new WindowAccess(station, desktop, logonSid);
                 AddAllowAce(station, "WinSta0", stationPre.DiscretionaryAcl, 0x0002037F, logonSid);
                 AddAllowAce(desktop, "Default", desktopPre.DiscretionaryAcl, 0x000201FF, logonSid);
                 return access;
@@ -952,8 +958,8 @@ internal sealed class PublicationAppLaunch : IDisposable
         public void Dispose()
         {
             var failures = new List<string>();
-            Restore(failures, station, "WinSta0", stationPre);
-            Restore(failures, desktop, "Default", desktopPre);
+            Remove(failures, station, "WinSta0");
+            Remove(failures, desktop, "Default");
             if (failures.Count == 0)
             {
                 try { PerRunAdmin.ClearWindowAccess(); }
@@ -966,15 +972,9 @@ internal sealed class PublicationAppLaunch : IDisposable
                     ".");
         }
 
-        private static void Restore(List<string> failures, SafeHandle handle, string name, RawSecurityDescriptor pre)
+        private void Remove(List<string> failures, SafeHandle handle, string name)
         {
-            try
-            {
-                WriteWindowDacl(handle, name, pre.DiscretionaryAcl!);
-                if (ReadWindowDacl(handle, name).GetSddlForm(AccessControlSections.Access) !=
-                    pre.GetSddlForm(AccessControlSections.Access))
-                    failures.Add(name + " (the DACL differs from the pre-run DACL)");
-            }
+            try { StripAllowAces(handle, name, sid); }
             catch (Exception error) { failures.Add(name + " (" + PerRunAdmin.Describe(error) + ")"); }
         }
     }
