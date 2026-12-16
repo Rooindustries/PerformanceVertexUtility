@@ -583,7 +583,8 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
         $moved=$policyRoot+'.moved'
         $summary=Core 'policy-summary'
         $refusedSync=$null;try {Worker 'Resume'|Out-Null} catch {$refusedSync=$_.Exception.Message}
-        $refusedRun=$null;try {& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')|Out-Null;if($LASTEXITCODE -ne 0){$refusedRun='exit '+$LASTEXITCODE}} catch {$refusedRun=$_.Exception.Message}
+        $refusedRun=$null;$plantedRun=Start-WorkerProcess ('"'+$workerDll+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"') $null
+        try {$plantedExit=(Complete-WorkerProcess $plantedRun 30).exit;if($plantedExit -ne 0){$refusedRun='exit '+$plantedExit}} finally {Reap-WorkerProcess $plantedRun}
         Note 'plantedFolderRefusals' ([ordered]@{secured=$summary.secured;problem=$summary.securityProblem;sync=$refusedSync;run=$refusedRun})
         Assert (-not $summary.secured -and $refusedSync -like '*administrator rights*' -and $null -ne $refusedRun -and (Same (Read-Controls $first) $original)) 'A rules folder planted without elevation is reported unprotected, never migrated and never run'
         Remove-Item -LiteralPath $policyRoot -Recurse -Force
@@ -785,6 +786,7 @@ public static class RooIndustriesGovernorDenied {
                 -not $run.Process.HasExited -and @(Get-StartupFailures).Count -ge 2
             } 10
             $continued=$null -ne $seen -and -not $run.Process.HasExited
+            $enforced=$null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and -not $run.Process.HasExited} 10)
             $completed=Complete-WorkerProcess $run 15
             $failures=@($completed.text|ConvertFrom-Json)
             $firstSave=@(Get-StartupFailures)
@@ -794,12 +796,12 @@ public static class RooIndustriesGovernorDenied {
             $restored=(Same (Read-Controls $first) $original) -and
                 $status.hostRunning -eq $false -and $status.state.status -eq 'stopped'
             Note ('startupSaveFailure'+$case.name) ([ordered]@{
-                continued=$continued;exit=$completed.exit
+                continued=$continued;enforced=$enforced;exit=$completed.exit
                 saveFailures=$firstSave.Count;order=$ordered;restored=$restored
             })
-            Assert ($continued -and $completed.exit -eq 0 -and $failures[0].status -eq 'completed' -and
+            Assert ($continued -and $enforced -and $completed.exit -eq 0 -and $failures[0].status -eq 'completed' -and
                 $ordered -and $restored -and [string]::IsNullOrWhiteSpace($completed.error)) (
-                $case.failures+' keeps the governor running, logs both failures in order and restores on stop')
+                $case.failures+' keeps the governor running and enforcing, logs both failures in order and restores on stop')
         } finally {Reap-WorkerProcess $run}
     }
     $run=Start-WorkerProcess $startupArguments $startupRequest 'InvalidOperationException'
