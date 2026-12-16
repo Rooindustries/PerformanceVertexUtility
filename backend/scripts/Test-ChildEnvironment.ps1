@@ -24,6 +24,12 @@ function Core([string]$Name,[string]$Folder='',[string[]]$Build=@()){
     if(-not(Test-Path $runner)){& $DotNetPath publish $core -c Release --self-contained false -o $runner @properties @Build|Out-Null;if($LASTEXITCODE -ne 0){throw 'Validation runner publish failed.'}}
     & (Join-Path $runner 'OptimizerCore.exe') @arguments
 }
+function Install([string]$Name){
+    $install=Join-Path $work $Name
+    [IO.Directory]::CreateDirectory((Join-Path $install 'backend\profiles'))|Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'backend\profiles\protected-processes.json') -Destination (Join-Path $install 'backend\profiles')
+    Join-Path $install 'backend\bin\optimizer'
+}
 function Compile([string]$Source,[string]$Output){
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if(-not(Test-Path -LiteralPath $compiler)){throw "The fixtures need the Windows .NET Framework C# compiler: $compiler"}
@@ -47,12 +53,12 @@ try {
                 Core $name $fixture
             }
             'host-*' {
-                $binaries=Join-Path $work ('host-'+$mode)
+                $binaries=Install ('host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
                 Core $name $binaries
             }
             'session-host-watcher' {
-                $binaries=Join-Path $work ('session-host-'+$mode)
+                $binaries=Install ('session-host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
                 Core $name $binaries
             }

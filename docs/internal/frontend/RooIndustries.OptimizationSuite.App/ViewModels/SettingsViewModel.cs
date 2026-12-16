@@ -25,9 +25,26 @@ public partial class SettingsViewModel : PageViewModelBase
 
     protected override Task LoadCoreAsync() => Task.CompletedTask;
 
-    partial void OnSelectedThemeIdChanged(string value) => App.Theme.SetTheme(value);
+    public event System.Action? SaveFailed;
 
-    partial void OnReducedEffectsChanged(bool value) => App.Theme.SetReducedEffects(value);
+    partial void OnSelectedThemeIdChanged(string value)
+    {
+        if (value != App.Theme.CurrentThemeId) ShowSaveResult(App.Theme.SetTheme(value));
+    }
 
-    partial void OnSimpleModeChanged(bool value) => App.Theme.SetSimpleMode(value);
+    partial void OnReducedEffectsChanged(bool value)
+    {
+        if (value != App.Theme.ReducedEffects) ShowSaveResult(App.Theme.SetReducedEffects(value));
+    }
+
+    partial void OnSimpleModeChanged(bool value)
+    {
+        if (value != App.Theme.SimpleMode) ShowSaveResult(App.Theme.SetSimpleMode(value));
+    }
+
+    private void ShowSaveResult(string? error)
+    {
+        OutOfDateNotice = error is null ? "" : "Couldn't save this setting: " + error;
+        if (error is not null) SaveFailed?.Invoke();
+    }
 }

@@ -6,6 +6,8 @@ $scripts=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-exclusion-
 try {
     New-RooIndustriesFixtureFolder $root
     [IO.Directory]::CreateDirectory($scripts)|Out-Null
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination $scripts
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}
     $calls=Join-Path $root 'calls.log'
     [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),"param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($calls))',(`$FileTarget -join ';')+[Environment]::NewLine)`n")

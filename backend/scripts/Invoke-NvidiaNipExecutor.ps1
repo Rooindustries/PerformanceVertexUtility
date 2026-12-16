@@ -78,17 +78,27 @@ function Assert-NvidiaPathsWithoutReparsePoint {
     foreach ($path in @($Paths)) {
         if ([string]::IsNullOrWhiteSpace($path)) { continue }
         $fullPath = Resolve-RooIndustriesPath $path $path
-        $item = $null
-        try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
-        catch [System.Management.Automation.ItemNotFoundException] {}
-        if ($null -ne $item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink')) {
-            throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
-        }
         for ($directory = [IO.DirectoryInfo]::new($fullPath).Parent; $null -ne $directory; $directory = $directory.Parent) {
             $attributes = $directory.Attributes
             if ([int]$attributes -ne -1 -and ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
             }
+        }
+        $isLinked = {
+            param([bool]$Gated)
+            $item = $null
+            try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
+            catch [System.Management.Automation.ItemNotFoundException] {}
+            $null -ne $item -and (
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($Gated -and $item.LinkType -eq 'HardLink'))
+        }
+        $linked = & $isLinked $false
+        if (-not $linked) {
+            $publication = Enter-RooIndustriesPublication $fullPath
+            try { $linked = & $isLinked $true } finally { if ($publication) { $publication.Dispose() } }
+        }
+        if ($linked) {
+            throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
         }
     }
 }

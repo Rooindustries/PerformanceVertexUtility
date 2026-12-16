@@ -11,7 +11,7 @@ static partial class GovernorChecks
     private const string NotPutBack =
         "1 app still has rule settings that were not put back. Press Pause governor to put them back.";
 
-    private static async Task StrandedRecords(Action<bool, string> check)
+    public static async Task StrandedRecords(Action<bool, string> check, string root)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -19,7 +19,6 @@ static partial class GovernorChecks
             return;
         }
         var owner = OperationOwner.Current();
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-governor-records-" + Guid.NewGuid().ToString("N"));
         var store = new ProcessPolicyStore(root);
         var start = new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 >nul") { CreateNoWindow = true };
         using var alive = System.Diagnostics.Process.Start(start)!;
@@ -30,6 +29,15 @@ static partial class GovernorChecks
             var ruleId = Guid.NewGuid().ToString("N");
             var rule = Rule(ruleId, "Real rule", running.ExecutablePath, true, owner);
             OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), rule);
+            var configured = GovernorProbe.Read(root);
+            var configuredView = await View(configured);
+            const string missing = "The rules folder has no protection record";
+            check(configured.Rules.Length == 1 && configured.Worker is { HostRunning: false, Refused: null }
+                && configuredView.Single(line => line.StartsWith("Detail: ", StringComparison.Ordinal))
+                    .Contains(missing, StringComparison.Ordinal) == false
+                && configuredView.Contains("Rule Real rule: Now: Not applied right now "
+                    + "because the governor is stopped."),
+                "The first recorded rule appears without a missing-record warning");
             OperationFiles.Write(store.SettingsPath, new GovernorSettings(1, true));
             var records = new List<PolicyInstance>();
             var stranded = new[]
@@ -88,7 +96,6 @@ static partial class GovernorChecks
         finally
         {
             try { if (!alive.HasExited) alive.Kill(entireProcessTree: true); } catch (Exception) { }
-            Directory.Delete(root, true);
         }
     }
 }

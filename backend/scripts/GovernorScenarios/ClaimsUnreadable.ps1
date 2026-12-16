@@ -263,6 +263,8 @@ function Test-ScenarioClaimsGameBackupFirst {
 function New-ClaimsScriptFixture([string]$Repo,[bool]$TestHooks){
     $backend=Join-Path $Repo 'backend'
     Copy-Item -LiteralPath $scriptsRoot -Destination $backend -Recurse
+    $publication=Join-Path $scriptsRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $backend 'scripts')
     New-Item -ItemType Directory -Path (Join-Path $backend 'bin')|Out-Null
     Copy-Item -LiteralPath $hostDirectory -Destination (Join-Path $backend 'bin\optimizer') -Recurse
     if($TestHooks){[IO.File]::WriteAllText((Join-Path $backend 'test-hooks.enabled'),'test hooks')}

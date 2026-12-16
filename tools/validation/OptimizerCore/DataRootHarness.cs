@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -60,6 +62,20 @@ static class DataRootHarness
 
     public static string Name(string label) => "RooIndustriesDataFix-" + label + "-" + Guid.NewGuid().ToString("N")[..12];
 
+#if GOVERNOR_TEST_HOOKS
+    public static void WritableRoot(string path, SecurityIdentifier owner, SecurityIdentifier other)
+    {
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(owner);
+        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        acl.AddAccessRule(new(owner, FileSystemRights.FullControl, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(other, FileSystemRights.Modify, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(path).Create(acl);
+    }
+#endif
 
     public static void Junction(string link, string target)
     {
@@ -264,6 +280,10 @@ static class DataRootChild
                         return;
                     }
                     Thread.Sleep(TimeSpan.FromMinutes(3)); return;
+                case "--child-resume-data":
+                    DataFolder.ResumeInterrupted(args[1]);
+                    Console.WriteLine("RESUMED " + args[1]);
+                    return;
                 case "--child-secure-data":
                     var migrated = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);

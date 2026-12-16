@@ -14,7 +14,7 @@ if (-not [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Securit
     return
 }
 $project = Join-Path $root 'tools\validation\AppSweepUi\AppSweepUi.csproj'
-& $dotnet build $project --configuration Release -nologo -v q
+& $dotnet build $project -p:GovernorTestHooks=true --configuration Release -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'AppSweepUi build failed' }
 
 $scripts = Join-Path $root 'backend\scripts'
@@ -76,6 +76,10 @@ function Remove-Task([string]$Name) {
 
 $failure = $null
 try {
+    $core = Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj'
+    $ui = Join-Path (Split-Path $project -Parent) 'bin\Release\net8.0-windows\AppSweepUi.exe'
+    & $dotnet run --project $core -c Release -p:GovernorTestHooks=true -- --governor-records $ui
+    if ($LASTEXITCODE -ne 0) { throw 'The protected governor records check failed' }
     Read-Task $currentName False False False
     Register-As $currentName $currentDescription
     Read-Task $currentName True True True

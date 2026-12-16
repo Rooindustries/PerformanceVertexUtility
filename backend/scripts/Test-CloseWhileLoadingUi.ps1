@@ -156,6 +156,8 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend')|Out-Null
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
     $backend|Where-Object Name -notin 'native','bin','state'|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $appRoot 'backend\scripts')
     New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'modules')|Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'modules\tool-launchers.json') -Destination (Join-Path $appRoot 'modules')
     $env:MSBUILDDISABLENODEREUSE='1'

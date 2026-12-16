@@ -216,7 +216,7 @@ $backend = Join-Path $repoRoot 'backend'
 Copy-ReleaseScripts $repoRoot $stage
 Copy-ReleaseData $repoRoot $stage
 if($TestHooks){[IO.File]::WriteAllText((Join-Path $stage 'backend\test-hooks.enabled'),'test hooks',[Text.UTF8Encoding]::new($false))}
-foreach ($native in @('CpuSets', 'ProcessGovernor', 'ProcessOutput', 'StandbyMemoryHelper')) {
+foreach ($native in @('CpuSets', 'ProcessGovernor', 'ProcessOutput', 'StandbyMemoryHelper', 'Storage')) {
     Copy-Tree (Join-Path $backend "native\$native") (Join-Path $stage "backend\native\$native") @('*.cs')
 }
 Copy-Tree (Join-Path $repoRoot 'assets\brand\roo-industries') (Join-Path $stage 'assets\brand\roo-industries') @('favicon-96x96.png', 'web-app-manifest-192x192.png', 'embed_logo.png', 'favicon.ico')
@@ -280,7 +280,15 @@ $setupName = "RooIndustries-OptimizationSuite-$version-setup"
 $governorSetupHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\scripts\Invoke-GovernorSetup.ps1')) -Algorithm SHA256).Hash
 $governorSetupCommonHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\scripts\BrandCompatibility.Common.ps1')) -Algorithm SHA256).Hash
 $processStopHash = (Get-FileHash -LiteralPath (Get-ReleaseToolPath (Join-Path $stage 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs')) -Algorithm SHA256).Hash
-$isccArguments = @('/Q', "/DAppVersion=$version", "/DGovernorSetupHash=$governorSetupHash", "/DGovernorSetupCommonHash=$governorSetupCommonHash", "/DProcessStopHash=$processStopHash", "/DAppNumericVersion=$numericVersion", "/DSourceDir=$stage", "/DOutputDir=$OutputRoot", "/DOutputName=$setupName", (Join-Path $releaseTools 'RooIndustries.OptimizationSuite.iss'))
+$publication = Get-ReleaseToolPath (Join-Path $stage 'backend\native\Storage\RooIndustriesPublication.cs')
+$publicationHash = (Get-FileHash -LiteralPath $publication -Algorithm SHA256).Hash
+$isccArguments = @(
+    '/Q', "/DAppVersion=$version", "/DGovernorSetupHash=$governorSetupHash"
+    "/DGovernorSetupCommonHash=$governorSetupCommonHash", "/DProcessStopHash=$processStopHash"
+    "/DPublicationHash=$publicationHash", "/DAppNumericVersion=$numericVersion", "/DSourceDir=$stage"
+    "/DOutputDir=$OutputRoot", "/DOutputName=$setupName"
+    (Join-Path $releaseTools 'RooIndustries.OptimizationSuite.iss')
+)
 if ($signing) { $isccArguments += @('/DSignInstaller=1', ('/Sroosign=' + $innoSignCommand)) }
 Invoke-Checked $iscc $isccArguments 'Installer build'
 $setup = Join-Path $OutputRoot ($setupName + '.exe')

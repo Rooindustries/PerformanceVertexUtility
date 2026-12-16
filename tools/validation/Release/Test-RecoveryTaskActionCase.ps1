@@ -13,6 +13,7 @@ $root=Join-Path $local 'RooIndustriesOptimizationSuite\process-rules'
 $hostFolder=Join-Path $app 'backend\bin\optimizer'
 $scripts=Join-Path $app 'backend\scripts'
 New-Item -ItemType Directory -Path $scripts,$hostFolder,$root -Force|Out-Null
+Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $scripts
 Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1'),(Join-Path $Source 'backend\scripts\Start-RooIndustriesHelper.cmd') -Destination $scripts
 . (Join-Path $scripts 'BrandCompatibility.Common.ps1')
 $action=New-RooIndustriesElevatedTaskAction (Join-Path $hostFolder 'Optimizer.Host.exe') @('policy-run',(Join-Path $root 'worker-request.json')) $hostFolder

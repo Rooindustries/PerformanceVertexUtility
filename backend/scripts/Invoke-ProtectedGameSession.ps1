@@ -239,6 +239,7 @@ if($Action -eq 'Start'){
         if($status.hostRunning -eq $false){
             $failure=if(Test-Path -LiteralPath $failurePath){Read-RooIndustriesSharedText $failurePath|ConvertFrom-Json}else{$null}
             if(-not $status.state){
+                $reason=if($failure){$failure.error}elseif($status.error){$status.error}else{$noReason}
                 $wait=[Diagnostics.Stopwatch]::StartNew()
                 while((Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue).State -eq 'Running' -and $wait.Elapsed.TotalSeconds -lt 15){Start-Sleep -Milliseconds 200}
                 if(-not(Test-Path -LiteralPath (Join-Path $SessionRoot 'session.json'))){
@@ -246,11 +247,14 @@ if($Action -eq 'Start'){
                         Remove-SessionTask $taskName
                         if($madeRoot){Remove-RooIndustriesTree $SessionRoot $HostDirectory $DotNetPath}else{foreach($file in $requestPath,$failurePath){if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file -Force -ErrorAction Stop}}}
                     }
-                    catch{throw ('Session startup failed: '+$(if($failure){$failure.error}else{$noReason})+' Its unused session files could not be removed: '+$_.Exception.Message)}
+                    catch{
+                        throw ('Session startup failed: '+$reason+
+                            ' Its unused session files could not be removed: '+$_.Exception.Message)
+                    }
                 }
             }
             if($failure){throw ('Session startup failed: '+$failure.error)}
-            if(-not $status.state){throw ('Session startup failed: '+$noReason)}
+            if(-not $status.state){throw ('Session startup failed: '+$reason)}
             throw ('Session stopped during startup: '+($status.state.errors -join '; '))
         }
         Start-Sleep -Milliseconds 200

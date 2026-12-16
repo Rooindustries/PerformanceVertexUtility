@@ -221,6 +221,8 @@ try {
     $backend=Get-ChildItem -LiteralPath (Join-Path $root 'backend') -Directory
     $backend=$backend|Where-Object Name -notin 'native','bin','state'
     $backend|Copy-Item -Destination (Join-Path $appRoot 'backend') -Recurse
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $appRoot 'backend\scripts')
     $env:MSBUILDDISABLENODEREUSE='1'
     $env:DOTNET_CLI_USE_MSBUILD_SERVER='0'
     $hostProject=Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj'

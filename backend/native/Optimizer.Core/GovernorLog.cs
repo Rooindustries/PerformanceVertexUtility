@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -126,6 +127,21 @@ public sealed record GovernorReloadFailed(GovernorFailure Failure) : GovernorRec
     internal override bool Valid => Failure is { Valid: true };
 }
 
+public sealed record GovernorStopIgnored(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
+
+public sealed record GovernorFirstSaveFailed(GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Failure is { Valid: true };
+}
+
+public sealed record GovernorLockRefused(LockRecordProblem Problem, GovernorFailure Failure) : GovernorRecord
+{
+    internal override bool Valid => Enum.IsDefined(Problem) && Failure is { Valid: true };
+}
+
 public sealed record GovernorSessionConflict(string RuleId, string[] Controls, GovernorFailure? Failure = null) : GovernorRecord
 {
     internal override bool Valid => ProcessPolicyStore.IsRuleId(RuleId) && Controls is { Length: > 0 } && Controls.All(ProcessTarget.ControlNames.Contains)
@@ -161,6 +177,9 @@ public static class GovernorLog
         [typeof(GovernorRulesUnusable)] = "The running governor could not use saved rules",
         [typeof(GovernorReloadFailed)] = "The governor stopped because its saved state could not be reloaded",
         [typeof(GovernorSessionConflict)] = "Refused a rule change because a game session controls the same settings",
+        [typeof(GovernorStopIgnored)] = "Ignored a stop request that does not name this governor",
+        [typeof(GovernorFirstSaveFailed)] = "The governor could not save its starting state and keeps running; later saves retry",
+        [typeof(GovernorLockRefused)] = "The governor did not start because its rules folder's lock record was refused",
     };
 
     public static T WithReason<T>(this T error, GovernorReason reason) where T : Exception
@@ -169,8 +188,9 @@ public static class GovernorLog
         return error;
     }
 
-    public static string Line(GovernorRecord record, DateTime utc) =>
-        utc.ToString(Stamp, CultureInfo.InvariantCulture) + " " + Kinds[record.GetType()] + ": " + JsonSerializer.Serialize(record, record.GetType(), Json);
+    public static string Line(GovernorRecord record, DateTime utc) => utc.ToString(Stamp, CultureInfo.InvariantCulture) + " " + Entry(record);
+
+    private static string Entry(GovernorRecord record) => Kinds[record.GetType()] + ": " + JsonSerializer.Serialize(record, record.GetType(), Json);
 
     public static GovernorRecord? Parse(string line)
     {
@@ -356,7 +376,7 @@ public static class GovernorLog
         return (name, tail ?? [], error);
     }
 
-    public static void Write(string policyRoot, GovernorRecord record)
+    public static void Write(string policyRoot, GovernorRecord record, bool unlessLast = false)
     {
         try
         {
@@ -365,13 +385,16 @@ public static class GovernorLog
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(path);
 #endif
+            var expected = Publication.Resolve(path, policyRoot);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(20))
             {
                 try
                 {
-                    using var log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
-                    if (log.Length > Limit && Rotated(path)) continue;
+                    using var log = NativeFiles.OpenOrCreate(path, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, out var created);
+                    if (!NativeFiles.OpenedAt(log, created, expected)) return;
+                    if (log.Length > Limit && Rotated(path, expected)) continue;
+                    if (unlessLast && CompleteMatchingEntry(log, Entry(record))) return;
                     var lead = "";
                     if (log.Length > 0)
                     {
@@ -394,7 +417,25 @@ public static class GovernorLog
         catch (UnauthorizedAccessException) { }
     }
 
-    private static bool Rotated(string path)
+    private static bool CompleteMatchingEntry(FileStream log, string entry)
+    {
+        var bytes = new byte[(int)Math.Min(log.Length, 29 + Encoding.UTF8.GetByteCount(entry) + 3)];
+        log.Position = log.Length - bytes.Length;
+        log.ReadExactly(bytes);
+        var text = Encoding.UTF8.GetString(bytes);
+        var ended = text.EndsWith('\n');
+        var end = text.Length - (ended ? 1 : 0);
+        var cr = end > 0 && text[end - 1] == '\r';
+        if (cr) end--;
+        var start = text[..end].LastIndexOf('\n') + 1;
+        if (start == 0 && bytes.Length < log.Length) return false;
+        var line = text[start..end];
+        if (Parse(line) is null || line[29..] != entry) return false;
+        if (!ended) log.Write(Encoding.UTF8.GetBytes(cr ? "\n" : Environment.NewLine));
+        return true;
+    }
+
+    private static bool Rotated(string path, string expected)
     {
 #if GOVERNOR_TEST_HOOKS
         var pause = Path.Combine(Path.GetDirectoryName(path)!, "rotate-pause.request");
@@ -406,8 +447,8 @@ public static class GovernorLog
 #endif
         try
         {
-            File.Move(path, path + ".1", true);
-            return true;
+            using var log = NativeFiles.OpenFile(path, forDelete: true);
+            return Publication.OpenedAt(log, expected) && OperationFiles.Rename(log, path + ".1");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
