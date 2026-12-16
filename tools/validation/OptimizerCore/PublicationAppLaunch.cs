@@ -47,7 +47,6 @@ internal sealed class PublicationAppLaunch : IDisposable
     private readonly string readyPath;
     private readonly string goPath;
     private readonly string errorPath;
-    private readonly string stderrPath;
     private SafeProcessHandle? process;
     private IDisposable? job;
     private Stopwatch? started;
@@ -62,7 +61,6 @@ internal sealed class PublicationAppLaunch : IDisposable
         this.readyPath = readyPath;
         this.goPath = goPath;
         this.errorPath = errorPath;
-        stderrPath = errorPath + ".stderr";
     }
 
     internal SafeProcessHandle Process => process ??
@@ -141,7 +139,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             : PublicationAccessChecks.GetExitCodeProcess(handle, out var code) ? "exit code 0x" + code.ToString("X8")
             : "GetExitCodeProcess failed with Win32 " + Marshal.GetLastWin32Error();
         return new InvalidOperationException("The publication app save child " + what + " (" + state +
-            "). stderr: " + ReadShared(stderrPath) + " Error file: " + ReadShared(errorPath));
+            "). Error file: " + ReadShared(errorPath));
     }
 
     private static string ReadShared(string path)
@@ -155,7 +153,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return "(unreadable: " + error.Message + ")";
+            return "(unreadable: " + error.GetType().FullName + ")";
         }
     }
 

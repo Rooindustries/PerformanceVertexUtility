@@ -262,7 +262,7 @@ function Invoke-DiskPart([string[]]$Lines) {
     $script = Join-Path $root ('diskpart-' + [Guid]::NewGuid().ToString('N') + '.txt')
     [IO.File]::WriteAllLines($script, $Lines)
     $output = diskpart /s $script
-    if ($LASTEXITCODE) { throw ('diskpart failed: ' + ($output -join ' ')) }
+    if ($LASTEXITCODE) { throw ('diskpart failed: exit code ' + $LASTEXITCODE) }
 }
 function Mount-Volume([string]$FileSystem, [string]$Folder) {
     $vhd = Join-Path $root ($FileSystem + '.vhdx')
@@ -453,9 +453,9 @@ try {
         Add-Type -TypeDefinition 'using System;using System.ComponentModel;using System.Runtime.InteropServices;using System.Security.Principal;using Microsoft.Win32.SafeHandles;public static class RooIndustriesLinkOwner{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafeFileHandle CreateFileW(string name,uint access,int share,IntPtr security,int mode,int flags,IntPtr template);[DllImport("advapi32.dll")]static extern int GetSecurityInfo(SafeHandle handle,int type,int information,out IntPtr owner,IntPtr group,IntPtr dacl,IntPtr sacl,out IntPtr security);[DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr block);public static string Of(string link){using(var handle=CreateFileW(link,0x20000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)){if(handle.IsInvalid)throw new Win32Exception();IntPtr owner,security;int error=GetSecurityInfo(handle,1,1,out owner,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out security);if(error!=0)throw new Win32Exception(error);try{return new SecurityIdentifier(owner).Value;}finally{LocalFree(security);}}}}'
         function Set-LinkOwner([string]$Link, [string]$Sid) {
             $out = @(& icacls.exe $Link /setowner ('*' + $Sid) /L 2>&1)
-            if ($LASTEXITCODE -ne 0) { throw ('The fixture link ' + $Link + ' could not be given to ' + $Sid + ': ' + ($out -join ' ')) }
+            if ($LASTEXITCODE -ne 0) { throw ('The fixture link ' + (Split-Path -Leaf $Link) + ' could not be given to ' + $Sid + ': exit code ' + $LASTEXITCODE) }
             $owner = [RooIndustriesLinkOwner]::Of($Link)
-            if ($owner -ne $Sid) { throw ('The fixture link ' + $Link + ' itself is owned by ' + $owner + ', not ' + $Sid) }
+            if ($owner -ne $Sid) { throw ('The fixture link ' + (Split-Path -Leaf $Link) + ' itself is owned by ' + $owner + ', not ' + $Sid) }
         }
         function Save-Record([string]$Folder) { try { [RooIndustries.Storage.Publication]::Record($Folder, [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')); 'recorded' } catch { $_.Exception.GetBaseException().Message } }
         function Format-Saved([string]$Saved) { if ($Saved -eq 'recorded') { $Saved } else { 'refused' } }
@@ -476,7 +476,7 @@ try {
         $arguments = @('-p:GovernorTestHooks=true', '--', '--publication-access', $root, $governor)
         & $DotNetPath run --project $project --configuration Release @arguments
         $keepRoot = $LASTEXITCODE -eq 3
-        if ($keepRoot) { Check $false ('The publication-access SYSTEM task still runs, so the fixtures are kept: ' + $root) }
+        if ($keepRoot) { Check $false ('The publication-access SYSTEM task still runs, so the fixtures are kept: ' + (Split-Path -Leaf $root)) }
         elseif ($LASTEXITCODE) {
             $script:failures++
             Write-Output ('FAIL publication-access run exited ' + $LASTEXITCODE)
@@ -554,7 +554,7 @@ try {
         $adminMount = Save-Record (Join-Path $mountFolder 'data'); $adminMountLeft = Get-MountedLeft
     } finally {
         $out = @(& mountvol.exe ($mountFolder + '\') /D 2>&1)
-        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mount point ' + $mountFolder + ': ' + ($out -join ' ')) }
+        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mount point ' + (Split-Path -Leaf $mountFolder) + ': exit code ' + $LASTEXITCODE) }
     }
     Check ($userMount -like ('*The link ' + $mountFolder + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userMountLeft -eq '') ('A lock record saved through a folder-mounted volume this user owns is refused naming the mount folder and leaves nothing on the volume: ' + (Format-Saved $userMount) + ' ' + $userMountLeft)
     Check ($adminMount -eq 'recorded' -and $adminMountLeft -eq 'lock-boundary.sid') ('A lock record saved through a folder-mounted volume Administrators own lands on that volume: ' + (Format-Saved $adminMount) + ' ' + $adminMountLeft)
@@ -562,11 +562,11 @@ try {
     New-Item -ItemType Directory -Path $substData | Out-Null
     $substDrive = [string]([char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1) + ':'
     $out = @(& subst.exe $substDrive (Split-Path $substData -Parent) 2>&1)
-    if ($LASTEXITCODE) { throw ('subst could not create ' + $substDrive + ': ' + ($out -join ' ')) }
+    if ($LASTEXITCODE) { throw ('subst could not create ' + $substDrive + ': exit code ' + $LASTEXITCODE) }
     try { $substed = Save-Record ($substDrive + '\data'); $substLeft = @(Get-ChildItem -LiteralPath $substData -Force).Count }
     finally {
         $out = @(& subst.exe $substDrive /D 2>&1)
-        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the substituted drive ' + $substDrive + ': ' + ($out -join ' ')) }
+        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the substituted drive ' + $substDrive + ': exit code ' + $LASTEXITCODE) }
     }
     Check ($substed -like ('*The drive ' + $substDrive + '\ is substituted or mapped and has no owner*') -and $substLeft -eq 0) ('A lock record saved on a substituted drive is refused naming the drive and leaves nothing in its folder: ' + (Format-Saved $substed))
     foreach ($format in @(@('FAT32', 'fat32'), @('exFAT', 'exfat'))) {
@@ -605,21 +605,21 @@ try {
         $mappedNames = @(Get-ChildItem -LiteralPath $mappedData -Force | ForEach-Object { $_.Name }) -join ','
         Check ($mappedNames -eq 'harness.json' -and (Get-Content -LiteralPath ($DataRoot + '\harness.json') -Raw | ConvertFrom-Json).number -eq 5 -and
             -not [RooIndustries.Storage.Publication]::SupportsLinks($DataRoot + '\harness.json')) ('A harness save under a data folder on a mapped drive is published by rename and records nothing on the share: ' + $mappedNames)
-    } else { Write-Output ('SKIP mapped drive: net use could not map the fixture share (' + ($out -join ' ') + '); the redirector prefix test in Publication.Device covers it') }
+    } else { Write-Output ('SKIP mapped drive: net use could not map the fixture share (exit code ' + $LASTEXITCODE + '); the redirector prefix test in Publication.Device covers it') }
 } finally {
     if ($mapped) {
         $out = @(& net.exe use $mapped /delete /y 2>&1)
-        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mapped drive ' + $mapped + ': ' + ($out -join ' ')) }
+        if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mapped drive ' + $mapped + ': exit code ' + $LASTEXITCODE) }
     }
     if ($share) {
         try { Remove-SmbShare -Name $share -Force } catch { Check $false ('Fixture cleanup removes the share ' + $share + ': ' + $_.Exception.Message) }
     }
     foreach ($vhd in $disks) {
         try { Invoke-DiskPart @(('select vdisk file="' + $vhd + '"'), 'detach vdisk') }
-        catch { Check $false ('Fixture cleanup detaches ' + $vhd + ': ' + $_.Exception.Message) }
+        catch { Check $false ('Fixture cleanup detaches ' + (Split-Path -Leaf $vhd) + ': ' + $_.Exception.GetType().FullName) }
     }
     try { if (-not $keepRoot -and (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $root -Recurse -Force } }
-    catch { Check $false ('Fixture cleanup removes ' + $root + ': ' + $_.Exception.Message) }
+    catch { Check $false ('Fixture cleanup removes ' + (Split-Path -Leaf $root) + ': ' + $_.Exception.GetType().FullName) }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixtures are removed'
 if ($failures) { exit 1 }

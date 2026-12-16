@@ -133,16 +133,13 @@ static partial class DataFolderChecks
                     {
                         if (!move.TryFinish(1000)) drain = "; output drain timed out";
                     }
-                    catch (Exception error) { drain = "; output drain failed: " + error.Message; }
-                    details = " Mover exit code " + move.ExitCode + "; stdout tail: " + Tail(move.Output) +
-                        "; stderr tail: " + Tail(move.Error) + drain;
+                    catch (Exception error) { drain = "; output drain failed: " + error.GetType().FullName; }
+                    details = " Mover exit code " + move.ExitCode + drain;
                 }
             }
-            catch (Exception error) { details = " Mover diagnostics failed: " + error.Message; }
+            catch (Exception error) { details = " Mover diagnostics failed: " + error.GetType().FullName; }
             return label + ": " + message + details;
         }
-
-        static string Tail(string text) => text.Length <= 1000 ? text.Trim() : text[^1000..].Trim();
 
         void Clean(string message, Action cleanup)
         {
@@ -234,7 +231,7 @@ static partial class DataFolderChecks
 
             var moveFinished = false;
             try { moveFinished = mover.TryFinish(40000); }
-            catch (Exception error) { check(false, Failure("the mover failed while exiting: " + error.Message)); }
+            catch (Exception error) { check(false, Failure("the mover failed while exiting: " + error.GetType().FullName)); }
             if (!moveFinished) check(false, Failure("the mover did not exit after CONTINUE."));
             else if (mover.ExitCode != 0) check(false, Failure("the mover exited unsuccessfully."));
             if (!saveFinished || !moveFinished) return;

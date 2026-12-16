@@ -1786,7 +1786,7 @@ if (-not $restored.success) { exit 1 }
             $hash=(Get-FileHash -LiteralPath $original).Hash
             $folder=Split-Path $original -Parent
             $aliases=New-Object System.Collections.Generic.List[string]
-            try { New-Item -ItemType SymbolicLink -Path (Join-Path $folder 'alias.json') -Target $original|Out-Null; $aliases.Add((Join-Path $folder 'alias.json')) } catch { Write-Host ('SKIP A file symbolic link needs link rights here: '+$_.Exception.Message) }
+            try { New-Item -ItemType SymbolicLink -Path (Join-Path $folder 'alias.json') -Target $original|Out-Null; $aliases.Add((Join-Path $folder 'alias.json')) } catch { Write-Host ('SKIP A file symbolic link needs link rights here: '+$_.Exception.GetType().FullName) }
             New-Item -ItemType HardLink -Path (Join-Path $folder 'hard.json') -Target $original|Out-Null
             $aliases.Add((Join-Path $folder 'hard.json'))
             $aliases.Add($original)
@@ -1816,7 +1816,7 @@ if (-not $restored.success) { exit 1 }
                 try {
                     if (-not $held.Wait(30000)) { throw 'The publication gate was not held.' }
                     $breakpoint=Set-PSBreakpoint -Command Enter-RooIndustriesPublication -Action { $atGate.Set() }
-                    try { $resolved=Resolve-BackupFile $original } catch { Write-Host ('Resolve-BackupFile: '+$_.Exception.Message) }
+                    try { $resolved=Resolve-BackupFile $original } catch { Write-Host ('Resolve-BackupFile: '+$_.Exception.GetType().FullName) }
                 } finally {
                     if ($breakpoint) { Remove-PSBreakpoint -Breakpoint $breakpoint }
                     $atGate.Set();$linkType=$holder.EndInvoke($holding);$holder.Dispose();$gate.Dispose()

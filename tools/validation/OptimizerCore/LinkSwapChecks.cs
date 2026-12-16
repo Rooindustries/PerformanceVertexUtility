@@ -82,8 +82,8 @@ static class LinkSwapChecks
     static void Link(string link, string target, string owner)
     {
         H.Junction(link, target);
-        var (exit, output) = H.Run("icacls.exe", "\"" + link + "\" /setowner *" + owner + " /L");
-        if (exit != 0) throw new InvalidOperationException("icacls could not set the owner of " + link + ": " + output);
+        var (exit, _) = H.Run("icacls.exe", "\"" + link + "\" /setowner *" + owner + " /L");
+        if (exit != 0) throw new InvalidOperationException("icacls could not set the owner of " + Path.GetFileName(link) + ": exit code " + exit);
         using var handle = CreateFileW(link, 0x20000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
         if (handle.IsInvalid) throw new Win32Exception();
         var error = GetSecurityInfo(handle, 1, 1, out var sid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var security);
@@ -91,7 +91,7 @@ static class LinkSwapChecks
         string read;
         try { read = new SecurityIdentifier(sid).Value; }
         finally { LocalFree(security); }
-        if (read != owner) throw new InvalidOperationException("The link " + link + " itself is owned by " + read + ", not " + owner);
+        if (read != owner) throw new InvalidOperationException("The link " + Path.GetFileName(link) + " itself is owned by " + read + ", not " + owner);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
