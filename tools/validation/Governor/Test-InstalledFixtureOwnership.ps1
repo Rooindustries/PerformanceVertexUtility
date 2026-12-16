@@ -5,12 +5,15 @@ if($Mode -eq 'exit1'){'PASS child creates done but exits one';exit 1}
 if($Mode -eq 'exception'){throw 'Exact child exception fixture'}
 if($Mode -eq 'arguments'){if($Value -cne "space and O'Brien"){throw ('Argument changed: '+$Value)};'PASS exact arguments';exit 0}
 if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong fixture computer'}
-. (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 $frame='C:\Windows\Temp\roo-industries-percent-folders'
 if([IO.File]::ReadAllText((Join-Path $frame 'fixture-owner.txt')).Trim() -cne 'Roo Industries percent folders owned scratch'){throw 'Wrong private fixture parent'}
 if(-not [IO.Path]::GetFullPath($OutDir).StartsWith($frame+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $OutDir)){throw 'Fresh private fixture required'}
-New-FrameAwareDirectory $OutDir 'evidence'|Out-Null
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){
+ if(-not$script:Harness -or $script:Harness.Root -ine $env:ROO_INDUSTRIES_HARNESS_ROOT -or $script:Harness.FrameId -cne $env:ROO_INDUSTRIES_HARNESS_FRAME_ID -or $script:Harness.Manifest -cne $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 -or $script:Harness.Nonce -cne $env:ROO_INDUSTRIES_HARNESS_NONCE){Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE}
+ Ensure-HarnessOutputDirectory $OutDir
+}else{[IO.Directory]::CreateDirectory($OutDir)|Out-Null}
 $env:TEMP=$OutDir;$env:TMP=$OutDir
+. (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 $results=[Collections.Generic.List[object]]::new();$processes=[Collections.Generic.List[object]]::new();$files=[Collections.Generic.List[object]]::new();$taskReceipts=[Collections.Generic.List[object]]::new()
 function Assert([bool]$Ok,[string]$Message){if(-not$Ok){throw $Message}}

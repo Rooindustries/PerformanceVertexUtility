@@ -297,6 +297,7 @@ def upload_frame(host: str, machine: str, directory: str, include_frontend: bool
     receipt = {'machine': identity['machine'], 'sid': scope['sid'], 'frameId': frame_id,
                'runRoot': remote_root, 'stagingPath': remote_source,
                'manifestSha256': hashlib.sha256(data).hexdigest(),
+               'receiptProtocol': 'roo-industries-frame-receipt/v1',
                'sourceCommit': manifest['commit'], 'sourceFileCount': len(contents),
                'frontendIncluded': include_frontend}
     ledger_scope = base64.b64encode(json.dumps(dict(receipt, nonce=frame_id)).encode()).decode()
@@ -476,6 +477,8 @@ def verify_source(host: str, machine: str, receipt: dict):
 
 def interactive(host: str, machine: str, receipt: dict, script: str, arguments: dict,
                 minutes: float, task_name: str | None = None, logon_type: int = 3):
+    if isinstance(receipt, dict) and receipt.get('receiptProtocol') == 'roo-industries-frame-receipt/v1':
+        raise ValueError('Frame receipts require interactive-frame.')
     validate_receipt(machine, receipt)
     relative = Path(script.replace('\\', '/'))
     if relative.is_absolute() or '..' in relative.parts:

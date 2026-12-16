@@ -118,5 +118,17 @@
     "line": 14,
     "text": "function Get-HarnessFileSha256([string]$Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash}",
     "reason": "Linux-only disposable filesystem adapter. Native Windows APIs stay in the production harness; this scenario never connects to Windows."
+  },
+  {
+    "file": "tools/validation/LoadTimes/CleanupOwnership.Common.ps1",
+    "line": 238,
+    "text": "$full=[IO.Path]::GetFullPath($Path).TrimEnd('\\')",
+    "reason": "Canonicalize the requested directory before walking parents for the exact framed run-root and ledger check."
+  },
+  {
+    "file": "tools/validation/LoadTimes/CleanupOwnership.Common.ps1",
+    "line": 241,
+    "text": "if($root -match '^(?:\\\\\\\\\\?\\\\)?C:\\\\RooBuild\\\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$' -and ((Test-Path -LiteralPath (Join-Path $root 'ledger.json') -PathType Leaf -ErrorAction Stop) -or (Test-Path -LiteralPath (Join-Path $root 'ledger.json.previous') -PathType Leaf -ErrorAction Stop))){throw 'Harness directory ownership is unavailable.'}",
+    "reason": "Recognize only the harness run-root shape with a ledger so plain upload directories under the same parent remain valid."
   }
 ]

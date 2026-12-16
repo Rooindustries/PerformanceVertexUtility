@@ -227,17 +227,21 @@ namespace RooIndustriesValidationOwnership {
 }
 '@
 }
-function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Lifetime='run'){
+function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Lifetime='run',[switch]$Exclusive){
  if($env:ROO_INDUSTRIES_HARNESS_ROOT){
   if(-not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){throw 'Harness directory ownership is unavailable.'}
-  $full=(Get-HarnessPlainPath $Path).TrimEnd('\')
-  if(Test-HarnessPath $full -PathType Container){
-   $entries=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'folder' -and $_.state -eq 'active' -and $_.identity.path -ieq $full})
-   if($entries.Count -ne 1){throw 'Existing directory is not in this frame creation ledger; retained.'}
-   if((Get-HarnessFolderIdentity $full).creationTimeFileTimeUtc -cne $entries[0].identity.creationTimeFileTimeUtc){throw 'Directory identity changed; retained.'}
-   return
+  if(-not$script:Harness -or $script:Harness.Root -ine $env:ROO_INDUSTRIES_HARNESS_ROOT -or $script:Harness.FrameId -cne $env:ROO_INDUSTRIES_HARNESS_FRAME_ID -or $script:Harness.Manifest -cne $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 -or $script:Harness.Nonce -cne $env:ROO_INDUSTRIES_HARNESS_NONCE){
+   Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE
   }
-  New-HarnessDirectory $Path $Purpose $Lifetime|Out-Null;return
+  if($Exclusive){New-HarnessDirectory $Path $Purpose $Lifetime|Out-Null}else{Ensure-HarnessOutputDirectory $Path};return
+ }
+ $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
+ $root=$full
+ while($root){
+  if($root -match '^(?:\\\\\?\\)?C:\\RooBuild\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$' -and ((Test-Path -LiteralPath (Join-Path $root 'ledger.json') -PathType Leaf -ErrorAction Stop) -or (Test-Path -LiteralPath (Join-Path $root 'ledger.json.previous') -PathType Leaf -ErrorAction Stop))){throw 'Harness directory ownership is unavailable.'}
+  $parent=[IO.Path]::GetDirectoryName($root)
+  if(-not$parent -or $parent -ceq $root){break}
+  $root=$parent.TrimEnd('\')
  }
  [IO.Directory]::CreateDirectory($Path)|Out-Null
 }

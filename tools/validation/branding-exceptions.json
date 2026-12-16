@@ -790,6 +790,20 @@
         "tools/validation/Background/README.md"
       ],
       "reason": "Linear issue key for the restore test-harness repair that moves the harness-blocked scenarios back into the default group."
+    },
+    {
+      "text": "C:\\\\RooBuild",
+      "files": [
+        "tools/validation/LoadTimes/CleanupOwnership.Common.ps1"
+      ],
+      "reason": "Exact build-root spelling used to recognize framed run directories created by the harness."
+    },
+    {
+      "text": "RooBuild",
+      "files": [
+        "tools/validation/path-lint-allowlist.json"
+      ],
+      "reason": "Exact build-root segment in the path-boundary allowance for framed run detection."
     }
   ]
 }

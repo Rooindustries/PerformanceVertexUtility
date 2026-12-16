@@ -22,7 +22,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
-if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1');Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -396,7 +396,7 @@ function New-SealedDirectory([string]$Path) {
     }
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)')
-    if($env:ROO_INDUSTRIES_HARNESS_ROOT -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq $env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Path 'recovery'|Out-Null;Set-Acl -LiteralPath $Path -AclObject $acl;Assert-SealedRecovery $Path;return}
+    if($env:ROO_INDUSTRIES_HARNESS_ROOT -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq $env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Path 'recovery' -Exclusive|Out-Null;Set-Acl -LiteralPath $Path -AclObject $acl;Assert-SealedRecovery $Path;return}
     $bytes=$acl.GetSecurityDescriptorBinaryForm()
     $descriptor=[Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)
     $size=if([IntPtr]::Size -eq 8){24}else{12};$offset=if([IntPtr]::Size -eq 8){8}else{4}
