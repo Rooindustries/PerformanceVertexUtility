@@ -81,8 +81,7 @@ function Resolve-BackupFile {
     param([string]$Path)
     $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
     $item = Get-Item -LiteralPath $full -Force
-    $linked = $item -isnot [IO.FileInfo] -or
-        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink'
+    $linked = $item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
     if (-not $linked) {
         $publication = Enter-RooIndustriesPublication $full
         try {

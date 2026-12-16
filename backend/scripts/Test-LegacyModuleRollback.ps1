@@ -1798,6 +1798,31 @@ if (-not $restored.success) { exit 1 }
                 Test-DependentCase ($refused -and $script:serviceCalls.Count -eq $calls -and (Get-FileHash -LiteralPath $original).Hash -ceq $hash -and (Get-Item -LiteralPath $alias).LinkType) ('Confirmed Undo refuses a linked backup ('+(Split-Path $alias -Leaf)+') before changing services or the backup')
             }
             Remove-Item -LiteralPath (Join-Path $folder 'hard.json')
+            if ($env:OS -eq 'Windows_NT') {
+                $gate=[RooIndustries.Storage.Publication]::Open([RooIndustries.Storage.Publication]::Marker($folder))
+                $held=[Threading.ManualResetEventSlim]::new($false);$atGate=[Threading.ManualResetEventSlim]::new($false)
+                $holder=[powershell]::Create().AddScript({
+                    param($Gate,$Path,$Held,$AtGate)
+                    $ErrorActionPreference='Stop'
+                    if (-not $Gate.WaitOne(0)) { throw 'The publication gate was already taken.' }
+                    try {
+                        New-Item -ItemType HardLink -Path ($Path+'.tmp') -Target $Path|Out-Null
+                        $Held.Set();$AtGate.Wait()
+                        (Get-Item -LiteralPath $Path -Force).LinkType
+                        [IO.File]::Delete($Path+'.tmp')
+                    } finally { $Gate.ReleaseMutex() }
+                }).AddArgument($gate).AddArgument($original).AddArgument($held).AddArgument($atGate)
+                $holding=$holder.BeginInvoke();$breakpoint=$null;$resolved=$null
+                try {
+                    if (-not $held.Wait(30000)) { throw 'The publication gate was not held.' }
+                    $breakpoint=Set-PSBreakpoint -Command Enter-RooIndustriesPublication -Action { $atGate.Set() }
+                    try { $resolved=Resolve-BackupFile $original } catch { Write-Host ('Resolve-BackupFile: '+$_.Exception.Message) }
+                } finally {
+                    if ($breakpoint) { Remove-PSBreakpoint -Breakpoint $breakpoint }
+                    $atGate.Set();$linkType=$holder.EndInvoke($holding);$holder.Dispose();$gate.Dispose()
+                }
+                Test-DependentCase ($resolved -eq $original -and "$linkType" -eq 'HardLink' -and -not (Test-Path -LiteralPath ($original+'.tmp'))) 'A backup that a save is publishing waits for the save lock instead of being refused as a hard link'
+            }
             $files=@(Get-ChildItem -LiteralPath $folder|ForEach-Object Name|Sort-Object) -join ','
             $BackupPath=[IO.Path]::Combine($folder,'.','backup.json')
             if ($env:OS -eq 'Windows_NT') {
