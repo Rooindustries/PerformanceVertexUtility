@@ -46,7 +46,8 @@ function Register-DataRoot {
     } else { [RooIndustries.Storage.Publication]::Classify($Root) }
     if ($boundary.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid) -and
         -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return }
-    [RooIndustries.Storage.Publication]::Record($Root, $boundary)
+    try { [RooIndustries.Storage.Publication]::Record($Root, $boundary) }
+    catch { if (-not [RooIndustries.Storage.Publication]::RecordDenied($_.Exception.InnerException)) { throw } }
 }
 
 function Write-JsonFile {

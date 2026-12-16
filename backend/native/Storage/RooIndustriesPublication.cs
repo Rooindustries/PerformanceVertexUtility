@@ -222,6 +222,13 @@ namespace RooIndustries.Storage
                 ? problem : (LockRecordProblem?)null;
         }
 
+        const string DeniedKey = "RooIndustries.Storage.RecordDenied";
+
+        public static bool RecordDenied(Exception error)
+        {
+            return error is UnauthorizedAccessException && error.Data.Contains(DeniedKey);
+        }
+
         public static bool SupportsLinks(string path)
         {
             string folder = Path.GetDirectoryName(Path.GetFullPath(path));
@@ -646,7 +653,13 @@ namespace RooIndustries.Storage
                 string expected = Resolve(temporary, folder);
                 using (var handle = CreateFile(temporary, 0x40000000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
                 {
-                    if (handle.IsInvalid) Fail();
+                    if (handle.IsInvalid)
+                    {
+                        if (Marshal.GetLastWin32Error() != 5) Fail();
+                        var denied = Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
+                        denied.Data[DeniedKey] = true;
+                        throw denied;
+                    }
                     if (!OpenedAt(handle, expected)) throw Redirected(path);
                     using (var stream = new FileStream(handle, FileAccess.Write))
                     {

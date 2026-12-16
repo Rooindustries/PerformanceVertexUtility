@@ -160,6 +160,104 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
             $(if ($cleanup.Count) { ': ' + ($cleanup -join ', ') } else { '' }))
     }
 }
+function Test-UnrecordedDataRoot {
+    $directory = Join-Path $env:ProgramData ('data-root-' + [Guid]::NewGuid().ToString('N'))
+    $root = Join-Path $directory 'data'
+    $baselines = Join-Path $root 'baselines'
+    $scratch = Join-Path $directory 'scratch'
+    $users = [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User)
+    foreach ($type in 'LocalSystemSid', 'BuiltinAdministratorsSid') {
+        $sid = [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]$type, $null)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl',$inherit,'None','Allow'))
+    }
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users,'ReadAndExecute',$inherit,'None','Allow'))
+    $account = $null
+    $run = $null
+    $cleanup = @()
+    $fixture = [IO.Directory]::CreateDirectory($directory, $acl)
+    try {
+        [void][IO.Directory]::CreateDirectory($root, $acl)
+        $scripts = [IO.Directory]::CreateDirectory((Join-Path $directory 'app\backend\scripts')).FullName
+        Copy-Item (Join-Path $repo 'LeanClientOptimizer.ps1') (Join-Path $directory 'app')
+        foreach ($file in 'FullLanguage.Common.ps1', 'OperationState.Common.ps1', 'BrandCompatibility.Common.ps1') {
+            Copy-Item (Join-Path $PSScriptRoot $file) $scripts
+        }
+        Copy-Item (Join-Path $repo 'backend\native\Storage\RooIndustriesPublication.cs') $scripts
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($users,'Modify',$inherit,'None','Allow'))
+        [void][IO.Directory]::CreateDirectory($baselines, $acl)
+        [void][IO.Directory]::CreateDirectory($scratch, $acl)
+        $worker = Join-Path $directory 'baseline.ps1'
+        @'
+param([string]$Root)
+$env:TMP = $env:TEMP = Join-Path $PSScriptRoot 'scratch'
+try { & (Join-Path $PSScriptRoot 'app\LeanClientOptimizer.ps1') -Action Baseline -DataRoot $Root | Out-Null; $result = 'saved' }
+catch { $result = $_.Exception.GetBaseException().Message }
+[IO.File]::WriteAllText((Join-Path $env:TMP 'result'), $result)
+'@ | Set-Content -LiteralPath $worker -Encoding UTF8
+        Import-RooIndustriesTemporaryFile
+        $boundary = [RooIndustries.Storage.Publication]::Classify($root)
+        $unmet = if ($null -ne [RooIndustries.Storage.Publication]::Recorded([RooIndustries.Storage.Publication]::Marker($root))) {
+            'a lock record is present'
+        } elseif ($boundary.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid)) {
+            'its boundary is Administrators (Classify returned ' + $boundary.Value + ')'
+        }
+        Check (-not $unmet) ('The administrator-provisioned data root has no lock record and is not an administrators-only folder' +
+            $(if ($unmet) { ': ' + $unmet } else { '' }))
+        if ($unmet) { return }
+        $name = 'RooIndustries' + [Guid]::NewGuid().ToString('N').Substring(0, 7)
+        $random = [byte[]]::new(32)
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+        $password = ConvertTo-SecureString ('Pv!2' + [Convert]::ToBase64String($random)) -AsPlainText -Force
+        [Array]::Clear($random, 0, $random.Length)
+        try {
+            $account = New-LocalUser -Name $name -Password $password
+            if (-not (Get-LocalGroupMember -SID $users | Where-Object { $_.SID -eq $account.SID })) {
+                Add-LocalGroupMember -SID $users -Member $account
+            }
+            $login = [Management.Automation.PSCredential]::new(('.\' + $name), $password)
+            $arguments = '-NoProfile -NonInteractive -File "' + $worker + '" "' + $root + '"'
+            $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments `
+                -WorkingDirectory $directory -Credential $login -PassThru
+        } finally { $password.Dispose() }
+        $reasons = @()
+        if (-not $run.WaitForExit(120000)) { $reasons += 'the save did not finish' }
+        $result = Join-Path $scratch 'result'
+        $message = if ([IO.File]::Exists($result)) { [IO.File]::ReadAllText($result) } else { 'no result' }
+        if ($message -cne 'saved') { $reasons += $message }
+        $saved = @(Get-ChildItem -LiteralPath $baselines -Filter 'baseline-*.json')
+        if ($saved.Count -ne 1 -or -not (Get-Content -LiteralPath $saved[0].FullName -Raw | ConvertFrom-Json)) {
+            $reasons += 'no readable baseline'
+        }
+        if ((@(Get-ChildItem -LiteralPath $root -Force).Name -join ',') -cne 'baselines' -or
+            (Test-Path -LiteralPath (Join-Path $baselines 'lock-boundary.sid'))) { $reasons += 'a lock record or temporary file was left' }
+        Check ($reasons.Count -eq 0) ('A standard account saves a baseline into an administrator-provisioned data root without a lock record' +
+            $(if ($reasons.Count) { ': ' + ($reasons -join ', ') } else { '' }))
+    } catch {
+        Check $false ('The unrecorded data root check stopped: ' + $_.Exception.GetBaseException().Message)
+    } finally {
+        if ($run) {
+            try { if (-not $run.HasExited) { $run.Kill(); $run.WaitForExit() } } catch { $cleanup += 'save' } finally { $run.Dispose() }
+        }
+        if ($account) {
+            try {
+                $filter = "SID='" + $account.SID.Value + "'"
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                while (@(Get-CimInstance Win32_UserProfile -Filter $filter | Where-Object Loaded).Count -and
+                    $clock.Elapsed.TotalSeconds -lt 90) { Start-Sleep -Milliseconds 500 }
+                Get-CimInstance Win32_UserProfile -Filter $filter | Remove-CimInstance
+            } catch { $cleanup += 'profile' }
+            try { Remove-LocalUser -SID $account.SID } catch { $cleanup += 'account' }
+        }
+        try { $fixture.Delete($true) } catch { $cleanup += 'folder' }
+        Check ($cleanup.Count -eq 0) ('The data root account and fixture are removed' +
+            $(if ($cleanup.Count) { ': ' + ($cleanup -join ', ') } else { '' }))
+    }
+}
 function Invoke-DiskPart([string[]]$Lines) {
     $script = Join-Path $root ('diskpart-' + [Guid]::NewGuid().ToString('N') + '.txt')
     [IO.File]::WriteAllLines($script, $Lines)
@@ -342,6 +440,7 @@ try {
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Test-SharedPublication
+    Test-UnrecordedDataRoot
     $recordTarget = Join-Path $root 'record-target'
     $recordData = Join-Path $recordTarget 'data'
     $recordLink = Join-Path $root ('record-link-' + [Guid]::NewGuid().ToString('N'))
