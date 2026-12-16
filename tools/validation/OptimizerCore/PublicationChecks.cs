@@ -137,6 +137,7 @@ static class PublicationChecks
         if (first == "save")
         {
             follower.Expect("acquired");
+            Holding(source, "copy");
             follower.Go();
             follower.Expect("copied");
             follower.Go();
@@ -147,6 +148,7 @@ static class PublicationChecks
             foreach (var phase in new[] { "ready", "locked", "linked", "closed" })
             {
                 follower.Expect(phase);
+                if (phase == "locked") Holding(source, "save");
                 follower.Go();
             }
             follower.Expect("saved");
@@ -159,6 +161,17 @@ static class PublicationChecks
             throw new IOException("The published generation or its link count changed.");
         if (cut != "acquired" && File.ReadAllText(destination) != (first == "save" ? expected : "old"))
             throw new IOException("The copy did not match the generation held by the folder.");
+    }
+
+    private static void Holding(string source, string role)
+    {
+        using var gate = Publication.Open(Publication.Marker(source));
+        bool free;
+        try { free = gate.WaitOne(0); }
+        catch (AbandonedMutexException) { free = true; }
+        if (!free) return;
+        gate.ReleaseMutex();
+        throw new IOException($"The {role} reported holding the folder lock, but nobody held it.");
     }
 }
 #endif
