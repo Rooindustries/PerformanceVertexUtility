@@ -305,30 +305,34 @@ static partial class DataFolderChecks
             saveRelease?.Set();
             movingRelease?.Set();
             Publication.Step = null;
-            var saveToClean = save;
-            if (saveToClean is not null)
-                Clean("the save did not stop during cleanup", () =>
-                {
-                    if (!saveToClean.Wait(70000)) check(false, Failure("the save did not stop during cleanup."));
-                });
-            var moverToClean = move;
-            if (moverToClean is not null)
-            {
+            var moverStopped = move is null;
+            if (move is { } moverToClean)
                 Clean("the mover did not stop during cleanup", () =>
                 {
                     if (!moverToClean.TryFinish(10000)) moverToClean.Kill();
-                    if (!moverToClean.TryFinish(10000))
-                        check(false, Failure("the mover remained active after cleanup."));
+                    moverStopped = moverToClean.TryFinish(10000);
+                    if (!moverStopped) check(false, Failure("the mover remained active after cleanup."));
                 });
-                Clean("the mover could not be disposed", moverToClean.Dispose);
+            var saveStopped = save is null;
+            if (save is { } saveToClean)
+                Clean("the save did not stop during cleanup", () =>
+                {
+                    saveStopped = saveToClean.Wait(70000);
+                    if (!saveStopped) check(false, Failure("the save did not stop during cleanup."));
+                });
+            if (!moverStopped || !saveStopped)
+                check(false, Failure("the fixture is kept because a worker may still write to it: " + root));
+            else
+            {
+                Clean("the mover could not be disposed", () => move?.Dispose());
+                Clean("the save event could not be disposed", () => saveLocked?.Dispose());
+                Clean("the save release could not be disposed", () => saveRelease?.Dispose());
+                Clean("the moving event could not be disposed", () => movingReady?.Dispose());
+                Clean("the moving release could not be disposed", () => movingRelease?.Dispose());
+                Clean("the data root could not be forgotten", () => H.Forget(root));
+                Clean("the data root fixture could not be deleted", () => H.Delete(root));
+                Clean("the fixture sweep failed", () => H.Sweep(id));
             }
-            Clean("the save event could not be disposed", () => saveLocked?.Dispose());
-            Clean("the save release could not be disposed", () => saveRelease?.Dispose());
-            Clean("the moving event could not be disposed", () => movingReady?.Dispose());
-            Clean("the moving release could not be disposed", () => movingRelease?.Dispose());
-            Clean("the data root could not be forgotten", () => H.Forget(root));
-            Clean("the data root fixture could not be deleted", () => H.Delete(root));
-            Clean("the fixture sweep failed", () => H.Sweep(id));
         }
     }
 
@@ -479,24 +483,21 @@ static partial class DataFolderChecks
         {
             release.Set();
             Publication.Step = null;
-            try
-            {
-                if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not stop at " + label);
-            }
-            finally
-            {
-                OperationFiles.Writing = null;
-                H.Forget(root);
-                H.Delete(root);
-                H.Sweep(id);
-            }
+            var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
+            OperationFiles.Writing = null;
+            if (!stopped)
+                throw new TimeoutException("The saves did not stop at " + label + ", so the fixture is kept: " + root);
+            H.Forget(root);
+            H.Delete(root);
+            H.Sweep(id);
         }
     }
 
-    private static void CheckPendingSaves(Action<bool, string> check, string root, Process child, string at)
+    private static void CheckPendingSaves(Action<bool, string> check, string root, Process child, string at, ref bool busy)
     {
         using var waiting = new CountdownEvent(2);
         using var resume = new ManualResetEventSlim(at != "copied");
+        Task<bool>[] saves = [];
         Publication.Step = phase =>
         {
             if (phase != "waiting") return;
@@ -513,20 +514,34 @@ static partial class DataFolderChecks
                     return error.Message.Contains(root, StringComparison.OrdinalIgnoreCase);
                 }
             });
-            var saves = new[] { Save(Path.Combine(root, "A.txt")), Save(Path.Combine(root, "sub", "C.txt")) };
+            saves = [Save(Path.Combine(root, "A.txt")), Save(Path.Combine(root, "sub", "C.txt"))];
             if (!waiting.Wait(4000)) throw new TimeoutException("The saves did not wait for the move at " + at);
             child.Kill(true);
             if (!child.WaitForExit(10000)) throw new TimeoutException("The interrupted move did not exit at " + at);
             if (at == "copied")
             {
                 var result = H.Child(["--child-resume-data", root], timeout: 50000);
+                var marker = PolicyRootSecurity.MarkerName(root);
+                using var account = WindowsIdentity.GetCurrent();
+                var promoted = !PolicyRootSecurity.Moving(marker) && Publication.Recorded(marker) == account.User;
                 resume.Set();
-                check(result.Exit == 0, "Recovery promotes the moving record before the saves continue");
+                check(result.Exit == 0 && promoted, "Recovery promotes the moving record before the saves continue");
             }
             if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + at);
             check(saves.All(save => save.Result), "Root and child saves name the interrupted move at " + at);
         }
-        finally { resume.Set(); Publication.Step = null; }
+        finally
+        {
+            resume.Set();
+            Publication.Step = null;
+            if (!child.HasExited) child.Kill(true);
+            var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
+            if (!stopped)
+            {
+                busy = true;
+                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + root);
+            }
+        }
     }
 #endif
 
@@ -552,12 +567,12 @@ static partial class DataFolderChecks
         }
         finally { H.Forget(root, root + ".secure-other", root + ".secure-prank"); H.Delete(root); H.Sweep(id); }
 
-        var hooks = typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)]) is not null;
-        string[] phases = hooks ? ["moving", "copied", "detached", "sealed", "marked"] : ["detached"];
-        foreach (var at in phases)
+#if GOVERNOR_TEST_HOOKS
+        foreach (var at in new[] { "moving", "copied", "detached", "sealed", "marked" })
         {
             var window = H.Name("window");
             var windowRoot = Path.Combine(H.Local, window);
+            var busy = false;
             try
             {
                 Legacy(windowRoot, ("A.txt", "A"), ("B.txt", "B"), (@"sub\C.txt", "C"), (@"tools\skipped.bin", "a program from before protection"));
@@ -584,14 +599,16 @@ static partial class DataFolderChecks
                     }
                     if (at == "copied")
                         File.WriteAllText(Path.Combine(windowRoot, "B.txt"), "B changed before the switch");
-#if GOVERNOR_TEST_HOOKS
-                    if (at != "marked") CheckPendingSaves(check, windowRoot, child, at);
-#endif
+                    if (at != "marked") CheckPendingSaves(check, windowRoot, child, at, ref busy);
                 }
                 finally
                 {
                     if (!child.HasExited) child.Kill(true);
-                    if (!child.WaitForExit(10000)) throw new TimeoutException("Migration did not exit at " + at);
+                    if (!child.WaitForExit(10000))
+                    {
+                        busy = true;
+                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + windowRoot);
+                    }
                 }
                 var again = H.Child(["--child-resume-data", windowRoot]);
                 using var account = WindowsIdentity.GetCurrent();
@@ -609,8 +626,9 @@ static partial class DataFolderChecks
                     !File.Exists(Path.Combine(kept[0], "sub", "C.txt")) && !File.Exists(Path.Combine(kept[0], "big.bin")),
                     "After a kill at " + at + " the folder kept aside holds only what was skipped, not a second copy of the data: " + string.Join(", ", kept.SelectMany(H.Names)));
             }
-            finally { H.Forget(windowRoot); H.Delete(windowRoot); H.Sweep(window); }
+            finally { if (!busy) { H.Forget(windowRoot); H.Delete(windowRoot); H.Sweep(window); } }
         }
+#endif
 
         var lostId = H.Name("lost-record");
         var lost = Path.Combine(H.Local, lostId);
