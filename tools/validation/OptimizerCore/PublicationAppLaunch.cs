@@ -18,15 +18,23 @@ internal sealed record PublicationHarnessLaunch(string Runtime, string Folder, s
 
 internal sealed record PublicationHarnessResult(int? ExitCode, string[] Failures);
 
+internal sealed record PublicationAppRequest(string Runtime, string Input, string Save, string Ready, string Go,
+    string Error);
+
+internal sealed record PublicationAppStart(int ProcessId, PublicationTokenFacts? Launcher, string? Error);
+
 internal sealed class PublicationAppLaunch : IDisposable
 {
     private const string LaunchFile = "launch.json";
     private const string OutputFile = "harness.log";
     private const string ResultFile = "result.json";
+    private const string AppRequestFile = "app-request.json";
+    private const string AppStartFile = "app-start.json";
     private static readonly TimeSpan HarnessLimit = TimeSpan.FromMinutes(25);
     private const string TaskLimit = "PT30M";
     private static readonly TimeSpan RunnerLimit = TimeSpan.FromMinutes(35);
 
+    private readonly string control;
     private readonly string runtime;
     private readonly string inputPath;
     private readonly string savePath;
@@ -38,9 +46,10 @@ internal sealed class PublicationAppLaunch : IDisposable
     private IDisposable? job;
     private Stopwatch? started;
 
-    internal PublicationAppLaunch(string runtime, string inputPath, string savePath, string readyPath,
-        string goPath, string errorPath)
+    internal PublicationAppLaunch(string control, string runtime, string inputPath, string savePath,
+        string readyPath, string goPath, string errorPath)
     {
+        this.control = control;
         this.runtime = runtime;
         this.inputPath = inputPath;
         this.savePath = savePath;
@@ -53,15 +62,26 @@ internal sealed class PublicationAppLaunch : IDisposable
     internal SafeProcessHandle Process => process ??
         throw new InvalidOperationException("The publication app child has not started.");
 
-    internal void Start()
+    internal PublicationTokenFacts Start()
     {
-        using var limited = StandardUser();
-        using var token = DuplicatePrimary(limited);
-        SetSession(token, checked((int)CurrentSession()), "app child");
         started = Stopwatch.StartNew();
-        (process, job) = StartInJob(token, PublicationAccessChecks.ValidationCommand(runtime,
-            "--publication-app-save-child", inputPath, savePath, readyPath, goPath, errorPath),
-            runtime, stderrPath, IntPtr.Zero);
+        var reply = Path.Combine(control, AppStartFile);
+        WriteResult(Path.Combine(control, AppRequestFile),
+            new PublicationAppRequest(runtime, inputPath, savePath, readyPath, goPath, errorPath));
+        while (!File.Exists(reply))
+        {
+            if (started.Elapsed >= TimeSpan.FromSeconds(60))
+                throw new TimeoutException("The SYSTEM launcher did not answer the app start request in 60 seconds.");
+            Thread.Sleep(50);
+        }
+        var answer = JsonSerializer.Deserialize<PublicationAppStart>(File.ReadAllText(reply));
+        var launcher = answer?.Launcher ?? throw new InvalidOperationException(
+            "The SYSTEM launcher did not start the app save child: " + (answer?.Error ?? "empty reply") + ".");
+        var opened = OpenProcess(0x00101101, false, answer.ProcessId);
+        if (opened.IsInvalid) throw Failure("OpenProcess(app save child)", Marshal.GetLastWin32Error());
+        process = opened;
+        job = OwnJob(process);
+        return launcher;
     }
 
     internal PublicationTokenFacts WaitForReady(TimeSpan timeout)
@@ -139,7 +159,7 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     private static (SafeProcessHandle Process, IDisposable Job) StartInJob(SafeAccessTokenHandle token,
         (string Executable, string Arguments, string CommandLine) command, string directory, string outputPath,
-        IntPtr environment)
+        IntPtr environment, SafeHandle? inherited)
     {
         var commandLine = new StringBuilder(command.CommandLine);
         var desktop = Marshal.StringToHGlobalUni("winsta0\\default");
@@ -156,6 +176,8 @@ internal sealed class PublicationAppLaunch : IDisposable
             var outputHandle = output.DangerousGetHandle();
             if (!SetHandleInformation(outputHandle, 1, 1))
                 throw Failure("SetHandleInformation(output)", Marshal.GetLastWin32Error());
+            if (inherited is not null && !SetHandleInformation(inherited.DangerousGetHandle(), 1, 1))
+                throw Failure("SetHandleInformation(inherited)", Marshal.GetLastWin32Error());
             var attributeSize = IntPtr.Zero;
             InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attributeSize);
             if (attributeSize == IntPtr.Zero)
@@ -164,10 +186,11 @@ internal sealed class PublicationAppLaunch : IDisposable
             if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref attributeSize))
                 throw Failure("InitializeProcThreadAttributeList", Marshal.GetLastWin32Error());
             attributesInitialized = true;
-            handleList = Marshal.AllocHGlobal(IntPtr.Size);
-            Marshal.WriteIntPtr(handleList, outputHandle);
+            IntPtr[] handles = inherited is null ? [outputHandle] : [outputHandle, inherited.DangerousGetHandle()];
+            handleList = Marshal.AllocHGlobal(IntPtr.Size * handles.Length);
+            Marshal.Copy(handles, 0, handleList, handles.Length);
             if (!UpdateProcThreadAttribute(attributeList, 0, new IntPtr(0x20002), handleList,
-                new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                new IntPtr(IntPtr.Size * handles.Length), IntPtr.Zero, IntPtr.Zero))
                 throw Failure("UpdateProcThreadAttribute(handle list)", Marshal.GetLastWin32Error());
             var startup = new StartupInfoEx
             {
@@ -215,6 +238,8 @@ internal sealed class PublicationAppLaunch : IDisposable
             Marshal.FreeHGlobal(handleList);
             Marshal.FreeHGlobal(desktop);
         }
+        if (inherited is not null && !SetHandleInformation(inherited.DangerousGetHandle(), 1, 0))
+            failure = CombineFailure(failure, Failure("SetHandleInformation(inherited)", Marshal.GetLastWin32Error()));
         failure = DisposeOwned(failure, thread);
         if (failure is null) return (process!, job!);
         failure = DisposeOwned(failure, job);
@@ -241,7 +266,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             privileges.Contains("SeTcbPrivilege"), privileges.Contains("SeAssignPrimaryTokenPrivilege"));
     }
 
-    internal static SafeAccessTokenHandle StandardUser()
+    internal static SafeAccessTokenHandle StandardUser(string inherited)
     {
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
         var type = ReadTokenValue<int>(identity.AccessToken, 18, "TokenElevationType");
@@ -251,7 +276,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         if (type != 2)
             throw new InvalidOperationException("The process token is not the full half of a split admin token " +
                 "(elevation type " + type + ").");
-        var linked = LinkedToken(identity.AccessToken, "limited");
+        var linked = new SafeAccessTokenHandle(nint.Parse(inherited));
         try
         {
             RequireLimited(linked, "linked");
@@ -314,6 +339,8 @@ internal sealed class PublicationAppLaunch : IDisposable
         var profile = IntPtr.Zero;
         SafeProcessHandle? harness = null;
         IDisposable? harnessJob = null;
+        SafeProcessHandle? appProcess = null;
+        IDisposable? appJob = null;
         try
         {
             using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
@@ -331,7 +358,7 @@ internal sealed class PublicationAppLaunch : IDisposable
                 throw new InvalidOperationException("The console session is " + session + ", not the runner's " +
                     "session " + launch.Session + ".");
             var logonSid = new SecurityIdentifier(launch.LogonSid);
-            admin = PerRunAdmin.Create(true);
+            admin = PerRunAdmin.Create();
             logon = PublicationAccessChecks.Logon(admin.Name, admin.Password, logonSid);
             var type = ReadTokenValue<int>(logon, 18, "TokenElevationType");
             if (type != 3)
@@ -358,11 +385,34 @@ internal sealed class PublicationAppLaunch : IDisposable
             try
             {
                 (harness, harnessJob) = StartInJob(token, PublicationAccessChecks.ValidationCommand(launch.Runtime,
-                    "--publication-access-run", launch.Folder, launch.Worker), launch.Runtime,
-                    Path.Combine(control, OutputFile), environment);
+                    "--publication-access-run", launch.Folder, launch.Worker, control,
+                    logon.DangerousGetHandle().ToString()), launch.Runtime, Path.Combine(control, OutputFile),
+                    environment, logon);
+                var running = Stopwatch.StartNew();
+                var request = Path.Combine(control, AppRequestFile);
+                var reply = Path.Combine(control, AppStartFile);
+                while (!Exited(harness, "harness", 100) && running.Elapsed < HarnessLimit)
+                {
+                    if (File.Exists(reply) || !File.Exists(request)) continue;
+                    PublicationAppStart answer;
+                    try
+                    {
+                        var app = JsonSerializer.Deserialize<PublicationAppRequest>(File.ReadAllText(request)) ??
+                            throw new InvalidOperationException("The app start request is empty.");
+                        using var appToken = DuplicatePrimary(logon);
+                        SetSession(appToken, checked((int)session), "app child");
+                        var facts = ReadCurrentTokenFacts();
+                        (appProcess, appJob) = StartInJob(appToken, PublicationAccessChecks.ValidationCommand(
+                            app.Runtime, "--publication-app-save-child", app.Input, app.Save, app.Ready, app.Go,
+                            app.Error), app.Runtime, app.Error + ".stderr", environment, null);
+                        answer = new PublicationAppStart(GetProcessId(appProcess), facts, null);
+                    }
+                    catch (Exception error) { answer = new PublicationAppStart(0, null, PerRunAdmin.Describe(error)); }
+                    WriteResult(reply, answer);
+                }
             }
             finally { Marshal.FreeHGlobal(environment); }
-            if (!Exited(harness, "harness", (uint)HarnessLimit.TotalMilliseconds))
+            if (!Exited(harness, "harness"))
                 throw new TimeoutException("The harness did not finish within " + HarnessLimit.TotalMinutes +
                     " minutes.");
             if (!PublicationAccessChecks.GetExitCodeProcess(harness.DangerousGetHandle(), out var code))
@@ -373,6 +423,10 @@ internal sealed class PublicationAppLaunch : IDisposable
         PerRunAdmin.Step(failures, "harness", () =>
         {
             if (CloseJob(harnessJob, harness, "harness") is { } failure) throw failure;
+        });
+        PerRunAdmin.Step(failures, "app child", () =>
+        {
+            if (CloseJob(appJob, appProcess, "app child") is { } failure) throw failure;
         });
         if (profile != IntPtr.Zero)
             PerRunAdmin.Step(failures, "profile unload", () =>
@@ -1082,6 +1136,12 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int informationClass,
         ref int information, int informationLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern int GetProcessId(SafeProcessHandle process);
 
     [DllImport("kernel32.dll", EntryPoint = "SetHandleInformation", SetLastError = true)]
     private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);

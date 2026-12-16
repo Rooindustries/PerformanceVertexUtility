@@ -28,12 +28,12 @@ if (args is ["--publication-access-launch", var control])
     Environment.ExitCode = PublicationAppLaunch.Launch(control);
     return;
 }
-if (args is ["--publication-access-run", var runFolder, var runWorker])
+if (args is ["--publication-access-run", var runFolder, var runWorker, var runLauncher, var runToken])
 {
 #if GOVERNOR_TEST_HOOKS
-    PublicationAccessChecks.Run(Check, runFolder, runWorker, DataFolderChecks.EveryOrderPublication);
+    PublicationAccessChecks.Run(Check, runFolder, runWorker, runLauncher, runToken, DataFolderChecks.EveryOrderPublication);
 #else
-    PublicationAccessChecks.Run(Check, runFolder, runWorker);
+    PublicationAccessChecks.Run(Check, runFolder, runWorker, runLauncher, runToken);
 #endif
     return;
 }

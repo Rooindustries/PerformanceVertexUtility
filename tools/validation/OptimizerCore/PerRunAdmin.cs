@@ -10,7 +10,6 @@ using System.Text.RegularExpressions;
 
 internal sealed class PerRunAdmin : IDisposable
 {
-    private static readonly string[] Rights = ["SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege"];
     private static readonly string Records = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "RooIndustriesValidationAdmins");
     private static readonly Regex RecordName = new("^RooValAdmin[0-9a-f]{8}$");
@@ -18,23 +17,21 @@ internal sealed class PerRunAdmin : IDisposable
 
     private readonly string record;
     private readonly FileStream hold;
-    private readonly bool granted;
     private SecurityIdentifier? sid;
 
-    private PerRunAdmin(string name, string record, FileStream hold, SecureString password, bool granted)
+    private PerRunAdmin(string name, string record, FileStream hold, SecureString password)
     {
         Name = name;
         this.record = record;
         this.hold = hold;
         Password = password;
-        this.granted = granted;
     }
 
     internal string Name { get; }
     internal SecureString Password { get; }
     internal SecurityIdentifier Sid => sid ?? throw new InvalidOperationException("The per-run admin SID is unknown.");
 
-    internal static PerRunAdmin Create(bool grantRights)
+    internal static PerRunAdmin Create()
     {
         OpenRecords();
         var name = "RooValAdmin" + RandomNumberGenerator.GetHexString(8, true);
@@ -57,7 +54,7 @@ internal sealed class PerRunAdmin : IDisposable
             catch (Exception cleanup) { throw new AggregateException(refused, cleanup); }
             throw refused;
         }
-        var admin = new PerRunAdmin(name, record, hold, password, grantRights);
+        var admin = new PerRunAdmin(name, record, hold, password);
         try
         {
             admin.sid = (SecurityIdentifier)new NTAccount(Environment.MachineName, name)
@@ -65,7 +62,6 @@ internal sealed class PerRunAdmin : IDisposable
             hold.Write(Encoding.ASCII.GetBytes(admin.sid.Value));
             hold.Flush(true);
             PublicationAccessChecks.AddToGroup(admin.sid, WellKnownSidType.BuiltinAdministratorsSid);
-            if (grantRights) Grant(admin.sid);
             return admin;
         }
         catch (Exception error)
@@ -79,7 +75,6 @@ internal sealed class PerRunAdmin : IDisposable
     public void Dispose()
     {
         var failures = new List<string>();
-        if (granted && sid is not null) Step(failures, "rights", () => RemoveRights(sid));
         if (sid is not null) Step(failures, "profile", () => DeleteProfile(sid));
         Step(failures, "account", () => DeleteAccount(Name));
         hold.Dispose();
@@ -138,11 +133,6 @@ internal sealed class PerRunAdmin : IDisposable
                 catch (ArgumentException) { Console.WriteLine("KEPT a per-run admin record with no saved SID"); }
             });
         }
-        var known = saved.Select(entry => entry.Sid).ToHashSet();
-        var rightsGone = Step(failures, "orphaned rights", () =>
-        {
-            foreach (var holder in RightHolders().Where(known.Contains)) RemoveRights(holder);
-        });
         foreach (var (path, owner) in saved)
         {
             var name = Path.GetFileName(path);
@@ -160,7 +150,7 @@ internal sealed class PerRunAdmin : IDisposable
             }
             Step(left, "stale profile", () => DeleteProfile(owner));
             if (live is not null) Step(left, "stale account", () => DeleteAccount(name));
-            if (left.Count == 0 && rightsGone) Step(left, "stale record", () => File.Delete(path));
+            if (left.Count == 0) Step(left, "stale record", () => File.Delete(path));
             failures.AddRange(left);
         }
         if (File.Exists(WindowMarker))
@@ -288,163 +278,6 @@ internal sealed class PerRunAdmin : IDisposable
     private static InvalidOperationException Untrusted() => new("The per-run admin record folder is not a plain " +
         "folder that only SYSTEM and Administrators own and control, so nothing was read or removed.");
 
-    private static void Grant(SecurityIdentifier account)
-    {
-        var policy = OpenLocalLsaPolicy();
-        try
-        {
-            foreach (var right in Rights)
-            {
-                var status = LsaAddAccountRight(policy, account, right);
-                if (status != 0) throw NtFailure("LsaAddAccountRights(" + right + ")", status);
-            }
-            foreach (var right in Rights)
-                if (!LsaAccountHasRight(policy, account, right))
-                    throw new InvalidOperationException(right + " is not granted after LsaAddAccountRights.");
-        }
-        finally { LsaClose(policy); }
-    }
-
-    private static void RemoveRights(SecurityIdentifier account)
-    {
-        var policy = OpenLocalLsaPolicy();
-        try
-        {
-            foreach (var right in Rights)
-            {
-                var status = LsaRemoveAccountRight(policy, account, right);
-                if (status != 0 && status != 0xC0000034) throw NtFailure("LsaRemoveAccountRights(" + right + ")", status);
-            }
-            foreach (var right in Rights)
-                if (LsaAccountHasRight(policy, account, right))
-                    throw new InvalidOperationException(right + " is still granted after LsaRemoveAccountRights.");
-        }
-        finally { LsaClose(policy); }
-    }
-
-    private static HashSet<SecurityIdentifier> RightHolders()
-    {
-        var holders = new HashSet<SecurityIdentifier>();
-        var policy = OpenLocalLsaPolicy();
-        try
-        {
-            foreach (var right in Rights)
-            {
-                var name = AllocateLsaUnicodeString(right, out var nameBuffer);
-                try
-                {
-                    var status = LsaEnumerateAccountsWithUserRight(policy, ref name, out var buffer, out var count);
-                    if (status == 0x8000001A) continue;
-                    if (status != 0) throw NtFailure("LsaEnumerateAccountsWithUserRight(" + right + ")", status);
-                    try
-                    {
-                        for (var index = 0; index < count; index++)
-                            holders.Add(new SecurityIdentifier(Marshal.ReadIntPtr(buffer, index * IntPtr.Size)));
-                    }
-                    finally { LsaFreeMemory(buffer); }
-                }
-                finally { Marshal.FreeHGlobal(nameBuffer); }
-            }
-        }
-        finally { LsaClose(policy); }
-        return holders;
-    }
-
-    private static Win32Exception NtFailure(string call, uint status) => new(
-        unchecked((int)LsaNtStatusToWinError(status)), call + " failed with NTSTATUS 0x" + status.ToString("X8") + ".");
-
-    private static IntPtr OpenLocalLsaPolicy()
-    {
-        var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>() };
-        var status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x00000001 | 0x00000010 | 0x00000800,
-            out var policy);
-        if (status != 0)
-        {
-            Exception failure = NtFailure("LsaOpenPolicy", status);
-            if (policy != IntPtr.Zero)
-            {
-                try
-                {
-                    var closeStatus = LsaClose(policy);
-                    if (closeStatus != 0)
-                        failure = NtFailure("LsaOpenPolicy/LsaClose", closeStatus);
-                }
-                catch (Exception closeError) { failure = new AggregateException(failure, closeError); }
-            }
-            throw failure;
-        }
-        if (policy == IntPtr.Zero)
-            throw new InvalidOperationException("LsaOpenPolicy returned no policy handle.");
-        return policy;
-    }
-
-    private static bool LsaAccountHasRight(IntPtr policy, SecurityIdentifier accountSid, string rightName)
-    {
-        var sid = AllocateSidBuffer(accountSid);
-        IntPtr rights = IntPtr.Zero;
-        try
-        {
-            var status = LsaEnumerateAccountRights(policy, sid, out rights, out var count);
-            if (status == 0xC0000034) return false;
-            if (status != 0) throw NtFailure("LsaEnumerateAccountRights", status);
-            if (count != 0 && rights == IntPtr.Zero)
-                throw new InvalidOperationException("LsaEnumerateAccountRights returned no buffer.");
-            var structureSize = Marshal.SizeOf<LsaUnicodeString>();
-            for (uint index = 0; index < count; index++)
-            {
-                var value = Marshal.PtrToStructure<LsaUnicodeString>(
-                    IntPtr.Add(rights, checked((int)index * structureSize)));
-                var name = Marshal.PtrToStringUni(value.Buffer, value.Length / sizeof(char));
-                if (string.Equals(name, rightName, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
-        }
-        finally
-        {
-            try
-            {
-                if (rights != IntPtr.Zero)
-                {
-                    var freeStatus = LsaFreeMemory(rights);
-                    if (freeStatus != 0) throw NtFailure("LsaFreeMemory", freeStatus);
-                }
-            }
-            finally { Marshal.FreeHGlobal(sid); }
-        }
-    }
-
-    private static uint LsaAddAccountRight(IntPtr policy, SecurityIdentifier accountSid, string rightName)
-    {
-        var sid = AllocateSidBuffer(accountSid);
-        IntPtr nameBuffer = IntPtr.Zero;
-        try
-        {
-            var right = AllocateLsaUnicodeString(rightName, out nameBuffer);
-            return LsaAddAccountRights(policy, sid, ref right, 1);
-        }
-        finally
-        {
-            if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
-            Marshal.FreeHGlobal(sid);
-        }
-    }
-
-    private static uint LsaRemoveAccountRight(IntPtr policy, SecurityIdentifier accountSid, string rightName)
-    {
-        var sid = AllocateSidBuffer(accountSid);
-        IntPtr nameBuffer = IntPtr.Zero;
-        try
-        {
-            var right = AllocateLsaUnicodeString(rightName, out nameBuffer);
-            return LsaRemoveAccountRights(policy, sid, false, ref right, 1);
-        }
-        finally
-        {
-            if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
-            Marshal.FreeHGlobal(sid);
-        }
-    }
-
     internal static IntPtr AllocateSidBuffer(SecurityIdentifier sid)
     {
         var bytes = new byte[sid.BinaryLength];
@@ -461,71 +294,6 @@ internal sealed class PerRunAdmin : IDisposable
             throw;
         }
     }
-
-    private static LsaUnicodeString AllocateLsaUnicodeString(string value, out IntPtr buffer)
-    {
-        var bytes = Encoding.Unicode.GetBytes(value + '\0');
-        var length = checked((ushort)(bytes.Length - sizeof(char)));
-        buffer = Marshal.AllocHGlobal(bytes.Length);
-        try
-        {
-            Marshal.Copy(bytes, 0, buffer, bytes.Length);
-            return new LsaUnicodeString { Length = length, MaximumLength = length, Buffer = buffer };
-        }
-        catch
-        {
-            Marshal.FreeHGlobal(buffer);
-            buffer = IntPtr.Zero;
-            throw;
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LsaUnicodeString { internal ushort Length; internal ushort MaximumLength; internal IntPtr Buffer; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ObjectAttributes
-    {
-        internal int Length;
-        internal IntPtr RootDirectory;
-        internal IntPtr ObjectName;
-        internal uint Attributes;
-        internal IntPtr SecurityDescriptor;
-        internal IntPtr SecurityQualityOfService;
-    }
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaOpenPolicy", ExactSpelling = true, SetLastError = false)]
-    private static extern uint LsaOpenPolicy(IntPtr systemName, ref ObjectAttributes attributes,
-        uint desiredAccess, out IntPtr policy);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaEnumerateAccountRights", ExactSpelling = true,
-        SetLastError = false)]
-    private static extern uint LsaEnumerateAccountRights(IntPtr policy, IntPtr accountSid,
-        out IntPtr userRights, out uint count);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaAddAccountRights", ExactSpelling = true,
-        SetLastError = false)]
-    private static extern uint LsaAddAccountRights(IntPtr policy, IntPtr accountSid,
-        ref LsaUnicodeString userRights, uint count);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaRemoveAccountRights", ExactSpelling = true,
-        SetLastError = false)]
-    private static extern uint LsaRemoveAccountRights(IntPtr policy, IntPtr accountSid,
-        [MarshalAs(UnmanagedType.U1)] bool allRights, ref LsaUnicodeString userRights, uint count);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaClose", ExactSpelling = true, SetLastError = false)]
-    private static extern uint LsaClose(IntPtr policy);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaFreeMemory", ExactSpelling = true, SetLastError = false)]
-    private static extern uint LsaFreeMemory(IntPtr memory);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaNtStatusToWinError", ExactSpelling = true, SetLastError = false)]
-    private static extern uint LsaNtStatusToWinError(uint status);
-
-    [DllImport("advapi32.dll", EntryPoint = "LsaEnumerateAccountsWithUserRight", ExactSpelling = true,
-        SetLastError = false)]
-    private static extern uint LsaEnumerateAccountsWithUserRight(IntPtr policy, ref LsaUnicodeString userRight,
-        out IntPtr buffer, out uint count);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WtsSessionInfo

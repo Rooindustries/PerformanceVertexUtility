@@ -17,7 +17,8 @@ static class PublicationAccessChecks
 {
     internal delegate void MoveCheck(Action<bool, string> check, SecurityIdentifier owner, SafeAccessTokenHandle other);
 
-    public static void Run(Action<bool, string> check, string folder, string governor, MoveCheck? moves = null)
+    public static void Run(Action<bool, string> check, string folder, string governor, string? launcher = null,
+        string? token = null, MoveCheck? moves = null)
     {
         var assembly = Assembly.LoadFrom(governor);
         var type = assembly.GetType("RooIndustries.Storage.Publication", true)!;
@@ -26,7 +27,7 @@ static class PublicationAccessChecks
             RefusedSaveRetry(check, folder);
             return;
         }
-        using var user = PublicationAppLaunch.StandardUser();
+        using var user = PublicationAppLaunch.StandardUser(token!);
         using var runner = WindowsIdentity.GetCurrent();
         Publication.Record(folder, runner.User!);
         using var access = new FolderAccess(folder, runner.User!);
@@ -50,7 +51,7 @@ static class PublicationAccessChecks
             check(Contends(open, Secure), $"The folder copy opens the mutex created by the {name}");
         }
 
-        try { SecondAccountSquat(check, folder, governor, moves); }
+        try { SecondAccountSquat(check, folder, governor, launcher!, moves); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
             check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
@@ -368,7 +369,7 @@ static class PublicationAccessChecks
     }
 
     private static void SecondAccountSquat(Action<bool, string> check, string folder, string governor,
-        MoveCheck? moves)
+        string launcher, MoveCheck? moves)
     {
         var name = "RooIndustries" + Guid.NewGuid().ToString("N")[..7];
         using var password = RandomPassword();
@@ -459,9 +460,9 @@ static class PublicationAccessChecks
             var appGoPath = Path.Combine(controlPath, "app-save.go");
             var appResultPath = Path.Combine(controlPath, "app-save.error");
             File.WriteAllBytes(appInputPath, appBytes);
-            appLaunch = new PublicationAppLaunch(runtime, appInputPath, path, appReadyPath,
+            appLaunch = new PublicationAppLaunch(launcher, runtime, appInputPath, path, appReadyPath,
                 appGoPath, appResultPath);
-            appLaunch.Start();
+            var launcherFacts = appLaunch.Start();
             var governorStarted = Stopwatch.StartNew();
             governorSaveChild = StartGovernorSave(governor, path, governorBytes,
                 governorReadyPath, governorGoPath);
@@ -476,8 +477,8 @@ static class PublicationAccessChecks
                 "The app save child runs on the Windows-made limited token");
             check(appFacts.AdminsDenyOnly && !runnerFacts.AdminsDenyOnly,
                 "The app save child has administrators only as deny-only");
-            check(!appFacts.HasTcb && runnerFacts.HasTcb, "The app save child lacks SeTcbPrivilege");
-            check(!appFacts.HasAssignPrimary && runnerFacts.HasAssignPrimary,
+            check(!appFacts.HasTcb && launcherFacts.HasTcb, "The app save child lacks SeTcbPrivilege");
+            check(!appFacts.HasAssignPrimary && launcherFacts.HasAssignPrimary,
                 "The app save child lacks SeAssignPrimaryTokenPrivilege");
 
             var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]

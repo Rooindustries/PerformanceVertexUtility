@@ -725,7 +725,7 @@ static class GovernorRestoreChecks
                 PerRunAdmin.Sweep();
                 try
                 {
-                    using var admin = PerRunAdmin.Create(false);
+                    using var admin = PerRunAdmin.Create();
                     using var user = PublicationAccessChecks.Logon(admin.Name, admin.Password);
                     PublicationAppLaunch.RequireLimited(user, "per-run admin");
                     string Attempt(Action<RegistryKey> change) => WindowsIdentity.RunImpersonated(user, () =>
