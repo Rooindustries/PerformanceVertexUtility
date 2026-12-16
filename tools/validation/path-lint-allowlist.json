@@ -121,14 +121,14 @@
   },
   {
     "file": "tools/validation/LoadTimes/CleanupOwnership.Common.ps1",
-    "line": 238,
-    "text": "$full=[IO.Path]::GetFullPath($Path).TrimEnd('\\')",
-    "reason": "Canonicalize the requested directory before walking parents for the exact framed run-root and ledger check."
+    "line": 259,
+    "text": "$full=Get-CanonicalFramePath $Path",
+    "reason": "Walk the final-path-resolved requested directory so aliases cannot skip framed run roots."
   },
   {
     "file": "tools/validation/LoadTimes/CleanupOwnership.Common.ps1",
-    "line": 241,
-    "text": "if($root -match '^(?:\\\\\\\\\\?\\\\)?C:\\\\RooBuild\\\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$' -and ((Test-Path -LiteralPath (Join-Path $root 'ledger.json') -PathType Leaf -ErrorAction Stop) -or (Test-Path -LiteralPath (Join-Path $root 'ledger.json.previous') -PathType Leaf -ErrorAction Stop))){throw 'Harness directory ownership is unavailable.'}",
-    "reason": "Recognize only the harness run-root shape with a ledger so plain upload directories under the same parent remain valid."
+    "line": 262,
+    "text": "if($root -match '^(?:\\\\\\\\\\?\\\\)?C:\\\\RooBuild\\\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){",
+    "reason": "Recognize the canonical harness run-root shape before checking its two ledger names."
   }
 ]

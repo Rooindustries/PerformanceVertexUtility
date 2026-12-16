@@ -8,10 +8,7 @@ if($env:COMPUTERNAME -cne $ExpectedMachine){throw 'Wrong fixture computer'}
 $frame='C:\Windows\Temp\roo-industries-percent-folders'
 if([IO.File]::ReadAllText((Join-Path $frame 'fixture-owner.txt')).Trim() -cne 'Roo Industries percent folders owned scratch'){throw 'Wrong private fixture parent'}
 if(-not [IO.Path]::GetFullPath($OutDir).StartsWith($frame+'\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $OutDir)){throw 'Fresh private fixture required'}
-if($env:ROO_INDUSTRIES_HARNESS_ROOT){
- if(-not$script:Harness -or $script:Harness.Root -ine $env:ROO_INDUSTRIES_HARNESS_ROOT -or $script:Harness.FrameId -cne $env:ROO_INDUSTRIES_HARNESS_FRAME_ID -or $script:Harness.Manifest -cne $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 -or $script:Harness.Nonce -cne $env:ROO_INDUSTRIES_HARNESS_NONCE){Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE}
- Ensure-HarnessOutputDirectory $OutDir
-}else{[IO.Directory]::CreateDirectory($OutDir)|Out-Null}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $OutDir 'evidence'|Out-Null}else{[IO.Directory]::CreateDirectory($OutDir)|Out-Null}
 $env:TEMP=$OutDir;$env:TMP=$OutDir
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')

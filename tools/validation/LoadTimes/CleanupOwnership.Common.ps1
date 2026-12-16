@@ -39,7 +39,7 @@ namespace RooIndustriesValidationOwnership {
   static void Check(bool ok){if(!ok)throw new Win32Exception(Marshal.GetLastWin32Error());}
   public static long Created(IntPtr h){long c,e,k,u;Check(GetProcessTimes(h,out c,out e,out k,out u));return c;}
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
-  public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
+  public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
   public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
@@ -227,6 +227,27 @@ namespace RooIndustriesValidationOwnership {
 }
 '@
 }
+function Get-CanonicalFramePath([string]$Path){
+ $pending=[Collections.Generic.Stack[string]]::new()
+ $cursor=[RooIndustriesValidationOwnership.Native]::FullPath($Path)
+ $root=[IO.Path]::GetPathRoot($cursor)
+ if($cursor.TrimEnd('\') -ine $root.TrimEnd('\')){$cursor=$cursor.TrimEnd('\')}else{$cursor=$root}
+ while($true){
+  try{$resolved=[RooIndustriesValidationOwnership.Native]::Canonical($cursor);break}
+  catch [System.ComponentModel.Win32Exception]{
+   if($_.Exception.NativeErrorCode -notin 2,3){throw}
+   $plain=[RooIndustriesValidationOwnership.Native]::Plain($cursor)
+   $leaf=[IO.Path]::GetFileName($plain.TrimEnd('\'))
+   $parent=[IO.Path]::GetDirectoryName($plain.TrimEnd('\'))
+   if(-not$parent -or -not$leaf){throw}
+   $pending.Push($leaf)
+   $cursor=$parent
+  }
+ }
+ $resolved=[RooIndustriesValidationOwnership.Native]::Plain($resolved)
+ while($pending.Count){$leaf=$pending.Pop();if($resolved.EndsWith('\')){$resolved+=$leaf}else{$resolved+='\'+$leaf}}
+ return $resolved
+}
 function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Lifetime='run',[switch]$Exclusive){
  if($env:ROO_INDUSTRIES_HARNESS_ROOT){
   if(-not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){throw 'Harness directory ownership is unavailable.'}
@@ -235,10 +256,16 @@ function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Life
   }
   if($Exclusive){New-HarnessDirectory $Path $Purpose $Lifetime|Out-Null}else{Ensure-HarnessOutputDirectory $Path};return
  }
- $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
+ $full=Get-CanonicalFramePath $Path
  $root=$full
  while($root){
-  if($root -match '^(?:\\\\\?\\)?C:\\RooBuild\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$' -and ((Test-Path -LiteralPath (Join-Path $root 'ledger.json') -PathType Leaf -ErrorAction Stop) -or (Test-Path -LiteralPath (Join-Path $root 'ledger.json.previous') -PathType Leaf -ErrorAction Stop))){throw 'Harness directory ownership is unavailable.'}
+  if($root -match '^(?:\\\\\?\\)?C:\\RooBuild\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){
+   foreach($ledger in (Join-Path $root 'ledger.json'),(Join-Path $root 'ledger.json.previous')){
+    try{[void][IO.File]::GetAttributes($ledger);throw 'Harness directory ownership is unavailable.'}
+    catch [IO.FileNotFoundException]{}
+    catch [IO.DirectoryNotFoundException]{}
+   }
+  }
   $parent=[IO.Path]::GetDirectoryName($root)
   if(-not$parent -or $parent -ceq $root){break}
   $root=$parent.TrimEnd('\')

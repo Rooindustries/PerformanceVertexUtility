@@ -297,7 +297,6 @@ def upload_frame(host: str, machine: str, directory: str, include_frontend: bool
     receipt = {'machine': identity['machine'], 'sid': scope['sid'], 'frameId': frame_id,
                'runRoot': remote_root, 'stagingPath': remote_source,
                'manifestSha256': hashlib.sha256(data).hexdigest(),
-               'receiptProtocol': 'roo-industries-frame-receipt/v1',
                'sourceCommit': manifest['commit'], 'sourceFileCount': len(contents),
                'frontendIncluded': include_frontend}
     ledger_scope = base64.b64encode(json.dumps(dict(receipt, nonce=frame_id)).encode()).decode()
@@ -477,8 +476,6 @@ def verify_source(host: str, machine: str, receipt: dict):
 
 def interactive(host: str, machine: str, receipt: dict, script: str, arguments: dict,
                 minutes: float, task_name: str | None = None, logon_type: int = 3):
-    if isinstance(receipt, dict) and receipt.get('receiptProtocol') == 'roo-industries-frame-receipt/v1':
-        raise ValueError('Frame receipts require interactive-frame.')
     validate_receipt(machine, receipt)
     relative = Path(script.replace('\\', '/'))
     if relative.is_absolute() or '..' in relative.parts:
@@ -490,11 +487,30 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     task_name = task_name or 'RooIndustries_Verify_' + uuid.uuid4().hex
     if not re.fullmatch('[A-Za-z0-9_-]{1,120}', task_name):
         raise ValueError('Invalid private task name.')
+    try:
+        functions = harness_tree_helpers()
+        harness_path_helpers = functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
+        probe_helpers = 'function Get-HarnessLongPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Long($Path)}\n' + harness_path_helpers
+        probe = (
+            '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';\n'
+            + probe_helpers
+            + f"$frameRoot=Get-CanonicalFramePath {ps_literal(receipt['runRoot'])};"
+            + "if((Test-HarnessPath (Join-Path $frameRoot 'ledger.json')) -or "
+            + "(Test-HarnessPath (Join-Path $frameRoot 'ledger.json.previous')))"
+            + "{'FRAME_LEDGER_PRESENT'}else{'NO_FRAME_LEDGER'}"
+        )
+        probe_result = invoke(host, machine, probe)
+        if probe_result.returncode != 0:
+            raise subprocess.CalledProcessError(probe_result.returncode, 'guest frame ledger probe',
+                                                output=probe_result.stdout, stderr=probe_result.stderr)
+        if probe_result.stdout.strip() != 'NO_FRAME_LEDGER':
+            raise ValueError('Unexpected guest ledger answer: ' + repr(probe_result.stdout))
+    except Exception as error:
+        raise ValueError('Frame receipt refused: the guest ledger probe failed or was unclear.') from error
     run = receipt['runRoot'] + '\\execution-' + uuid.uuid4().hex
     payload = base64.b64encode(json.dumps(arguments).encode()).decode()
     helpers = 'function Get-HarnessLongPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Long($Path)}\nfunction Get-HarnessPlainPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Plain($Path)}\nfunction Get-HarnessToolPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Tool($Path)}\n'
-    functions = harness_tree_helpers()
-    helpers += functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
+    helpers += harness_path_helpers
     native = functions[:functions.index('function Get-HarnessLongPath(')] + '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';'
     child_path = run + '\\child.ps1'
     wrapper = "\n".join([
