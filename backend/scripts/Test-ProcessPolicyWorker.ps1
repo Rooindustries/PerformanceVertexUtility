@@ -286,11 +286,10 @@ try {
         [Array]::Clear($random,0,$random.Length)
         Add-Type -TypeDefinition 'using System;using System.ComponentModel;using System.Runtime.InteropServices;using System.Security.Principal;using Microsoft.Win32.SafeHandles;public static class RooIndustriesLinkOwner{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafeFileHandle CreateFileW(string name,uint access,int share,IntPtr security,int mode,int flags,IntPtr template);[DllImport("advapi32.dll")]static extern int GetSecurityInfo(SafeHandle handle,int type,int information,out IntPtr owner,IntPtr group,IntPtr dacl,IntPtr sacl,out IntPtr security);[DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr block);public static string Of(string link){using(var handle=CreateFileW(link,0x20000,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)){if(handle.IsInvalid)throw new Win32Exception();IntPtr owner,security;int error=GetSecurityInfo(handle,1,1,out owner,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out security);if(error!=0)throw new Win32Exception(error);try{return new SecurityIdentifier(owner).Value;}finally{LocalFree(security);}}}}'
         function Set-LinkOwner([string]$Link,[string]$Sid){$out=@(& icacls.exe $Link /setowner ('*'+$Sid) /L 2>&1);$owner=[RooIndustriesLinkOwner]::Of($Link);Assert ($LASTEXITCODE -eq 0 -and $owner -eq $Sid) ('The fixture link '+$Link+' itself is owned by '+$Sid+', read back from the link: '+$owner+' '+($out -join ' '))}
-        function Get-TreeState([bool]$WithLogs){
+        function Get-TreeState{
             $state=[Collections.Hashtable]::new([StringComparer]::Ordinal)
             foreach($item in Get-ChildItem -LiteralPath $policyRoot -Recurse -Force){
                 $relative=$item.FullName.Substring($policyRoot.Length).TrimStart('\')
-                if(-not $WithLogs -and $relative -eq 'logs\governor.log'){continue}
                 $state[$relative]=if($item.PSIsContainer){'dir'}else{(Get-FileHash -LiteralPath $item.FullName).Hash}
             }
             return ,$state
@@ -306,6 +305,13 @@ try {
             }
             return $same
         }
+        $workerDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
+        $requests=Join-Path $root 'refusal requests'
+        [void](New-Item -ItemType Directory -Path $requests)
+        $refusalRequest=Join-Path $requests 'worker-request.json'
+        Copy-Item -LiteralPath (Join-Path $policyRoot 'worker-request.json') -Destination $refusalRequest
+        $log=Join-Path $policyRoot 'logs\governor.log'
+        $latin=[Text.Encoding]::GetEncoding(28591)
         foreach($case in @(@{problem='Missing';reason='has no protection record';logged=1},@{problem='NotUser';reason='must identify a Windows user';logged=1},@{problem='OtherAccount';reason='recorded for another Windows account';logged=0})){
             switch($case.problem){'Missing'{$markers.DeleteValue($markerName)}'NotUser'{$markers.SetValue($markerName,'S-1-5-32-544',[Microsoft.Win32.RegistryValueKind]::String)}'OtherAccount'{$markers.SetValue($markerName,$otherAccount.SID.Value,[Microsoft.Win32.RegistryValueKind]::String)}}
             $identity=Get-WorkerIdentity
@@ -315,8 +321,7 @@ try {
                 throw 'The refusal-check probe did not become readable.'
             }
             $freshBefore=Read-Controls $fresh
-            $workerDll=Join-Path $hostDirectory 'Optimizer.Host.dll'
-            $workerArguments='"'+$workerDll+'" policy-run "'+(Join-Path $policyRoot 'worker-request.json')+'"'
+            $workerArguments='"'+$workerDll+'" policy-run "'+$refusalRequest+'"'
             $boundary='Local\RooIndustries.TestPolicyRefusal.'+[Guid]::NewGuid().ToString('N')
             $readyEvent=$null;$releaseEvent=$null;$held=$null
             try {
@@ -325,7 +330,7 @@ try {
                 $releaseEvent=[Threading.EventWaitHandle]::new($false,$manual,$boundary+'.release')
                 $held=Start-WorkerProcess $workerArguments $null $null $boundary
                 if(-not $readyEvent.WaitOne(15000)){throw 'The refused start never reached the fault boundary.'}
-                $treeBefore=Get-TreeState ($case.logged -eq 0)
+                $treeBefore=Get-TreeState;$logBefore=$latin.GetString([IO.File]::ReadAllBytes($log))
                 $releaseEvent.Set()
                 $heldResult=Complete-WorkerProcess $held 30
                 $runs=@([pscustomobject]@{exit=$heldResult.exit;result=$heldResult.text|ConvertFrom-Json})
@@ -350,12 +355,14 @@ try {
                 $runs+=[pscustomobject]@{exit=$finished.exit;result=$finished.text|ConvertFrom-Json}
             }
             finally {Reap-WorkerProcess $timed}
-            $treeSame=Test-TreeUnchanged $treeBefore (Get-TreeState ($case.logged -eq 0))
-            $log=Join-Path $policyRoot 'logs\governor.log'
+            $treeAfter=Get-TreeState;$logAfter=$latin.GetString([IO.File]::ReadAllBytes($log))
+            $loggedOnce=$logAfter.StartsWith($logBefore,[StringComparison]::Ordinal) -and $logAfter.Substring($logBefore.Length) -match ('\A[^\n]*lock record was refused: \{"problem":"'+$case.problem+'"[^\n]*\n\z')
+            if($case.logged -eq 1 -and $loggedOnce){$treeAfter['logs\governor.log']=$treeBefore['logs\governor.log']}
+            $treeSame=Test-TreeUnchanged $treeBefore $treeAfter
             $lines=@(if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Encoding UTF8|Where-Object {$_ -like ('*lock record was refused: {"problem":"'+$case.problem+'"*')}})
             $status=Core 'policy-status'
-            Note ('refusedStart'+$case.problem) ([ordered]@{freshUntouched=(Same (Read-Controls $fresh) $freshBefore);exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});treeUnchanged=$treeSame;logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
-            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 3 -and $treeSame -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq $case.logged -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice and once for a set time on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, changes no state and applies or puts back nothing, logs it '+$case.logged+' time(s) and its status shows it')
+            Note ('refusedStart'+$case.problem) ([ordered]@{freshUntouched=(Same (Read-Controls $fresh) $freshBefore);exits=@($runs.exit);messages=@($runs|ForEach-Object {$_.result.error.message});treeUnchanged=$treeSame;loggedOnce=$loggedOnce;logLines=$lines.Count;hostRunning=$status.hostRunning;refused=$status.refused})
+            Assert (@($runs|Where-Object {$_.exit -eq 2 -and $_.result.status -eq 'failed' -and $_.result.error.message -like ('*'+$case.reason+'*')}).Count -eq 3 -and $treeSame -and ($case.logged -eq 0 -or $loggedOnce) -and (Same (Read-Controls $first) $wanted) -and (Same (Read-Controls $fresh) $freshBefore) -and -not (Same $freshBefore $wanted) -and $lines.Count -eq $case.logged -and $status.hostRunning -eq $false -and $status.refused -like ('*'+$case.reason+'*')) ('A governor started twice and once for a set time on a rules folder whose lock record is '+$case.problem+' exits with code 2 naming it, changes no state and applies or puts back nothing, logs it '+$case.logged+' time(s) and its status shows it')
             $markers.SetValue($markerName,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
         }
         $markers.DeleteValue($markerName)
@@ -369,31 +376,42 @@ try {
         [IO.File]::WriteAllText((Join-Path $elsewhere 'governor.log.1'),'previous archive')
         $elsewhereBefore=@(Get-ChildItem -LiteralPath $elsewhere -Force|Sort-Object Name|ForEach-Object {$_.Name+'|'+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
         Move-Item -LiteralPath $logs -Destination $keptLogs
+        $redirectedRun=$null
         try {
             [void](New-Item -ItemType Junction -Path $logs -Target $elsewhere)
             Set-LinkOwner $logs 'S-1-5-32-544'
-            $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $policyRoot 'worker-request.json')) -join "`n"
-            $redirected=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
+            $redirectedRun=Start-WorkerProcess ('"'+$workerDll+'" policy-run "'+$refusalRequest+'"') $null
+            $finished=Complete-WorkerProcess $redirectedRun 30
+            $redirected=[pscustomobject]@{exit=$finished.exit;result=$finished.text|ConvertFrom-Json}
         } finally {
-            if(Test-Path -LiteralPath $logs){[IO.Directory]::Delete($logs,$false)}
-            Move-Item -LiteralPath $keptLogs -Destination $logs
+            try {if($redirectedRun){Reap-WorkerProcess $redirectedRun}}
+            finally {
+                if(Test-Path -LiteralPath $logs){[IO.Directory]::Delete($logs,$false)}
+                Move-Item -LiteralPath $keptLogs -Destination $logs
+            }
         }
         $elsewhereAfter=@(Get-ChildItem -LiteralPath $elsewhere -Force|Sort-Object Name|ForEach-Object {$_.Name+'|'+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
         Note 'refusedStartRedirectedLogs' ([ordered]@{exit=$redirected.exit;message=$redirected.result.error.message;elsewhereUnchanged=($elsewhereAfter -eq $elsewhereBefore)})
         Assert ($redirected.exit -eq 2 -and $redirected.result.error.message -like '*has no protection record*' -and $elsewhereAfter -eq $elsewhereBefore) 'A refused governor whose logs folder is a link Administrators own to another folder exits with code 2 and leaves both log generations there byte for byte'
         $outside=Join-Path $env:ProgramData ('roo-industries-outside-'+[Guid]::NewGuid().ToString('N'))
+        $outsideProcess=$null
         try {
             $outsideRules=Join-Path $outside 'process-rules'
             [void](New-Item -ItemType Directory -Path $outsideRules)
             $outsideRequest=Get-Content -LiteralPath (Join-Path $policyRoot 'worker-request.json') -Raw|ConvertFrom-Json
             $outsideRequest.policyRoot=$outsideRules
-            [IO.File]::WriteAllText((Join-Path $outsideRules 'worker-request.json'),($outsideRequest|ConvertTo-Json -Depth 32 -Compress))
-            $text=@(& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run (Join-Path $outsideRules 'worker-request.json')) -join "`n"
-            $outsideRun=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json}
+            $outsideRequestPath=Join-Path $requests 'outside-request.json'
+            [IO.File]::WriteAllText($outsideRequestPath,($outsideRequest|ConvertTo-Json -Depth 32 -Compress))
+            $outsideProcess=Start-WorkerProcess ('"'+$workerDll+'" policy-run "'+$outsideRequestPath+'"') $null
+            $finished=Complete-WorkerProcess $outsideProcess 30
+            $outsideRun=[pscustomobject]@{exit=$finished.exit;result=$finished.text|ConvertFrom-Json}
             $outsideItems=@(Get-ChildItem -LiteralPath $outside -Recurse -Force|ForEach-Object {$_.FullName.Substring($outside.Length)})
             Note 'refusedStartOutsideLocalAppData' ([ordered]@{exit=$outsideRun.exit;message=$outsideRun.result.error.message;items=$outsideItems})
-            Assert ($outsideRun.exit -eq 2 -and $outsideRun.result.error.message -like '*has no protection record*' -and ($outsideItems -join '|') -eq ('\process-rules|\process-rules\worker-request.json')) 'A refused governor on a rules folder outside this account''s local app data exits with code 2 and writes no log there'
-        } finally {if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}}
+            Assert ($outsideRun.exit -eq 2 -and $outsideRun.result.error.message -like '*has no protection record*' -and ($outsideItems -join '|') -eq '\process-rules') 'A refused governor on a rules folder outside this account''s local app data exits with code 2 and writes no log there'
+        } finally {
+            try {if($outsideProcess){Reap-WorkerProcess $outsideProcess}}
+            finally {if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}}
+        }
         $linked=Join-Path $root ('linked-'+[Guid]::NewGuid().ToString('N'))
         $linkedRoot=Join-Path $linked (Split-Path $policyRoot -Leaf)
         $linkedMarker=Get-RooIndustriesDataRootMarkerName $linkedRoot
@@ -418,10 +436,10 @@ try {
             Move-Item -LiteralPath $logs -Destination $keptLogs
             try {
                 Move-Item -LiteralPath $elsewhere -Destination $logs
-                $treeBefore=Get-TreeState $true
+                $treeBefore=Get-TreeState
                 $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
                 $linkedRefused=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json
-                    treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState $true))
+                    treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState))
                 }
             } finally {
                 if(Test-Path -LiteralPath $logs){Move-Item -LiteralPath $logs -Destination $elsewhere}
@@ -430,10 +448,10 @@ try {
             Note 'refusedStartLinkedParent' ([ordered]@{exit=$linkedRefused.exit;message=$linkedRefused.result.error.message;treeUnchanged=$linkedRefused.treeUnchanged})
             Assert ($linkedRefused.exit -eq 2 -and $linkedRefused.result.error.message -like '*has no protection record*' -and $linkedRefused.treeUnchanged) 'A refused governor reached through a link above its rules folder that this user owns exits with code 2 and neither writes nor rotates its full log'
             $markers.SetValue($linkedMarker,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
-            $treeBefore=Get-TreeState $true
+            $treeBefore=Get-TreeState
             $text=@($linkedRun|& $DotNetPath (Join-Path $hostDirectory 'Optimizer.Host.dll') policy-run '-') -join "`n"
             $linkedSave=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json
-                treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState $true))
+                treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState))
             }
             Note 'linkedParentSave' ([ordered]@{exit=$linkedSave.exit;message=$linkedSave.result.error.message;treeUnchanged=$linkedSave.treeUnchanged})
             Assert ($linkedSave.exit -eq 1 -and $linkedSave.result.error.message -like ('*The link '+$linked+' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $linkedSave.treeUnchanged) 'A recorded governor reached through a link above its rules folder that this user owns refuses its first save naming the link and leaves the rules folder byte for byte'
