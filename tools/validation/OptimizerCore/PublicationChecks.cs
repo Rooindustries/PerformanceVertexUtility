@@ -99,7 +99,7 @@ static class PublicationChecks
                 catch (Exception error)
                 {
                     failures++;
-                    Console.WriteLine($"{label} child={nested} {first} first, kill at {cut}: {error.Message}");
+                    Console.WriteLine($"{label} child={nested} {first} first, kill at {cut}: {error.GetType().Name}");
                 }
             }
         }

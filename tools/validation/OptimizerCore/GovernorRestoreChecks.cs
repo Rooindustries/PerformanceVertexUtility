@@ -664,7 +664,7 @@ static class GovernorRestoreChecks
             {
                 cancel.Cancel();
                 loose = Task.WaitAny([run], 60000) < 0;
-                if (loose) throw new TimeoutException("the governor did not end" + (failed is null ? "" : " after " + failed.GetType().Name + ": " + failed.Message), failed);
+                if (loose) throw new TimeoutException("the governor did not end" + (failed is null ? "" : " after " + failed.GetType().Name), failed);
             }
             return run.Result;
         }
@@ -694,7 +694,7 @@ static class GovernorRestoreChecks
                 }
                 catch (Exception error) when (!loose)
                 {
-                    check(false, message + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+                    check(false, message + " (the scenario stopped: " + error.GetType().Name + ")");
                 }
                 finally { stop.DeleteValue(owner.UserSid, false); }
             }
@@ -714,7 +714,7 @@ static class GovernorRestoreChecks
             }
             catch (Exception error) when (!loose)
             {
-                check(false, Own + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+                check(false, Own + " (the scenario stopped: " + error.GetType().Name + ")");
             }
             finally { stop.DeleteValue(owner.UserSid, false); }
             const string Standard = "A standard token can neither set nor delete a machine stop value";

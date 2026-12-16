@@ -25,7 +25,7 @@ $kits=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
 $tools=@(Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue|Sort-Object Name -Descending)
 $makeappx=@($tools|ForEach-Object {Join-Path $_.FullName 'x64\makeappx.exe'}|Where-Object {Test-Path $_})[0]
 $hive=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryView]::Registry64)
-function Assert([bool]$Condition,[string]$Message,[object]$HostResult){if(-not $Condition){if($HostResult){$Message+=' (exit '+$HostResult.exit+': '+$HostResult.text+')'};throw $Message};Write-Output ('PASS '+$Message)}
+function Assert([bool]$Condition,[string]$Message,[object]$HostResult){if(-not $Condition){if($HostResult){$Message+=' (exit '+$HostResult.exit+': '+$HostResult.status+' '+$HostResult.type+')'};throw $Message};Write-Output ('PASS '+$Message)}
 function New-FixturePackage([string]$Name,[string]$Version,[switch]$Framework,[string[]]$Needs=@()){
     $folder=[IO.Directory]::CreateDirectory((Join-Path $root ('store\'+$Name+'-'+$Version))).FullName
     $logo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
@@ -110,7 +110,7 @@ if($Scenario -eq 'RequestFiles'){
         $diagnostics=@($output|Where-Object {$_ -is [Management.Automation.ErrorRecord]}|ForEach-Object {[string]$_}) -join "`n"
         $parsed=$null
         try {$parsed=$text|ConvertFrom-Json}catch{}
-        return [pscustomobject]@{exit=$code;status=$parsed.status;message=$parsed.error.message;text=$text;stderr=$diagnostics}
+        return [pscustomobject]@{exit=$code;status=$parsed.status;message=$parsed.error.message;type=$parsed.error.type;text=$text;stderr=$diagnostics}
     }
     try {
         [IO.Directory]::CreateDirectory($caseRoot)|Out-Null

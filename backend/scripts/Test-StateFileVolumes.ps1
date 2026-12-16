@@ -136,7 +136,7 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
         $scriptLine = $failure.InvocationInfo.ScriptLineNumber
         $hresult = $baseException.HResult.ToString('X8')
         Check $false ('The shared baseline save check stopped with ' + $baseException.GetType().Name +
-            ' (HResult 0x' + $hresult + $nativeError + '): ' + $baseException.Message +
+            ' (HResult 0x' + $hresult + $nativeError + ')' +
             ' at ' + $scriptName + ':' + $scriptLine)
     } finally {
         if ($gate) { $gate.Dispose() }
@@ -195,7 +195,7 @@ function Test-UnrecordedDataRoot {
 param([string]$Root)
 $env:TMP = $env:TEMP = Join-Path $PSScriptRoot 'scratch'
 try { & (Join-Path $PSScriptRoot 'app\LeanClientOptimizer.ps1') -Action Baseline -DataRoot $Root | Out-Null; $result = 'saved' }
-catch { $result = $_.Exception.GetBaseException().Message }
+catch { $result = $_.Exception.GetBaseException().GetType().FullName }
 [IO.File]::WriteAllText((Join-Path $env:TMP 'result'), $result)
 '@ | Set-Content -LiteralPath $worker -Encoding UTF8
         Import-RooIndustriesTemporaryFile
@@ -238,7 +238,7 @@ catch { $result = $_.Exception.GetBaseException().Message }
         Check ($reasons.Count -eq 0) ('A standard account saves a baseline into an administrator-provisioned data root without a lock record' +
             $(if ($reasons.Count) { ': ' + ($reasons -join ', ') } else { '' }))
     } catch {
-        Check $false ('The unrecorded data root check stopped: ' + $_.Exception.GetBaseException().Message)
+        Check $false ('The unrecorded data root check stopped: ' + $_.Exception.GetBaseException().GetType().FullName)
     } finally {
         if ($run) {
             try { if (-not $run.HasExited) { $run.Kill(); $run.WaitForExit() } } catch { $cleanup += 'save' } finally { $run.Dispose() }
@@ -458,6 +458,7 @@ try {
             if ($owner -ne $Sid) { throw ('The fixture link ' + $Link + ' itself is owned by ' + $owner + ', not ' + $Sid) }
         }
         function Save-Record([string]$Folder) { try { [RooIndustries.Storage.Publication]::Record($Folder, [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')); 'recorded' } catch { $_.Exception.GetBaseException().Message } }
+        function Format-Saved([string]$Saved) { if ($Saved -eq 'recorded') { $Saved } else { 'refused' } }
         function Get-Left { @(Get-ChildItem -LiteralPath $recordData -Force | ForEach-Object { $_.Name }) -join ',' }
         Set-LinkOwner $recordLink ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
         $userOwned = Save-Record (Join-Path $recordLink 'data'); $userLeft = Get-Left
@@ -465,9 +466,9 @@ try {
         $atFolder = Save-Record $folderLink; $folderLeft = Get-Left
         Set-LinkOwner $recordLink 'S-1-5-32-544'
         $adminOwned = Save-Record (Join-Path $recordLink 'data'); $adminLeft = Get-Left
-        Check ($userOwned -like ('*The link ' + $recordLink + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userLeft -eq '') ('A lock record saved through a link above its folder that this user owns is refused naming the link and leaves no record or temporary file there: ' + $userOwned + ' ' + $userLeft)
-        Check ($atFolder -like ('*The link ' + $folderLink + ' is at or inside the folder it protects*') -and $folderLeft -eq '') ('A lock record saved into a folder that is itself a link Administrators own is refused naming the link and leaves nothing there: ' + $atFolder + ' ' + $folderLeft)
-        Check ($adminOwned -eq 'recorded' -and $adminLeft -eq 'lock-boundary.sid') ('A lock record saved through a link above its folder that Administrators own lands in the linked folder and nowhere else: ' + $adminOwned + ' ' + $adminLeft)
+        Check ($userOwned -like ('*The link ' + $recordLink + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userLeft -eq '') ('A lock record saved through a link above its folder that this user owns is refused naming the link and leaves no record or temporary file there: ' + (Format-Saved $userOwned) + ' ' + $userLeft)
+        Check ($atFolder -like ('*The link ' + $folderLink + ' is at or inside the folder it protects*') -and $folderLeft -eq '') ('A lock record saved into a folder that is itself a link Administrators own is refused naming the link and leaves nothing there: ' + (Format-Saved $atFolder) + ' ' + $folderLeft)
+        Check ($adminOwned -eq 'recorded' -and $adminLeft -eq 'lock-boundary.sid') ('A lock record saved through a link above its folder that Administrators own lands in the linked folder and nowhere else: ' + (Format-Saved $adminOwned) + ' ' + $adminLeft)
     } finally { [IO.Directory]::Delete($recordLink, $false); [IO.Directory]::Delete($folderLink, $false) }
     $continueChecks = [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
     [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
@@ -538,7 +539,7 @@ try {
     New-Item -ItemType Directory -Path $driveRecord | Out-Null
     $driveSaved = Save-Record $driveRecord
     $driveLeft = @(Get-ChildItem -LiteralPath $driveRecord -Force | ForEach-Object { $_.Name }) -join ','
-    Check ($driveSaved -eq 'recorded' -and $driveLeft -eq 'lock-boundary.sid') ('A lock record saved by its drive-letter path lands there: ' + $driveSaved + ' ' + $driveLeft)
+    Check ($driveSaved -eq 'recorded' -and $driveLeft -eq 'lock-boundary.sid') ('A lock record saved by its drive-letter path lands there: ' + (Format-Saved $driveSaved) + ' ' + $driveLeft)
     $mountFolder = Join-Path $root 'mounted'
     New-Item -ItemType Directory -Path $mountFolder | Out-Null
     $mountedData = Join-Path ([IO.Path]::GetPathRoot((Mount-Volume 'ntfs' $mountFolder))) 'data'
@@ -553,8 +554,8 @@ try {
         $out = @(& mountvol.exe ($mountFolder + '\') /D 2>&1)
         if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the mount point ' + $mountFolder + ': ' + ($out -join ' ')) }
     }
-    Check ($userMount -like ('*The link ' + $mountFolder + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userMountLeft -eq '') ('A lock record saved through a folder-mounted volume this user owns is refused naming the mount folder and leaves nothing on the volume: ' + $userMount + ' ' + $userMountLeft)
-    Check ($adminMount -eq 'recorded' -and $adminMountLeft -eq 'lock-boundary.sid') ('A lock record saved through a folder-mounted volume Administrators own lands on that volume: ' + $adminMount + ' ' + $adminMountLeft)
+    Check ($userMount -like ('*The link ' + $mountFolder + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userMountLeft -eq '') ('A lock record saved through a folder-mounted volume this user owns is refused naming the mount folder and leaves nothing on the volume: ' + (Format-Saved $userMount) + ' ' + $userMountLeft)
+    Check ($adminMount -eq 'recorded' -and $adminMountLeft -eq 'lock-boundary.sid') ('A lock record saved through a folder-mounted volume Administrators own lands on that volume: ' + (Format-Saved $adminMount) + ' ' + $adminMountLeft)
     $substData = Join-Path $root 'subst-target\data'
     New-Item -ItemType Directory -Path $substData | Out-Null
     $substDrive = [string]([char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1) + ':'
@@ -565,7 +566,7 @@ try {
         $out = @(& subst.exe $substDrive /D 2>&1)
         if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the substituted drive ' + $substDrive + ': ' + ($out -join ' ')) }
     }
-    Check ($substed -like ('*The drive ' + $substDrive + '\ is substituted or mapped and has no owner*') -and $substLeft -eq 0) ('A lock record saved on a substituted drive is refused naming the drive and leaves nothing in its folder: ' + $substed)
+    Check ($substed -like ('*The drive ' + $substDrive + '\ is substituted or mapped and has no owner*') -and $substLeft -eq 0) ('A lock record saved on a substituted drive is refused naming the drive and leaves nothing in its folder: ' + (Format-Saved $substed))
     foreach ($format in @(@('FAT32', 'fat32'), @('exFAT', 'exfat'))) {
         $volume = Mount-Volume $format[1]
         Test-Writers $format[0] $volume $false
@@ -580,7 +581,7 @@ try {
                 $kind += ', recorded ' + [RooIndustries.Storage.Publication]::Recorded([RooIndustries.Storage.Publication]::Marker($folder)).Value
             }
         } catch { $kind = $_.Exception.GetType().Name + ': ' + $_.Exception.Message }
-        Check ($kind -eq "$users, recorded $users") ("$($format[0]): a folder on a volume with no permissions is recorded as shared by Users, never as one account's lock: " + $kind)
+        Check ($kind -eq "$users, recorded $users") ("$($format[0]): a folder on a volume with no permissions is recorded as shared by Users, never as one account's lock: " + ($kind -split ':')[0])
     }
     $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $shared = Join-Path $root 'share'
@@ -596,7 +597,7 @@ try {
         $mapped = $mapDrive
         $mappedSaved = Save-Record ($mapDrive + '\mapped-data')
         $mappedLeft = @(Get-ChildItem -LiteralPath $mappedData -Force).Count
-        Check ($mappedSaved -like ('*The drive ' + $mapDrive + '\ is substituted or mapped and has no owner*') -and $mappedLeft -eq 0) ('A lock record saved on a drive mapped to a network share is refused naming the drive and leaves nothing on the share: ' + $mappedSaved)
+        Check ($mappedSaved -like ('*The drive ' + $mapDrive + '\ is substituted or mapped and has no owner*') -and $mappedLeft -eq 0) ('A lock record saved on a drive mapped to a network share is refused naming the drive and leaves nothing on the share: ' + (Format-Saved $mappedSaved))
         $DataRoot = $mapDrive + '\mapped-data'
         Write-JsonFile @{number=5} ($DataRoot + '\harness.json')
         $mappedNames = @(Get-ChildItem -LiteralPath $mappedData -Force | ForEach-Object { $_.Name }) -join ','

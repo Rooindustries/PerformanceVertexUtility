@@ -77,7 +77,7 @@ static class ReplaceRaceChecks
                 }
             }
             check(refused && outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
-                "A replace waits for an image mapping to close and publishes the new file: " + outcome
+                "A replace waits for an image mapping to close and publishes the new file: " + outcome.Split(':')[0]
                 + (refused ? "" : " (the writer never reached its mapped-file retry)"));
         });
         Row(path =>
@@ -85,7 +85,7 @@ static class ReplaceRaceChecks
             string outcome;
             using (Image(path, 8000)) { clock.Restart(); outcome = Replace(path); clock.Stop(); }
             check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
-                $"An image held past 5 seconds preserves the old file: {outcome} after {clock.ElapsedMilliseconds} ms");
+                $"An image held past 5 seconds preserves the old file: {outcome.Split(':')[0]} after {clock.ElapsedMilliseconds} ms");
         });
 #if GOVERNOR_TEST_HOOKS
         Row(path =>
@@ -110,7 +110,7 @@ static class ReplaceRaceChecks
                 }
             }
             check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
-                $"Mapped file kept, temporary removed: {outcome} after {clock.ElapsedMilliseconds} ms");
+                $"Mapped file kept, temporary removed: {outcome.Split(':')[0]} after {clock.ElapsedMilliseconds} ms");
         });
 #endif
         Row(path =>
@@ -125,7 +125,7 @@ static class ReplaceRaceChecks
                 clock.Stop();
                 check(outcome.StartsWith(Denied) && clock.Elapsed < TimeSpan.FromMilliseconds(100)
                     && Kept(path, json),
-                    $"Read-only file refused immediately: {outcome} after {clock.ElapsedMilliseconds} ms");
+                    $"Read-only file refused immediately: {outcome.Split(':')[0]} after {clock.ElapsedMilliseconds} ms");
             }
             finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
         });

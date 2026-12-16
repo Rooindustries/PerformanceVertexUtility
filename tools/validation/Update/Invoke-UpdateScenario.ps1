@@ -528,7 +528,7 @@ finally{
     try{[IO.File]::WriteAllBytes($settingsFile,$settingsOriginal)}
     finally{[IO.File]::SetAttributes($settingsFile,$settingsAttributes)}
    }
-  }catch{$cleanupErrors.Add($_.Exception.Message)}
+  }catch{$cleanupErrors.Add($_.Exception.GetType().FullName)}
  }
  if($script:defender){try{$defender=Compare-HarnessDefender $script:defender $script:defenderOld;Save 'defender.json' $defender;foreach($reason in $defender.failures){$cleanupErrors.Add($reason)}}catch{$cleanupErrors.Add('Defender could not be read: '+$_.Exception.Message)}}
  if($cleanupErrors.Count){$script:scenarioStatus='fail'}

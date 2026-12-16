@@ -197,7 +197,7 @@ try{
     "-ExecutionPolicy","Bypass","-EncodedCommand",encoded);
    const string reason="Session startup failed: The protected folder marker must identify a Windows user.";
    Check(started.Exit==1&&started.Output.Trim()==reason,
-    "Scheduled startup reports the refused record after cleanup, exit "+started.Exit+" "+started.Output);
+    "Scheduled startup reports the refused record after cleanup, exit "+started.Exit+", output matched "+(started.Output.Trim()==reason));
    Check(!Directory.EnumerateFileSystemEntries(scheduledRoot).Any()
     &&Shell("schtasks.exe",null,"/Query","/TN",scheduledTask).Exit!=0,
     "A refused scheduled start leaves no task, request, error file or state");

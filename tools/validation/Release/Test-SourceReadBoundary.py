@@ -259,7 +259,7 @@ try {
   foreach($d in @($generatedDirs|Sort-Object {$_.Path.Length} -Descending)){$d.Remove()}
   for($i=$dirs.Count-1;$i -ge 0;$i--){$dirs[$i].Remove()}
   $results.cleanup=(-not[IO.Directory]::Exists($frame) -and -not[IO.Directory]::Exists($output))
- } catch {$results.cleanupError=$_.Exception.Message} finally {
+ } catch {$results.cleanupError=$_.Exception.GetType().FullName} finally {
   foreach($d in @($dirs)+@($generatedDirs)){$d.Dispose()}
   foreach($receipt in $helperReceipt,$stopReceipt,$publicationReceipt,$commonReceipt,$childScriptReceipt){
    if($receipt){$receipt.Dispose()}

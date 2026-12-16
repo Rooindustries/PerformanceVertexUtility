@@ -125,7 +125,7 @@ static class LinkSwapChecks
                 : at == "before" ? "The link " + link + " is owned by an account other than SYSTEM, Administrators or TrustedInstaller"
                 : "resolves through a link to another place";
             check(leaked.Length == 0 && landed.Length == (at == "after" ? 1 : 0) && outcome.Contains(at == "after" ? "written" : refusal),
-                $"A {label} through a link Administrators own that is swapped for a user's link to another folder {at} it resolves writes only where it resolved or nothing, and leaves no file, empty or not, in the other folder: {outcome}; landed {string.Join(",", landed.Select(Path.GetFileName))}; other {string.Join(",", leaked.Select(Path.GetFileName))}");
+                $"A {label} through a link Administrators own that is swapped for a user's link to another folder {at} it resolves writes only where it resolved or nothing, and leaves no file, empty or not, in the other folder: {(outcome == "written" ? outcome : "refused")}; landed {string.Join(",", landed.Select(Path.GetFileName))}; other {string.Join(",", leaked.Select(Path.GetFileName))}");
         }
         finally
         {

@@ -54,7 +54,7 @@ static class PublicationAccessChecks
         try { SecondAccountSquat(check, folder, governor, launcher!, moves); }
         catch (Exception error) when (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1")
         {
-            check(false, "The second-account save check stopped with " + error.GetType().Name + ": " + error.Message
+            check(false, "The second-account save check stopped with " + error.GetType().Name
                 + Environment.NewLine + error.StackTrace);
         }
         CustomRoot(check, folder);
@@ -240,14 +240,14 @@ static class PublicationAccessChecks
         writable.AddAccessRule(new(users, FileSystemRights.Modify, AccessControlType.Allow));
         record.SetAccessControl(writable);
         var plantedResult = Refusal(() => Publication.Open(Publication.Marker(planted)));
-        check(plantedResult.Contains("not trusted"), "A per-user lock record that other accounts can change refuses the save lock: " + plantedResult);
+        check(plantedResult.Contains("not trusted"), "A per-user lock record that other accounts can change refuses the save lock: " + FormatOutcome(plantedResult));
 
         var bare = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(folder)!,
             "roo-industries-unrecorded-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
             var missing = Refusal(() => Publication.Open(Publication.Marker(bare)));
-            check(missing.Contains("has no lock record"), "A data folder with no lock record refuses the save lock: " + missing);
+            check(missing.Contains("has no lock record"), "A data folder with no lock record refuses the save lock: " + FormatOutcome(missing));
             var output = Path.Combine(bare, "output.json");
             OperationFiles.WriteBytes(output, "first"u8.ToArray());
             OperationFiles.WriteBytes(output, "second"u8.ToArray());
@@ -274,7 +274,7 @@ static class PublicationAccessChecks
         }
         check(again && Contends(Setup, Setup), "Elevated setup runs take the Administrators save lock back to back and contend on it");
         check(created != "opened" && heldOut != "opened",
-            "A standard token can neither create nor open the Administrators save lock: " + created + "; " + heldOut);
+            "A standard token can neither create nor open the Administrators save lock: " + FormatOutcome(created) + "; " + FormatOutcome(heldOut));
     }
 
     private static string Refusal(Func<IDisposable> open)
@@ -282,6 +282,9 @@ static class PublicationAccessChecks
         try { open().Dispose(); return "opened"; }
         catch (Exception error) { return (error.InnerException ?? error).Message; }
     }
+
+    private static string FormatOutcome(string outcome) =>
+        outcome is "opened" or "denied" or "read" or "empty" or "written" ? outcome : "refused";
 
     private static void NamespaceOrders(Action<bool, string> check, string folder, Type governor)
     {
@@ -304,7 +307,7 @@ static class PublicationAccessChecks
                     {
                         var pair = nameA + "+" + nameB;
                         try { if (!Orders(openA, folder, openB, second, firstClosed)) failed.Add(pair); }
-                        catch (Exception error) { failed.Add(pair + ": " + (error.InnerException ?? error).Message); }
+                        catch (Exception error) { failed.Add(pair + ": " + (error.InnerException ?? error).GetType().Name); }
                     }
                 if (failed.Count > 0) Console.WriteLine("MEASURE namespace " + string.Join("; ", failed));
                 check(failed.Count == 0,
@@ -359,7 +362,7 @@ static class PublicationAccessChecks
             ? "AggregateException: " + (aggregate.InnerExceptions.Count == 0
                 ? aggregate.Message
                 : string.Join("; ", aggregate.InnerExceptions.Select(FormatCleanupException)))
-            : error.GetType().Name + ": " + error.Message;
+            : error.GetType().Name;
 
     private static bool Contends(Func<dynamic> first, Func<dynamic> second)
     {
@@ -500,7 +503,7 @@ static class PublicationAccessChecks
                 }
                 catch (Exception error)
                 {
-                    blocked.Add(write.Name + " (" + error.ToString() + ")");
+                    blocked.Add(write.Name + " (" + error.GetType().Name + ")");
                 }
             }
             check(child.Alive, "The second local account held the legacy save name until the last save finished");
@@ -593,9 +596,8 @@ static class PublicationAccessChecks
         var error = process.Error.Trim();
         if (process.ExitCode != 0 || error.Length != 0)
         {
-            var detail = (error + Environment.NewLine + process.Output.Trim()).Trim();
-            throw new InvalidOperationException(detail.Length == 0
-                ? "Windows PowerShell 5.1 governor save failed." : detail);
+            throw new InvalidOperationException("Windows PowerShell 5.1 governor save failed with exit code "
+                + process.ExitCode + " and " + error.Length + " characters of error output.");
         }
     }
 
@@ -628,7 +630,7 @@ static class PublicationAccessChecks
         }
         catch (Exception error)
         {
-            try { File.WriteAllText(result, error.ToString()); }
+            try { File.WriteAllText(result, error.GetType().Name); }
             catch (Exception writeError)
             {
                 Report("App save", error);
@@ -887,7 +889,7 @@ static class PublicationAccessChecks
             finally { held.ReleaseMutex(); }
         }
         check(Publication.Recorded(marker) == ownerSid && other != "opened",
-            "Two accounts on an owner-only folder owned by Administrators share its one recorded lock: " + other);
+            "Two accounts on an owner-only folder owned by Administrators share its one recorded lock: " + FormatOutcome(other));
     }
 
     private static void SecondIdentityOrders(Action<bool, string> check, string folder, SecurityIdentifier ownerSid,
@@ -911,7 +913,7 @@ static class PublicationAccessChecks
             {
                 var pair = order + (firstClosed ? ", first closed" : ", second closed");
                 try { if (!Orders(openA, shared, openB, shared, firstClosed)) failed.Add(pair); }
-                catch (Exception error) { failed.Add(pair + ": " + (error.InnerException ?? error).Message); }
+                catch (Exception error) { failed.Add(pair + ": " + (error.InnerException ?? error).GetType().Name); }
             }
         var before = Keys();
         string[] added;
@@ -953,7 +955,7 @@ static class PublicationAccessChecks
         }
         check(otherFirst == "denied" && unleased && runnerFirst == "denied" && held && Keys().SetEquals(before),
             "A second account in one process is refused at the save lock open of a folder recorded for this account in every order: "
-            + "other account first " + otherFirst + ", runner first " + runnerFirst);
+            + "other account first " + FormatOutcome(otherFirst) + ", runner first " + FormatOutcome(runnerFirst));
     }
 
     private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
@@ -1017,7 +1019,7 @@ static class PublicationAccessChecks
             }
             catch (Exception error) { read = error.Message; }
             check(read == "read" && Publication.Recorded(Publication.Marker(selected)) == null,
-                "A permission snapshot of a file in another account's folder opens no save lock: " + read);
+                "A permission snapshot of a file in another account's folder opens no save lock: " + FormatOutcome(read));
         }
         finally { Directory.Delete(selected, true); }
     }
@@ -1088,7 +1090,7 @@ static class PublicationAccessChecks
             try { FileAccessControl.Read(new("file-acl", "fixture:" + file, "permissions")); snapshot = "read"; }
             catch (Exception error) { snapshot = error.Message; }
             check(snapshot.Contains(reason) && snapshot.Contains(other.Value),
-                "A permission snapshot inside another account's recorded folder is refused and names that account: " + snapshot);
+                "A permission snapshot inside another account's recorded folder is refused and names that account: " + FormatOutcome(snapshot));
 
             var downloads = Path.Combine(root, "downloads");
             var address = new ControlAddress("download-blocker", "fixture:" + downloads, "blocked");
@@ -1102,7 +1104,7 @@ static class PublicationAccessChecks
             check(blocked.Contains(reason) && blocked.Contains(other.Value) && unwritten && !Directory.Exists(downloads) && Listing().SequenceEqual(before)
                 && new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == acl,
                 "A download blocker inside another account's recorded folder is refused as nothing written, names that account and changes nothing: "
-                + blocked + (unwritten ? "" : " (not marked nothing written)"));
+                + FormatOutcome(blocked) + (unwritten ? "" : " (not marked nothing written)"));
         }
         finally
         {

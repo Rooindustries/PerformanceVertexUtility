@@ -147,7 +147,7 @@ static partial class DataFolderChecks
         void Clean(string message, Action cleanup)
         {
             try { cleanup(); }
-            catch (Exception error) { check(false, Failure(message + ": " + error.Message)); }
+            catch (Exception error) { check(false, Failure(message + ": " + error.GetType().Name)); }
         }
 
         try
@@ -247,7 +247,7 @@ static partial class DataFolderChecks
                 saveError.Message.Contains("Nothing was saved");
             var saved = saveError is null && finalValue == value;
             var saveDetails = saveError is null || namedRefusal ? "" :
-                " Save exception: " + saveError.GetType().Name + ": " + saveError.Message;
+                " Save exception: " + saveError.GetType().Name;
             if (otherAccount)
             {
                 check(saveError is null || namedRefusal,
@@ -299,7 +299,7 @@ static partial class DataFolderChecks
                 check(!oldOnly, Failure("no post-MOVING value remains only in the old tree."));
             }
         }
-        catch (Exception error) { check(false, Failure("the race setup failed: " + error.Message)); }
+        catch (Exception error) { check(false, Failure("the race setup failed: " + error.GetType().Name)); }
         finally
         {
             saveRelease?.Set();
@@ -643,7 +643,7 @@ static partial class DataFolderChecks
             try { typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])!.Invoke(null, [lost]); }
             catch (System.Reflection.TargetInvocationException error) when (error.InnerException is InvalidDataException inner && RooIndustries.Storage.Publication.Refusal(inner) == RooIndustries.Storage.LockRecordProblem.Missing) { refused = inner.Message; }
             using var kept = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove");
-            check(refused is not null && kept?.GetValue(lostMarker) is string, "A move to finish on a data folder whose protection record was lost is refused as missing and kept, not finished as the current account: " + refused);
+            check(refused is not null && kept?.GetValue(lostMarker) is string, "A move to finish on a data folder whose protection record was lost is refused as missing and kept, not finished as the current account: " + (refused is null ? "not refused" : "refused"));
         }
         finally { H.Forget(lost); H.Delete(lost); H.Sweep(lostId); }
 
