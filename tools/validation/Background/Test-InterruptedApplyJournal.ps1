@@ -8,6 +8,7 @@ if (-not $Source) { $Source = Join-Path $PSScriptRoot '../../..' }
 $checks = New-Object System.Collections.Generic.List[object]
 $engine = Join-Path $Out 'engine'
 New-Item -ItemType Directory -Path $engine -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $engine
 Copy-Item -Path (Join-Path $Source 'backend/scripts/*.ps1') -Destination $engine
 @'
 if ($env:ROO_INDUSTRIES_APPLY_FIXTURE) { $global:RooIndustriesApplyFixture = Get-Content -LiteralPath $env:ROO_INDUSTRIES_APPLY_FIXTURE -Raw | ConvertFrom-Json }

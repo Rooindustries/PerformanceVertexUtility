@@ -57,6 +57,10 @@ Set-Content -LiteralPath (Join-Path $policyParent 'fixture-owner.txt') -Value $i
 New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend\scripts'),$hostDirectory,$policyRoot|Out-Null
 $copy=Join-Path $work 'Invoke-GovernorSetup.ps1'
 Copy-Item -LiteralPath $Script -Destination $copy
+$publication=Join-Path (Split-Path $Script -Parent) '..\native\Storage\RooIndustriesPublication.cs'
+Copy-Item -LiteralPath $publication -Destination $work
+Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) '..\native\Storage\RooIndustriesPublication.cs') `
+    -Destination (Join-Path $appRoot 'backend\scripts')
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination $work
 Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $work
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $appRoot 'backend\scripts')
@@ -184,10 +188,15 @@ try {
         $stopSource=Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs'
         Copy-Item -LiteralPath $stopSource -Destination $stopPayload
         $stopHash=(Get-FileHash -LiteralPath $stopSource -Algorithm SHA256).Hash
+        $storage=Join-Path $work 'payload\backend\native\Storage'
+        New-Item -ItemType Directory -Path $storage|Out-Null
+        Copy-Item -LiteralPath $publication -Destination $storage
+        $publicationHash=(Get-FileHash -LiteralPath $publication -Algorithm SHA256).Hash
         $fixture=@"
 #define SourceDir "$($work)\payload"
 #define GovernorSetupHash "$setupHash"
 #define GovernorSetupCommonHash "$commonHash"
+#define PublicationHash "$publicationHash"
 #define ProcessStopHash "$stopHash"
 [Setup]
 AppId=RooIndustriesSetupPayloadCheck$id
@@ -226,6 +235,8 @@ end;
                 Check ($run.exit -eq 0) ('The current setup '+$action+' completes with the exact 0.9.0-beta Common installed') ('exit='+$run.exit+' '+$run.log)
                 if($action -eq 'Remove'){Check ($run.log.Contains('kept: older-version timer task')) 'Uninstall logs that an older-version timer task was kept when its helper cannot prove ownership' $run.log}
             }
+            $installed=Join-Path $appRoot 'setup\RooIndustriesPublication.cs'
+            Check ((Get-FileHash -LiteralPath $installed).Hash -eq $publicationHash) 'Setup staged the publication code'
             Check ((Test-Path -LiteralPath (Join-Path $appRoot 'setup\BrandCompatibility.Common.ps1')) -and (Get-FileHash -LiteralPath (Join-Path $appRoot 'setup\BrandCompatibility.Common.ps1')).Hash -ceq $commonHash) 'The compiled installer supplies the exact current Common beside its setup helper'
         } finally {
             $copy=$originalCopy
@@ -236,6 +247,7 @@ end;
         $copy=Join-Path $appRoot 'setup\Invoke-GovernorSetup.ps1'
         New-Item -ItemType Directory -Force -Path (Split-Path $copy)|Out-Null
         Copy-Item -LiteralPath $Script -Destination $copy
+        Copy-Item -LiteralPath $publication -Destination (Split-Path $copy)
         Copy-Item -LiteralPath (Join-Path $payload 'BrandCompatibility.Common.ps1') -Destination (Split-Path $copy)
         try {
             foreach($case in @(@{name='inside-install';local=(Join-Path $appRoot 'AppData');accepted=$false},@{name='beside-install';local=(Join-Path (Split-Path $appRoot) 'Local AppData');accepted=$true})){

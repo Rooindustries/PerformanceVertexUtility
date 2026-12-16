@@ -20,12 +20,9 @@ internal static class Review2Checks
         File.WriteAllText(Path.Combine(output, "restore-pending-service.json"), JsonSerializer.Serialize(new { result, pointerBefore, generationBefore, pointerAfter = OperationFiles.HashFile(pointer), generationAfter = OperationFiles.HashFile(generation) }));
         if (!settings) { Console.WriteLine("PASS pending restore refuses service Apply"); return; }
 
-        var path = Path.Combine(BrandCompatibility.LocalDataRoot, "settings.json");
-        var original = File.ReadAllBytes(path);
-        var attributes = File.GetAttributes(path);
-        try
+        SettingsFixture.Run((path, attributes) =>
         {
-            var known = JsonSerializer.Deserialize<Dictionary<string, string>>(original)!;
+            var known = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllBytes(path))!;
             var store = new SettingsStore();
             File.WriteAllText(path, "{broken reload");
             var saved = store.Set("review2Probe", "retained");
@@ -48,8 +45,7 @@ internal static class Review2Checks
                 File.WriteAllText(Path.Combine(output, "settings-unreadable.json"), JsonSerializer.Serialize(new { refused, fileUnchanged = true }));
             }
             if (!File.ReadAllBytes(path).SequenceEqual(before)) throw new InvalidOperationException("Unreadable settings bytes changed.");
-        }
-        finally { File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly); File.WriteAllBytes(path, original); File.SetAttributes(path, attributes); }
+        });
         Console.WriteLine("PASS pending restore and settings reload/write failures");
     }
 }

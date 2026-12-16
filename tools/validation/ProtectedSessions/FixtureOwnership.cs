@@ -26,8 +26,8 @@ sealed class FixtureScope
     void Save(string status, string? error = null) => File.WriteAllText(evidence, JsonSerializer.Serialize(new { Root, marker, sid, status, error, fields = owned.Select(pair => new { name = pair.Key, kind = pair.Value.Kind, value = pair.Value.Value }) }, new JsonSerializerOptions { WriteIndented = true }));
     internal void Secure(Action? action = null)
     {
-        using var gate = new Mutex(false, PolicyRootSecurity.MutexName(marker)); bool held;
-        try { held = gate.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { held = true; }
+        using var gate = RooIndustries.Storage.Publication.Open(marker, new SecurityIdentifier(sid)); bool held;
+        try { held = gate.WaitOne(30000); } catch (AbandonedMutexException) { held = true; }
         if (!held) throw new TimeoutException("Fixture secure mutex timeout; receipt " + evidence);
         try
         {
@@ -89,8 +89,8 @@ sealed class FixtureScope
                     }
                 }
             }
-            using var gate = new Mutex(false, PolicyRootSecurity.MutexName(marker)); bool held;
-            try { held = gate.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { held = true; }
+            using var gate = RooIndustries.Storage.Publication.Open(marker, new SecurityIdentifier(sid)); bool held;
+            try { held = gate.WaitOne(30000); } catch (AbandonedMutexException) { held = true; }
             if (!held) throw new TimeoutException("Fixture cleanup mutex timeout.");
             try
             {

@@ -20,6 +20,8 @@ try {
     foreach($folder in 'scripts','profiles','uninstall'){
         Copy-Item -LiteralPath (Join-Path $backend $folder) -Destination (Join-Path $source $folder) -Recurse
     }
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $source 'scripts')
     $project=Join-Path $backend 'native\Optimizer.Host\Optimizer.Host.csproj'
     $hostOutput=Join-Path $source 'bin\optimizer'
     & $DotNetPath publish $project -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o $hostOutput|Out-Null

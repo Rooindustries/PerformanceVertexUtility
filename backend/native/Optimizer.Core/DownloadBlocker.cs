@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -88,6 +89,7 @@ public static class DownloadBlocker
         try
         {
             var target = Target(before.Address);
+            using var gate = new Publication(target.Path);
             if (!before.Address.Target.StartsWith("fixture:", StringComparison.Ordinal)) OperationsFolder.Ensure(OperationsFolder.DefaultRoot);
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(target.Receipt);

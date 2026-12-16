@@ -14,6 +14,8 @@ $install=Join-Path $base 'install';$outside=Join-Path $base 'tool';$operations=J
 $held=[Collections.Generic.List[Diagnostics.Process]]::new()
 try{
     foreach($folder in (Join-Path $install 'backend\scripts'),(Join-Path $install 'app'),$outside,$operations){[IO.Directory]::CreateDirectory($folder)|Out-Null}
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $install 'backend\scripts')
     foreach($script in 'Invoke-ProtectedGameSession.ps1','BrandCompatibility.Common.ps1','FullLanguage.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination (Join-Path $install ('backend\scripts\'+$script))}
     $standIn=Join-Path $base 'stand-in.exe'
     Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition @'

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -37,10 +38,39 @@ public sealed class OperationStillFinishingException : IOException
     }
 }
 
-public static class OperationFiles
+public static partial class OperationFiles
 {
     public static bool ReadOnlyHost { get; set; }
     private static readonly TimeSpan RecoveryAge = TimeSpan.FromSeconds(5);
+    static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
+#if GOVERNOR_TEST_HOOKS
+    static partial void BeforeFileReplace(string temporary, string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        if (!String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        string backup = target + ".displaced";
+        File.Replace(temporary, target, backup);
+        File.Move(target, temporary);
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        if (mode == "target-present") File.Move(backup, target);
+        else Directory.CreateDirectory(target);
+        throw new IOException("The replacement failed after displacing its target.",
+            unchecked((int)(mode == "target-present" ? 0x80070498 : 0x80070499)));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
+    }
+#endif
     internal static bool Published(string path)
     {
         try { _ = File.GetAttributes(path); return true; }
@@ -149,23 +179,27 @@ public static class OperationFiles
         return element.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
-    public static void Write<T>(string path, T value) =>
-        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null));
+    public static void Write<T>(string path, T value, string? within = null) =>
+        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), within);
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null);
+    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, null);
 
-    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept)
+    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, string? within)
     {
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
+        using var publication = OperatingSystem.IsWindows() ? new Publication(path) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         void Publish()
         {
-            using var file = new TemporaryFile(path);
+            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path), within);
             file.Stream.Write(bytes);
             file.Stream.Flush(flushToDisk: true);
+#if GOVERNOR_TEST_HOOKS
+            Writing?.Invoke(path, bytes);
+#endif
             file.Publish(replace);
         }
         if (replace) RetireTemporaries(path, Publish, accept);
@@ -230,6 +264,7 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
+    internal static Action<string, byte[]>? Writing { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)
@@ -328,6 +363,7 @@ public static class OperationFiles
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
     private const int DispositionInfo = 4;
+    private const int DispositionInfoEx = 21;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
     private const byte Posix = 2;
@@ -335,30 +371,77 @@ public static class OperationFiles
     private const int FileExists = 80;
     private static readonly int[] RenameExUnsupported = [1, 50, 87];
 
+    internal static bool PathRejected(Exception error) => error.Data.Contains(nameof(PathRejected));
+
     private sealed class TemporaryFile : IDisposable
     {
         public readonly FileStream Stream;
         private readonly string name, target;
         private string? identity;
-        private bool held = true, finished, published;
+        private bool held = true, replacementStarted, published, deleteOnClose;
 
-        public TemporaryFile(string path)
+        private readonly bool link;
+
+        public TemporaryFile(string path, bool link, string? within)
         {
             target = path;
+            this.link = link;
+            deleteOnClose = link;
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
-                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
-                if (!file.IsInvalid) { Stream = new FileStream(file, FileAccess.Write, 1); return; }
+                string? expected;
+                try { expected = within is null ? null : Publication.Resolve(name, within); }
+                catch (UnauthorizedAccessException error)
+                {
+                    error.Data[nameof(PathRejected)] = true;
+                    throw;
+                }
+                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero,
+                    FileMode.CreateNew, link ? (uint)Publication.DeleteOnClose : 0, IntPtr.Zero);
+                if (!file.IsInvalid)
+                {
+                    Stream = new FileStream(file, FileAccess.Write, 1);
+                    try
+                    {
+                        if (expected is not null && !Publication.OpenedAt(file, expected))
+                        {
+                            var error = Publication.Redirected(path);
+                            error.Data[nameof(PathRejected)] = true;
+                            throw error;
+                        }
+                    }
+                    catch
+                    {
+                        Dispose();
+                        throw;
+                    }
+                    return;
+                }
                 if (Marshal.GetLastWin32Error() != FileExists || attempt == 15) Fail();
             }
         }
 
         public void Publish(bool replace)
         {
-            finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
+            if (link)
+            {
+                Publication.Link(Stream, target, () => PublishByRename(replace));
+                published = true;
+                return;
+            }
+            PublishByRename(replace);
+        }
+
+        private void PublishByRename(bool replace)
+        {
+            if (link)
+            {
+                if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx, [8, 0, 0, 0], 4)) Fail();
+                deleteOnClose = false;
+            }
             if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
             if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
             if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
@@ -369,11 +452,21 @@ public static class OperationFiles
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
-                if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
-                else File.Move(name, target);
+                if (File.Exists(target))
+                {
+                    replacementStarted = true;
+                    BeforeFileReplace(name, target);
+                    File.Replace(name, target, null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    BeforeFileMove(target);
+                    File.Move(name, target);
+                }
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
+                BeforeFileMove(target);
                 File.Move(name, target);
             }
             published = true;
@@ -383,7 +476,7 @@ public static class OperationFiles
         {
             try
             {
-                if (published || finished && !File.Exists(target)) return;
+                if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }
@@ -396,6 +489,8 @@ public static class OperationFiles
             return !file.IsInvalid && Identity(file) == identity;
         }
     }
+
+    internal static bool Rename(SafeFileHandle file, string target) => Rename(file, target, RenameInfo, ReplaceExisting);
 
     private static bool Rename(SafeFileHandle file, string target, int kind, byte flags)
     {

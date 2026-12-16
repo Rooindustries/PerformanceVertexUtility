@@ -187,7 +187,9 @@ function Get-RooIndustriesMarkerKey([string]$FixtureMarkerKey) {
 
 function Test-RooIndustriesDataRootMarked([string]$Root,[string]$FixtureMarkerKey='') {
     $key=Get-Item -LiteralPath (Get-RooIndustriesMarkerKey $FixtureMarkerKey) -ErrorAction SilentlyContinue
-    return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if($null -eq $key){return $false}
+    $saved=$key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames')
+    return $saved -is [string] -and $saved -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
 function Assert-RooIndustriesProtectedFolder([string]$Path) {
@@ -300,6 +302,9 @@ function Get-RooIndustriesLocalDataRoot {
         $roots=@(if($key){$key.GetValueNames()|Where-Object {-not $_.Contains('|') -and (Split-Path $_ -Leaf) -in @('RooOptimizationSuite','RooIndustriesOptimizationSuite') -and $key.GetValue($_,$null,'DoNotExpandEnvironmentNames') -eq $sid}})
         foreach($leaf in @('RooOptimizationSuite','RooIndustriesOptimizationSuite')){
             $owner=if($key){$key.GetValue((Get-RooIndustriesDataRootMarkerName (Join-Path $LocalData $leaf)),$null,'DoNotExpandEnvironmentNames')}else{$null}
+            if($owner -is [string[]] -and $owner[0] -ceq 'MOVING' -and $owner[1] -ceq $sid){
+                throw 'The data folder move is unfinished. Open the app as an administrator to finish it.'
+            }
             if($null -ne $owner -and $owner -cne $sid){throw 'The protected data folder marker belongs to another Windows user.'}
         }
         $parent=Get-RooIndustriesDataRootMarkerName $LocalData
@@ -424,108 +429,25 @@ function New-RooIndustriesTemporaryPath([string]$Path) {
     return Join-RooIndustriesPathSegment ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))) $name 'The temporary file' 0
 }
 
-function New-RooIndustriesTemporaryFile([string]$Path) {
-    if (-not ('RooIndustriesTemporaryFile' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
-using Microsoft.Win32.SafeHandles;
-public sealed class RooIndustriesTemporaryFile : IDisposable {
-    static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern SafeFileHandle CreateFileW(
-        string name, int access, FileShare share, IntPtr security, FileMode mode, int flags, IntPtr template);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, byte[] information, int length);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetFileInformationByHandle(SafeFileHandle file, byte[] information);
-    [DllImport("libc", SetLastError = true)]
-    static extern int fstat(int file, byte[] status);
-    [DllImport("libc", SetLastError = true)]
-    static extern int lstat(string name, byte[] status);
-    public readonly string Name;
-    public readonly FileStream Stream;
-    readonly string target;
-    string identity;
-    bool held = true, finished, published;
-    RooIndustriesTemporaryFile(string name, string path, FileStream stream) { Name = name; target = path; Stream = stream; }
-    public static RooIndustriesTemporaryFile Create(string name, string path) {
-        if (!Windows) {
-            try { return new RooIndustriesTemporaryFile(name, path, new FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1)); }
-            catch (IOException) { if (File.Exists(name)) return null; throw; }
-        }
-        SafeFileHandle file = CreateFileW(name, 0x40010000, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
-        if (!file.IsInvalid) return new RooIndustriesTemporaryFile(name, path, new FileStream(file, FileAccess.Write, 1));
-        if (Marshal.GetLastWin32Error() != 80) Fail();
-        return null;
+function Import-RooIndustriesTemporaryFile {
+    if ('RooIndustriesTemporaryFile' -as [type]) { return }
+    $source = Join-Path $PSScriptRoot 'RooIndustriesPublication.cs'
+    if (-not (Test-Path -LiteralPath $source)) {
+        $source = Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
     }
-    public void Publish() {
-        Stream.Flush(true);
-        finished = true;
-        if (Windows) {
-            FileInfo current = new FileInfo(target);
-            byte[] basic = new byte[40];
-            if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
-            if (!SetFileInformationByHandle(Stream.SafeFileHandle, 0, basic, basic.Length)) Fail();
-            if (Renamed(22, 3)) { published = true; return; }
-            int refused = Marshal.GetLastWin32Error();
-            if (refused != 1 && refused != 50 && refused != 87) Fail();
-            if (Renamed(3, 1)) { published = true; return; }
-            identity = Identity(Stream.SafeFileHandle);
-            Stream.Dispose();
-            held = false;
-        }
-        if (!Ours()) throw new IOException("Another program replaced the temporary file " + Name + ". It was left as it is.");
-        try {
-            if (File.Exists(target)) File.Replace(Name, target, null);
-            else File.Move(Name, target);
-        } catch (IOException error) {
-            int code = error.HResult & 0xffff;
-            if ((code != 1176 && code != 1177) || File.Exists(target)) throw;
-            File.Move(Name, target);
-        }
-        published = true;
-    }
-    public void Dispose() {
-        try {
-            if (published || finished && !File.Exists(target)) return;
-            if (held && Windows) SetFileInformationByHandle(Stream.SafeFileHandle, 4, new byte[] { 1 }, 1);
-            else if (Ours()) File.Delete(Name);
-        } finally { Stream.Dispose(); }
-    }
-    bool Renamed(int kind, byte flags) {
-        byte[] name = Encoding.Unicode.GetBytes(target);
-        int offset = IntPtr.Size == 8 ? 20 : 12;
-        byte[] rename = new byte[offset + name.Length + 8];
-        rename[0] = flags;
-        BitConverter.GetBytes(name.Length).CopyTo(rename, offset - 4);
-        name.CopyTo(rename, offset);
-        return SetFileInformationByHandle(Stream.SafeFileHandle, kind, rename, rename.Length);
-    }
-    bool Ours() {
-        if (held) identity = Identity(Stream.SafeFileHandle);
-        if (!Windows) {
-            byte[] status = new byte[256];
-            return lstat(Name, status) == 0 && BitConverter.ToString(status, 0, 16) == identity;
-        }
-        using (SafeFileHandle file = CreateFileW(Name, 0x80, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x200000, IntPtr.Zero))
-            return !file.IsInvalid && Identity(file) == identity;
-    }
-    static string Identity(SafeFileHandle file) {
-        byte[] status = new byte[256];
-        if (!Windows) {
-            if (fstat(file.DangerousGetHandle().ToInt32(), status) != 0) throw new IOException("The temporary file could not be read.");
-            return BitConverter.ToString(status, 0, 16);
-        }
-        if (!GetFileInformationByHandle(file, status)) Fail();
-        return BitConverter.ToString(status, 28, 4) + BitConverter.ToString(status, 44, 8);
-    }
-    static void Fail() { Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error()); }
+    Add-Type -Path $source
 }
-'@
+
+function Enter-RooIndustriesPublication([string]$Path) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    Import-RooIndustriesTemporaryFile
+    if ([RooIndustries.Storage.Publication]::SupportsLinks($Path)) {
+        return [RooIndustries.Storage.Publication]::new($Path)
     }
+}
+
+function New-RooIndustriesTemporaryFile([string]$Path) {
+    Import-RooIndustriesTemporaryFile
     $full = [IO.Path]::GetFullPath($Path)
     for ($attempt = 0; $attempt -lt 16; $attempt++) {
         $file = [RooIndustriesTemporaryFile]::Create([IO.Path]::GetFullPath((New-RooIndustriesTemporaryPath $full)), $full)

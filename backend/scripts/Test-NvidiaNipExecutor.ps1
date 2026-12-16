@@ -239,6 +239,42 @@ try {
         if ($hardLinkCreated) { [IO.File]::Delete($hardLinkOutputPath) }
     }
 
+    $publishFolder = Join-Path $tempRoot 'publishing'
+    $publishOutputPath = Join-Path $publishFolder 'restore-preview.json'
+    New-Item -ItemType Directory -Path $publishFolder | Out-Null
+    [IO.File]::WriteAllText($publishOutputPath, '{}')
+    [RooIndustries.Storage.Publication]::Record($publishFolder, [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'))
+    $gate = [RooIndustries.Storage.Publication]::Open([RooIndustries.Storage.Publication]::Marker($publishFolder))
+    $held = [Threading.ManualResetEventSlim]::new($false)
+    $atGate = [Threading.ManualResetEventSlim]::new($false)
+    $holder = [powershell]::Create().AddScript({
+        param($Gate, $Path, $Held, $AtGate)
+        $ErrorActionPreference = 'Stop'
+        if (-not $Gate.WaitOne(0)) { throw 'The publication gate was already taken.' }
+        try {
+            New-Item -ItemType HardLink -Path ($Path + '.tmp') -Target $Path | Out-Null
+            $Held.Set(); $AtGate.Wait()
+            (Get-Item -LiteralPath $Path -Force).LinkType
+            [IO.File]::Delete($Path + '.tmp')
+        } finally { $Gate.ReleaseMutex() }
+    }).AddArgument($gate).AddArgument($publishOutputPath).AddArgument($held).AddArgument($atGate)
+    $holding = $holder.BeginInvoke()
+    $breakpoint = $null
+    try {
+        if (-not $held.Wait(30000)) { throw 'The publication gate was not held.' }
+        $breakpoint = Set-PSBreakpoint -Command Enter-RooIndustriesPublication -Action { $atGate.Set() }
+        $publishPreview = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -HardwareInventoryPath $nvidiaHardware -OutputPath $publishOutputPath)
+    } finally {
+        if ($breakpoint) { Remove-PSBreakpoint -Breakpoint $breakpoint }
+        $atGate.Set()
+        $heldLinkType = $holder.EndInvoke($holding)
+        $holder.Dispose(); $gate.Dispose()
+    }
+    if ("$heldLinkType" -eq 'HardLink' -and $publishPreview.status -eq 'preview' -and @($publishPreview.errors).Count -eq 0 -and
+        (Get-Content -LiteralPath $publishOutputPath -Raw | ConvertFrom-Json).status -eq 'preview' -and -not (Test-Path -LiteralPath ($publishOutputPath + '.tmp'))) {
+        Add-Pass 'An output that a save is publishing waits for the save lock instead of being refused as a hard link'
+    } else { Add-Failure 'An output that a save is publishing must wait for the save lock instead of being refused as a hard link' }
+
     $manifestAlias = Join-Path $tempRoot 'manifest-alias'
     $manifestJunctionCreated = $false
     try {
