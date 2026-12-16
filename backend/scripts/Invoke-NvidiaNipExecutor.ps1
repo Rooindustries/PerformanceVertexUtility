@@ -78,22 +78,26 @@ function Assert-NvidiaPathsWithoutReparsePoint {
     foreach ($path in @($Paths)) {
         if ([string]::IsNullOrWhiteSpace($path)) { continue }
         $fullPath = Resolve-RooIndustriesPath $path $path
-        $item = $null
-        $publication = Enter-RooIndustriesPublication $fullPath
-        try {
-            try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
-            catch [System.Management.Automation.ItemNotFoundException] {}
-            $linked = $null -ne $item -and (
-                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink')
-        } finally { if ($publication) { $publication.Dispose() } }
-        if ($linked) {
-            throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
-        }
         for ($directory = [IO.DirectoryInfo]::new($fullPath).Parent; $null -ne $directory; $directory = $directory.Parent) {
             $attributes = $directory.Attributes
             if ([int]$attributes -ne -1 -and ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
             }
+        }
+        $isLinked = {
+            $item = $null
+            try { $item = Get-Item -LiteralPath $fullPath -Force -ErrorAction Stop }
+            catch [System.Management.Automation.ItemNotFoundException] {}
+            $null -ne $item -and (
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink')
+        }
+        $linked = & $isLinked
+        if (-not $linked) {
+            $publication = Enter-RooIndustriesPublication $fullPath
+            try { $linked = & $isLinked } finally { if ($publication) { $publication.Dispose() } }
+        }
+        if ($linked) {
+            throw 'The export, rollback manifest and output paths must not go through a junction, symbolic link or hard link. Nothing was changed.'
         }
     }
 }
