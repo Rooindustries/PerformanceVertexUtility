@@ -999,7 +999,7 @@ internal sealed class PublicationAppLaunch : IDisposable
         var exitCode = result?.ExitCode ?? 1;
         if (failures.Count == 0) return exitCode;
         check(false, "The per-run admin harness run failed: " + string.Join("; ", failures) + ".");
-        return exitCode == 0 ? 1 : exitCode;
+        return running ? 3 : exitCode == 0 ? 1 : exitCode;
     }
 
     private static SecurityIdentifier AllocateLogonSid()

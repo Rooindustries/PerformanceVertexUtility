@@ -353,6 +353,7 @@ static partial class DataFolderChecks
         using var waiting = new CountdownEvent(paths.Length);
         using var release = new ManualResetEventSlim();
         Task<Exception?>[] saves = [];
+        RooIndustriesJobChild? child = null;
         try
         {
             H.WritableRoot(root, owner, other);
@@ -416,7 +417,7 @@ static partial class DataFolderChecks
                 ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal,
                 ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".continue"
             };
-            using var child = H.Job(["--child-secure-data", root], env);
+            child = H.Job(["--child-secure-data", root], env);
             if (!reached.WaitOne(40000)) throw new TimeoutException("The move did not reach " + label);
             var stamp = PolicyRootSecurity.ProtectedAt(root);
             check(PolicyRootSecurity.Marked(marker) == recorded && PolicyRootSecurity.Moving(marker) == moving &&
@@ -483,10 +484,12 @@ static partial class DataFolderChecks
         {
             release.Set();
             Publication.Step = null;
+            Exception? ended = null;
+            try { child?.Dispose(); } catch (Exception error) { ended = error; }
             var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
             OperationFiles.Writing = null;
-            if (!stopped)
-                throw new TimeoutException("The saves did not stop at " + label + ", so the fixture is kept: " + id);
+            if (!stopped || ended is not null)
+                throw new TimeoutException("A save or the move did not stop at " + label + ", so the fixture is kept: " + id, ended);
             H.Forget(root);
             H.Delete(root);
             H.Sweep(id);
@@ -532,15 +535,14 @@ static partial class DataFolderChecks
         }
         finally
         {
+            busy = true;
             resume.Set();
             Publication.Step = null;
             if (!child.HasExited) child.Kill(true);
             var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
             if (!stopped)
-            {
-                busy = true;
                 throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root));
-            }
+            busy = false;
         }
     }
 #endif
@@ -603,12 +605,12 @@ static partial class DataFolderChecks
                 }
                 finally
                 {
+                    var saving = busy;
+                    busy = true;
                     if (!child.HasExited) child.Kill(true);
                     if (!child.WaitForExit(10000))
-                    {
-                        busy = true;
                         throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window);
-                    }
+                    busy = saving;
                 }
                 var again = H.Child(["--child-resume-data", windowRoot]);
                 using var account = WindowsIdentity.GetCurrent();

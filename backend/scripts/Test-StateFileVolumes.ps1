@@ -229,12 +229,12 @@ catch { $result = $_.Exception.GetBaseException().GetType().FullName }
         $result = Join-Path $scratch 'result'
         $message = if ([IO.File]::Exists($result)) { [IO.File]::ReadAllText($result) } else { 'no result' }
         if ($message -cne 'saved') { $reasons += $message }
-        $saved = @(Get-ChildItem -LiteralPath $baselines -Filter 'baseline-*.json')
+        $left = @(Get-ChildItem -LiteralPath $baselines -Force)
+        $saved = @($left | Where-Object { $_.Name -like 'baseline-*.json' })
         if ($saved.Count -ne 1 -or -not (Get-Content -LiteralPath $saved[0].FullName -Raw | ConvertFrom-Json)) {
             $reasons += 'no readable baseline'
         }
-        if ((@(Get-ChildItem -LiteralPath $root -Force).Name -join ',') -cne 'baselines' -or
-            (Test-Path -LiteralPath (Join-Path $baselines 'lock-boundary.sid'))) { $reasons += 'a lock record or temporary file was left' }
+        if ((@(Get-ChildItem -LiteralPath $root -Force).Name -join ',') -cne 'baselines' -or $left.Count -ne 1) { $reasons += 'a lock record or temporary file was left' }
         Check ($reasons.Count -eq 0) ('A standard account saves a baseline into an administrator-provisioned data root without a lock record' +
             $(if ($reasons.Count) { ': ' + ($reasons -join ', ') } else { '' }))
     } catch {
@@ -475,7 +475,9 @@ try {
     try {
         $arguments = @('-p:GovernorTestHooks=true', '--', '--publication-access', $root, $governor)
         & $DotNetPath run --project $project --configuration Release @arguments
-        if ($LASTEXITCODE) {
+        $keepRoot = $LASTEXITCODE -eq 3
+        if ($keepRoot) { Check $false ('The publication-access SYSTEM task still runs, so the fixtures are kept: ' + $root) }
+        elseif ($LASTEXITCODE) {
             $script:failures++
             Write-Output ('FAIL publication-access run exited ' + $LASTEXITCODE)
         }
@@ -601,7 +603,8 @@ try {
         $DataRoot = $mapDrive + '\mapped-data'
         Write-JsonFile @{number=5} ($DataRoot + '\harness.json')
         $mappedNames = @(Get-ChildItem -LiteralPath $mappedData -Force | ForEach-Object { $_.Name }) -join ','
-        Check ($mappedNames -eq 'harness.json') ('A harness save under a data folder on a mapped drive is published by rename and records nothing on the share: ' + $mappedNames)
+        Check ($mappedNames -eq 'harness.json' -and (Get-Content -LiteralPath ($DataRoot + '\harness.json') -Raw | ConvertFrom-Json).number -eq 5 -and
+            -not [RooIndustries.Storage.Publication]::SupportsLinks($DataRoot + '\harness.json')) ('A harness save under a data folder on a mapped drive is published by rename and records nothing on the share: ' + $mappedNames)
     } else { Write-Output ('SKIP mapped drive: net use could not map the fixture share (' + ($out -join ' ') + '); the redirector prefix test in Publication.Device covers it') }
 } finally {
     if ($mapped) {
@@ -615,7 +618,7 @@ try {
         try { Invoke-DiskPart @(('select vdisk file="' + $vhd + '"'), 'detach vdisk') }
         catch { Check $false ('Fixture cleanup detaches ' + $vhd + ': ' + $_.Exception.Message) }
     }
-    try { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+    try { if (-not $keepRoot -and (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $root -Recurse -Force } }
     catch { Check $false ('Fixture cleanup removes ' + $root + ': ' + $_.Exception.Message) }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixtures are removed'

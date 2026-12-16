@@ -65,7 +65,7 @@ static class ReplaceRaceChecks
         {
             string outcome;
             bool refused;
-            using (var image = Image(path, 300, hold: true))
+            using (var image = Image(path, 0, hold: true))
             {
                 var thread = 0;
                 var write = Task.Run(() => { Volatile.Write(ref thread, GetCurrentThreadId()); return Replace(path); });
