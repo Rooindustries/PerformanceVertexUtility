@@ -938,9 +938,9 @@ static class PublicationAccessChecks
             }
             catch (InvalidDataException error) when (Publication.Refusal(error) == LockRecordProblem.OtherAccount)
             {
-                return error.InnerException is Win32Exception { NativeErrorCode: 5 } ? "denied" : error.Message;
+                return error.InnerException is Win32Exception { NativeErrorCode: 5 } ? "denied" : "refused";
             }
-            catch (Exception error) { return error.GetType().Name + ": " + error.Message; }
+            catch (Exception error) { return error.GetType().FullName!; }
         }
         before = Keys();
         var otherFirst = Refuse();
@@ -955,7 +955,7 @@ static class PublicationAccessChecks
         }
         check(otherFirst == "denied" && unleased && runnerFirst == "denied" && held && Keys().SetEquals(before),
             "A second account in one process is refused at the save lock open of a folder recorded for this account in every order: "
-            + "other account first " + FormatOutcome(otherFirst) + ", runner first " + FormatOutcome(runnerFirst));
+            + "other account first " + otherFirst + ", runner first " + runnerFirst);
     }
 
     private static void OtherAccountSaves(Action<bool, string> check, string parent, SecurityIdentifier owner,
