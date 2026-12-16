@@ -1,40 +1,45 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using RooIndustries.Optimizer;
+using RooIndustries.Storage;
 
 internal sealed record PublicationTokenFacts(string UserSid, bool IsElevated, uint IntegrityRid,
-    int LogonHigh, uint LogonLow);
+    int LogonHigh, uint LogonLow, int ElevationType, bool AdminsDenyOnly, bool HasTcb, bool HasAssignPrimary);
 
-internal sealed record PublicationLaunchResult(int? ProcessId, bool Complete, int? ExitCode,
-    string? ErrorCall, int? ErrorCode, uint? NativeStatus, string? ErrorText);
+internal sealed record PublicationHarnessLaunch(string Runtime, string Folder, string Worker, string LogonSid,
+    uint Session, Dictionary<string, string> Variables);
+
+internal sealed record PublicationHarnessResult(int? ExitCode, string[] Failures);
 
 internal sealed class PublicationAppLaunch : IDisposable
 {
+    private const string LaunchFile = "launch.json";
+    private const string OutputFile = "harness.log";
+    private const string ResultFile = "result.json";
+    private static readonly TimeSpan HarnessLimit = TimeSpan.FromMinutes(25);
+    private const string TaskLimit = "PT30M";
+    private static readonly TimeSpan RunnerLimit = TimeSpan.FromMinutes(35);
+
     private readonly string runtime;
     private readonly string inputPath;
     private readonly string savePath;
     private readonly string readyPath;
     private readonly string goPath;
     private readonly string errorPath;
-    private readonly string launchResultPath;
-    private readonly string taskName = "RooIndustries-Publication-" + Guid.NewGuid().ToString("N");
-    private readonly List<object> parts = new();
-    private object? scheduler;
-    private object? folder;
-    private object? registeredTask;
-    private Process? process;
+    private readonly string stderrPath;
+    private SafeProcessHandle? process;
+    private IDisposable? job;
     private Stopwatch? started;
-    private bool registered;
-    private bool runRequested;
 
     internal PublicationAppLaunch(string runtime, string inputPath, string savePath, string readyPath,
-        string goPath, string errorPath, string launchResultPath)
+        string goPath, string errorPath)
     {
         this.runtime = runtime;
         this.inputPath = inputPath;
@@ -42,406 +47,476 @@ internal sealed class PublicationAppLaunch : IDisposable
         this.readyPath = readyPath;
         this.goPath = goPath;
         this.errorPath = errorPath;
-        this.launchResultPath = launchResultPath;
+        stderrPath = errorPath + ".stderr";
     }
 
-    internal Process Process => process ??
-        throw new InvalidOperationException("The publication app child has not become ready.");
+    internal SafeProcessHandle Process => process ??
+        throw new InvalidOperationException("The publication app child has not started.");
 
     internal void Start()
     {
-        var account = CurrentAccount();
-        var command = PublicationAccessChecks.ValidationCommand(runtime,
-            "--publication-app-launcher", account.Domain, account.User, runtime, inputPath, savePath,
-            readyPath, goPath, errorPath, launchResultPath);
-        var type = Type.GetTypeFromProgID("Schedule.Service", true)!;
-        scheduler = Own(Activator.CreateInstance(type) ??
-            throw new InvalidOperationException("Task Scheduler could not be created."));
-        RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "Connect");
-        folder = Own(RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "GetFolder", @"\") ??
-            throw new InvalidOperationException("Task Scheduler returned no root folder."));
-        var definition = Own(RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "NewTask", 0) ??
-            throw new InvalidOperationException("Task Scheduler returned no task definition."));
-        var registrationInfo = Part(definition, "RegistrationInfo", "Description");
-        RooIndustriesTaskSchedulerTypeInfo.Set(registrationInfo, "Description",
-            "Publication access validation launcher");
-        var principal = Part(definition, "Principal", "UserId");
-        RooIndustriesTaskSchedulerTypeInfo.Set(principal, "UserId", "SYSTEM");
-        RooIndustriesTaskSchedulerTypeInfo.Set(principal, "LogonType", 5);
-        RooIndustriesTaskSchedulerTypeInfo.Set(principal, "RunLevel", 1);
-        var settings = Part(definition, "Settings", "Enabled");
-        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "Enabled", true);
-        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "AllowDemandStart", true);
-        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "DisallowStartIfOnBatteries", false);
-        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "StopIfGoingOnBatteries", false);
-        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "ExecutionTimeLimit", "PT10M");
-        RooIndustriesTaskSchedulerTypeInfo.Set(settings, "MultipleInstances", 2);
-        var actions = Own(RooIndustriesTaskSchedulerTypeInfo.Get(definition, "Actions") ??
-            throw new InvalidOperationException("Task Scheduler returned no actions."));
-        var action = Own(RooIndustriesTaskSchedulerTypeInfo.Call(actions, "Create", 0) ??
-            throw new InvalidOperationException("Task Scheduler returned no Path."));
-        RooIndustriesTaskSchedulerTypeInfo.Set(action, "Path", command.Executable);
-        RooIndustriesTaskSchedulerTypeInfo.Set(action, "Arguments", command.Arguments);
-        RooIndustriesTaskSchedulerTypeInfo.Set(action, "WorkingDirectory", runtime);
-        registeredTask = Own(RooIndustriesTaskSchedulerTypeInfo.Call(folder, "RegisterTaskDefinition", taskName,
-            definition, 2, "SYSTEM", null, 5, null) ??
-            throw new InvalidOperationException("Task Scheduler returned no registered task."));
-        registered = true;
+        using var limited = StandardUser();
+        using var token = DuplicatePrimary(limited);
+        SetSession(token, checked((int)CurrentSession()), "app child");
         started = Stopwatch.StartNew();
-        runRequested = true;
-        Own(RooIndustriesTaskSchedulerTypeInfo.Call(registeredTask, "Run", new object?[] { null }) ??
-            throw new InvalidOperationException("Task Scheduler returned no running task."));
+        (process, job) = StartInJob(token, PublicationAccessChecks.ValidationCommand(runtime,
+            "--publication-app-save-child", inputPath, savePath, readyPath, goPath, errorPath),
+            runtime, stderrPath, IntPtr.Zero);
     }
 
     internal PublicationTokenFacts WaitForReady(TimeSpan timeout)
     {
-        var clock = started ?? throw new InvalidOperationException("The SYSTEM task has not started.");
-        while (true)
+        var clock = started ?? throw new InvalidOperationException("The publication app child has not started.");
+        while (!File.Exists(readyPath))
         {
-            if (File.Exists(readyPath))
-            {
-                var facts = JsonSerializer.Deserialize<PublicationTokenFacts>(File.ReadAllText(readyPath)) ??
-                    throw new InvalidOperationException("The app save child returned no token facts.");
-                var result = ReadResult();
-                if (result?.ErrorCall is not null) throw LauncherFailure(result);
-                if (result?.ProcessId is not int processId)
-                {
-                    if (clock.Elapsed >= timeout)
-                        throw new TimeoutException("The Task Scheduler publication app child did not become " +
-                            "ready within " + timeout.TotalSeconds.ToString("0") + " seconds.");
-                    Thread.Sleep(50);
-                    continue;
-                }
-                try { process = System.Diagnostics.Process.GetProcessById(processId); }
-                catch (Exception error) when (error is ArgumentException or Win32Exception)
-                {
-                    var code = error is Win32Exception win32 ? win32.NativeErrorCode : error.HResult;
-                    throw new InvalidOperationException(
-                        "OpenProcess(child PID after ready) failed with code 0x" + code.ToString("X8") + ".",
-                        error);
-                }
-                if (process.HasExited)
-                {
-                    var completed = ReadResult();
-                    throw ChildStartFailure(completed);
-                }
-                return facts;
-            }
-
-            var launch = ReadResult();
-            if (launch?.ErrorCall is not null) throw LauncherFailure(launch);
-            if (launch is { Complete: true }) throw ChildStartFailure(launch);
+            if (Exited(Process, "app save child before ready")) throw ChildFailure("exited before ready");
             if (clock.Elapsed >= timeout)
-                throw new TimeoutException("The Task Scheduler publication app child did not become ready " +
-                    "within " + timeout.TotalSeconds.ToString("0") + " seconds.");
+                throw ChildFailure("did not become ready within " + timeout.TotalSeconds.ToString("0") + " seconds");
             Thread.Sleep(50);
         }
+        var facts = JsonSerializer.Deserialize<PublicationTokenFacts>(File.ReadAllText(readyPath)) ??
+            throw ChildFailure("returned no token facts");
+        if (Exited(Process, "app save child after ready")) throw ChildFailure("exited after ready");
+        return facts;
+    }
+
+    internal static bool Exited(SafeProcessHandle process, string what, uint milliseconds = 0)
+    {
+        var wait = PublicationAccessChecks.WaitForSingleObject(process.DangerousGetHandle(), milliseconds);
+        if (wait == 0x102) return false;
+        if (wait != 0) throw Failure("WaitForSingleObject(" + what + ")", Marshal.GetLastWin32Error());
+        return true;
+    }
+
+    private InvalidOperationException ChildFailure(string what)
+    {
+        var handle = Process.DangerousGetHandle();
+        var wait = PublicationAccessChecks.WaitForSingleObject(handle, 0);
+        var state = wait == 0x102 ? "still running"
+            : wait != 0 ? "WaitForSingleObject failed with Win32 " + Marshal.GetLastWin32Error()
+            : PublicationAccessChecks.GetExitCodeProcess(handle, out var code) ? "exit code 0x" + code.ToString("X8")
+            : "GetExitCodeProcess failed with Win32 " + Marshal.GetLastWin32Error();
+        return new InvalidOperationException("The publication app save child " + what + " (" + state +
+            "). stderr: " + ReadShared(stderrPath) + " Error file: " + ReadShared(errorPath));
+    }
+
+    private static string ReadShared(string path)
+    {
+        if (!File.Exists(path)) return "(none)";
+        try
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete));
+            return reader.ReadToEnd().Trim();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return "(unreadable: " + error.Message + ")";
+        }
+    }
+
+    private static SafeAccessTokenHandle DuplicatePrimary(SafeAccessTokenHandle source)
+    {
+        if (!DuplicateTokenEx(source, 0x18B, IntPtr.Zero, 2, 1, out var token))
+            throw Failure("DuplicateTokenEx", Marshal.GetLastWin32Error());
+        if (!token.IsInvalid) return token;
+        token.Dispose();
+        throw new InvalidOperationException("DuplicateTokenEx returned an invalid token.");
+    }
+
+    private static void SetSession(SafeAccessTokenHandle token, int session, string role)
+    {
+        using (new PrivilegeScope("Set the " + role + " token session", "SeTcbPrivilege"))
+        {
+            if (!SetTokenInformation(token, 12, ref session, 4))
+                throw Failure("SetTokenInformation(TokenSessionId)", Marshal.GetLastWin32Error());
+        }
+        var actual = ReadTokenValue<int>(token, 12, "TokenSessionId");
+        if (actual != session)
+            throw new InvalidOperationException("The " + role + " token is in session " + actual + ", not " +
+                session + ".");
+    }
+
+    private static (SafeProcessHandle Process, IDisposable Job) StartInJob(SafeAccessTokenHandle token,
+        (string Executable, string Arguments, string CommandLine) command, string directory, string outputPath,
+        IntPtr environment)
+    {
+        var commandLine = new StringBuilder(command.CommandLine);
+        var desktop = Marshal.StringToHGlobalUni("winsta0\\default");
+        var attributeList = IntPtr.Zero;
+        var handleList = IntPtr.Zero;
+        var attributesInitialized = false;
+        SafeProcessHandle? process = null;
+        SafeWaitHandle? thread = null;
+        IDisposable? job = null;
+        Exception? failure = null;
+        try
+        {
+            using var output = File.OpenHandle(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+            var outputHandle = output.DangerousGetHandle();
+            if (!SetHandleInformation(outputHandle, 1, 1))
+                throw Failure("SetHandleInformation(output)", Marshal.GetLastWin32Error());
+            var attributeSize = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attributeSize);
+            if (attributeSize == IntPtr.Zero)
+                throw Failure("InitializeProcThreadAttributeList(size)", Marshal.GetLastWin32Error());
+            attributeList = Marshal.AllocHGlobal(attributeSize);
+            if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref attributeSize))
+                throw Failure("InitializeProcThreadAttributeList", Marshal.GetLastWin32Error());
+            attributesInitialized = true;
+            handleList = Marshal.AllocHGlobal(IntPtr.Size);
+            Marshal.WriteIntPtr(handleList, outputHandle);
+            if (!UpdateProcThreadAttribute(attributeList, 0, new IntPtr(0x20002), handleList,
+                new IntPtr(IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                throw Failure("UpdateProcThreadAttribute(handle list)", Marshal.GetLastWin32Error());
+            var startup = new StartupInfoEx
+            {
+                Startup = new PublicationAccessChecks.StartupInfo
+                {
+                    Size = (uint)Marshal.SizeOf<StartupInfoEx>(),
+                    Desktop = desktop,
+                    Flags = 0x100,
+                    StdOutput = outputHandle,
+                    StdError = outputHandle
+                },
+                AttributeList = attributeList
+            };
+            var privilege = new PrivilegeScope("Create a validation child",
+                "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege");
+            try
+            {
+                PublicationAccessChecks.ProcessInformation info;
+                bool created;
+                int createError;
+                try
+                {
+                    created = CreateProcessAsUserEx(token, command.Executable, commandLine, IntPtr.Zero,
+                        IntPtr.Zero, true, 0x08000004 | 0x00080000 | (environment == IntPtr.Zero ? 0u : 0x400u),
+                        environment, directory, ref startup, out info);
+                    createError = created ? 0 : Marshal.GetLastWin32Error();
+                }
+                finally { output.Dispose(); }
+                if (!created) throw Failure("CreateProcessAsUserW", createError);
+                process = new SafeProcessHandle(info.Process, true);
+                thread = new SafeWaitHandle(info.Thread, true);
+                job = OwnJob(process);
+            }
+            catch (Exception error) { failure = error; }
+            try { privilege.Dispose(); }
+            catch (Exception error) { failure = CombineFailure(failure, error); }
+            if (failure is null && ResumeThread(thread!) == uint.MaxValue)
+                failure = Failure("ResumeThread", Marshal.GetLastWin32Error());
+        }
+        catch (Exception error) { failure = CombineFailure(failure, error); }
+        finally
+        {
+            if (attributesInitialized) DeleteProcThreadAttributeList(attributeList);
+            Marshal.FreeHGlobal(attributeList);
+            Marshal.FreeHGlobal(handleList);
+            Marshal.FreeHGlobal(desktop);
+        }
+        failure = DisposeOwned(failure, thread);
+        if (failure is null) return (process!, job!);
+        failure = DisposeOwned(failure, job);
+        throw DisposeOwned(failure, process)!;
     }
 
     internal static PublicationTokenFacts ReadCurrentTokenFacts()
     {
         using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-        var sid = identity.User?.Value ??
-            throw new InvalidOperationException("The current token has no user SID.");
-        var token = identity.AccessToken;
-        var elevation = ReadTokenValue<TokenElevation>(token, 20, "TokenElevation");
-        var integrity = ReadIntegrityRid(token);
-        var statistics = ReadTokenValue<TokenStatistics>(token, 10, "TokenStatistics");
-        return new PublicationTokenFacts(sid, elevation.Value != 0, integrity,
-            statistics.AuthenticationId.High, statistics.AuthenticationId.Low);
+        return ReadTokenFacts(identity.AccessToken);
     }
 
-    internal static int RunLauncher(string domain, string user, string runtime, string inputPath,
-        string savePath, string readyPath, string goPath, string errorPath, string launchResultPath)
+    internal static PublicationTokenFacts ReadTokenFacts(SafeAccessTokenHandle token)
     {
-        var stage = "Task Scheduler SYSTEM principal";
+        var user = ReadTokenBuffer(token, 1, "TokenUser",
+            buffer => new SecurityIdentifier(Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(buffer).Sid));
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var privileges = ReadPrivilegeNames(token);
+        var statistics = ReadTokenValue<TokenStatistics>(token, 10, "TokenStatistics");
+        return new PublicationTokenFacts(user.Value, ReadTokenValue<TokenElevation>(token, 20, "TokenElevation").Value != 0,
+            ReadIntegrityRid(token), statistics.AuthenticationId.High, statistics.AuthenticationId.Low,
+            ReadTokenValue<int>(token, 18, "TokenElevationType"),
+            ReadGroups(token).Any(group => group.Sid == admins && (group.Attributes & 0x10) != 0),
+            privileges.Contains("SeTcbPrivilege"), privileges.Contains("SeAssignPrimaryTokenPrivilege"));
+    }
+
+    internal static SafeAccessTokenHandle StandardUser()
+    {
+        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+        var type = ReadTokenValue<int>(identity.AccessToken, 18, "TokenElevationType");
+        if (type == 1)
+            throw new InvalidOperationException("The process token has no linked limited token; the publication " +
+                "checks need the per-run admin harness.");
+        if (type != 2)
+            throw new InvalidOperationException("The process token is not the full half of a split admin token " +
+                "(elevation type " + type + ").");
+        var linked = LinkedToken(identity.AccessToken, "limited");
         try
         {
-            WriteResult(launchResultPath,
-                new PublicationLaunchResult(null, false, null, null, null, null, null));
+            RequireLimited(linked, "linked");
+            return linked;
+        }
+        catch
+        {
+            linked.Dispose();
+            throw;
+        }
+    }
+
+    private static SafeAccessTokenHandle LinkedToken(SafeAccessTokenHandle token, string half)
+    {
+        var buffer = Marshal.AllocHGlobal(IntPtr.Size);
+        SafeAccessTokenHandle? linked = null;
+        try
+        {
+            using (new PrivilegeScope("Read the linked " + half + " token", "SeTcbPrivilege"))
+            {
+                if (!GetTokenInformation(token, 19, buffer, IntPtr.Size, out _))
+                    throw Failure("GetTokenInformation(TokenLinkedToken)", Marshal.GetLastWin32Error());
+                linked = new SafeAccessTokenHandle(Marshal.ReadIntPtr(buffer));
+            }
+            if (linked.IsInvalid) throw new InvalidOperationException("The linked " + half + " token is missing.");
+            var type = ReadTokenValue<int>(linked, 8, "TokenType");
+            if (type != 1)
+                throw new InvalidOperationException("The linked " + half + " token is not a primary token " +
+                    "(token type " + type + ").");
+            return linked;
+        }
+        catch
+        {
+            linked?.Dispose();
+            throw;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    internal static void RequireLimited(SafeAccessTokenHandle token, string role)
+    {
+        var type = ReadTokenValue<int>(token, 18, "TokenElevationType");
+        if (type != 3)
+            throw new InvalidOperationException("The " + role + " token is not a limited token (elevation type " +
+                type + ").");
+        if (ReadTokenValue<TokenElevation>(token, 20, "TokenElevation").Value != 0)
+            throw new InvalidOperationException("The " + role + " token is elevated.");
+        var integrity = ReadIntegrityRid(token);
+        if (integrity != 0x2000)
+            throw new InvalidOperationException("The " + role + " token does not have medium integrity (0x" +
+                integrity.ToString("X4") + ").");
+    }
+
+    internal static int Launch(string control)
+    {
+        var failures = new List<string>();
+        int? exitCode = null;
+        PerRunAdmin? admin = null;
+        SafeAccessTokenHandle? logon = null;
+        var profile = IntPtr.Zero;
+        SafeProcessHandle? harness = null;
+        IDisposable? harnessJob = null;
+        try
+        {
             using (var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query))
             {
                 if (!identity.IsSystem)
-                    throw new LauncherException(stage, 0, null, "The launcher is not running as SYSTEM.");
+                    throw new InvalidOperationException("The publication launcher is not running as SYSTEM.");
             }
-
-            stage = "LsaLogonUser(MSV1_0 S4U)";
-            using var source = CreateS4UToken(domain, user);
-            stage = "CreateRestrictedToken";
-            using var token = PublicationAccessChecks.StandardUser(source, true);
-            var logonSid = GetLogonSid(token);
-            var stationName = "RooIndustriesValidation-" + Guid.NewGuid().ToString("N");
-            var desktopName = "Publication-" + Guid.NewGuid().ToString("N");
-
-            stage = "CreateWindowStationW";
-            using var station = CreateStation(stationName, logonSid);
-            stage = "SetProcessWindowStation";
-            using var desktop = CreateDesktopOnStation(station, desktopName, logonSid);
-            stage = "CreateProcessAsUserW";
-            var command = PublicationAccessChecks.ValidationCommand(runtime,
-                "--publication-app-save-child", inputPath, savePath, readyPath, goPath, errorPath);
-            var commandLine = new StringBuilder(command.CommandLine);
-            var desktopPath = Marshal.StringToHGlobalUni(stationName + "\\" + desktopName);
-            SafeProcessHandle? process = null;
-            SafeWaitHandle? thread = null;
-            IDisposable? job = null;
-            var jobAttempted = false;
-            Exception? launchError = null;
-            var result = 1;
+            var launch = JsonSerializer.Deserialize<PublicationHarnessLaunch>(
+                File.ReadAllText(Path.Combine(control, LaunchFile))) ??
+                throw new InvalidOperationException("The publication launch file is empty.");
+            var session = WTSGetActiveConsoleSessionId();
+            if (session == uint.MaxValue)
+                throw new InvalidOperationException("No console session is active, so the harness has no session.");
+            if (session != launch.Session)
+                throw new InvalidOperationException("The console session is " + session + ", not the runner's " +
+                    "session " + launch.Session + ".");
+            var logonSid = new SecurityIdentifier(launch.LogonSid);
+            admin = PerRunAdmin.Create(true);
+            logon = PublicationAccessChecks.Logon(admin.Name, admin.Password, logonSid);
+            var type = ReadTokenValue<int>(logon, 18, "TokenElevationType");
+            if (type != 3)
+                throw new InvalidOperationException("The per-run admin logon is not a limited token (elevation " +
+                    "type " + type + ").");
+            if (GetLogonSid(logon) != logonSid)
+                throw new InvalidOperationException("The per-run admin logon does not carry the control-folder logon SID.");
+            var info = new ProfileInfo { Size = Marshal.SizeOf<ProfileInfo>(), Flags = 1, UserName = admin.Name };
+            using (new PrivilegeScope("Load the per-run admin profile", "SeRestorePrivilege", "SeBackupPrivilege"))
+            {
+                if (!LoadUserProfile(logon, ref info)) throw Failure("LoadUserProfileW", Marshal.GetLastWin32Error());
+                profile = info.Profile;
+            }
+            if (profile == IntPtr.Zero)
+                throw new InvalidOperationException("LoadUserProfileW returned no profile handle.");
+            using var full = LinkedToken(logon, "full");
+            var fullType = ReadTokenValue<int>(full, 18, "TokenElevationType");
+            if (fullType != 2)
+                throw new InvalidOperationException("The linked full token is not the elevated half (elevation " +
+                    "type " + fullType + ").");
+            using var token = DuplicatePrimary(full);
+            SetSession(token, checked((int)session), "harness");
+            var environment = HarnessEnvironment(token, launch.Variables);
             try
             {
-                try
-                {
-                    var startup = new PublicationAccessChecks.StartupInfo
-                    {
-                        Size = (uint)Marshal.SizeOf<PublicationAccessChecks.StartupInfo>(),
-                        Desktop = desktopPath
-                    };
-                    PublicationAccessChecks.ProcessInformation info;
-                    uint processId = 0;
-                    var privilege = new PrivilegeScope("Create a validation app child",
-                        "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege");
-                    Exception? privilegeError = null;
-                    try
-                    {
-                        if (!CreateProcessAsUser(token, command.Executable, commandLine, IntPtr.Zero, IntPtr.Zero,
-                            false, 0x08000004, IntPtr.Zero, runtime, ref startup, out info))
-                            throw Failure("CreateProcessAsUserW", Marshal.GetLastWin32Error());
-                        process = new SafeProcessHandle(info.Process, true);
-                        thread = new SafeWaitHandle(info.Thread, true);
-                        processId = info.ProcessId;
-                        stage = "AssignProcessToJobObject";
-                        jobAttempted = true;
-                        job = OwnJob(process);
-                    }
-                    catch (Exception error) { privilegeError = error; }
-                    if (privilegeError is null) stage = "PrivilegeScope.Dispose";
-                    try { privilege.Dispose(); }
-                    catch (Exception restoreError) { privilegeError = CombineFailure(privilegeError, restoreError); }
-                    if (privilegeError is not null) throw privilegeError;
-
-                    stage = "Write launcher process ID";
-                    WriteResult(launchResultPath,
-                        new PublicationLaunchResult((int)processId, false, null, null, null, null, null));
-                    stage = "ResumeThread";
-                    if (ResumeThread(thread!) == uint.MaxValue)
-                        throw Failure("ResumeThread", Marshal.GetLastWin32Error());
-                    stage = "WaitForSingleObject(app child)";
-                    var wait = PublicationAccessChecks.WaitForSingleObject(
-                        process!.DangerousGetHandle(), uint.MaxValue);
-                    if (wait != 0) throw Failure("WaitForSingleObject(app child)", Marshal.GetLastWin32Error());
-                    stage = "GetExitCodeProcess(app child)";
-                    if (!PublicationAccessChecks.GetExitCodeProcess(process!.DangerousGetHandle(), out var exitCode))
-                        throw Failure("GetExitCodeProcess(app child)", Marshal.GetLastWin32Error());
-                    stage = "Write launcher exit result";
-                    WriteResult(launchResultPath,
-                        new PublicationLaunchResult((int)processId, true, unchecked((int)exitCode),
-                            null, null, null, null));
-                    result = exitCode == 0 ? 0 : 1;
-                }
-                catch (Exception error) { launchError = error; }
+                (harness, harnessJob) = StartInJob(token, PublicationAccessChecks.ValidationCommand(launch.Runtime,
+                    "--publication-access-run", launch.Folder, launch.Worker), launch.Runtime,
+                    Path.Combine(control, OutputFile), environment);
             }
-            finally
-            {
-                if (process is not null && job is null && !jobAttempted)
-                {
-                    jobAttempted = true;
-                    try { job = OwnJob(process); }
-                    catch (Exception error) { launchError = CombineFailure(launchError, error); }
-                }
-                launchError = DisposeOwned(launchError, job);
-                launchError = DisposeOwned(launchError, thread);
-                launchError = DisposeOwned(launchError, process);
-                Marshal.FreeHGlobal(desktopPath);
-            }
-            if (launchError is not null) throw launchError;
-            return result;
+            finally { Marshal.FreeHGlobal(environment); }
+            if (!Exited(harness, "harness", (uint)HarnessLimit.TotalMilliseconds))
+                throw new TimeoutException("The harness did not finish within " + HarnessLimit.TotalMinutes +
+                    " minutes.");
+            if (!PublicationAccessChecks.GetExitCodeProcess(harness.DangerousGetHandle(), out var code))
+                throw Failure("GetExitCodeProcess(harness)", Marshal.GetLastWin32Error());
+            exitCode = unchecked((int)code);
         }
-        catch (Exception error)
+        catch (Exception error) { failures.Add(PerRunAdmin.Describe(error)); }
+        PerRunAdmin.Step(failures, "harness", () =>
         {
-            var original = error;
-            while (original is AggregateException aggregate && aggregate.InnerExceptions.Count != 0)
-                original = aggregate.InnerExceptions[0];
-            var launcherError = original as LauncherException;
-            var win32 = original as Win32Exception;
-            var call = launcherError?.Call ?? stage;
-            int? code = launcherError?.Code ?? win32?.NativeErrorCode;
-            var nativeStatus = launcherError?.NativeStatus;
-            WriteResult(launchResultPath, new PublicationLaunchResult(null, true, 1,
-                call, code, nativeStatus, error.Message));
-            return 1;
-        }
+            if (CloseJob(harnessJob, harness, "harness") is { } failure) throw failure;
+        });
+        if (profile != IntPtr.Zero)
+            PerRunAdmin.Step(failures, "profile unload", () =>
+            {
+                using (new PrivilegeScope("Unload the per-run admin profile", "SeRestorePrivilege",
+                    "SeBackupPrivilege"))
+                {
+                    if (!UnloadUserProfile(logon!, profile))
+                        throw Failure("UnloadUserProfile", Marshal.GetLastWin32Error());
+                }
+            });
+        logon?.Dispose();
+        if (admin is not null) PerRunAdmin.Step(failures, "per-run admin", admin.Dispose);
+        WriteResult(Path.Combine(control, ResultFile), new PublicationHarnessResult(exitCode, failures.ToArray()));
+        return exitCode == 0 && failures.Count == 0 ? 0 : 1;
     }
 
-    private static SafeAccessTokenHandle CreateS4UToken(string domain, string user)
+    private static IntPtr HarnessEnvironment(SafeAccessTokenHandle token, Dictionary<string, string> variables)
     {
-        using var origin = new NativeLsaString("RooIndustriesValidation");
-        using var packageName = new NativeLsaString("MICROSOFT_AUTHENTICATION_PACKAGE_V1_0");
-        var privilege = new PrivilegeScope("Create a validation logon", "SeTcbPrivilege");
-        var status = LsaRegisterLogonProcess(ref origin.Value, out var lsa, out _);
-        if (status != 0) throw DisposeOwned(LsaFailure("LsaRegisterLogonProcess", status), privilege)!;
-        SafeAccessTokenHandle? token = null;
-        SafeAccessTokenHandle? result = null;
-        IntPtr profile = IntPtr.Zero;
+        if (!CreateEnvironmentBlock(out var block, token, false))
+            throw Failure("CreateEnvironmentBlock", Marshal.GetLastWin32Error());
+        var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         Exception? failure = null;
         try
         {
-            status = LsaLookupAuthenticationPackage(lsa, ref packageName.Value, out var package);
-            if (status != 0) throw LsaFailure("LsaLookupAuthenticationPackage", status);
-            var userBytes = Encoding.Unicode.GetBytes(user + '\0');
-            var domainBytes = Encoding.Unicode.GetBytes(domain + '\0');
-            if (userBytes.Length > ushort.MaxValue)
-                throw new ArgumentOutOfRangeException(nameof(user));
-            if (domainBytes.Length > ushort.MaxValue)
-                throw new ArgumentOutOfRangeException(nameof(domain));
-            var structureLength = Marshal.SizeOf<S4ULogon>();
-            var informationLength = checked(structureLength + userBytes.Length + domainBytes.Length);
-            var information = Marshal.AllocHGlobal(informationLength);
-            try
+            for (var entry = block; Marshal.PtrToStringUni(entry) is { Length: > 0 } text;
+                entry = IntPtr.Add(entry, (text.Length + 1) * 2))
             {
-                var userBuffer = IntPtr.Add(information, structureLength);
-                var domainBuffer = IntPtr.Add(userBuffer, userBytes.Length);
-                Marshal.Copy(userBytes, 0, userBuffer, userBytes.Length);
-                Marshal.Copy(domainBytes, 0, domainBuffer, domainBytes.Length);
-                var logon = new S4ULogon
-                {
-                    MessageType = 12,
-                    UserPrincipalName = new UnicodeString
-                    {
-                        Length = (ushort)(userBytes.Length - 2),
-                        MaximumLength = (ushort)userBytes.Length,
-                        Buffer = userBuffer
-                    },
-                    DomainName = new UnicodeString
-                    {
-                        Length = (ushort)(domainBytes.Length - 2),
-                        MaximumLength = (ushort)domainBytes.Length,
-                        Buffer = domainBuffer
-                    }
-                };
-                Marshal.StructureToPtr(logon, information, false);
-                var source = new TokenSource { SourceName = new byte[8] };
-                Array.Copy(Encoding.ASCII.GetBytes("PVUVal"), source.SourceName, 6);
-                source.SourceIdentifier = new PrivilegeChecks.PrivilegeLuid
-                {
-                    Low = unchecked((uint)Environment.ProcessId),
-                    High = Environment.TickCount
-                };
-                status = LsaLogonUser(lsa, ref origin.Value, 4, package, information,
-                    (uint)informationLength, IntPtr.Zero, ref source, out profile,
-                    out _, out _, out token, out _, out var subStatus);
-                if (profile != IntPtr.Zero)
-                {
-                    LsaFreeReturnBuffer(profile);
-                    profile = IntPtr.Zero;
-                }
-                if (status != 0)
-                    throw LsaFailure("LsaLogonUser(MSV1_0 S4U)", status, subStatus);
-                if (token is null || token.IsInvalid)
-                    throw new LauncherException("LsaLogonUser(MSV1_0 S4U)", 0, null,
-                        "LsaLogonUser returned no token.");
-                if (ReadTokenValue<int>(token, 8, "TokenType") != 1)
-                    throw new LauncherException("LsaLogonUser(MSV1_0 S4U) primary token", 0, null,
-                        "LsaLogonUser did not return a primary token.");
-                result = token;
-                token = null;
+                var split = text.IndexOf('=', 1);
+                merged[text[..split]] = text[(split + 1)..];
             }
-            finally { Marshal.FreeHGlobal(information); }
         }
         catch (Exception error) { failure = error; }
-        finally
-        {
-            if (profile != IntPtr.Zero) LsaFreeReturnBuffer(profile);
-            try
-            {
-                var deregistered = LsaDeregisterLogonProcess(lsa);
-                if (deregistered != 0)
-                    throw LsaFailure("LsaDeregisterLogonProcess", deregistered);
-            }
-            catch (Exception error) { failure = CombineFailure(failure, error); }
-            failure = DisposeOwned(failure, token);
-            token = null;
-            failure = DisposeOwned(failure, privilege);
-        }
-        if (failure is not null)
-        {
-            failure = DisposeOwned(failure, result);
-            result = null;
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure!).Throw();
-        }
-        return result ?? throw new InvalidOperationException("LsaLogonUser returned no primary token.");
+        if (!DestroyEnvironmentBlock(block))
+            failure = CombineFailure(failure, Failure("DestroyEnvironmentBlock", Marshal.GetLastWin32Error()));
+        if (failure is not null) throw failure;
+        foreach (var (name, value) in variables) merged[name] = value;
+        return Marshal.StringToHGlobalUni(string.Concat(merged.Select(pair => pair.Key + "=" + pair.Value + "\0")));
     }
 
-    private static SafeWindowStationHandle CreateStation(string name, SecurityIdentifier logonSid)
+    internal static uint CurrentSession() =>
+        ProcessIdToSessionId(checked((uint)Environment.ProcessId), out var session)
+            ? session
+            : throw Failure("ProcessIdToSessionId", Marshal.GetLastWin32Error());
+
+    internal static void RemoveWindowAces(SecurityIdentifier sid)
     {
-        var descriptor = CreateDescriptor(logonSid, 0x37f);
-        try
+        var (station, desktop) = OpenWindowObjects();
+        using (station)
+        using (desktop)
         {
-            var attributes = new PublicationAccessChecks.NativeSecurityAttributes
-            {
-                Length = Marshal.SizeOf<PublicationAccessChecks.NativeSecurityAttributes>(),
-                Descriptor = descriptor
-            };
-            var station = CreateWindowStationNative(name, 0, 0x37f, ref attributes);
-            if (station.IsInvalid) throw Failure("CreateWindowStationW", Marshal.GetLastWin32Error());
-            return station;
+            StripAllowAces(station, "WinSta0", sid);
+            StripAllowAces(desktop, "Default", sid);
         }
-        finally { PublicationAccessChecks.LocalFree(descriptor); }
     }
 
-    private static SafeDesktopHandle CreateDesktopOnStation(SafeWindowStationHandle station,
-        string desktopName, SecurityIdentifier logonSid)
+    private static void StripAllowAces(SafeHandle handle, string name, SecurityIdentifier sid)
     {
-        var previous = GetProcessWindowStation();
-        if (previous == IntPtr.Zero) throw Failure("GetProcessWindowStation", Marshal.GetLastWin32Error());
-        if (!SetProcessWindowStation(station.DangerousGetHandle()))
-            throw Failure("SetProcessWindowStation(private)", Marshal.GetLastWin32Error());
-        SafeDesktopHandle? desktop = null;
-        Exception? failure = null;
-        try
-        {
-            var descriptor = CreateDescriptor(logonSid, 0x1ff);
-            try
-            {
-                var attributes = new PublicationAccessChecks.NativeSecurityAttributes
-                {
-                    Length = Marshal.SizeOf<PublicationAccessChecks.NativeSecurityAttributes>(),
-                    Descriptor = descriptor
-                };
-                desktop = CreateDesktopNative(desktopName, IntPtr.Zero, IntPtr.Zero,
-                    0, 0x1ff, ref attributes);
-                if (desktop.IsInvalid)
-                    throw Failure("CreateDesktopW", Marshal.GetLastWin32Error());
-            }
-            finally { PublicationAccessChecks.LocalFree(descriptor); }
-        }
-        catch (Exception error) { failure = error; }
-        if (failure is not null) failure = DisposeOwned(failure, desktop);
-        var restoreFailedWithoutOriginal = failure is null;
-        try
-        {
-            if (!SetProcessWindowStation(previous))
-                throw Failure("SetProcessWindowStation(restore)", Marshal.GetLastWin32Error());
-        }
-        catch (Exception error)
-        {
-            failure = CombineFailure(failure, error);
-            if (restoreFailedWithoutOriginal) failure = DisposeOwned(failure, desktop);
-        }
-        if (failure is not null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-        return desktop!;
+        var acl = ReadWindowDacl(handle, name).DiscretionaryAcl;
+        if (acl is null || !AllowAces(acl, sid).Any()) return;
+        for (var index = acl.Count - 1; index >= 0; index--)
+            if (acl[index] is CommonAce { AceQualifier: AceQualifier.AccessAllowed } ace && ace.SecurityIdentifier == sid)
+                acl.RemoveAce(index);
+        WriteWindowDacl(handle, name, acl);
+        if (AllowAces(ReadWindowDacl(handle, name).DiscretionaryAcl, sid).Any())
+            throw new InvalidOperationException("The " + name + " DACL still allows the marked logon SID after " +
+                "SetSecurityInfo.");
     }
 
-    private static IntPtr CreateDescriptor(SecurityIdentifier logonSid, uint access)
+    private static IEnumerable<CommonAce> AllowAces(RawAcl? acl, SecurityIdentifier sid) =>
+        acl?.Cast<GenericAce>().OfType<CommonAce>().Where(ace =>
+            ace.AceQualifier == AceQualifier.AccessAllowed && ace.SecurityIdentifier == sid) ?? [];
+
+    private static (SafeWindowStationHandle Station, SafeDesktopHandle Desktop) OpenWindowObjects()
     {
-        var sddl = "D:P(A;;0x" + access.ToString("X8") + ";;;" + logonSid.Value +
-            ")(A;;0x" + access.ToString("X8") + ";;;SY)";
-        if (!PublicationAccessChecks.ConvertStringSecurityDescriptorToSecurityDescriptor(
-            sddl, 1, out var descriptor, IntPtr.Zero))
-            throw Failure("ConvertStringSecurityDescriptorToSecurityDescriptorW",
-                Marshal.GetLastWin32Error());
-        return descriptor;
+        var current = GetProcessWindowStation();
+        if (current == IntPtr.Zero) throw Failure("GetProcessWindowStation", Marshal.GetLastWin32Error());
+        if (!string.Equals(ReadUserObjectName(current), "WinSta0", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The runner is not on the interactive window station WinSta0, so " +
+                "no window access was changed.");
+        var station = OpenWindowStationW("WinSta0", false, 0x00060000);
+        if (station.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            station.Dispose();
+            throw Failure("OpenWindowStationW(WinSta0)", error);
+        }
+        var desktop = OpenDesktopW("Default", 0, false, 0x00060000);
+        if (!desktop.IsInvalid) return (station, desktop);
+        var desktopError = Marshal.GetLastWin32Error();
+        desktop.Dispose();
+        station.Dispose();
+        throw Failure("OpenDesktopW(Default)", desktopError);
+    }
+
+    private static string ReadUserObjectName(IntPtr handle)
+    {
+        if (!GetUserObjectInformationW(handle, 2, IntPtr.Zero, 0, out var required))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error != 122) throw Failure("GetUserObjectInformationW(UOI_NAME size)", error);
+        }
+        if (required < sizeof(char) || required > 65536)
+            throw new InvalidOperationException("GetUserObjectInformationW(UOI_NAME) returned an invalid size.");
+        var buffer = Marshal.AllocHGlobal(checked((int)required));
+        try
+        {
+            if (!GetUserObjectInformationW(handle, 2, buffer, required, out _))
+                throw Failure("GetUserObjectInformationW(UOI_NAME)", Marshal.GetLastWin32Error());
+            return Marshal.PtrToStringUni(buffer) ?? "";
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static RawSecurityDescriptor ReadWindowDacl(SafeHandle handle, string name)
+    {
+        var error = GetSecurityInfo(handle, 7, 0x4, out _, out _, out _, out _, out var descriptor);
+        try
+        {
+            if (error != 0) throw Failure("GetSecurityInfo(" + name + " DACL)", unchecked((int)error));
+            if (descriptor == IntPtr.Zero)
+                throw new InvalidOperationException("GetSecurityInfo(" + name + " DACL) returned no descriptor.");
+            var length = GetSecurityDescriptorLength(descriptor);
+            if (length == 0)
+                throw Failure("GetSecurityDescriptorLength(" + name + ")", Marshal.GetLastWin32Error());
+            var binary = new byte[checked((int)length)];
+            Marshal.Copy(descriptor, binary, 0, binary.Length);
+            return new RawSecurityDescriptor(binary, 0);
+        }
+        finally { if (descriptor != IntPtr.Zero) PublicationAccessChecks.LocalFree(descriptor); }
+    }
+
+    private static void WriteWindowDacl(SafeHandle handle, string name, RawAcl acl)
+    {
+        var binary = new byte[acl.BinaryLength];
+        acl.GetBinaryForm(binary, 0);
+        var buffer = Marshal.AllocHGlobal(binary.Length);
+        try
+        {
+            Marshal.Copy(binary, 0, buffer, binary.Length);
+            var error = SetSecurityInfo(handle, 7, 0x4, IntPtr.Zero, IntPtr.Zero, buffer, IntPtr.Zero);
+            if (error != 0) throw Failure("SetSecurityInfo(" + name + " DACL)", unchecked((int)error));
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     private static IDisposable OwnJob(SafeProcessHandle process)
@@ -452,10 +527,10 @@ internal sealed class PublicationAppLaunch : IDisposable
             var handle = process.DangerousGetHandle();
             if (!PublicationAccessChecks.TerminateProcess(handle, 1))
                 throw new AggregateException(error,
-                    Failure("TerminateProcess(app child)", Marshal.GetLastWin32Error()));
+                    Failure("TerminateProcess(validation child)", Marshal.GetLastWin32Error()));
             if (PublicationAccessChecks.WaitForSingleObject(handle, uint.MaxValue) != 0)
                 throw new AggregateException(error,
-                    Failure("WaitForSingleObject(terminated app child)", Marshal.GetLastWin32Error()));
+                    Failure("WaitForSingleObject(terminated validation child)", Marshal.GetLastWin32Error()));
             throw;
         }
     }
@@ -471,37 +546,63 @@ internal sealed class PublicationAppLaunch : IDisposable
         return failure;
     }
 
-    private static SecurityIdentifier GetLogonSid(SafeAccessTokenHandle token)
+    private static SecurityIdentifier GetLogonSid(SafeAccessTokenHandle token) =>
+        ReadGroups(token).FirstOrDefault(group => (group.Attributes & 0xc0000000) == 0xc0000000).Sid ??
+        throw new InvalidOperationException("The token has no logon SID.");
+
+    private static List<(SecurityIdentifier Sid, uint Attributes)> ReadGroups(SafeAccessTokenHandle token) =>
+        ReadTokenBuffer(token, 2, "TokenGroups", buffer =>
+        {
+            var offset = Marshal.OffsetOf<TokenGroupsHeader>(nameof(TokenGroupsHeader.First)).ToInt32();
+            var size = Marshal.SizeOf<PublicationAccessChecks.GroupInfo>();
+            return Enumerable.Range(0, Marshal.ReadInt32(buffer))
+                .Select(index => Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(
+                    IntPtr.Add(buffer, offset + index * size)))
+                .Select(entry => (new SecurityIdentifier(entry.Sid), entry.Attributes)).ToList();
+        });
+
+    private static HashSet<string> ReadPrivilegeNames(SafeAccessTokenHandle token) =>
+        ReadTokenBuffer(token, 3, "TokenPrivileges", buffer =>
+        {
+            var offset = Marshal.OffsetOf<TokenPrivilegesHeader>(nameof(TokenPrivilegesHeader.First)).ToInt32();
+            var size = Marshal.SizeOf<TokenPrivilegeInfo>();
+            return Enumerable.Range(0, Marshal.ReadInt32(buffer))
+                .Select(index => LookupPrivilegeName(Marshal.PtrToStructure<TokenPrivilegeInfo>(
+                    IntPtr.Add(buffer, offset + index * size)).Luid))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        });
+
+    private static string LookupPrivilegeName(PrivilegeChecks.PrivilegeLuid luid)
     {
-        var size = GetTokenInfoSize(token, 2, "TokenGroups");
+        uint length = 0;
+        if (!LookupPrivilegeNameW(null, ref luid, null, ref length))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error != 122 || length == 0) throw Failure("LookupPrivilegeNameW(size)", error);
+        }
+        var name = new StringBuilder(checked((int)length + 1));
+        if (!LookupPrivilegeNameW(null, ref luid, name, ref length))
+            throw Failure("LookupPrivilegeNameW", Marshal.GetLastWin32Error());
+        return name.ToString();
+    }
+
+    private static T ReadTokenBuffer<T>(SafeAccessTokenHandle token, int informationClass, string name,
+        Func<IntPtr, T> read)
+    {
+        var size = GetTokenInfoSize(token, informationClass, name);
         var buffer = Marshal.AllocHGlobal(size);
         try
         {
-            if (!GetTokenInformation(token, 2, buffer, size, out _))
-                throw Failure("GetTokenInformation(TokenGroups)", Marshal.GetLastWin32Error());
-            var count = Marshal.ReadInt32(buffer);
-            var offset = Marshal.OffsetOf<TokenGroupsHeader>(nameof(TokenGroupsHeader.First)).ToInt32();
-            var entrySize = Marshal.SizeOf<PublicationAccessChecks.GroupInfo>();
-            for (var index = 0; index < count; index++)
-            {
-                var entry = Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(
-                    IntPtr.Add(buffer, offset + index * entrySize));
-                if ((entry.Attributes & 0xc0000000) == 0xc0000000)
-                    return new SecurityIdentifier(entry.Sid);
-            }
-            throw new InvalidOperationException("The S4U token has no logon SID.");
+            if (!GetTokenInformation(token, informationClass, buffer, size, out _))
+                throw Failure("GetTokenInformation(" + name + ")", Marshal.GetLastWin32Error());
+            return read(buffer);
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    private static uint ReadIntegrityRid(SafeAccessTokenHandle token)
-    {
-        var size = GetTokenInfoSize(token, 25, "TokenIntegrityLevel");
-        var buffer = Marshal.AllocHGlobal(size);
-        try
+    private static uint ReadIntegrityRid(SafeAccessTokenHandle token) =>
+        ReadTokenBuffer(token, 25, "TokenIntegrityLevel", buffer =>
         {
-            if (!GetTokenInformation(token, 25, buffer, size, out _))
-                throw Failure("GetTokenInformation(TokenIntegrityLevel)", Marshal.GetLastWin32Error());
             var label = Marshal.PtrToStructure<PublicationAccessChecks.GroupInfo>(buffer);
             var count = GetSidSubAuthorityCount(label.Sid);
             if (count == IntPtr.Zero) throw Failure("GetSidSubAuthorityCount", Marshal.GetLastWin32Error());
@@ -511,9 +612,7 @@ internal sealed class PublicationAppLaunch : IDisposable
             var last = GetSidSubAuthority(label.Sid, (uint)(subAuthorityCount - 1));
             if (last == IntPtr.Zero) throw Failure("GetSidSubAuthority", Marshal.GetLastWin32Error());
             return unchecked((uint)Marshal.ReadInt32(last));
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
-    }
+        });
 
     private static T ReadTokenValue<T>(SafeAccessTokenHandle token, int informationClass, string name)
         where T : struct
@@ -543,163 +642,341 @@ internal sealed class PublicationAppLaunch : IDisposable
         return size;
     }
 
-    private static (string Domain, string User) CurrentAccount()
-    {
-        using var identity = WindowsIdentity.GetCurrent();
-        var value = identity.Name ?? throw new InvalidOperationException("The runner account is unknown.");
-        var separator = value.LastIndexOf('\\');
-        if (separator <= 0 || separator == value.Length - 1)
-            throw new InvalidOperationException("The runner account name is not domain-qualified.");
-        return (value[..separator], value[(separator + 1)..]);
-    }
+    private static Win32Exception Failure(string call, int code) => new(code, call + " failed.");
 
-    private PublicationLaunchResult? ReadResult()
-    {
-        if (!File.Exists(launchResultPath)) return null;
-        return JsonSerializer.Deserialize<PublicationLaunchResult>(File.ReadAllText(launchResultPath));
-    }
-
-    private static InvalidOperationException LauncherFailure(PublicationLaunchResult? result)
-    {
-        if (result is null) return new InvalidOperationException("The SYSTEM launcher returned no result.");
-        var code = result.ErrorCode.HasValue ? " with code 0x" + result.ErrorCode.Value.ToString("X8") : "";
-        var status = result.NativeStatus.HasValue
-            ? " (NTSTATUS 0x" + result.NativeStatus.Value.ToString("X8") + ")" : "";
-        return new InvalidOperationException("The SYSTEM launcher failed at " + result.ErrorCall +
-            code + status + ": " + result.ErrorText);
-    }
-
-    private InvalidOperationException ChildStartFailure(PublicationLaunchResult? result)
-    {
-        var code = result?.ExitCode ?? 1;
-        var detail = File.Exists(errorPath) ? " " + File.ReadAllText(errorPath) : "";
-        return new InvalidOperationException("CreateProcessAsUserW app child startup exited with 0x" +
-            code.ToString("X8") + "." + detail);
-    }
-
-    private static LauncherException LsaFailure(string call, uint status, int subStatus = 0)
-    {
-        var error = unchecked((int)LsaNtStatusToWinError(status));
-        var detail = "NTSTATUS 0x" + status.ToString("X8");
-        if (subStatus != 0) detail += ", substatus 0x" + subStatus.ToString("X8");
-        return new LauncherException(call, error, status, detail);
-    }
-
-    private static LauncherException Failure(string call, int code) =>
-        new(call, code, null, call + " failed with Win32 " + code + ".");
-
-    private static void WriteResult(string path, PublicationLaunchResult result)
+    private static void WriteResult<T>(string path, T result)
     {
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(result));
         File.Move(temporary, path, true);
     }
 
-    private object Own(object value)
-    {
-        if (!parts.Any(item => ReferenceEquals(item, value))) parts.Add(value);
-        return value;
-    }
-
-    private object Part(object target, string member, string missing) =>
-        Own(RooIndustriesTaskSchedulerTypeInfo.Get(target, member) ??
-            throw new InvalidOperationException("Task Scheduler returned no " + missing + "."));
-
     public void Dispose()
     {
-        var errors = new List<Exception>();
+        var failure = CloseJob(job, process, "app child");
+        job = null;
+        process = null;
+        if (failure is not null) throw failure;
+    }
+
+    private static Exception? CloseJob(IDisposable? job, SafeProcessHandle? process, string role)
+    {
+        var failure = DisposeOwned(null, job);
+        if (process is null) return failure;
         try
         {
-            if (process is not null)
+            if (!Exited(process, role + " after its job closed", 10000))
+                throw new TimeoutException("The publication " + role + " did not stop when its job closed.");
+        }
+        catch (Exception error) { failure = CombineFailure(failure, error); }
+        return DisposeOwned(failure, process);
+    }
+
+    private sealed class SystemTask : IDisposable
+    {
+        private readonly string name = "RooIndustries-Publication-" + Guid.NewGuid().ToString("N");
+        private readonly List<object> parts = new();
+        private object? folder;
+        private object? task;
+
+        internal void Run((string Executable, string Arguments, string CommandLine) command, string directory,
+            string limit)
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service", true)!;
+            var scheduler = Own(Activator.CreateInstance(type) ??
+                throw new InvalidOperationException("Task Scheduler could not be created."));
+            RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "Connect");
+            folder = Own(RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "GetFolder", @"\") ??
+                throw new InvalidOperationException("Task Scheduler returned no root folder."));
+            var definition = Own(RooIndustriesTaskSchedulerTypeInfo.Call(scheduler, "NewTask", 0) ??
+                throw new InvalidOperationException("Task Scheduler returned no task definition."));
+            var registrationInfo = Part(definition, "RegistrationInfo", "Description");
+            RooIndustriesTaskSchedulerTypeInfo.Set(registrationInfo, "Description",
+                "Publication access validation launcher");
+            var principal = Part(definition, "Principal", "UserId");
+            RooIndustriesTaskSchedulerTypeInfo.Set(principal, "UserId", "SYSTEM");
+            RooIndustriesTaskSchedulerTypeInfo.Set(principal, "LogonType", 5);
+            RooIndustriesTaskSchedulerTypeInfo.Set(principal, "RunLevel", 1);
+            var settings = Part(definition, "Settings", "Enabled");
+            RooIndustriesTaskSchedulerTypeInfo.Set(settings, "Enabled", true);
+            RooIndustriesTaskSchedulerTypeInfo.Set(settings, "AllowDemandStart", true);
+            RooIndustriesTaskSchedulerTypeInfo.Set(settings, "DisallowStartIfOnBatteries", false);
+            RooIndustriesTaskSchedulerTypeInfo.Set(settings, "StopIfGoingOnBatteries", false);
+            RooIndustriesTaskSchedulerTypeInfo.Set(settings, "ExecutionTimeLimit", limit);
+            RooIndustriesTaskSchedulerTypeInfo.Set(settings, "MultipleInstances", 2);
+            var actions = Own(RooIndustriesTaskSchedulerTypeInfo.Get(definition, "Actions") ??
+                throw new InvalidOperationException("Task Scheduler returned no actions."));
+            var action = Own(RooIndustriesTaskSchedulerTypeInfo.Call(actions, "Create", 0) ??
+                throw new InvalidOperationException("Task Scheduler returned no Path."));
+            RooIndustriesTaskSchedulerTypeInfo.Set(action, "Path", command.Executable);
+            RooIndustriesTaskSchedulerTypeInfo.Set(action, "Arguments", command.Arguments);
+            RooIndustriesTaskSchedulerTypeInfo.Set(action, "WorkingDirectory", directory);
+            task = Own(RooIndustriesTaskSchedulerTypeInfo.Call(folder, "RegisterTaskDefinition", name,
+                definition, 2, "SYSTEM", null, 5, null) ??
+                throw new InvalidOperationException("Task Scheduler returned no registered task."));
+            Own(RooIndustriesTaskSchedulerTypeInfo.Call(task, "Run", new object?[] { null }) ??
+                throw new InvalidOperationException("Task Scheduler returned no running task."));
+        }
+
+        internal bool Running => task is not null &&
+            Convert.ToInt32(RooIndustriesTaskSchedulerTypeInfo.Get(task, "State")) is 2 or 4;
+
+        internal int? Outcome()
+        {
+            if (Running) return null;
+            var result = Convert.ToInt32(RooIndustriesTaskSchedulerTypeInfo.Get(task!, "LastTaskResult"));
+            return result is 0x41301 or 0x41303 ? null : result;
+        }
+
+        public void Dispose()
+        {
+            var errors = new List<Exception>();
+            try
             {
                 try
                 {
-                    if (!process.HasExited)
+                    if (Running)
                     {
-                        process.Kill(true);
-                        if (!process.WaitForExit(10000))
-                            throw new TimeoutException("The publication app child did not stop.");
-                    }
-                }
-                catch (Exception error) { errors.Add(error); }
-                finally
-                {
-                    try { process.Dispose(); }
-                    catch (Exception error) { errors.Add(error); }
-                    finally { process = null; }
-                }
-            }
-            var task = registeredTask;
-            if (task is not null && runRequested)
-            {
-                try
-                {
-                    var state = Convert.ToInt32(RooIndustriesTaskSchedulerTypeInfo.Get(task, "State"));
-                    if (state is 2 or 4)
-                    {
-                        RooIndustriesTaskSchedulerTypeInfo.Call(task, "Stop", 0);
+                        RooIndustriesTaskSchedulerTypeInfo.Call(task!, "Stop", 0);
                         var stopped = Stopwatch.StartNew();
-                        while (state is 2 or 4 && stopped.Elapsed < TimeSpan.FromSeconds(10))
-                        {
-                            Thread.Sleep(50);
-                            state = Convert.ToInt32(RooIndustriesTaskSchedulerTypeInfo.Get(task, "State"));
-                        }
-                        if (state is 2 or 4)
-                            throw new TimeoutException("The SYSTEM publication task did not stop.");
+                        while (Running && stopped.Elapsed < TimeSpan.FromSeconds(10)) Thread.Sleep(50);
+                        if (Running) throw new TimeoutException("The SYSTEM publication task did not stop.");
                     }
                 }
                 catch (Exception error) { errors.Add(error); }
+                if (folder is not null)
+                {
+                    try
+                    {
+                        if (Find() is not null) RooIndustriesTaskSchedulerTypeInfo.Call(folder, "DeleteTask", name, 0);
+                        if (Find() is not null)
+                            throw new InvalidOperationException("The SYSTEM publication task remains after removal.");
+                    }
+                    catch (Exception error) { errors.Add(error); }
+                }
             }
-            if (registered && folder is not null)
+            finally
             {
-                try { RooIndustriesTaskSchedulerTypeInfo.Call(folder, "DeleteTask", taskName, 0); }
-                catch (Exception error) { errors.Add(error); }
+                foreach (var part in parts.AsEnumerable().Reverse())
+                {
+                    try { Marshal.FinalReleaseComObject(part); }
+                    catch (Exception error) { errors.Add(error); }
+                }
+                parts.Clear();
+                task = null;
+                folder = null;
             }
+            if (errors.Count != 0) throw new AggregateException("The SYSTEM publication task cleanup failed.", errors);
         }
-        finally
+
+        private object? Find()
         {
-            foreach (var part in parts.AsEnumerable().Reverse())
-            {
-                try { Marshal.FinalReleaseComObject(part); }
-                catch (Exception error) { errors.Add(error); }
-            }
-            parts.Clear();
-            registeredTask = null;
-            folder = null;
-            scheduler = null;
+            try { return Own(RooIndustriesTaskSchedulerTypeInfo.Call(folder!, "GetTask", name)!); }
+            catch (COMException error) when (error.HResult == unchecked((int)0x80070002)) { return null; }
+            catch (FileNotFoundException) { return null; }
         }
-        if (errors.Count != 0)
-            throw new AggregateException("The publication app launcher cleanup failed.", errors);
+
+        private object Own(object value)
+        {
+            if (!parts.Any(item => ReferenceEquals(item, value))) parts.Add(value);
+            return value;
+        }
+
+        private object Part(object target, string member, string missing) =>
+            Own(RooIndustriesTaskSchedulerTypeInfo.Get(target, member) ??
+                throw new InvalidOperationException("Task Scheduler returned no " + missing + "."));
     }
 
-    private sealed class LauncherException(string call, int code, uint? nativeStatus, string detail)
-        : Exception(detail)
+    internal static int RunAsRunner(Action<bool, string> check, string folder, string worker)
     {
-        internal string Call { get; } = call;
-        internal int Code { get; } = code;
-        internal uint? NativeStatus { get; } = nativeStatus;
+        var failures = new List<string>();
+        PublicationHarnessResult? result = null;
+        string? control = null;
+        WindowAccess? access = null;
+        SystemTask? task = null;
+        try
+        {
+            PerRunAdmin.Sweep();
+            var session = CurrentSession();
+            var console = WTSGetActiveConsoleSessionId();
+            if (console == uint.MaxValue)
+                throw new InvalidOperationException("No console session is active, so the harness has no session.");
+            if (console != session)
+                throw new InvalidOperationException("The runner is in session " + session + ", not the console " +
+                    "session " + console + ".");
+            var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            control = PublicationAccessChecks.CreateControlFolder(admins, system);
+            var runtime = PublicationAccessChecks.CreateRuntimeCopy(control, admins, system);
+            var variables = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .Where(entry => entry.Key is string name &&
+                    (name.StartsWith("ROO_INDUSTRIES_", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)))
+                .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!);
+            var logonSid = AllocateLogonSid();
+            WriteResult(Path.Combine(control, LaunchFile), new PublicationHarnessLaunch(
+                runtime, Publication.Canonical(folder), worker, logonSid.Value, session, variables));
+            access = WindowAccess.Grant(logonSid, session);
+            task = new SystemTask();
+            task.Run(PublicationAccessChecks.ValidationCommand(runtime, "--publication-access-launch", control),
+                runtime, TaskLimit);
+            var waiting = Stopwatch.StartNew();
+            int? outcome;
+            while ((outcome = task.Outcome()) is null)
+            {
+                if (waiting.Elapsed >= RunnerLimit)
+                    throw new TimeoutException("The SYSTEM launcher did not finish within " +
+                        RunnerLimit.TotalMinutes + " minutes.");
+                Thread.Sleep(1000);
+            }
+            var resultPath = Path.Combine(control, ResultFile);
+            if (!File.Exists(resultPath))
+                throw new InvalidOperationException("The SYSTEM launcher ended with task result 0x" +
+                    outcome.Value.ToString("X8") + " and wrote no result.");
+            result = JsonSerializer.Deserialize<PublicationHarnessResult>(File.ReadAllText(resultPath)) ??
+                throw new InvalidOperationException("The SYSTEM launcher result is empty.");
+            failures.AddRange(result.Failures);
+        }
+        catch (Exception error) { failures.Add(PerRunAdmin.Describe(error)); }
+        if (task is not null)
+        {
+            PerRunAdmin.Step(failures, "SYSTEM task", task.Dispose);
+            PerRunAdmin.Step(failures, "lock record", () =>
+            {
+                File.Delete(Path.Combine(folder, Publication.RecordFile));
+                using var runner = WindowsIdentity.GetCurrent();
+                Publication.Record(folder, runner.User!);
+                if (Publication.Recorded(Publication.Marker(folder)) != runner.User)
+                    throw new InvalidOperationException("The test folder's lock record does not name the runner.");
+            });
+        }
+        if (control is not null)
+            PerRunAdmin.Step(failures, "harness output", () =>
+            {
+                var output = Path.Combine(control, OutputFile);
+                if (!File.Exists(output)) return;
+                Console.Out.Flush();
+                using var log = new FileStream(output, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var stdout = Console.OpenStandardOutput();
+                log.CopyTo(stdout);
+                stdout.Flush();
+            });
+        if (access is not null) PerRunAdmin.Step(failures, "window access", access.Dispose);
+        PerRunAdmin.Step(failures, "sweep", PerRunAdmin.Sweep);
+        if (control is not null)
+            PerRunAdmin.Step(failures, "control folder", () =>
+            {
+                Directory.Delete(control, true);
+                if (Directory.Exists(control))
+                    throw new InvalidOperationException("The control folder remains after removal.");
+            });
+        var exitCode = result?.ExitCode ?? 1;
+        if (failures.Count == 0) return exitCode;
+        check(false, "The per-run admin harness run failed: " + string.Join("; ", failures) + ".");
+        return exitCode == 0 ? 1 : exitCode;
     }
 
-    private sealed class NativeLsaString : IDisposable
+    private static SecurityIdentifier AllocateLogonSid()
     {
-        private readonly IntPtr buffer;
-        internal LsaString Value;
+        if (!AllocateLocallyUniqueId(out var luid))
+            throw Failure("AllocateLocallyUniqueId", Marshal.GetLastWin32Error());
+        var sid = new byte[20];
+        sid[0] = 1;
+        sid[1] = 3;
+        sid[7] = 5;
+        BitConverter.GetBytes(5u).CopyTo(sid, 8);
+        BitConverter.GetBytes(unchecked((uint)luid.High)).CopyTo(sid, 12);
+        BitConverter.GetBytes(luid.Low).CopyTo(sid, 16);
+        return new SecurityIdentifier(sid, 0);
+    }
 
-        internal NativeLsaString(string value)
+    private sealed class WindowAccess : IDisposable
+    {
+        private readonly SafeWindowStationHandle station;
+        private readonly SafeDesktopHandle desktop;
+        private readonly RawSecurityDescriptor stationPre;
+        private readonly RawSecurityDescriptor desktopPre;
+
+        private WindowAccess(SafeWindowStationHandle station, SafeDesktopHandle desktop,
+            RawSecurityDescriptor stationPre, RawSecurityDescriptor desktopPre)
         {
-            var bytes = Encoding.ASCII.GetBytes(value);
-            buffer = Marshal.AllocHGlobal(bytes.Length + 1);
-            Marshal.Copy(bytes, 0, buffer, bytes.Length);
-            Marshal.WriteByte(buffer, bytes.Length, 0);
-            Value = new LsaString
-            {
-                Length = (ushort)bytes.Length,
-                MaximumLength = (ushort)(bytes.Length + 1),
-                Buffer = buffer
-            };
+            this.station = station;
+            this.desktop = desktop;
+            this.stationPre = stationPre;
+            this.desktopPre = desktopPre;
         }
 
-        public void Dispose() => Marshal.FreeHGlobal(buffer);
+        internal static WindowAccess Grant(SecurityIdentifier logonSid, uint session)
+        {
+            var (station, desktop) = OpenWindowObjects();
+            WindowAccess? access = null;
+            try
+            {
+                var stationPre = ReadWindowDacl(station, "WinSta0");
+                var desktopPre = ReadWindowDacl(desktop, "Default");
+                if (stationPre.DiscretionaryAcl is null || desktopPre.DiscretionaryAcl is null)
+                    throw new InvalidOperationException("WinSta0 or its Default desktop has no DACL, so no window " +
+                        "access was added.");
+                PerRunAdmin.MarkWindowAccess(logonSid, session);
+                access = new WindowAccess(station, desktop, stationPre, desktopPre);
+                AddAllowAce(station, "WinSta0", stationPre.DiscretionaryAcl, 0x0002037F, logonSid);
+                AddAllowAce(desktop, "Default", desktopPre.DiscretionaryAcl, 0x000201FF, logonSid);
+                return access;
+            }
+            catch (Exception error)
+            {
+                if (access is null)
+                {
+                    desktop.Dispose();
+                    station.Dispose();
+                    throw;
+                }
+                try { access.Dispose(); }
+                catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                throw;
+            }
+        }
+
+        private static void AddAllowAce(SafeHandle handle, string name, RawAcl pre, int mask, SecurityIdentifier sid)
+        {
+            var binary = new byte[pre.BinaryLength];
+            pre.GetBinaryForm(binary, 0);
+            var acl = new RawAcl(binary, 0);
+            acl.InsertAce(acl.Count, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, mask, sid, false, null));
+            WriteWindowDacl(handle, name, acl);
+            if (!AllowAces(ReadWindowDacl(handle, name).DiscretionaryAcl, sid).Any(ace => ace.AccessMask == mask))
+                throw new InvalidOperationException("The " + name + " DACL does not allow the run's logon SID after " +
+                    "SetSecurityInfo.");
+        }
+
+        public void Dispose()
+        {
+            var failures = new List<string>();
+            Restore(failures, station, "WinSta0", stationPre);
+            Restore(failures, desktop, "Default", desktopPre);
+            if (failures.Count == 0)
+            {
+                try { PerRunAdmin.ClearWindowAccess(); }
+                catch (Exception error) { failures.Add("marker (" + PerRunAdmin.Describe(error) + ")"); }
+            }
+            desktop.Dispose();
+            station.Dispose();
+            if (failures.Count != 0)
+                throw new InvalidOperationException("The window access restore left: " + string.Join(", ", failures) +
+                    ".");
+        }
+
+        private static void Restore(List<string> failures, SafeHandle handle, string name, RawSecurityDescriptor pre)
+        {
+            try
+            {
+                WriteWindowDacl(handle, name, pre.DiscretionaryAcl!);
+                if (ReadWindowDacl(handle, name).GetSddlForm(AccessControlSections.Access) !=
+                    pre.GetSddlForm(AccessControlSections.Access))
+                    failures.Add(name + " (the DACL differs from the pre-run DACL)");
+            }
+            catch (Exception error) { failures.Add(name + " (" + PerRunAdmin.Describe(error) + ")"); }
+        }
     }
 
     private sealed class SafeWindowStationHandle : SafeHandleZeroOrMinusOneIsInvalid
@@ -712,39 +989,6 @@ internal sealed class PublicationAppLaunch : IDisposable
     {
         internal SafeDesktopHandle() : base(true) { }
         protected override bool ReleaseHandle() => CloseDesktop(handle);
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LsaString { internal ushort Length; internal ushort MaximumLength; internal IntPtr Buffer; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct UnicodeString { internal ushort Length; internal ushort MaximumLength; internal IntPtr Buffer; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct S4ULogon
-    {
-        internal int MessageType;
-        internal uint Flags;
-        internal UnicodeString UserPrincipalName;
-        internal UnicodeString DomainName;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TokenSource
-    {
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)] internal byte[] SourceName;
-        internal PrivilegeChecks.PrivilegeLuid SourceIdentifier;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct QuotaLimits
-    {
-        internal UIntPtr PagedPoolLimit;
-        internal UIntPtr NonPagedPoolLimit;
-        internal UIntPtr MinimumWorkingSetSize;
-        internal UIntPtr MaximumWorkingSetSize;
-        internal UIntPtr PagefileLimit;
-        internal long TimeLimit;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -766,30 +1010,59 @@ internal sealed class PublicationAppLaunch : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct TokenGroupsHeader { internal uint Count; internal PublicationAccessChecks.GroupInfo First; }
+    internal struct TokenGroupsHeader { internal uint Count; internal PublicationAccessChecks.GroupInfo First; }
 
-    [DllImport("secur32.dll", SetLastError = false)]
-    private static extern uint LsaRegisterLogonProcess(ref LsaString name, out IntPtr handle,
-        out uint securityMode);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivilegeInfo { internal PrivilegeChecks.PrivilegeLuid Luid; internal uint Attributes; }
 
-    [DllImport("secur32.dll", SetLastError = false)]
-    private static extern uint LsaLookupAuthenticationPackage(IntPtr handle, ref LsaString packageName,
-        out uint package);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivilegesHeader { internal uint Count; internal TokenPrivilegeInfo First; }
 
-    [DllImport("secur32.dll", SetLastError = false)]
-    private static extern uint LsaLogonUser(IntPtr handle, ref LsaString origin, int logonType,
-        uint package, IntPtr information, uint informationLength, IntPtr localGroups,
-        ref TokenSource source, out IntPtr profile, out uint profileLength, out PrivilegeChecks.PrivilegeLuid logonId,
-        out SafeAccessTokenHandle token, out QuotaLimits quotas, out int subStatus);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfoEx
+    {
+        internal PublicationAccessChecks.StartupInfo Startup;
+        internal IntPtr AttributeList;
+    }
 
-    [DllImport("secur32.dll", SetLastError = false)]
-    private static extern uint LsaDeregisterLogonProcess(IntPtr handle);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProfileInfo
+    {
+        internal int Size;
+        internal uint Flags;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? UserName;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? ProfilePath;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? DefaultPath;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? ServerName;
+        [MarshalAs(UnmanagedType.LPWStr)] internal string? PolicyPath;
+        internal IntPtr Profile;
+    }
 
-    [DllImport("secur32.dll", SetLastError = false)]
-    private static extern uint LsaFreeReturnBuffer(IntPtr buffer);
+    [DllImport("userenv.dll", EntryPoint = "CreateEnvironmentBlock", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateEnvironmentBlock(out IntPtr environment,
+        SafeAccessTokenHandle token, [MarshalAs(UnmanagedType.Bool)] bool inherit);
 
-    [DllImport("advapi32.dll", SetLastError = false)]
-    private static extern uint LsaNtStatusToWinError(uint status);
+    [DllImport("userenv.dll", EntryPoint = "DestroyEnvironmentBlock", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyEnvironmentBlock(IntPtr environment);
+
+    [DllImport("userenv.dll", EntryPoint = "LoadUserProfileW", CharSet = CharSet.Unicode,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LoadUserProfile(SafeAccessTokenHandle token, ref ProfileInfo profile);
+
+    [DllImport("userenv.dll", EntryPoint = "UnloadUserProfile", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnloadUserProfile(SafeAccessTokenHandle token, IntPtr profile);
+
+    [DllImport("kernel32.dll", EntryPoint = "WTSGetActiveConsoleSessionId", ExactSpelling = true)]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("advapi32.dll", EntryPoint = "AllocateLocallyUniqueId", ExactSpelling = true,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AllocateLocallyUniqueId(out PrivilegeChecks.PrivilegeLuid luid);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass,
@@ -797,28 +1070,35 @@ internal sealed class PublicationAppLaunch : IDisposable
 
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessAsUserW", CharSet = CharSet.Unicode,
         SetLastError = true)]
-    private static extern bool CreateProcessAsUser(SafeAccessTokenHandle token, string application,
+    private static extern bool CreateProcessAsUserEx(SafeAccessTokenHandle token, string application,
         StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,
-        uint creationFlags, IntPtr environment, string currentDirectory,
-        ref PublicationAccessChecks.StartupInfo startup,
+        uint creationFlags, IntPtr environment, string currentDirectory, ref StartupInfoEx startup,
         out PublicationAccessChecks.ProcessInformation process);
 
-    [DllImport("user32.dll", EntryPoint = "CreateWindowStationW", CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    private static extern SafeWindowStationHandle CreateWindowStationNative(string name, uint flags,
-        uint desiredAccess, ref PublicationAccessChecks.NativeSecurityAttributes attributes);
+    [DllImport("advapi32.dll", EntryPoint = "DuplicateTokenEx", SetLastError = true)]
+    private static extern bool DuplicateTokenEx(SafeAccessTokenHandle existingToken, uint desiredAccess,
+        IntPtr tokenAttributes, int impersonationLevel, int tokenType, out SafeAccessTokenHandle newToken);
 
-    [DllImport("user32.dll", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode,
-        SetLastError = true)]
-    private static extern SafeDesktopHandle CreateDesktopNative(string name, IntPtr device,
-        IntPtr mode, uint flags, uint desiredAccess,
-        ref PublicationAccessChecks.NativeSecurityAttributes attributes);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int informationClass,
+        ref int information, int informationLength);
+
+    [DllImport("kernel32.dll", EntryPoint = "SetHandleInformation", SetLastError = true)]
+    private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+
+    [DllImport("kernel32.dll", EntryPoint = "InitializeProcThreadAttributeList", SetLastError = true)]
+    private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags,
+        ref IntPtr size);
+
+    [DllImport("kernel32.dll", EntryPoint = "UpdateProcThreadAttribute", SetLastError = true)]
+    private static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute,
+        IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeleteProcThreadAttributeList", SetLastError = true)]
+    private static extern void DeleteProcThreadAttributeList(IntPtr list);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr GetProcessWindowStation();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetProcessWindowStation(IntPtr station);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool CloseWindowStation(IntPtr station);
@@ -826,8 +1106,48 @@ internal sealed class PublicationAppLaunch : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool CloseDesktop(IntPtr desktop);
 
+    [DllImport("advapi32.dll", EntryPoint = "LookupPrivilegeNameW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeNameW(string? systemName,
+        ref PrivilegeChecks.PrivilegeLuid luid, StringBuilder? name, ref uint nameLength);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint ResumeThread(SafeWaitHandle thread);
+
+    [DllImport("user32.dll", EntryPoint = "OpenWindowStationW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern SafeWindowStationHandle OpenWindowStationW(string name,
+        [MarshalAs(UnmanagedType.Bool)] bool inherit, uint desiredAccess);
+
+    [DllImport("user32.dll", EntryPoint = "OpenDesktopW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    private static extern SafeDesktopHandle OpenDesktopW(string name, uint flags,
+        [MarshalAs(UnmanagedType.Bool)] bool inherit, uint desiredAccess);
+
+    [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetUserObjectInformationW(IntPtr handle, int informationClass,
+        IntPtr information, uint informationLength, out uint requiredLength);
+
+    [DllImport("advapi32.dll", SetLastError = false)]
+    private static extern uint GetSecurityInfo(SafeHandle handle, uint objectType,
+        uint securityInformation, out IntPtr owner, out IntPtr group, out IntPtr dacl,
+        out IntPtr sacl, out IntPtr securityDescriptor);
+
+    [DllImport("advapi32.dll", EntryPoint = "GetSecurityDescriptorLength", ExactSpelling = true,
+        SetLastError = true)]
+    private static extern uint GetSecurityDescriptorLength(IntPtr securityDescriptor);
+
+    [DllImport("advapi32.dll", SetLastError = false)]
+    private static extern uint SetSecurityInfo(SafeHandle handle, uint objectType,
+        uint securityInformation, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+
+    [DllImport("kernel32.dll", EntryPoint = "ProcessIdToSessionId", ExactSpelling = true,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);

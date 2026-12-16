@@ -19,24 +19,27 @@ void Check(bool condition, string message)
 }
 if (args is ["--publication-access", var location, var worker])
 {
+    if (location.StartsWith(@"\\", StringComparison.Ordinal)) PublicationAccessChecks.Run(Check, location, worker);
+    else Environment.ExitCode = PublicationAppLaunch.RunAsRunner(Check, location, worker);
+    return;
+}
+if (args is ["--publication-access-launch", var control])
+{
+    Environment.ExitCode = PublicationAppLaunch.Launch(control);
+    return;
+}
+if (args is ["--publication-access-run", var runFolder, var runWorker])
+{
 #if GOVERNOR_TEST_HOOKS
-    PublicationAccessChecks.Run(Check, location, worker, DataFolderChecks.EveryOrderPublication);
+    PublicationAccessChecks.Run(Check, runFolder, runWorker, DataFolderChecks.EveryOrderPublication);
 #else
-    PublicationAccessChecks.Run(Check, location, worker);
+    PublicationAccessChecks.Run(Check, runFolder, runWorker);
 #endif
     return;
 }
 if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPath])
 {
     PublicationAccessChecks.SquatChild(marker, ownerSid, readyPath);
-    return;
-}
-if (args is ["--publication-app-launcher", string launchDomain, string launchUser,
-    string launchRuntime, string launchInput, string launchPath, string launchReady,
-    string launchGo, string launchError, string launchResult])
-{
-    Environment.ExitCode = PublicationAppLaunch.RunLauncher(launchDomain, launchUser, launchRuntime,
-        launchInput, launchPath, launchReady, launchGo, launchError, launchResult);
     return;
 }
 if (args is ["--publication-app-save-child", string input, string path, string ready, string go, string result])

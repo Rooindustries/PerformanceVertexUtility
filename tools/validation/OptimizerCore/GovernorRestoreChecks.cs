@@ -710,26 +710,33 @@ static class GovernorRestoreChecks
             {
                 var request = Request(owner, self);
                 stop.SetValue(owner.UserSid, request);
-                using var user = PublicationAccessChecks.StandardUser();
-                string Attempt(Action<RegistryKey> change) => WindowsIdentity.RunImpersonated(user, () =>
+                PerRunAdmin.Sweep();
+                try
                 {
-                    try
+                    using var admin = PerRunAdmin.Create(false);
+                    using var user = PublicationAccessChecks.Logon(admin.Name, admin.Password);
+                    PublicationAppLaunch.RequireLimited(user, "per-run admin");
+                    string Attempt(Action<RegistryKey> change) => WindowsIdentity.RunImpersonated(user, () =>
                     {
-                        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-                        using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey, true);
-                        change(key!);
-                        return "changed";
-                    }
-                    catch (Exception error) { return error.GetType().Name; }
-                });
-                var set = Attempt(key => key.SetValue("S-1-5-21-1-2-3-1001", request));
-                var deleted = Attempt(key => key.DeleteValue(owner.UserSid));
-                var kept = stop.GetValue(owner.UserSid) as string == request && !stop.GetValueNames().Contains("S-1-5-21-1-2-3-1001");
-                check(set != "changed" && deleted != "changed" && kept, Standard + ": " + set + "; " + deleted);
+                        try
+                        {
+                            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                            using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey, true);
+                            change(key!);
+                            return "changed";
+                        }
+                        catch (Exception error) { return error.GetType().Name; }
+                    });
+                    var set = Attempt(key => key.SetValue("S-1-5-21-1-2-3-1001", request));
+                    var deleted = Attempt(key => key.DeleteValue(owner.UserSid));
+                    var kept = stop.GetValue(owner.UserSid) as string == request && !stop.GetValueNames().Contains("S-1-5-21-1-2-3-1001");
+                    check(set != "changed" && deleted != "changed" && kept, Standard + ": " + set + "; " + deleted);
+                }
+                finally { PerRunAdmin.Sweep(); }
             }
             catch (Exception error)
             {
-                check(false, Standard + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+                check(false, Standard + " (the scenario stopped: " + PerRunAdmin.Describe(error) + ")");
             }
             finally { stop.DeleteValue(owner.UserSid, false); }
         }

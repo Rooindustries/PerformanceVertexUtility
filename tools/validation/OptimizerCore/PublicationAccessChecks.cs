@@ -26,8 +26,10 @@ static class PublicationAccessChecks
             RefusedSaveRetry(check, folder);
             return;
         }
-        using var user = StandardUser();
-        using (var runner = WindowsIdentity.GetCurrent()) Publication.Record(folder, runner.User!);
+        using var user = PublicationAppLaunch.StandardUser();
+        using var runner = WindowsIdentity.GetCurrent();
+        Publication.Record(folder, runner.User!);
+        using var access = new FolderAccess(folder, runner.User!);
         Publication.Gate Secure() => Publication.Open(PolicyRootSecurity.MarkerName(folder));
         dynamic Governor()
         {
@@ -78,6 +80,43 @@ static class PublicationAccessChecks
         finally { held.ReleaseMutex(); }
     }
 
+    private sealed class FolderAccess : IDisposable
+    {
+        private const FileSystemRights Rights = FileSystemRights.ReadAttributes | FileSystemRights.ListDirectory |
+            FileSystemRights.Traverse | FileSystemRights.Synchronize;
+        private readonly DirectoryInfo folder;
+        private readonly SecurityIdentifier sid;
+
+        internal FolderAccess(string folder, SecurityIdentifier sid)
+        {
+            this.folder = new DirectoryInfo(folder);
+            this.sid = sid;
+            var acl = this.folder.GetAccessControl();
+            acl.AddAccessRule(Rule());
+            this.folder.SetAccessControl(acl);
+            if (Granted().Any(rule => rule.AccessControlType == AccessControlType.Allow &&
+                rule.FileSystemRights == Rights && rule.InheritanceFlags == InheritanceFlags.ContainerInherit)) return;
+            Dispose();
+            throw new InvalidOperationException("The test folder does not grant the harness account its read access.");
+        }
+
+        public void Dispose()
+        {
+            var acl = folder.GetAccessControl();
+            acl.RemoveAccessRuleSpecific(Rule());
+            folder.SetAccessControl(acl);
+            if (Granted().Any())
+                throw new InvalidOperationException("The test folder still grants the harness account access after removal.");
+        }
+
+        private FileSystemAccessRule Rule() =>
+            new(sid, Rights, InheritanceFlags.ContainerInherit, PropagationFlags.None, AccessControlType.Allow);
+
+        private IEnumerable<FileSystemAccessRule> Granted() => folder.GetAccessControl()
+            .GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+            .Where(rule => sid.Equals(rule.IdentityReference));
+    }
+
     private static void CustomRoot(Action<bool, string> check, string folder)
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -91,34 +130,38 @@ static class PublicationAccessChecks
         acl.AddAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
         var root = new DirectoryInfo(Path.Combine(folder, "custom"));
         root.Create(acl);
-        Publication.Record(root.FullName, Publication.Classify(root.FullName));
-        var path = Path.Combine(root.FullName, "state.json");
-        OperationFiles.WriteBytes(path, "private"u8.ToArray());
-        var marker = Publication.Marker(root.FullName);
-        IDisposable Open() => Publication.Open(marker);
-        var privateRecord = Publication.Recorded(marker) == owner;
-        var privatePair = Contends(Open, Open);
-        var shared = root.GetAccessControl();
-        shared.AddAccessRule(new(users, FileSystemRights.CreateFiles, AccessControlType.Allow));
-        bool kept;
         try
         {
-            kept = Contends(Open, () =>
+            Publication.Record(root.FullName, Publication.Classify(root.FullName));
+            var path = Path.Combine(root.FullName, "state.json");
+            OperationFiles.WriteBytes(path, "private"u8.ToArray());
+            var marker = Publication.Marker(root.FullName);
+            IDisposable Open() => Publication.Open(marker);
+            var privateRecord = Publication.Recorded(marker) == owner;
+            var privatePair = Contends(Open, Open);
+            var shared = root.GetAccessControl();
+            shared.AddAccessRule(new(users, FileSystemRights.CreateFiles, AccessControlType.Allow));
+            bool kept;
+            try
             {
-                root.SetAccessControl(shared);
-                return Open();
-            }) && Publication.Recorded(marker) == owner && Publication.Classify(root.FullName) == users;
+                kept = Contends(Open, () =>
+                {
+                    root.SetAccessControl(shared);
+                    return Open();
+                }) && Publication.Recorded(marker) == owner && Publication.Classify(root.FullName) == users;
+            }
+            finally
+            {
+                var restore = root.GetAccessControl();
+                restore.SetAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+                root.SetAccessControl(restore);
+            }
+            OperationFiles.WriteBytes(path, "restored"u8.ToArray());
+            check(privateRecord && privatePair && File.ReadAllText(path) == "restored",
+                "An owner-only custom folder records its owner as its save boundary");
+            check(kept, "A custom folder opened to Users after its record keeps the recorded save lock");
         }
-        finally
-        {
-            var restore = root.GetAccessControl();
-            restore.SetAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
-            root.SetAccessControl(restore);
-        }
-        OperationFiles.WriteBytes(path, "restored"u8.ToArray());
-        check(privateRecord && privatePair && File.ReadAllText(path) == "restored",
-            "An owner-only custom folder records its owner as its save boundary");
-        check(kept, "A custom folder opened to Users after its record keeps the recorded save lock");
+        finally { Directory.Delete(root.FullName, true); }
     }
 
     private static void StartupLogRows(Action<bool, string> check, string folder)
@@ -349,7 +392,7 @@ static class PublicationAccessChecks
                     return identity.User ?? throw new InvalidOperationException(
                         "The disposable account has no user SID.");
                 });
-            AddToUsers(sid);
+            AddToGroup(sid, WellKnownSidType.BuiltinUsersSid);
             using (var token = Logon(name, password))
             {
                 var facts = WindowsIdentity.RunImpersonated(token, () =>
@@ -409,9 +452,8 @@ static class PublicationAccessChecks
             var appGoPath = Path.Combine(controlPath, "app-save.go");
             var appResultPath = Path.Combine(controlPath, "app-save.error");
             File.WriteAllBytes(appInputPath, appBytes);
-            var launcherResultPath = Path.Combine(controlPath, "app-launch.result");
             appLaunch = new PublicationAppLaunch(runtime, appInputPath, path, appReadyPath,
-                appGoPath, appResultPath, launcherResultPath);
+                appGoPath, appResultPath);
             appLaunch.Start();
             var governorStarted = Stopwatch.StartNew();
             governorSaveChild = StartGovernorSave(governor, path, governorBytes,
@@ -423,6 +465,13 @@ static class PublicationAccessChecks
             check(appFacts.IntegrityRid == 0x2000, "The app save child has medium integrity");
             check(appFacts.LogonHigh != runnerFacts.LogonHigh || appFacts.LogonLow != runnerFacts.LogonLow,
                 "The app save child uses a separate logon session");
+            check(appFacts.ElevationType == 3 && runnerFacts.ElevationType == 2,
+                "The app save child runs on the Windows-made limited token");
+            check(appFacts.AdminsDenyOnly && !runnerFacts.AdminsDenyOnly,
+                "The app save child has administrators only as deny-only");
+            check(!appFacts.HasTcb && runnerFacts.HasTcb, "The app save child lacks SeTcbPrivilege");
+            check(!appFacts.HasAssignPrimary && runnerFacts.HasAssignPrimary,
+                "The app save child lacks SeAssignPrimaryTokenPrivilege");
 
             var writes = new (string Name, Action<string, byte[]> Save, Func<string, byte[], bool> Saved)[]
             {
@@ -467,19 +516,7 @@ static class PublicationAccessChecks
             catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
             if (sid != null)
             {
-                try
-                {
-                    var profile = ProfilePath(sid);
-                    if (profile != null)
-                    {
-                        var unloading = Stopwatch.StartNew();
-                        while (ProfileLoaded(sid) && unloading.Elapsed < TimeSpan.FromSeconds(90)) Thread.Sleep(500);
-                        if (!DeleteProfile(sid.Value, profile, null))
-                            cleanupFailures.Add("profile (error " + Marshal.GetLastWin32Error() + ")");
-                    }
-                    if (ProfilePath(sid) != null || profile != null && Directory.Exists(profile))
-                        cleanupFailures.Add("profile");
-                }
+                try { PerRunAdmin.DeleteProfile(sid); }
                 catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("profile", error)); }
             }
             if (accountCreated)
@@ -558,16 +595,17 @@ static class PublicationAccessChecks
         }
     }
 
-    private static void SaveAsRunner(Process process, string goPath, string resultPath)
+    private static void SaveAsRunner(SafeProcessHandle process, string goPath, string resultPath)
     {
         File.WriteAllText(goPath, "go");
-        if (!process.WaitForExit(5000))
+        if (!PublicationAppLaunch.Exited(process, "app save child", 5000))
             throw new TimeoutException("The app save child did not exit within 5 seconds.");
-        if (process.ExitCode != 0)
+        if (!GetExitCodeProcess(process.DangerousGetHandle(), out var code))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetExitCodeProcess(app save child) failed.");
+        if (code != 0)
         {
             var detail = File.Exists(resultPath) ? File.ReadAllText(resultPath)
-                : "CreateProcessAsUser app save child exited with code 0x" +
-                    process.ExitCode.ToString("X8") + ".";
+                : "CreateProcessAsUser app save child exited with code 0x" + code.ToString("X8") + ".";
             throw new InvalidOperationException(detail);
         }
     }
@@ -586,8 +624,20 @@ static class PublicationAccessChecks
         }
         catch (Exception error)
         {
-            File.WriteAllText(result, error.ToString());
+            try { File.WriteAllText(result, error.ToString()); }
+            catch (Exception writeError)
+            {
+                Report("App save", error);
+                Report("Writing the app save result", writeError);
+            }
             return 1;
+        }
+
+        static void Report(string operation, Exception failure)
+        {
+            for (Exception? cause = failure; cause != null; cause = cause.InnerException)
+                Console.Error.WriteLine($"{operation} failed with {cause.GetType().Name} (0x{cause.HResult:X8}). " +
+                    new StackTrace(cause, false));
         }
     }
 
@@ -1070,7 +1120,7 @@ static class PublicationAccessChecks
         return path;
     }
 
-    private static string CreateControlFolder(SecurityIdentifier owner, SecurityIdentifier squatter)
+    internal static string CreateControlFolder(SecurityIdentifier owner, SecurityIdentifier squatter)
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "RooIndustriesPublicationSquat-" + Guid.NewGuid().ToString("N"));
@@ -1090,7 +1140,7 @@ static class PublicationAccessChecks
         return path;
     }
 
-    private static string CreateRuntimeCopy(
+    internal static string CreateRuntimeCopy(
         string control, SecurityIdentifier owner, SecurityIdentifier squatter)
     {
         var source = AppContext.BaseDirectory;
@@ -1118,7 +1168,7 @@ static class PublicationAccessChecks
         return path;
     }
 
-    private static void CreateAccount(string name, SecureString password)
+    internal static void CreateAccount(string name, SecureString password)
     {
         var namePointer = Marshal.StringToHGlobalUni(name);
         var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
@@ -1141,18 +1191,60 @@ static class PublicationAccessChecks
         }
     }
 
-    private static SafeAccessTokenHandle Logon(string name, SecureString password)
+    internal static SafeAccessTokenHandle Logon(string name, SecureString password,
+        SecurityIdentifier? logonSid = null)
     {
         var passwordPointer = Marshal.SecureStringToGlobalAllocUnicode(password);
         try
         {
+            if (logonSid is not null) return LogonWithSid(name, passwordPointer, logonSid);
             if (LogonUser(name, Environment.MachineName, passwordPointer, 2, 0, out var token)) return token;
             throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         finally { Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer); }
     }
 
-    private static SecureString RandomPassword()
+    private static SafeAccessTokenHandle LogonWithSid(string name, IntPtr password, SecurityIdentifier logonSid)
+    {
+        var logon = IntPtr.Zero;
+        var local = IntPtr.Zero;
+        var groups = IntPtr.Zero;
+        SafeAccessTokenHandle? token = null;
+        try
+        {
+            logon = PerRunAdmin.AllocateSidBuffer(logonSid);
+            local = PerRunAdmin.AllocateSidBuffer(new SecurityIdentifier(WellKnownSidType.LocalSid, null));
+            var offset = Marshal.OffsetOf<PublicationAppLaunch.TokenGroupsHeader>(
+                nameof(PublicationAppLaunch.TokenGroupsHeader.First)).ToInt32();
+            var size = Marshal.SizeOf<GroupInfo>();
+            groups = Marshal.AllocHGlobal(offset + size * 2);
+            Marshal.WriteInt32(groups, 2);
+            Marshal.StructureToPtr(new GroupInfo { Sid = logon, Attributes = 0xC0000007 },
+                IntPtr.Add(groups, offset), false);
+            Marshal.StructureToPtr(new GroupInfo { Sid = local, Attributes = 0x7 },
+                IntPtr.Add(groups, offset + size), false);
+            using (new PrivilegeScope("Log on the per-run admin", "SeTcbPrivilege"))
+            {
+                if (!LogonUserExExW(name, Environment.MachineName, password, 2, 0, groups, out token,
+                    IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "LogonUserExExW failed.");
+            }
+            return token;
+        }
+        catch
+        {
+            token?.Dispose();
+            throw;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(groups);
+            Marshal.FreeHGlobal(local);
+            Marshal.FreeHGlobal(logon);
+        }
+    }
+
+    internal static SecureString RandomPassword()
     {
         const string alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%";
         var random = RandomNumberGenerator.GetBytes(32);
@@ -1167,10 +1259,10 @@ static class PublicationAccessChecks
         return password;
     }
 
-    private static void AddToUsers(SecurityIdentifier sid)
+    internal static void AddToGroup(SecurityIdentifier sid, WellKnownSidType groupType)
     {
-        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-        var translated = ((NTAccount)users.Translate(typeof(NTAccount))).Value;
+        var groupSid = new SecurityIdentifier(groupType, null);
+        var translated = ((NTAccount)groupSid.Translate(typeof(NTAccount))).Value;
         var group = translated[(translated.LastIndexOf('\\') + 1)..];
         var bytes = new byte[sid.BinaryLength];
         sid.GetBinaryForm(bytes, 0);
@@ -1340,7 +1432,7 @@ static class PublicationAccessChecks
         return descriptor;
     }
 
-    private static string? ProfilePath(SecurityIdentifier sid)
+    internal static string? ProfilePath(SecurityIdentifier sid)
     {
         using var key = Registry.LocalMachine.OpenSubKey(
             @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + sid.Value);
@@ -1348,13 +1440,13 @@ static class PublicationAccessChecks
         return string.IsNullOrWhiteSpace(profile) ? null : Environment.ExpandEnvironmentVariables(profile);
     }
 
-    private static bool ProfileLoaded(SecurityIdentifier sid)
+    internal static bool ProfileLoaded(SecurityIdentifier sid)
     {
         using var hive = Registry.Users.OpenSubKey(sid.Value);
         return hive != null;
     }
 
-    private static bool UserExists(string name)
+    internal static bool UserExists(string name)
     {
         var status = NetUserGetInfo(null, name, 0, out var buffer);
         if (status == 2221) return false;
@@ -1473,7 +1565,7 @@ static class PublicationAccessChecks
         internal uint ThreadId;
     }
 
-    private static void RemoveFixture(string path, List<string> failures, string label)
+    internal static void RemoveFixture(string path, List<string> failures, string label)
     {
         try
         {
@@ -1483,60 +1575,14 @@ static class PublicationAccessChecks
         catch { failures.Add(label); }
     }
 
-    internal static SafeAccessTokenHandle StandardUser()
-    {
-        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.AllAccess);
-        return StandardUser(identity.AccessToken, false);
-    }
-
-    internal static SafeAccessTokenHandle StandardUser(SafeAccessTokenHandle source, bool luaToken)
-    {
-        using var admins = new Group(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-        if (!CreateRestrictedToken(source, luaToken ? 5u : 1u, 1, [admins.Value], 0, IntPtr.Zero, 0,
-            IntPtr.Zero, out var token))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateRestrictedToken failed.");
-        using var medium = new Group(new SecurityIdentifier("S-1-16-8192"));
-        medium.Value.Attributes = 0x20;
-        if (SetTokenInformation(token, 25, ref medium.Value, Marshal.SizeOf<GroupInfo>() + medium.Length)) return token;
-        var error = Marshal.GetLastWin32Error();
-        token.Dispose();
-        throw new Win32Exception(error, "SetTokenInformation(TokenIntegrityLevel) failed.");
-    }
-
-    private sealed class Group : IDisposable
-    {
-        internal GroupInfo Value;
-        internal readonly int Length;
-
-        internal Group(SecurityIdentifier sid)
-        {
-            Length = sid.BinaryLength;
-            var bytes = new byte[Length];
-            sid.GetBinaryForm(bytes, 0);
-            Value.Sid = Marshal.AllocHGlobal(Length);
-            Marshal.Copy(bytes, 0, Value.Sid, Length);
-        }
-
-        public void Dispose() => Marshal.FreeHGlobal(Value.Sid);
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct GroupInfo { internal IntPtr Sid; internal uint Attributes; }
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool CreateRestrictedToken(SafeAccessTokenHandle token, uint flags, uint count,
-        GroupInfo[] disable, uint delete, IntPtr privileges, uint restrict, IntPtr groups,
-        out SafeAccessTokenHandle user);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool SetTokenInformation(SafeAccessTokenHandle token, int kind,
-        ref GroupInfo value, int size);
 
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int NetUserAdd(string? server, int level, ref UserInfo1 user, out uint parameterError);
 
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
-    private static extern int NetUserDel(string? server, string user);
+    internal static extern int NetUserDel(string? server, string user);
 
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int NetUserGetInfo(string? server, string user, int level, out IntPtr buffer);
@@ -1552,6 +1598,13 @@ static class PublicationAccessChecks
     private static extern bool LogonUser(string user, string domain, IntPtr password,
         int logonType, int provider, out SafeAccessTokenHandle token);
 
+    [DllImport("advapi32.dll", EntryPoint = "LogonUserExExW", CharSet = CharSet.Unicode,
+        ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LogonUserExExW(string userName, string? domain, IntPtr passwordPtr,
+        uint logonType, uint logonProvider, IntPtr tokenGroups, out SafeAccessTokenHandle token,
+        IntPtr logonSid, IntPtr profileBuffer, IntPtr profileLength, IntPtr quotaLimits);
+
     [DllImport("advapi32.dll", EntryPoint = "CreateProcessWithLogonW", CharSet = CharSet.Unicode,
         SetLastError = true)]
     private static extern bool CreateProcessWithLogon(string user, string domain, IntPtr password,
@@ -1559,7 +1612,7 @@ static class PublicationAccessChecks
         string? currentDirectory, ref StartupInfo startup, out ProcessInformation process);
 
     [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
+    internal static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl,
