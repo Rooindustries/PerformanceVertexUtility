@@ -203,7 +203,7 @@ namespace RooIndustries.Storage
         const uint SynchronizeAndModify = 0x100001;
         readonly Gate mutex;
 #if GOVERNOR_TEST_HOOKS
-        internal static Action<string> Step;
+        internal static Action<string> Step = null;
 #endif
 
         const string RefusalKey = "RooIndustries.Storage.LockRecordProblem";
@@ -316,9 +316,9 @@ namespace RooIndustries.Storage
         static readonly SecurityIdentifier TrustedInstaller =
             new SecurityIdentifier("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
 #if GOVERNOR_TEST_HOOKS
-        internal static Action<string> Resolved;
-        internal static int Failing;
-        internal static int Naming;
+        internal static Action<string> Resolved = null;
+        internal static int Failing = 0;
+        internal static int Naming = 0;
 #endif
 
         static string[] Parts(string path)
