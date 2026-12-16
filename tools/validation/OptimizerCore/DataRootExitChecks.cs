@@ -321,7 +321,7 @@ static partial class DataFolderChecks
                     if (!saveStopped) check(false, Failure("the save did not stop during cleanup."));
                 });
             if (!moverStopped || !saveStopped)
-                check(false, Failure("the fixture is kept because a worker may still write to it: " + root));
+                check(false, Failure("the fixture is kept because a worker may still write to it: " + id));
             else
             {
                 Clean("the mover could not be disposed", () => move?.Dispose());
@@ -486,7 +486,7 @@ static partial class DataFolderChecks
             var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
             OperationFiles.Writing = null;
             if (!stopped)
-                throw new TimeoutException("The saves did not stop at " + label + ", so the fixture is kept: " + root);
+                throw new TimeoutException("The saves did not stop at " + label + ", so the fixture is kept: " + id);
             H.Forget(root);
             H.Delete(root);
             H.Sweep(id);
@@ -539,7 +539,7 @@ static partial class DataFolderChecks
             if (!stopped)
             {
                 busy = true;
-                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + root);
+                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root));
             }
         }
     }
@@ -607,7 +607,7 @@ static partial class DataFolderChecks
                     if (!child.WaitForExit(10000))
                     {
                         busy = true;
-                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + windowRoot);
+                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window);
                     }
                 }
                 var again = H.Child(["--child-resume-data", windowRoot]);
