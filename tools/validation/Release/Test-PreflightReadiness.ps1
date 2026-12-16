@@ -64,7 +64,7 @@ if($Mode -eq 'large-worker'){
     }
     exit 0
 }
-[IO.Directory]::CreateDirectory($OutDir)|Out-Null
+New-FrameAwareDirectory $OutDir 'evidence'|Out-Null
 if($Mode -eq 'direct'){
     Assert ($null -eq (Get-Variable RooIndustriesVerificationInvocationContext -Scope Global -ErrorAction SilentlyContinue)) 'Direct fixture unexpectedly wrapped'
     $foreign=Get-Content -Raw (Join-Path $OutDir 'foreign-task.json')|ConvertFrom-Json

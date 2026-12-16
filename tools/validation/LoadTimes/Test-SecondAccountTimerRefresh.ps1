@@ -17,6 +17,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (-not $Source) { $Source = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent }
+. (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 $FailureModes = @(
     'Preflight exits nonzero or lacks its matching result JSON, or another runner phase has no named PASS: retain the runner result and fail.',
     'EnableLUA is missing or invalid, or B startup/helper elevation differs from its recorded expectation: record FAIL without skipping the token check.',
@@ -34,7 +35,7 @@ $FailureModes = @(
     'Runner recovery or the independent audit differs from the as-found audit taken before any install: retain per-field differences and FAIL, including main-account State presence, bytes and hash, data rows and CS2 tasks.'
 )
 if (Test-Path -LiteralPath $OutDir) { throw 'Use a fresh protected evidence directory; previous evidence is retained.' }
-[IO.Directory]::CreateDirectory($OutDir) | Out-Null
+New-FrameAwareDirectory $OutDir 'evidence'|Out-Null
 $script:LogPath = Join-Path $OutDir 'second-account-timer-refresh.log'
 $script:Checks = [Collections.Generic.List[object]]::new()
 $script:Processes = [Collections.Generic.List[object]]::new()
@@ -119,7 +120,6 @@ try {
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
     Set-Acl -LiteralPath $OutDir -AclObject $acl
-    . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\backend\scripts\Validation.Common.ps1')
     $script:createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Xml.Linq
@@ -315,7 +315,7 @@ public static class SecondAccountNative {
     }
     function Run-Runner([string]$Phase, [string]$Label, [hashtable]$Extra = @{}) {
         $dir = Join-Path $OutDir ('runner-' + $Label)
-        [IO.Directory]::CreateDirectory($dir) | Out-Null
+        New-FrameAwareDirectory $dir 'evidence'|Out-Null
         if ($Phase -ceq 'upgrade') {
             Copy-Item -LiteralPath $script:InstalledFingerprint -Destination (Join-Path $dir 'installed-old.json')
         }

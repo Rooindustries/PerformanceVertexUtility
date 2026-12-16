@@ -22,6 +22,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
+if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1');Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -64,8 +65,8 @@ $requiredChecks=@{
 }
 $noSuch='C:\RooIndustriesNoSuchFolder'
 $dotnet=@((Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
-if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)}
-New-Item -ItemType Directory -Force -Path $Evidence|Out-Null
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Evidence 'evidence'|Out-Null;if($Phase -eq 'preflight' -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){$previous=Join-Path $Evidence ('previous-'+[DateTime]::UtcNow.Ticks);New-FrameAwareDirectory $previous 'evidence'|Out-Null;Get-ChildItem -LiteralPath $Evidence -Force|Where-Object FullName -ne $previous|Move-Item -Destination $previous}}
+else{if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)};New-FrameAwareDirectory $Evidence 'evidence'|Out-Null}
 $log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
 if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
@@ -395,6 +396,7 @@ function New-SealedDirectory([string]$Path) {
     }
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)')
+    if($env:ROO_INDUSTRIES_HARNESS_ROOT -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq $env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Path 'recovery'|Out-Null;Set-Acl -LiteralPath $Path -AclObject $acl;Assert-SealedRecovery $Path;return}
     $bytes=$acl.GetSecurityDescriptorBinaryForm()
     $descriptor=[Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)
     $size=if([IntPtr]::Size -eq 8){24}else{12};$offset=if([IntPtr]::Size -eq 8){8}else{4}
@@ -1346,7 +1348,7 @@ switch($Phase){
     'release-build' {
         $buildArguments=@{}
         if($TestHooks){$buildArguments.TestHooks=$true}
-        if($BuildOutput){$buildArguments.OutputRoot=$BuildOutput}
+        if($BuildOutput){if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $BuildOutput 'release-build'|Out-Null};$buildArguments.OutputRoot=$BuildOutput}
         $buildName='build-release'+$(if($TestHooks){'-test-hooks'}else{''})
         Run $buildName {& (Join-Path $Source 'tools\scripts\Build-Release.ps1') @buildArguments}
         $buildText=Get-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$buildName+'.txt')) -Raw -Encoding UTF8

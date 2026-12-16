@@ -227,3 +227,17 @@ namespace RooIndustriesValidationOwnership {
 }
 '@
 }
+function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Lifetime='run'){
+ if($env:ROO_INDUSTRIES_HARNESS_ROOT){
+  if(-not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){throw 'Harness directory ownership is unavailable.'}
+  $full=(Get-HarnessPlainPath $Path).TrimEnd('\')
+  if(Test-HarnessPath $full -PathType Container){
+   $entries=@(Get-HarnessEntries|Where-Object {$_.kind -eq 'folder' -and $_.state -eq 'active' -and $_.identity.path -ieq $full})
+   if($entries.Count -ne 1){throw 'Existing directory is not in this frame creation ledger; retained.'}
+   if((Get-HarnessFolderIdentity $full).creationTimeFileTimeUtc -cne $entries[0].identity.creationTimeFileTimeUtc){throw 'Directory identity changed; retained.'}
+   return
+  }
+  New-HarnessDirectory $Path $Purpose $Lifetime|Out-Null;return
+ }
+ [IO.Directory]::CreateDirectory($Path)|Out-Null
+}
