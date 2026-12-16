@@ -22,6 +22,7 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
+if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not$PSBoundParameters.ContainsKey('Evidence')){$Evidence=Join-Path $env:ROO_INDUSTRIES_HARNESS_ROOT 'integration-evidence'}
 if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
@@ -385,7 +386,7 @@ function Assert-RecoveryEvidenceParent {
         $parent=[IO.Path]::GetDirectoryName($parent)
     }
 }
-function New-SealedDirectory([string]$Path) {
+function New-SealedDirectory([string]$Path,[string]$Lifetime='run') {
     $nativePath=Assert-PlainRecoveryPath $Path -PassThru
     if(-not('RooIndustriesVerificationDirectoryCreator' -as [type])){
         $assembly=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('RooIndustriesVerificationDirectoryCreator'),[Reflection.Emit.AssemblyBuilderAccess]::Run)
@@ -397,7 +398,7 @@ function New-SealedDirectory([string]$Path) {
     }
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)')
-    if($env:ROO_INDUSTRIES_HARNESS_ROOT -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq $env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Path 'recovery' -Exclusive|Out-Null;Set-Acl -LiteralPath $Path -AclObject $acl;Assert-SealedRecovery $Path;return}
+    if($env:ROO_INDUSTRIES_HARNESS_ROOT -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq $env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Path 'recovery' $Lifetime -Exclusive|Out-Null;Set-Acl -LiteralPath $Path -AclObject $acl;Assert-SealedRecovery $Path;return}
     $bytes=$acl.GetSecurityDescriptorBinaryForm()
     $descriptor=[Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)
     $size=if([IntPtr]::Size -eq 8){24}else{12};$offset=if([IntPtr]::Size -eq 8){8}else{4}
@@ -580,7 +581,7 @@ function Get-RecoveryRegistry([string]$Root) {
 }
 function New-RecoveryScope($State) {
     Assert-RecoveryEvidenceParent
-    New-SealedDirectory $backup
+    New-SealedDirectory $backup 'retained'
     $folders=foreach($name in Get-RecoveryNames){$p=Join-Path $local $name;$lines=@(Get-TreeFingerprint $p);if($lines[0] -cne '<missing>'){Copy-VerifiedTree $p (Join-Path $backup $name) -SealTarget|Out-Null};[ordered]@{name=$name;expected=$lines}}
     $registry=@(Get-RecoveryRegistry $rooHklm)+@(Get-RecoveryRegistry $stateKey)
     $exports=foreach($pair in @(@($rooHklm,'hklm-roo-industries.reg'),@($stateKey,'tweak-state.reg'))){$p=Join-Path $backup $pair[1];$before=Get-RegistryFingerprint $pair[0];if($before -cne '<absent>'){$r=Invoke-Native reg.exe @('export',$pair[0],$p,'/y');if($r.Exit -ne 0){throw 'Registry export failed'};Assert-RecoveryEqual @($before) @(Get-RegistryFingerprint $pair[0]) 'registry drift during export';[ordered]@{file=$pair[1];hash=(Get-FileHash -LiteralPath $p).Hash}}}

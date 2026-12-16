@@ -1632,8 +1632,10 @@ function Test-ScenarioCleanupMarkerIsolation {
     $key='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
     $name=(Join-Path $sameLeaf 'other-rules').ToUpperInvariant()
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $created=$script:createdGovernorRoots
     try {
         New-ItemProperty -LiteralPath $key -Name $name -Value $sid -PropertyType String -ErrorAction Stop|Out-Null
+        $script:createdGovernorRoots=@()
         Exit-Scenario
         $markers=Get-Item -LiteralPath $key
         $ownPrefix=$script:scenarioRoot.TrimEnd('\').ToUpperInvariant()+'\'
@@ -1642,6 +1644,7 @@ function Test-ScenarioCleanupMarkerIsolation {
         Assert ((Test-Exact $markers.GetValue($name) $sid) -and $remaining.Count -eq 0) 'Cleanup removes its exact root markers while preserving another fixture with the same scenario leaf'
     } finally {
         Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue
+        $script:createdGovernorRoots=$created
         if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction Stop}
     }
 }
