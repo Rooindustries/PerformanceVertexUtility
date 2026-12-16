@@ -229,16 +229,19 @@ namespace RooIndustriesValidationOwnership {
 }
 function Get-CanonicalFramePath([string]$Path){
  $pending=[Collections.Generic.Stack[string]]::new()
- $cursor=[RooIndustriesValidationOwnership.Native]::FullPath($Path)
+ $cursor=$Path
+ if($cursor.StartsWith('\\?\',[StringComparison]::OrdinalIgnoreCase)){$cursor=[RooIndustriesValidationOwnership.Native]::Plain($cursor)}
+ $cursor=[RooIndustriesValidationOwnership.Native]::FullPath($cursor)
  $root=[IO.Path]::GetPathRoot($cursor)
  if($cursor.TrimEnd('\') -ine $root.TrimEnd('\')){$cursor=$cursor.TrimEnd('\')}else{$cursor=$root}
  while($true){
   try{$resolved=[RooIndustriesValidationOwnership.Native]::Canonical($cursor);break}
   catch [System.ComponentModel.Win32Exception]{
    if($_.Exception.NativeErrorCode -notin 2,3){throw}
-   $plain=[RooIndustriesValidationOwnership.Native]::Plain($cursor)
-   $leaf=[IO.Path]::GetFileName($plain.TrimEnd('\'))
-   $parent=[IO.Path]::GetDirectoryName($plain.TrimEnd('\'))
+   $plain=[RooIndustriesValidationOwnership.Native]::Plain($cursor).TrimEnd('\')
+   if($plain -match '^\\\\[^\\]+\\[^\\]+$'){$resolved=$plain;break}
+   $leaf=[IO.Path]::GetFileName($plain)
+   $parent=[IO.Path]::GetDirectoryName($plain)
    if(-not$parent -or -not$leaf){throw}
    $pending.Push($leaf)
    $cursor=$parent
@@ -259,16 +262,20 @@ function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Life
  $full=Get-CanonicalFramePath $Path
  $root=$full
  while($root){
-  if($root -match '^(?:\\\\\?\\)?C:\\RooBuild\\roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){
-   foreach($ledger in (Join-Path $root 'ledger.json'),(Join-Path $root 'ledger.json.previous')){
+  $trimmed=$root.TrimEnd('\')
+  $leaf=[IO.Path]::GetFileName($trimmed)
+  if($leaf -match '^roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){
+   foreach($ledger in (Join-Path $trimmed 'ledger.json'),(Join-Path $trimmed 'ledger.json.previous')){
     try{[void][IO.File]::GetAttributes($ledger);throw 'Harness directory ownership is unavailable.'}
     catch [IO.FileNotFoundException]{}
     catch [IO.DirectoryNotFoundException]{}
    }
   }
-  $parent=[IO.Path]::GetDirectoryName($root)
-  if(-not$parent -or $parent -ceq $root){break}
-  $root=$parent.TrimEnd('\')
+  $pathRoot=[IO.Path]::GetPathRoot($trimmed)
+  if($trimmed -match '^\\\\[^\\]+\\[^\\]+$' -or ($pathRoot -and $trimmed -ieq $pathRoot.TrimEnd('\'))){break}
+  $parent=[IO.Path]::GetDirectoryName($trimmed)
+  if(-not$parent -or $parent -ceq $trimmed){break}
+  $root=$parent
  }
  [IO.Directory]::CreateDirectory($Path)|Out-Null
 }

@@ -500,10 +500,17 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
             + "{'FRAME_LEDGER_PRESENT'}else{'NO_FRAME_LEDGER'}"
         )
         probe_result = invoke(host, machine, probe)
-        if probe_result.returncode != 0:
-            raise subprocess.CalledProcessError(probe_result.returncode, 'guest frame ledger probe',
+        returncode = probe_result.returncode
+        answer = probe_result.stdout.strip()
+    except Exception as error:
+        raise ValueError('Frame receipt refused: the guest ledger probe failed or was unclear.') from error
+    if returncode == 0 and answer == 'FRAME_LEDGER_PRESENT':
+        raise ValueError('Frame receipt refused: frame ledger present on the guest.')
+    try:
+        if returncode != 0:
+            raise subprocess.CalledProcessError(returncode, 'guest frame ledger probe',
                                                 output=probe_result.stdout, stderr=probe_result.stderr)
-        if probe_result.stdout.strip() != 'NO_FRAME_LEDGER':
+        if answer != 'NO_FRAME_LEDGER':
             raise ValueError('Unexpected guest ledger answer: ' + repr(probe_result.stdout))
     except Exception as error:
         raise ValueError('Frame receipt refused: the guest ledger probe failed or was unclear.') from error
