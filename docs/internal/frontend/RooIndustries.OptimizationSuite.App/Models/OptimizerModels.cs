@@ -108,6 +108,7 @@ public sealed class BulkRemovalJournal
     public string Status { get; set; } = "";
     public BulkRemovalPlan Plan { get; set; } = new();
     public List<BulkRemovalEntryState> Entries { get; set; } = new();
+    public List<IssueModel> Warnings { get; set; } = new();
 }
 
 public sealed record BulkRemovalReview(BulkRemovalPlan Plan, string PreviewPath, string Hash, string JournalPath);

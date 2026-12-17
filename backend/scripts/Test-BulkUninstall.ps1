@@ -541,6 +541,10 @@ function global:Get-FileHash {
     Assert ($resumedQueue.status -eq 'reboot-required' -and $resumedQueue.data.entries[1].attemptCount -eq 0) 'An earlier reboot recorded for the queue cannot clear a later remover restart requirement'
     $journal.entries[0].invocation.creationTimeFileTimeUtc=([datetime](Get-RooIndustriesBulkBootTime)).ToUniversalTime().AddMinutes(-1).ToFileTimeUtc().ToString()
     Write-RooIndustriesOperationJson $journal $a.JournalPath
+    $rebootClaim=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot);[IO.Directory]::CreateDirectory((Split-Path $rebootClaim -Parent))|Out-Null;[IO.File]::WriteAllText($rebootClaim,'')
+    $rebootKept=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Remove-Item -LiteralPath $rebootClaim
+    Assert ($rebootKept.status -eq 'needs-reconciliation' -and $rebootKept.data.entries[0].state -eq 'needs-reconciliation' -and $rebootKept.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and $rebootKept.data.entries[1].attemptCount -eq 0 -and -not(Test-Path $case.counter)) 'After the restart a removed app whose removal claim cannot be read stays open for Check again instead of asking for another restart'
     $afterReboot=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($afterReboot.status -eq 'ready' -and $afterReboot.data.entries[0].state -eq 'removed' -and -not(Test-Path $case.counter)) 'A boot after the remover creation time and absent registration reconcile without dispatching an uninstaller'
     $case=New-Case 'changed-registration';$a=$case.args
@@ -566,9 +570,16 @@ function global:Get-FileHash {
         $damagedPlan=$a.Clone();$damagedPlan.JournalPath=Join-Path $case.directory ($damaged.Key+'-claim.json')
         $damagedRun=Read-Result (& $runScript @damagedPlan)
         $damagedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $damagedPlan.JournalPath -AllowFixtureExecution -ConfirmApply)
-        Assert ($damagedRun.data.entries[0].state -eq 'failed-before-start' -and $damagedRun.data.entries[0].attemptCount -eq 0 -and $damagedDismiss.status -eq 'dismissed' -and $damagedDismiss.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and [IO.File]::ReadAllText($claimPath) -ceq $damaged.Value -and @(Get-Content $case.counter).Count -eq 1) "Another queue's $($damaged.Key) claim still blocks launching the app, and Start over clears the list and leaves that claim in place"
+        Assert ($damagedRun.data.entries[0].state -eq 'failed-before-start' -and $damagedRun.data.entries[0].attemptCount -eq 0 -and $damagedDismiss.status -eq 'dismissed' -and $damagedDismiss.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and (Read-RooIndustriesOperationJson $damagedPlan.JournalPath).data.warnings[0].target -ceq $claimPath -and [IO.File]::ReadAllText($claimPath) -ceq $damaged.Value -and @(Get-Content $case.counter).Count -eq 1) "Another queue's $($damaged.Key) claim still blocks launching the app, and Start over clears the list and leaves that claim in place"
     }
     [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+    $journalBytes=[IO.File]::ReadAllBytes($a.JournalPath);$markerBytes=[IO.File]::ReadAllBytes($case.markers[0])
+    Remove-Item -LiteralPath $case.markers[0];[IO.File]::WriteAllText($claimPath,'')
+    $keptCheck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+    $releasedCheck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Assert ($keptCheck.status -eq 'needs-reconciliation' -and $keptCheck.data.entries[0].state -eq 'needs-reconciliation' -and $keptCheck.data.entries[0].registrationAbsent -and $keptCheck.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and $releasedCheck.status -eq 'ready' -and $releasedCheck.data.entries[0].state -eq 'removed' -and $releasedCheck.data.entries[1].attemptCount -eq 0 -and -not(Test-Path -LiteralPath $claimPath)) 'Check again keeps a removed app open while its own removal claim cannot be read, and releases it once the claim reads again'
+    [IO.File]::WriteAllBytes($a.JournalPath,$journalBytes);[IO.File]::WriteAllBytes($case.markers[0],$markerBytes);[IO.File]::WriteAllBytes($claimPath,$claimBytes)
     $unconfirmed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution)
     Assert ($unconfirmed.status -eq 'preview' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over without confirmation changes nothing'
     $lease=Lock-RooIndustriesOperation $a.JournalPath

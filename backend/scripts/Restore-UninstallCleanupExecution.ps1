@@ -78,6 +78,8 @@ try {
     $fixtureOwner = if ($fixtureScope) { Get-RooIndustriesFixtureOwner $manifestPath } else { '' }
     $savedOwner = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' '')
     if ($savedOwner -and -not $savedOwner.Equals($fixtureOwner, [StringComparison]::OrdinalIgnoreCase)) { throw 'The test fixture changed after cleanup, so nothing was restored.' }
+    $backupOwner = $fixtureOwner
+    if ($fixtureScope -and -not $savedOwner -and -not $realSystemRollback) { $fixtureOwner = if ($fixtureRoot) { Get-RooIndustriesFixtureOwner $fixtureRoot } else { '' } }
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
         $fixtureRootInTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
@@ -90,10 +92,10 @@ try {
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })
     $conflicts = @($backups | Where-Object { ($realSystemRollback -or $fixtureRootInTemp) -and (Test-Path -LiteralPath ([string]$_.backupPath)) } | ForEach-Object {
-        if (-not @(Get-RooIndustriesUninstallPropertyArray $_ 'kept').Count) { Get-RooIndustriesCleanupRestoreConflicts ([string]$_.backupPath) ([string]$_.source) ([string]$_.type) $fixtureOwner }
+        if (-not @(Get-RooIndustriesUninstallPropertyArray $_ 'kept').Count) { Get-RooIndustriesCleanupRestoreConflicts ([string]$_.backupPath) ([string]$_.source) ([string]$_.type) $fixtureOwner $backupOwner }
         else {
             foreach ($entry in @(Get-CleanupRestoreEntries $_)) {
-                if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($entry.source,$entry.target) }
+                if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $backupOwner @($entry.source); Assert-RooIndustriesFixtureEntry $fixtureOwner @($entry.target) }
                 if (-not $entry.folder) { Get-RooIndustriesCleanupRestoreConflicts $entry.source $entry.target 'file' }
                 elseif (Test-Path -LiteralPath $entry.target -PathType Leaf) { [pscustomobject]@{ target = $entry.target; reason = 'A file now exists where this folder was.' } }
             }
@@ -145,17 +147,17 @@ try {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesUninstallPropertyValue $backup 'source' '')
             $type = [string](Get-RooIndustriesUninstallPropertyValue $backup 'type' '')
-            if (((-not $realSystemRollback) -and -not (Test-CleanupRestorePathInsideRoot $target $fixtureRoot)) -or ($fixtureScope -and -not $fixtureOwner)) { throw "Restore target escaped fixture root: $target" }
-            if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($source,$target) }
+            if (((-not $realSystemRollback) -and -not (Test-CleanupRestorePathInsideRoot $target $fixtureRoot)) -or ($fixtureScope -and -not ($fixtureOwner -and $backupOwner))) { throw "Restore target escaped fixture root: $target" }
+            if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $backupOwner @($source); Assert-RooIndustriesFixtureEntry $fixtureOwner @($target) }
             if ((Test-RooIndustriesCleanupReparsePath $target) -or (Test-RooIndustriesCleanupReparsePath $source)) { throw 'Restore encountered a reparse path.' }
             $restoreStarted = $true
             Ensure-RooIndustriesUninstallDirectory (Split-Path $target -Parent)
-            if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($source,$target) }
+            if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $backupOwner @($source); Assert-RooIndustriesFixtureEntry $fixtureOwner @($target) }
             $left = @(Get-RooIndustriesUninstallPropertyArray $backup 'kept')
             if ($left.Count) {
                 $alreadyPresent = $true
                 foreach ($entry in @(Get-CleanupRestoreEntries $backup)) {
-                    if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($entry.source,$entry.target) }
+                    if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $backupOwner @($entry.source); Assert-RooIndustriesFixtureEntry $fixtureOwner @($entry.target) }
                     if (Test-RooIndustriesCleanupReparsePath $entry.target) { throw 'Restore encountered a reparse path.' }
                     if ($entry.folder) {
                         if (Test-Path -LiteralPath $entry.target -PathType Leaf) { throw "Restore target changed after cleanup: $($entry.target)" }
@@ -168,13 +170,13 @@ try {
                     }
                 }
             } elseif ($type -eq 'folder') {
-                $alreadyPresent = Copy-RooIndustriesCleanupRestoreTree $source $target $fixtureOwner
+                $alreadyPresent = Copy-RooIndustriesCleanupRestoreTree $source $target $fixtureOwner $backupOwner
             } else {
                 $alreadyPresent = Test-Path -LiteralPath $target
                 if ($alreadyPresent) {
                     if (-not (Test-RooIndustriesCleanupSameFile $source $target)) { throw "Restore target changed after cleanup: $target" }
                 } else {
-                    if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($source,$target) }
+                    if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $backupOwner @($source); Assert-RooIndustriesFixtureEntry $fixtureOwner @($target) }
                     [IO.File]::Copy($source, $target, $false)
                 }
             }

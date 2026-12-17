@@ -37,6 +37,12 @@ function Assert-BulkClaimPlanFixtureOnly($Plan,[string]$FixtureRoot,[string]$Uni
     })
     if($installed.Count){throw 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.'}
 }
+function Complete-BulkClaimRelease($Entry,$State) {
+    $kept=@(Remove-RooIndustriesBulkOwnedClaim $Entry $plan $JournalPath $claimRoot)
+    $result.warnings+=$kept
+    if($kept.Count -and $State.state -notin @('reboot-required','restart-initiated')){$State.state='needs-reconciliation';$State.error=$kept[0].message}
+    return $kept.Count -eq 0
+}
 $result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;changed=$false;data=$null;errors=@();warnings=@()}
 $lease=$null;$journal=$null
 $attemptsBefore=$null
@@ -89,6 +95,7 @@ try {
             }
             $result.warnings=@(foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot})
             $journal.status='dismissed'
+            $journal|Add-Member -NotePropertyName warnings -NotePropertyValue $result.warnings -Force
             $journal|Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue (Get-RooIndustriesUtcStamp) -Force
             Write-RooIndustriesOperationJson $journal $JournalPath
             $result.status='dismissed';$result.dryRun=$false;$result.changed=$true;$result.data=$journal
@@ -132,7 +139,7 @@ try {
                     if(-not(Test-RooIndustriesBulkRestartAfterInvocation $state.invocation)){continue}
                 }
                 if((Test-RooIndustriesBulkInvocationLive $state.invocation)){$state.state='needs-reconciliation';$state.error='The remover is still running or can''t be checked. Let it finish, then check again.';continue}
-                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;$result.warnings+=@(Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot)}
+                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){$state.registrationAbsent=$true;$state.state='needs-reconciliation';if(Complete-BulkClaimRelease $entry $state){$state.state='removed';$state.error=$null}}
                 else {$state.state='needs-reconciliation'}
                 continue
             }
@@ -146,7 +153,7 @@ try {
             if($null -ne $state.outcome -and $state.outcome.success) {
                 $state.registrationAbsent=-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)
                 if(-not $state.registrationAbsent -and -not $state.outcome.rebootRequired){$state.state='needs-reconciliation';$state.error='The remover reported success but the exact registration is still present.'}
-                if($state.registrationAbsent){$result.warnings+=@(Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot)}
+                if($state.registrationAbsent){$null=Complete-BulkClaimRelease $entry $state}
             }
             Write-RooIndustriesOperationJson $journal $JournalPath
             if($state.state -notin @('removed','already-absent') -or ($null -ne $state.outcome -and $state.outcome.stopQueue)) {
@@ -155,7 +162,7 @@ try {
         }
         if(@($journal.entries|Where-Object {-not $_.registrationAbsent -or $_.state -notin @('removed','already-absent')}).Count -eq 0){$journal.status='cleanup-review-required'}
         elseif($Action -eq 'Reconcile'){
-            $journal.status=if(@($journal.entries|Where-Object {$_.state -in @('reboot-required','restart-initiated')}).Count){'reboot-required'}elseif(@($journal.entries|Where-Object {$_.attemptCount -gt 0 -and -not $_.registrationAbsent}).Count){'needs-reconciliation'}else{'ready'}
+            $journal.status=if(@($journal.entries|Where-Object {$_.state -in @('reboot-required','restart-initiated')}).Count){'reboot-required'}elseif(@($journal.entries|Where-Object {$_.attemptCount -gt 0 -and -not ($_.registrationAbsent -and $_.state -in @('removed','already-absent'))}).Count){'needs-reconciliation'}else{'ready'}
         }
         $journal.updatedAtUtc=Get-RooIndustriesUtcStamp;Write-RooIndustriesOperationJson $journal $JournalPath
         $result.status=$journal.status;$result.data=$journal

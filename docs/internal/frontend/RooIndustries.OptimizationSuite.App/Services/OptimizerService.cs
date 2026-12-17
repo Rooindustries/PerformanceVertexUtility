@@ -130,7 +130,7 @@ public sealed partial class OptimizerService
         var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
             [("-Action", "Dismiss"), ("-JournalPath", journal), ("-ConfirmApply", true),
                 .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
-        if (string.Equals(FindLastJournal("removal"), journal, StringComparison.OrdinalIgnoreCase)) Forget("removal");
+        if (result.Warnings.Count == 0 && string.Equals(FindLastJournal("removal"), journal, StringComparison.OrdinalIgnoreCase)) Forget("removal");
         return result;
     }
 
@@ -139,7 +139,11 @@ public sealed partial class OptimizerService
         var journal = FindLastJournal("removal");
         if (journal is null) return null;
         var state = await ReadJournalAsync<BulkRemovalJournal>(journal) ?? throw new InvalidDataException("Saved removal state is empty.");
-        if (state.Status == "dismissed") { Forget("removal"); return null; }
+        if (state.Status == "dismissed")
+        {
+            state.Warnings.RemoveAll(warning => warning.Target is null || !File.Exists(warning.Target));
+            if (state.Warnings.Count == 0) { Forget("removal"); return null; }
+        }
         var preview = Path.Combine(Path.GetDirectoryName(journal)!, "preview.json");
         return new BulkRemovalSession(new BulkRemovalReview(state.Plan, preview, Hash(preview), journal), state);
     }

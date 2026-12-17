@@ -126,8 +126,8 @@ function Test-RooIndustriesCleanupSameFile {
 }
 
 function Get-RooIndustriesCleanupRestoreConflicts {
-    param([string]$Source, [string]$Target, [string]$Type, [string]$FixtureOwner='')
-    if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($Source,$Target) }
+    param([string]$Source, [string]$Target, [string]$Type, [string]$FixtureOwner='', [string]$BackupOwner=$FixtureOwner)
+    if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $BackupOwner @($Source); Assert-RooIndustriesFixtureEntry $FixtureOwner @($Target) }
     if ($Type -eq 'file') {
         if (Test-Path -LiteralPath $Target -PathType Container) {
             [pscustomobject]@{ target = $Target; reason = 'A folder now exists where this file was.' }
@@ -143,8 +143,8 @@ function Get-RooIndustriesCleanupRestoreConflicts {
         foreach ($child in Get-ChildItem -LiteralPath $Source -Force -Recurse:(!$FixtureOwner)) {
             $relative = $child.FullName.Substring($sourceRoot.Length).TrimStart('\', '/')
             $destination = Join-Path $Target $relative
-            if ($FixtureOwner -and $child.PSIsContainer) { Get-RooIndustriesCleanupRestoreConflicts $child.FullName $destination 'folder' $FixtureOwner; continue }
-            if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($child.FullName,$destination) }
+            if ($FixtureOwner -and $child.PSIsContainer) { Get-RooIndustriesCleanupRestoreConflicts $child.FullName $destination 'folder' $FixtureOwner $BackupOwner; continue }
+            if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $BackupOwner @($child.FullName); Assert-RooIndustriesFixtureEntry $FixtureOwner @($destination) }
             if ($child.PSIsContainer) {
                 if (Test-Path -LiteralPath $destination -PathType Leaf) {
                     [pscustomobject]@{ target = $destination; reason = 'A file now exists where this folder was.' }
@@ -157,7 +157,7 @@ function Get-RooIndustriesCleanupRestoreConflicts {
 }
 
 function Copy-RooIndustriesCleanupRestoreTree {
-    param([string]$Source, [string]$Target, [string]$FixtureOwner='')
+    param([string]$Source, [string]$Target, [string]$FixtureOwner='', [string]$BackupOwner=$FixtureOwner)
     if ((Test-RooIndustriesCleanupReparsePath $Source) -or (Test-RooIndustriesCleanupReparsePath $Target)) { throw 'Restore encountered a reparse path.' }
     if (Test-Path -LiteralPath $Target -PathType Leaf) { throw "Restore target changed after cleanup: $Target" }
     $alreadyPresent = Test-Path -LiteralPath $Target -PathType Container
@@ -165,9 +165,9 @@ function Copy-RooIndustriesCleanupRestoreTree {
     foreach ($child in Get-ChildItem -LiteralPath $Source -Force) {
         if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Restore encountered a reparse path.' }
         $destination = Join-Path $Target $child.Name
-        if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($child.FullName,$destination) }
+        if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $BackupOwner @($child.FullName); Assert-RooIndustriesFixtureEntry $FixtureOwner @($destination) }
         if ($child.PSIsContainer) {
-            if (-not (Copy-RooIndustriesCleanupRestoreTree $child.FullName $destination $FixtureOwner)) { $alreadyPresent = $false }
+            if (-not (Copy-RooIndustriesCleanupRestoreTree $child.FullName $destination $FixtureOwner $BackupOwner)) { $alreadyPresent = $false }
         } else {
             if (Test-RooIndustriesCleanupReparsePath $destination) { throw 'Restore encountered a reparse path.' }
             if (Test-Path -LiteralPath $destination) {

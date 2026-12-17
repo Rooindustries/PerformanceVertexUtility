@@ -147,7 +147,8 @@ public partial class BulkRemovalViewModel : ObservableObject
         try
         {
             var saved = await App.Operations.ReadLastRemovalAsync();
-            if (saved is not null)
+            if (saved?.State.Status == "dismissed") Detail = "The last list was cleared. " + KeptClaims(saved.State.Warnings);
+            else if (saved is not null)
             {
                 _review = saved.Review;
                 SetReview(saved.Review);
@@ -352,9 +353,11 @@ public partial class BulkRemovalViewModel : ObservableObject
         finally { Busy = false; }
     }
 
-    private static string? KeptClaims(OptimizerResult<BulkRemovalJournal> result)
+    private static string? KeptClaims(OptimizerResult<BulkRemovalJournal> result) => KeptClaims(result.Warnings);
+
+    private static string? KeptClaims(List<IssueModel> warnings)
     {
-        var files = result.Warnings.Where(warning => warning.Code == "BULK_CLAIM_UNREADABLE").Select(warning => warning.Target).ToList();
+        var files = warnings.Where(warning => warning.Code == "BULK_CLAIM_UNREADABLE").Select(warning => warning.Target).ToList();
         return files.Count == 0 ? null : "A saved removal record couldn't be read, so removing that app again stays blocked until you delete or repair this file: " + string.Join(", ", files);
     }
 

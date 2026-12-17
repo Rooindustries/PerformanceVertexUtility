@@ -99,6 +99,12 @@ static class BulkRemovalChecks
         App.Live.InstalledApps = apps;
         check(model.CanSelect && model.Detail.Contains("Press Refresh", StringComparison.Ordinal) && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal),
             "An app list that can't be fully read after Start over keeps the note naming the unreadable removal record");
+        var cleared = Journal("dismissed", ("registry:editor", "needs-reconciliation", false));
+        cleared.Warnings = [new() { Code = "BULK_CLAIM_UNREADABLE", Target = @"C:\fixture\.removal-claims\editor.json" }];
+        App.Operations.LastRemoval = Session(cleared); App.Operations.RemovalHistory = [(cleared.Status + "-journal.json", cleared)];
+        model = await Start();
+        check(model.CanSelect && !model.CanStartOver && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal) && Jargon(model.Detail) is null,
+            "Reopening the app after a Start over that kept an unreadable removal record still names the file to delete or repair");
 
         foreach (var status in new[] { "running", "canceled", "ready", "reboot-required" })
         {

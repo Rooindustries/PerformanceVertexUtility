@@ -152,6 +152,24 @@ try {
     if ($journal.fixtureOwner -eq $tempRoot -and $split.status -eq 'blocked' -and $splitGate.Count -eq 1 -and (Test-Path -LiteralPath $folderFile) -and (Test-Path -LiteralPath $fileTarget) -and -not (Test-Path -LiteralPath (Join-Path $splitRoot 'backup'))) {
         Add-Pass 'A cleanup fixture journal saves its test fixture, and backups in another test fixture are refused before anything is copied or deleted'
     } else { Add-Failure 'A cleanup fixture journal must save its test fixture, and backups in another test fixture must be refused before anything is copied or deleted' }
+    $legacyRoot = Join-Path $tempRoot 'roo-industries-legacy-split'
+    New-RooIndustriesFixtureFolder $legacyRoot
+    $legacySaved = Join-Path $legacyRoot 'backup\legacy.txt'
+    Write-FixtureFile $legacySaved 'legacy split payload'
+    $legacyManifest = Join-Path $legacyRoot 'backup\rollback-manifest.json'
+    $legacyTarget = Join-Path $tempRoot 'legacy-split.txt'
+    $strayTarget = Join-Path $legacyRoot 'stray.txt'
+    $legacyRuns = @(foreach ($target in @($strayTarget, $legacyTarget)) {
+        [pscustomobject]@{
+            schemaVersion = 1; productName = 'Roo Industries Optimization Suite'; actionId = 'apps.rollbackCleanup'; manifestId = 'legacy-split'
+            fixtureRoot = $tempRoot; backupRoot = (Split-Path $legacySaved -Parent); realSystemRollback = $false
+            fileBackups = @([pscustomobject]@{ source = $target; backupPath = $legacySaved; type = 'file'; copied = $true })
+        } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $legacyManifest -Encoding UTF8
+        ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $legacyManifest -ConfirmApply -AllowDisposableFixtureApply)
+    })
+    if ($legacyRuns[0].status -eq 'failed' -and -not (Test-Path -LiteralPath $strayTarget) -and $legacyRuns[1].status -eq 'success' -and [IO.File]::ReadAllText($legacyTarget) -ceq 'legacy split payload' -and (Test-Path -LiteralPath $legacySaved)) {
+        Add-Pass 'An earlier cleanup journal whose backups sit in another test fixture restores into its own fixture and never into the backup fixture'
+    } else { Add-Failure 'An earlier cleanup journal whose backups sit in another test fixture must restore into its own fixture and never into the backup fixture' }
     $nestedRoot = Join-Path $tempRoot 'roo-industries-nested-fixture'
     New-RooIndustriesFixtureFolder $nestedRoot
     $nestedFile = Join-Path $nestedRoot 'nested.txt'
