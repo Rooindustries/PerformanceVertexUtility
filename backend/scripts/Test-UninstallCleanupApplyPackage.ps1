@@ -393,6 +393,12 @@ try {
     $escapePath=Join-Path $case.root 'escape-rollback.json'; Write-Input $escape $escapePath
     $escaped=Read-Result (& $restoreScript -RollbackManifestPath $escapePath @realRestore)
     Assert ($escaped.status -eq 'failed' -and $escaped.dryRun -and $escaped.errors[0].message -like '*crosses into another test fixture*' -and -not (Test-Path -LiteralPath $outsideRoot)) 'A test restore whose target sits outside the test fixture is refused and puts nothing there' ($escaped | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    $case=New-Case 'ordinary-scope'; $a=$case.args; $store=Join-Path $case.root 'roo-industries-store'
+    New-RooIndustriesFixtureFolder $store
+    $a.DataRoot=Join-Path $outsideRoot 'data'; $a.BackupRoot=Join-Path $store 'backup'; $a.RollbackManifestPath=Join-Path $store 'backup\rollback.json'
+    $applied=Read-Result (& $applyScript @a)
+    $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($applied.status -eq 'success' -and $undone.status -eq 'success' -and (Get-Content $case.targets[1] -Raw).Trim() -eq 'original file') 'A cleanup outside fixture scope restores with the test marker even when its backup sits in a test fixture' ($undone | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'nested-fixture'; $a=$case.args
     $inner=Join-Path $case.targets[0] 'roo-industries-inner'
     New-RooIndustriesFixtureFolder $inner

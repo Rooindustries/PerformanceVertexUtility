@@ -276,7 +276,7 @@ try {
                 schemaVersion = 1; productName = $script:RooIndustriesUninstallProductName; actionId = 'apps.rollbackCleanup'
                 sourceManifestId = Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'manifestId' $null
                 appId = $appId; displayName = Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'displayName' $null
-                createdAtUtc = Get-RooIndustriesUninstallUtcStamp; fixtureRoot = ''; backupRoot = $resolvedBackupRoot
+                createdAtUtc = Get-RooIndustriesUninstallUtcStamp; fixtureRoot = ''; fixtureOwner = $fixtureOwner; backupRoot = $resolvedBackupRoot
                 restoreSupported = $true; realSystemRollback = $true; exactTargetAllowlist = @($targets)
                 officialPreviewSha256 = $officialInput.sha256; cleanupManifestSha256 = $cleanupInput.sha256
                 status = 'preparing'; executionStarted = $false; fileBackups = @(); deletedItems = @()

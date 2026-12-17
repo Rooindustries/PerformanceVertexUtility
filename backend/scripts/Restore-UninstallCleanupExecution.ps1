@@ -71,7 +71,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
-    $fixtureOwner = if ($FixtureMarkerKey) { Get-RooIndustriesFixtureOwner $manifestPath } else { '' }
+    $fixtureScope = $FixtureMarkerKey -and (Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' $null) -ne ''
+    $fixtureOwner = if ($fixtureScope) { Get-RooIndustriesFixtureOwner $manifestPath } else { '' }
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
     if ($AllowDisposableFixtureApply) {
@@ -104,7 +105,7 @@ try {
             (-not $allowed) -or (-not (Test-RooIndustriesCleanupPathWithin ([string]$_.backupPath) $backupRoot)) -or
                 (Test-RooIndustriesCleanupPathWithin $backupRoot $target) -or (Test-RooIndustriesCleanupReparsePath $target) -or
                 (Test-RooIndustriesCleanupReparsePath ([string]$_.backupPath)) -or ([string]$_.type -notin @('file','folder')) -or
-                ($FixtureMarkerKey -and (-not $fixtureOwner -or -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $target), [StringComparison]::OrdinalIgnoreCase) -or
+                ($fixtureScope -and (-not $fixtureOwner -or -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $target), [StringComparison]::OrdinalIgnoreCase) -or
                     -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $_.backupPath), [StringComparison]::OrdinalIgnoreCase)))
         })
         $gates = @(
@@ -141,7 +142,7 @@ try {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesUninstallPropertyValue $backup 'source' '')
             $type = [string](Get-RooIndustriesUninstallPropertyValue $backup 'type' '')
-            if (((-not $realSystemRollback) -and -not (Test-CleanupRestorePathInsideRoot $target $fixtureRoot)) -or ($FixtureMarkerKey -and -not $fixtureOwner)) { throw "Restore target escaped fixture root: $target" }
+            if (((-not $realSystemRollback) -and -not (Test-CleanupRestorePathInsideRoot $target $fixtureRoot)) -or ($fixtureScope -and -not $fixtureOwner)) { throw "Restore target escaped fixture root: $target" }
             if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($source,$target) }
             if ((Test-RooIndustriesCleanupReparsePath $target) -or (Test-RooIndustriesCleanupReparsePath $source)) { throw 'Restore encountered a reparse path.' }
             $restoreStarted = $true
