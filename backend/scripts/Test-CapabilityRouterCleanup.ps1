@@ -473,6 +473,10 @@ exit 0
     Write-OfficialPreviewFixture -Path $cleanupOfficialPath -Executable $allowedExecutablePath -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $shimPath, 'unused-cleanup-command') -AppId 'fixture:router-cleanup'
     Write-CleanupManifestFixture -Path $cleanupManifestPath -FixtureRoot $cleanupRoot -FolderTarget $folderTarget -FileTarget $fileTarget
     Write-InitialRollbackManifest -Path $rollbackManifestPath -FixtureRoot $cleanupRoot
+    $cleanupScan = Get-Content -LiteralPath (Join-Path $repoRoot 'backend\samples\leftover-scan-preview.sample.json') -Raw | ConvertFrom-Json
+    foreach ($item in @($cleanupScan.items | Where-Object { $_.type -in @('file', 'folder') })) { $item.target = Join-Path $script:FixtureData (([string]$item.itemId).Replace(':', '-')) }
+    New-Item -ItemType Directory -Path $script:FixtureData -Force | Out-Null
+    [IO.File]::WriteAllText([IO.Path]::GetFullPath((Get-RouteArgValue (Get-RouteSection $cleanupRoute 'preview') '-ScanPath')), ($cleanupScan | ConvertTo-Json -Depth 32), [Text.UTF8Encoding]::new($false))
 
     foreach ($capabilityId in $capabilityIds) {
         foreach ($action in @('status', 'explain')) {

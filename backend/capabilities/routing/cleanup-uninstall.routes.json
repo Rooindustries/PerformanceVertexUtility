@@ -134,7 +134,7 @@
         "script": "backend/scripts/New-CleanupDeletionManifest.ps1",
         "args": [
           "-ScanPath",
-          "backend/samples/leftover-scan-preview.sample.json",
+          "{cleanupFixtureRoot}/data/leftover-scan-preview.json",
           "-AllowFixtureExecution"
         ],
         "fixtureRootParam": "-FixtureDataRoot",
