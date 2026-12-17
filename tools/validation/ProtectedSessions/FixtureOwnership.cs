@@ -154,6 +154,8 @@ sealed class FixtureCopy(string source, string path)
     [DllImport("kernel32.dll",SetLastError=true)]static extern bool SetFileInformationByHandle(SafeFileHandle file,int kind,ref byte value,uint size);
 }
 
+sealed class FixtureExitedException(int pid, uint code, Exception inner) : InvalidOperationException("Fixture process " + pid + " exited with code 0x" + code.ToString("X8") + " before its command line could be read.", inner);
+
 sealed class FixtureProcess : IDisposable
 {
     readonly SafeProcessHandle handle;
@@ -167,7 +169,8 @@ sealed class FixtureProcess : IDisposable
     {
         Directory.CreateDirectory(evidence);
         this.pid=pid;this.handle = handle; Check(GetProcessTimes(handle, out var created, out _, out _, out _)); Creation = created;
-        var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString(); command = Command(handle);
+        var buffer = new StringBuilder(32768); var size = buffer.Capacity; Check(QueryFullProcessImageName(handle, 0, buffer, ref size)); image = buffer.ToString();
+        try { command = Command(handle); } catch (Exception error) when (Wait(0)) { Check(GetExitCodeProcess(handle, out var code)); throw new FixtureExitedException(pid, code, error); }
     }
     void Token()
     {
@@ -180,7 +183,7 @@ sealed class FixtureProcess : IDisposable
         Check(DuplicateHandle(GetCurrentProcess(), process.Handle, GetCurrentProcess(), out var held, 0, false, 2));
         try { var receipt=new FixtureProcess(held, process.Id, evidence);receipt.Token();if(persist)receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
     }
-    internal static FixtureProcess Create(string executable, string[] args, string? sddl, string evidence)
+    internal static FixtureProcess Create(string executable, string[] args, string? sddl, string evidence, string? ready = null)
     {
         var descriptor=IntPtr.Zero;if(sddl is not null)Check(ConvertStringSecurityDescriptorToSecurityDescriptor(sddl,1,out descriptor,IntPtr.Zero));
         try
@@ -188,7 +191,7 @@ sealed class FixtureProcess : IDisposable
             var attributes=new SecurityAttributes{length=Marshal.SizeOf<SecurityAttributes>(),descriptor=descriptor};var startup=new StartupInfo{size=Marshal.SizeOf<StartupInfo>()};
             Check(CreateProcess(executable,new StringBuilder(string.Join(" ",args.Prepend(executable).Select(arg=>"\""+arg+"\""))),ref attributes,IntPtr.Zero,false,0x08000000,IntPtr.Zero,null,ref startup,out var created));
             CloseHandle(created.thread);var held=new SafeProcessHandle(created.process,true);
-            try { var receipt=new FixtureProcess(held,created.id,evidence);receipt.Token();receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
+            try { for(var watch=Stopwatch.StartNew();ready is not null&&!File.Exists(ready)&&watch.Elapsed.TotalSeconds<30&&WaitForSingleObject(held,100)==258;){} var receipt=new FixtureProcess(held,created.id,evidence);receipt.Token();receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
         }
         finally { if(descriptor!=IntPtr.Zero)LocalFree(descriptor); }
     }
@@ -207,7 +210,7 @@ sealed class FixtureProcess : IDisposable
     {
         var handle = OpenProcess(0x101001, false, pid); if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); if (error == 87) return null; throw new Win32Exception(error); }
         if(WaitForSingleObject(handle,0)==0){handle.Dispose();return null;}
-        try { return new FixtureProcess(handle, pid, evidence); } catch { handle.Dispose(); throw; }
+        try { return new FixtureProcess(handle, pid, evidence); } catch (FixtureExitedException) { handle.Dispose(); return null; } catch { handle.Dispose(); throw; }
     }
     void Verify(string executable, string[] args, bool expectedElevation)
     {
@@ -225,6 +228,7 @@ sealed class FixtureProcess : IDisposable
     }
     internal bool Wait(int milliseconds) { var result = WaitForSingleObject(handle, checked((uint)milliseconds)); if (result == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error()); return result == 0; }
     internal static Action<int>? StopStepForTests;
+    internal static Action<int,int>? CommandStepForTests;
     internal void Stop()
     {
         Check(GetProcessTimes(handle, out var created, out _, out _, out _));
@@ -242,8 +246,13 @@ sealed class FixtureProcess : IDisposable
     internal static long Created(Process process) { Check(GetProcessTimes(process.SafeHandle, out var created, out _, out _, out _)); return created; }
     static string Command(SafeProcessHandle handle)
     {
-        NtQueryInformationProcess(handle, 60, IntPtr.Zero, 0, out var size); if (size < 16 || size > 1 << 20) throw new InvalidDataException("Native fixture command size invalid."); var memory = Marshal.AllocHGlobal(size);
-        try { var status = NtQueryInformationProcess(handle, 60, memory, size, out _); if (status < 0) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } finally { Marshal.FreeHGlobal(memory); }
+        for (var watch = Stopwatch.StartNew(); ; )
+        {
+            CommandStepForTests?.Invoke(0, GetProcessId(handle));
+            NtQueryInformationProcess(handle, 60, IntPtr.Zero, 0, out var size); if (size < 16 || size > 1 << 20) throw new InvalidDataException("Native fixture command size invalid."); var memory = Marshal.AllocHGlobal(size);
+            CommandStepForTests?.Invoke(1, GetProcessId(handle));
+            try { var status = NtQueryInformationProcess(handle, 60, memory, size, out _); if (status >= 0) { var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } if (status != unchecked((int)0x8000000D) || watch.ElapsedMilliseconds >= 2000 || WaitForSingleObject(handle, 50) != 258) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); } finally { Marshal.FreeHGlobal(memory); }
+        }
     }
     static string[] Arguments(string command) { var pointer = CommandLineToArgvW(command, out var count); if (pointer == IntPtr.Zero) throw new Win32Exception(); try { return Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))!).ToArray(); } finally { LocalFree(pointer); } }
     static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
@@ -260,6 +269,8 @@ sealed class FixtureProcess : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target, out SafeProcessHandle copy, uint access, bool inherit, uint options);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(SafeProcessHandle process, uint exit);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
+    [DllImport("kernel32.dll")] static extern int GetProcessId(SafeProcessHandle process);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll",SetLastError=true)]static extern bool DuplicateToken(SafeAccessTokenHandle token,int level,out SafeAccessTokenHandle copy);
@@ -284,9 +295,10 @@ static class StandardFixtureHolder
         var probe=probeRead?"@whoami /user /fo csv >\""+Path.Combine(directory,"holder-user.csv")+"\"\r\n@powershell.exe -NoProfile -NonInteractive -Command \"try { [IO.File]::OpenRead("+RooIndustries.Optimizer.RuntimeEnvironment.PowerShellLiteral(dll)+").Dispose(); 'readable'; exit 0 } catch { $_.Exception.InnerException.GetType().FullName; $_.Exception.Message; exit 9 }\" >\""+Path.Combine(directory,"holder-source-read.txt")+"\" 2>&1\r\n@if errorlevel 9 (echo denied) else (echo readable) >\""+Path.Combine(directory,"holder-source-read.exit")+"\"\r\n":"";
         File.WriteAllText(script, probe+"@\"" + dotnet + "\" \"" + dll + "\" --hold-lock \"" + path + "\" \"" + ready + "\" \"" + stop + "\"\r\n");
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, Arguments = "/trustlevel:0x20000 \"cmd.exe /d /c \"" + script + "\"\"" };
-        using var starter = Process.Start(info) ?? throw new InvalidOperationException("runas did not start"); using var owned = FixtureProcess.Started(starter, evidence); var output = starter.StandardOutput.ReadToEndAsync(); var errors = starter.StandardError.ReadToEndAsync();
+        using var starter = Process.Start(info) ?? throw new InvalidOperationException("runas did not start"); using var owned = Owned(); var output = starter.StandardOutput.ReadToEndAsync(); var errors = starter.StandardError.ReadToEndAsync();
         var watch = Stopwatch.StartNew(); try { while (!File.Exists(ready)) { if (watch.Elapsed.TotalSeconds >= seconds) throw new TimeoutException("The standard-token lock holder did not start; runas " + (starter.HasExited ? "exit " + starter.ExitCode + " " + output.GetAwaiter().GetResult() + errors.GetAwaiter().GetResult() : "is still running")); Thread.Sleep(100); } return FixtureProcess.Ready(ready, dotnet, [dll, "--hold-lock", path, ready, stop], false, evidence); }
-        catch { FixtureScope.Finish(()=>owned.Stop(),()=>SignalStop(directory));throw; }
-        finally { owned.Stop(); }
+        catch { FixtureScope.Finish(()=>owned?.Stop(),()=>SignalStop(directory));throw; }
+        finally { owned?.Stop(); }
+        FixtureProcess? Owned() { try { return FixtureProcess.Started(starter, evidence); } catch (FixtureExitedException) { return null; } }
     }
 }

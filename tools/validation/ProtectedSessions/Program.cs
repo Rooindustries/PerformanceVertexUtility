@@ -86,6 +86,12 @@ try{
   if(stopError is null&&actor.HasExited)Console.WriteLine("PASS "+stopText);else{Console.WriteLine("FAIL "+stopText+": "+stopError);stopFailures.Add(stopStep.ToString());}
  }
  Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
+ foreach(var readStep in new[]{0,1}){
+  FixtureProcess.CommandStepForTests=(at,pid)=>{if(at==readStep){using var ended=Process.GetProcessById(pid);ended.Kill();ended.WaitForExit();}};
+  string? exitedError=null;
+  try{using var early=FixtureProcess.Create(Path.Combine(Environment.SystemDirectory,"PING.EXE"),["-n","300","127.0.0.1"],null,evidence);}catch(FixtureExitedException error){exitedError=error.Message+" ("+error.InnerException?.Message+")";}finally{FixtureProcess.CommandStepForTests=null;}
+  Check(exitedError?.Contains("exited with code 0xFFFFFFFF")==true,"A started fixture that ends at command read step "+readStep+" is reported as exited with its exit code"+(exitedError is null?"":": "+exitedError));
+ }
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
  launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start");
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;
@@ -109,7 +115,7 @@ try{
  var otherBin=Directory.CreateDirectory(Path.Combine(root,"same-name")).FullName;var otherGame=Path.Combine(otherBin,Path.GetFileName(gamePath));
  foreach(var file in Directory.GetFiles(bin,"*.dll").Concat(Directory.GetFiles(bin,"*.json")))File.Copy(file,Path.Combine(otherBin,Path.GetFileName(file)));File.Copy(gamePath,otherGame);
  Environment.SetEnvironmentVariable("DOTNET_ROOT_X64",Path.GetDirectoryName(dotnet));var sid=System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
- foreach(var refusing in new[]{true,false}){var folder=Directory.CreateDirectory(Path.Combine(root,refusing?"same-name-refusing":"same-name-plain")).FullName;sameName.Add((FixtureProcess.Create(otherGame,["--game",folder,"none"],refusing?"D:(D;;0x200;;;"+sid+")(A;;0x1FFFFF;;;"+sid+")(A;;0x1FFFFF;;;BA)(A;;0x1FFFFF;;;SY)":null,evidence),folder));Until(()=>File.Exists(Path.Combine(folder,"ready.json")),"Same-name program did not start");}
+ foreach(var refusing in new[]{true,false}){var folder=Directory.CreateDirectory(Path.Combine(root,refusing?"same-name-refusing":"same-name-plain")).FullName;sameName.Add((FixtureProcess.Create(otherGame,["--game",folder,"none"],refusing?"D:(D;;0x200;;;"+sid+")(A;;0x1FFFFF;;;"+sid+")(A;;0x1FFFFF;;;BA)(A;;0x1FFFFF;;;SY)":null,evidence,Path.Combine(folder,"ready.json")),folder));Until(()=>File.Exists(Path.Combine(folder,"ready.json")),"Same-name program did not start");}
  var refusingPid=OperationFiles.Read<JsonElement>(Path.Combine(root,"same-name-refusing","ready.json")).GetProperty("pid").GetInt32();bool refused=false;try{using var fresh=new ProcessTarget(refusingPid,readControls:["gpuPriority"]);}catch(RooIndustries.Optimization.CpuSets.NativeFailure failure)when(failure.Api=="OpenProcess"&&failure.NativeErrorCode==5){refused=true;}
  Check(refused,"One copy refuses a GPU-control handle, like a Windows service or protected program with that name");
  string? ended=null;var watch=Stopwatch.StartNew();while(ended is null&&watch.Elapsed.TotalSeconds<6){var live=State(target);if(worker.HasExited||live.Status!="armed"||live.Errors.Count!=0)ended=live.Status+": "+string.Join("; ",live.Errors);Thread.Sleep(250);}
