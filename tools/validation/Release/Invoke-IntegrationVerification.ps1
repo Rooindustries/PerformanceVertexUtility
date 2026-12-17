@@ -537,8 +537,8 @@ function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {
     $label=Protect-RecoveryText $Label
     $changed=Compare-Object @($Expected) @($Actual) -CaseSensitive|ForEach-Object {
         $change=$_
-        $row=[string]$change.InputObject;if($row.StartsWith('{"key":',[StringComparison]::Ordinal)){$value=ConvertFrom-Json $row;if($value.kind -cin 'Binary','None'){$bytes=[byte[]]@($value.value);$value.value=[ordered]@{length=$bytes.Length;sha256=(Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash};$row=ConvertTo-Json -InputObject $value -Depth 10 -Compress}}
-        $row=Protect-RecoveryText $row
+        $row=[regex]::Replace([string]$change.InputObject,'(\\*")kind\1:\1(Binary|None|Unknown)\1,\1value\1:\[((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:,(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9]))*)?\]',{param($m)$q=$m.Groups[1].Value;$bytes=[byte[]]@(if($m.Groups[3].Success){$m.Groups[3].Value.Split(',')});$q+'kind'+$q+':'+$q+$m.Groups[2].Value+$q+','+$q+'value'+$q+':{'+$q+'length'+$q+':'+$bytes.Length+','+$q+'sha256'+$q+':'+$q+(Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash+$q+'}'})
+        $parts=[regex]::Split($row,'(?<![0-9A-Za-z])([0-9A-Fa-f]{64})(?![0-9A-Za-z])');for($i=0;$i -lt $parts.Count;$i+=2){$parts[$i]=Protect-RecoveryText $parts[$i]};$row=-join $parts
         $side=if($change.SideIndicator -ceq '<='){'before'}else{'after'}
         Log ($side+' ['+$label+'] '+$row)|Out-Null
         1
