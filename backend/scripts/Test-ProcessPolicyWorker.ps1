@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
-. (Join-Path $PSScriptRoot 'Validation.Common.Process.ps1')
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -18,6 +18,7 @@ $taskName=$null;$moved=$null;$sessionActive=$false;$sessionRoot=$null;$watchOutp
 $resilienceRuleId=$null
 $limitedLaunches=New-Object System.Collections.Generic.List[object]
 $cleanupProblems=New-Object System.Collections.Generic.List[string]
+$createdGovernorRoots=@()
 $legacyRoot=Join-Path $root 'legacy rules\process-rules'
 $evidence=[ordered]@{startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;checks=New-Object System.Collections.Generic.List[object];measurements=[ordered]@{}}
 function Assert([bool]$Condition,[string]$Message){
@@ -173,6 +174,7 @@ function Invoke-Limited([string]$Script){
 }
 
 try {
+    $createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory | Out-Null
     if($LASTEXITCODE -ne 0){throw 'Policy host publish failed.'}
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o (Join-Path $hostDirectory 'session') | Out-Null
@@ -1049,8 +1051,13 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
         try {Stop-Fixture $probe} catch {$cleanupProblems.Add($_.Exception.Message);Write-Output ('Cleanup: '+$_)}
         $probe.Dispose()
     }
-    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    try {
+        $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+        if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_ -like ('*\'+(Split-Path $root -Leaf).ToUpperInvariant()+'\*')})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+    } finally {
+        $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+        if($governorRootsCleanupProblems -gt 0){ $cleanupProblems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems); Write-Output ('Cleanup: GovernorRoots cleanup count='+$governorRootsCleanupProblems) }
+    }
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
     $evidence.finishedAtUtc=[DateTime]::UtcNow.ToString('o')
     if($EvidencePath){[IO.File]::WriteAllText($EvidencePath,($evidence|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))}

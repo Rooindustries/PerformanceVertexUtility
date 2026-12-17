@@ -64,6 +64,7 @@ Process Launch(int number,string? launcherRoot=null,string? executable=null,stri
 void CheckGame(Process game,int number){Check(game.WaitForExit(20000)&&game.ExitCode==0,"Owned game fixture exits successfully");if(hardwareGpu){var result=OperationFiles.Read<JsonElement>(Path.Combine(root,"game-"+number,"gpu-result.json"));Check(result.GetProperty("Adapter").GetProperty("VendorId").GetInt32()==0x1002&&result.GetProperty("Adapter").GetProperty("DeviceId").GetInt32()==0x7550&&result.GetProperty("Dispatches").GetInt64()>0&&result.GetProperty("verified").GetArrayLength()==4,"Actual RX9070XT GPU work and independent output checks completed");}}
 double Captured(string target,Process game){var created=FixtureProcess.Created(game);var path=Path.Combine(target,"gpu-handles",game.Id+"-"+created+".transfer.json");Until(()=>File.Exists(path),"The game's GPU launch handle was not captured");var latency=(File.GetCreationTimeUtc(path)-DateTime.FromFileTimeUtc(created)).TotalMilliseconds;Console.WriteLine("MEASURE game "+game.Id+" captured "+latency.ToString("F1")+" ms after launch");return latency;}
 bool captureAvailable=false;
+int captureStatus=0;
 void Skip(string text)=>Console.WriteLine("SKIP "+text+" (this Windows build has no native launch capture)");
 void CaughtWithin(string target,Process game,string text){if(captureAvailable)Check(Captured(target,game)<=50,text);else Skip(text);}
 void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery-result.json")),"Recovery watcher did not finish");var state=State(target);Check(state.Status=="stopped"&&state.RegistryStatus=="restored"&&state.JobStatus=="cleared","Recovery reports cleared job and restored launch state");using var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe");Check(key is null,"Approved fixture IFEO image key is absent after restoration");Check(Oracle.Affinity(launcher!)==originalMask&&Oracle.Io(launcher!)==1&&Oracle.Memory(launcher!)==2,"Independent launcher oracle returns original controls");}
@@ -100,7 +101,9 @@ try{
  Check(File.Exists(Path.Combine(root,BrandCompatibility.LauncherLeasePrefix+plan.Launcher.ProcessId+"-"+plan.Launcher.CreationTimeFileTimeUtc+".lock")),"The session keeps its launcher lock inside the protected recovery folder");
  Check(!worker.HasExited&&State(target).JobStatus=="applied"&&worker.MainWindowHandle==IntPtr.Zero,"Worker is armed without an automatic expiry or visible window");
  File.Delete(preview);Check(State(target).Status=="armed","The session retains reviewed bytes independently of the caller preview file");
- captureAvailable=Oracle.BasicProcessesAvailable();Console.WriteLine("MEASURE native launch capture available: "+captureAvailable);
+ captureAvailable=Oracle.BasicProcessesAvailable(out captureStatus);
+ Console.WriteLine("MEASURE native launch capture available: "+captureAvailable);
+ if(!captureAvailable)Console.WriteLine(Oracle.CaptureEnvironment(captureStatus));
  using var capture=captureAvailable?new CaptureThread(worker):null;var waiting=capture?.Measure(()=>Thread.Sleep(5000));if(waiting is not null)Console.WriteLine("MEASURE armed, no game: "+waiting);
  Check(Directory.Exists(Path.Combine(target,"gpu-handles"))==captureAvailable,captureAvailable?"GPU launch capture watches for the game":"Without Windows' basic process list the session keeps the fresh-handle route");
  var otherBin=Directory.CreateDirectory(Path.Combine(root,"same-name")).FullName;var otherGame=Path.Combine(otherBin,Path.GetFileName(gamePath));
@@ -327,7 +330,39 @@ static class Fixtures{
  public static void Game(string root,string mode){using var self=Process.GetCurrentProcess();using var gpu=mode=="gpu"?new GpuWorkload(0x1002,0x7550,16384,256):null;DateTime? reset=mode=="reset-priority"?DateTime.UtcNow.AddSeconds(3):null;OperationFiles.Write(Path.Combine(root,"ready.json"),new{pid=self.Id,creationTimeFileTimeUtc=FixtureProcess.Created(self).ToString(),administrator=true,adapter=gpu?.Adapter});var until=DateTime.UtcNow.AddMinutes(8);while(!File.Exists(Path.Combine(root,"stop"))&&DateTime.UtcNow<until){gpu?.Run(1);if(reset is {} at&&DateTime.UtcNow>=at){var before=self.PriorityClass.ToString();self.PriorityClass=ProcessPriorityClass.Normal;File.WriteAllText(Path.Combine(root,"priority-reset.json"),JsonSerializer.Serialize(new{before,after="Normal"}));reset=null;}Thread.Sleep(10);}if(gpu is not null)File.WriteAllText(Path.Combine(root,"gpu-result.json"),JsonSerializer.Serialize(new{gpu.Adapter,gpu.Dispatches,verified=gpu.VerifyOutput()}));}
 }
 static class Oracle{
- public static bool BasicProcessesAvailable(){const int size=8*1024*1024;var buffer=Marshal.AllocHGlobal(size);try{int status=NtQuerySystemInformation(252,buffer,size,out var needed);if(status==unchecked((int)0xC0000002)||status==unchecked((int)0xC0000003))return false;if(status!=0||needed>size)throw new Exception("Basic process list "+status.ToString("X8"));for(var offset=0;;){if(Marshal.ReadIntPtr(buffer,offset+8).ToInt64()==Environment.ProcessId)return true;var next=Marshal.ReadInt32(buffer,offset);if(next==0)throw new Exception("Basic process list did not include this process");offset=checked(offset+next);}}finally{Marshal.FreeHGlobal(buffer);}}
+ public static bool BasicProcessesAvailable()=>BasicProcessesAvailable(out _);
+ public static bool BasicProcessesAvailable(out int status){
+  const int size=8*1024*1024;var buffer=Marshal.AllocHGlobal(size);
+  try{
+   status=NtQuerySystemInformation(252,buffer,size,out var needed);
+   if(status==unchecked((int)0xC0000002)||status==unchecked((int)0xC0000003))return false;
+   if(status!=0||needed>size)throw new Exception("Basic process list "+status.ToString("X8"));
+   for(var offset=0;;){
+    if(Marshal.ReadIntPtr(buffer,offset+8).ToInt64()==Environment.ProcessId)return true;
+    var next=Marshal.ReadInt32(buffer,offset);
+    if(next==0)throw new Exception("Basic process list did not include this process");
+    offset=checked(offset+next);
+   }
+  }finally{Marshal.FreeHGlobal(buffer);}
+ }
+ public static string CaptureEnvironment(int status){
+  var name=status switch{
+   unchecked((int)0xC0000003)=>"STATUS_INVALID_INFO_CLASS",
+   unchecked((int)0xC0000002)=>"STATUS_NOT_IMPLEMENTED",
+   _=>throw new ArgumentOutOfRangeException(nameof(status))
+  };
+  using var version=Registry.LocalMachine.OpenSubKey(
+   @"SOFTWARE\Microsoft\Windows NT\CurrentVersion",false)
+   ??throw new InvalidOperationException("Windows version data is unavailable");
+  var culture=System.Globalization.CultureInfo.InvariantCulture;
+  var build=Convert.ToString(version.GetValue("CurrentBuildNumber"),culture)
+   ??throw new InvalidOperationException("Windows build data is unavailable");
+  var ubr=Convert.ToString(version.GetValue("UBR"),culture)
+   ??throw new InvalidOperationException("Windows update build data is unavailable");
+  var hex=status.ToString("X8",culture);
+  return $"ENVIRONMENT native launch capture unavailable: class 252 returned {name} "
+   +$"(0x{hex}) on Windows 10.0.{build}.{ubr}";
+ }
  public static int Io(int pid){using var p=Limited(pid);int value=0;var status=NtQueryInformationProcess(p.DangerousGetHandle(),33,ref value,4,IntPtr.Zero);if(status<0)throw new Exception("IO query "+status.ToString("X8"));return value;}
  public static ulong Affinity(int pid){using var p=Limited(pid);if(!GetProcessAffinityMask(p.DangerousGetHandle(),out var value,out _))throw new System.ComponentModel.Win32Exception();return value.ToUInt64();}
  static Microsoft.Win32.SafeHandles.SafeProcessHandle Limited(int pid){var p=OpenProcess(0x1000,false,pid);if(p.IsInvalid)throw new System.ComponentModel.Win32Exception();return p;}

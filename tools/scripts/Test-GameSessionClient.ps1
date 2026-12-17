@@ -1,5 +1,10 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE, [ValidateSet('','launch-profiles','session-recovery','cleanup-failure','recovery-completion','launch-profile-same-name','launch-preset-session')][string]$Mode='')
 $ErrorActionPreference='Stop'
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'backend/scripts/Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if(-not $DotNetPath){$candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe';$DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 & $DotNetPath run --project (Join-Path $root 'tools/validation/ClientBoundary/ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -- $root --game-session-display
@@ -20,3 +25,8 @@ try{
     if($LASTEXITCODE -ne 0){throw ('Game-session client checks failed: '+$suite)}
 }
 finally{$env:DOTNET_ROOT_X64=$previousRuntimeRoot}
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

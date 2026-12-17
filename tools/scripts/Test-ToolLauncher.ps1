@@ -1,5 +1,10 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('All','Fallback')][string]$Scenario='All',[string]$EvidencePath)
 $ErrorActionPreference='Stop'
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'backend\scripts\Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-tool-cli-'+[guid]::NewGuid().ToString('N'))
@@ -17,3 +22,8 @@ try {
     & $DotNetPath run --project (Join-Path $root 'tools\validation\ToolLauncher\ToolLauncher.csproj') --configuration Release -- $fixture
     if($LASTEXITCODE -ne 0){throw 'Tool launcher checks failed'}
 } finally {Remove-Item Env:ROO_INDUSTRIES_TOOL_LAUNCHER_SCENARIO,Env:ROO_INDUSTRIES_TOOL_LAUNCHER_EVIDENCE -ErrorAction SilentlyContinue;Remove-Item -LiteralPath $fixture -Recurse -Force}
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

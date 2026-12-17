@@ -11,6 +11,55 @@ static class DataRootHarness
 {
     public static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
+    public static IDisposable CreateRegistryFixture()
+    {
+#if GOVERNOR_TEST_HOOKS
+        return new RegistryFixtureScope(
+            @"Software\RooIndustriesOptimizerCoreFixture-" + Guid.NewGuid().ToString("N"));
+#else
+        throw new InvalidOperationException("Data-root checks require GovernorTestHooks=true.");
+#endif
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private sealed class RegistryFixtureScope : IDisposable
+    {
+        private const string Variable = "ROO_INDUSTRIES_TEST_REGISTRY_ROOT";
+        private readonly OwnedRegistryKey machineKey;
+        private readonly OwnedRegistryKey userKey;
+        private readonly string? previous;
+
+        public RegistryFixtureScope(string root)
+        {
+            previous = Environment.GetEnvironmentVariable(Variable);
+            machineKey = OwnedRegistryKey.Create(Registry.LocalMachine, root);
+            OwnedRegistryKey? currentUserKey = null;
+            try
+            {
+                currentUserKey = OwnedRegistryKey.Create(Registry.CurrentUser, root);
+                Environment.SetEnvironmentVariable(Variable, root);
+                userKey = currentUserKey;
+            }
+            catch
+            {
+                currentUserKey?.Dispose();
+                machineKey.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { Environment.SetEnvironmentVariable(Variable, previous); }
+            finally
+            {
+                try { userKey.Dispose(); }
+                finally { machineKey.Dispose(); }
+            }
+        }
+    }
+#endif
+
     public static string Name(string label) => "RooIndustriesDataFix-" + label + "-" + Guid.NewGuid().ToString("N")[..12];
 
 #if GOVERNOR_TEST_HOOKS
@@ -141,7 +190,7 @@ static class DataRootHarness
     public static void Forget(params string[] paths)
     {
         using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-        using var suspended = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true);
+        using var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey, true);
         foreach (var path in paths)
         {
             var name = PolicyRootSecurity.MarkerName(path);

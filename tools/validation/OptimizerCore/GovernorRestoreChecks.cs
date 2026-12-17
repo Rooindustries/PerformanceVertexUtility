@@ -668,6 +668,7 @@ static class GovernorRestoreChecks
             }
             return run.Result;
         }
+        var previous = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT");
         using var owned = OwnedRegistryKey.Create(Registry.LocalMachine, fixture);
         try
         {
@@ -755,7 +756,7 @@ static class GovernorRestoreChecks
         finally
         {
             Clean(store, probe, rule);
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previous);
         }
     }
 #endif

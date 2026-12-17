@@ -24,9 +24,21 @@ $runner=Join-Path $source 'tools\validation\Release\Invoke-IntegrationVerificati
 $tokens=$null;$parseErrors=$null
 $runnerAst=[Management.Automation.Language.Parser]::ParseFile($runner,[ref]$tokens,[ref]$parseErrors)
 if($parseErrors.Count){throw 'Runner parser errors'}
-$runAst=@($runnerAst.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -ceq 'Run'},$false))
-if($runAst.Count -ne 1){throw 'Expected one real Run function'}
-Invoke-Expression $runAst[0].Extent.Text
+$functionNames=@('Resolve-SkipRules','Run')
+$runnerFunctions=@($runnerAst.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst] -and
+    $a.Name -in $functionNames},$false))
+$loadedNames=@($runnerFunctions|ForEach-Object {$_.Name}|Select-Object -Unique)
+if($runnerFunctions.Count -ne $functionNames.Count -or
+    $loadedNames.Count -ne $functionNames.Count){throw 'Expected one real skip rule and Run function'}
+foreach($function in $runnerFunctions){Invoke-Expression $function.Extent.Text}
+$skipNames=@('$knownSkips','$captureSkipSuffix','$captureEnvironmentPattern')
+$assignments=@($runnerAst.EndBlock.Statements|Where-Object {
+    $_ -is [Management.Automation.Language.AssignmentStatementAst] -and
+        $_.Left.Extent.Text -cin $skipNames
+})
+if($assignments.Count -ne $skipNames.Count -or
+    @($assignments.Left.Extent.Text|Select-Object -Unique).Count -ne $skipNames.Count){throw 'Missing runner rules'}
+foreach($assignment in $assignments){. ([scriptblock]::Create($assignment.Extent.Text))}
 $text=Get-Content -Raw -LiteralPath $helper
 $helperAst=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$parseErrors)
 if($parseErrors.Count){throw 'Helper parser errors'}

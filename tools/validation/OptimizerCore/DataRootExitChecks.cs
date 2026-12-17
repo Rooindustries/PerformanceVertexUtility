@@ -635,13 +635,13 @@ static partial class DataFolderChecks
         {
             PolicyRootSecurity.Secure(lost, DataFolder.Kind);
             var lostMarker = PolicyRootSecurity.MarkerName(lost);
-            using (var suspended = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true))
+            using (var suspended = Registry.LocalMachine.CreateSubKey(DataFolder.SuspendKey, true))
                 suspended.SetValue(lostMarker, "{\"tasks\":[],\"timer\":false,\"operations\":" + System.Text.Json.JsonSerializer.Serialize(Path.Combine(lost, "operations")) + "}");
             using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)) markers!.DeleteValue(lostMarker);
             string? refused = null;
             try { typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])!.Invoke(null, [lost]); }
             catch (System.Reflection.TargetInvocationException error) when (error.InnerException is InvalidDataException inner && RooIndustries.Storage.Publication.Refusal(inner) == RooIndustries.Storage.LockRecordProblem.Missing) { refused = inner.Message; }
-            using var kept = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove");
+            using var kept = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey);
             check(refused is not null && kept?.GetValue(lostMarker) is string, "A move to finish on a data folder whose protection record was lost is refused as missing and kept, not finished as the current account: " + (refused is null ? "not refused" : "refused"));
         }
         finally { H.Forget(lost); H.Delete(lost); H.Sweep(lostId); }

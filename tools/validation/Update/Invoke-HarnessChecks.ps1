@@ -142,6 +142,11 @@ if($JournalOnly){
   Rejected 'incomplete rehearsal keeps all recovery authority before teardown' {CloseLongFrame $frame|Out-Null} {Test-HarnessPath $frame.ledger}
   Open-HarnessRun $frame.root $frame.root.Substring($frame.root.Length-32) $manifest $nonce
   Set-HarnessEntryState $state.id 'restored'
+  $kept=New-HarnessDirectory (Join-Path $frame.root 'recovery') 'recovery' 'retained'
+  $script:Harness=$main
+  Rejected 'retained verification backup survives frame teardown' {CloseLongFrame $frame|Out-Null} {[IO.Directory]::Exists((Get-HarnessLongPath $kept.identity.path))} 'Frame has retained recovery evidence; kept.'
+  Open-HarnessRun $frame.root $frame.root.Substring($frame.root.Length-32) $manifest $nonce
+  Remove-HarnessEntry $kept
   $script:Harness=$main;CloseLongFrame $frame|Out-Null
  }catch{$failure=$_}
  $script:Harness=$main

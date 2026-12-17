@@ -2,6 +2,11 @@ param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
 Write-Host 'BIOS page: create the disposable CLI folder'
 $root=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+. (Join-Path $root 'backend\scripts\Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-page-cli-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($fixture)|Out-Null
@@ -20,3 +25,8 @@ try {
 Write-Host 'BIOS page: remove the CLI fixture'
 try {Remove-Item -LiteralPath $fixture -Recurse -Force} catch {if(-not$failure){throw};throw ($failure.Exception.Message+' Later errors: '+$_.Exception.Message)}
 if($failure){throw $failure}
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

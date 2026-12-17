@@ -24,7 +24,7 @@ if((Split-Path $Work -Parent) -ine $runRoot -or (Split-Path $Work -Leaf) -cne ('
 $ownerPath=Join-Path $Work 'fixture-owner.json';$statePath=Join-Path $Work 'state.json'
 if($Phase -eq 'initialize'){
  if(Test-Path -LiteralPath $Work){throw 'Existing GI work retained; use its exact receipt or a fresh source frame'}
- Assert-GiProtected $runRoot;[IO.Directory]::CreateDirectory($Work)|Out-Null;Assert-GiProtected $Work
+ Assert-GiProtected $runRoot;New-FrameAwareDirectory $Work 'governor-fixture'|Out-Null;Assert-GiProtected $Work
  $owner=[ordered]@{protocol='roo-industries-gi-owner/v1';machine=$env:COMPUTERNAME;sid=$sid;fixtureId=$FixtureId;source=$Source;sourceManifestSha256=$SourceManifestSha256;work=$Work;directoryId=(Get-GiDirectoryId $Work)}
  [IO.File]::WriteAllText($ownerPath,($owner|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false));$OwnerSha256=(Get-FileHash -LiteralPath $ownerPath).Hash
  [IO.File]::WriteAllText($statePath,(@{protocol='roo-industries-gi/v1';fixtureId=$FixtureId;ownerSha256=$OwnerSha256;probes=@()}|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
