@@ -25,7 +25,7 @@ concurrency:
 jobs:
   linux:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.windows_only }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'boat' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
@@ -64,9 +64,13 @@ jobs:
         run: |
           python -m unittest discover -s tools/validation -p 'test_*.py'
           python -I tools/validation/Update/check_publish_guard.py --local-only --out "$RUNNER_TEMP/publish-guard.json"
+      - id: pwsh
+        name: Ensure PowerShell
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: bash .github/ensure-pwsh.sh
       - id: pssa
         name: Install PSScriptAnalyzer
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.pwsh.outcome == 'success' }}
         shell: pwsh
         run: |
           $import = {
@@ -208,7 +212,7 @@ jobs:
   verify-shards:
     needs: windows
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'boat' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
@@ -227,8 +231,12 @@ jobs:
         with:
           pattern: windows-validation-*
           path: shards
+      - id: pwsh
+        name: Ensure PowerShell
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.download.outcome == 'success' }}
+        run: bash .github/ensure-pwsh.sh
       - name: Every governor scenario ran in exactly one shard
-        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.download.outcome == 'success' && steps.pwsh.outcome == 'success' }}
         shell: bash
         run: |
           shopt -s globstar

@@ -14,7 +14,7 @@ concurrency:
 jobs:
   no-new-comments:
     name: no-new-comments
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'boat' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
