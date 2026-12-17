@@ -24,10 +24,13 @@ try {
     foreach($folder in 'tools','tools\validation','tools\validation\Governor','tools\validation\LoadTimes','backend','backend\scripts','backend\native','backend\native\ProcessOutput'){
         New-SealedDirectory (Join-Path $source $folder)
     }
+    New-SealedDirectory (Join-Path $source 'backend\native\Storage')
     $files=@{}
     foreach($name in @(
         'tools/validation/Governor/Test-GovernorInstalled.ps1'
         'tools/validation/LoadTimes/CleanupOwnership.Common.ps1'
+        'backend/native/Storage/RooIndustriesPublication.cs'
+        'backend/scripts/Invoke-GovernorSetup.ps1'
         'backend/scripts/BrandCompatibility.Common.ps1'
         'backend/scripts/Start-RooIndustriesHelper.cmd'
         'backend/native/ProcessOutput/RooIndustriesProcessStop.cs'
@@ -45,11 +48,12 @@ try {
     }
     $manifest|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $source 'source-verification.json') -Encoding UTF8
     foreach($run in @(
-        @{name='Test-GovernorOtherUserCleanup.ps1';passes=18;arguments=@('-OutDir',(Join-Path $fixture 'other-user'))},
+        @{name='Test-GovernorOtherUserCleanup.ps1';passes=20;arguments=@('-OutDir',(Join-Path $fixture 'other-user'))},
         @{name='Test-GovernorOtherUserInterrupted.ps1';passes=3;arguments=@()},
         @{name='Test-GovernorEnvironmentCleanup.ps1';passes=6;arguments=@('-Script',(Join-Path $PSScriptRoot 'GovernorScenarios\Launcher.ps1'),'-OutDir',(Join-Path $fixture 'environment'))},
         @{name='Test-GovernorFixtureCleanup.ps1';passes=3;arguments=@('-Script',(Join-Path $governor 'Test-GovernorSetupFallbacks.ps1'),'-OutDir',(Join-Path $fixture 'identity'))},
-        @{name='Test-InstalledFixtureOwnership.ps1';passes=15;arguments=@('-Source',$source,'-OutDir',(Join-Path $fixture 'installed'),'-ExpectedMachine',$env:COMPUTERNAME)}
+        @{name='Test-InstalledFixtureOwnership.ps1';passes=15;arguments=@('-Source',$source,'-OutDir',(Join-Path $fixture 'installed'),'-ExpectedMachine',$env:COMPUTERNAME)},
+        @{name='Test-SetupResumeUsers.ps1';passes=12;arguments=@('-Source',$source,'-OutDir',(Join-Path $fixture 'setup-resume'))}
     )){
         $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'))
         $start.Arguments=Join-RooIndustriesWindowsArguments (@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',(Join-Path $governor $run.name))+$run.arguments)

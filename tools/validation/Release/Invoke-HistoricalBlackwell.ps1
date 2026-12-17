@@ -2,7 +2,8 @@ param([Parameter(Mandatory=$true)][ValidateSet('Capture','Stage','Restore','Veri
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot 'HistoricalBlackwell.Common.ps1')
-Initialize-HistoricalBlackwell $Frame $Runner -ExpectedMachine $ExpectedMachine -ExpectedUserSid $ExpectedUserSid
+Initialize-HistoricalBlackwell $Frame $Runner -ExpectedMachine $ExpectedMachine `
+    -ExpectedUserSid $ExpectedUserSid -CurrentRunner (Join-Path $PSScriptRoot 'runner.ps1')
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $original=Join-Path $local 'Temp\roo-industries-integration-evidence\backup'

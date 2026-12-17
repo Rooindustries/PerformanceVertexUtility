@@ -3,6 +3,10 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if ([string]::IsNullOrWhiteSpace($DotNetPath)) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 $scenario = 'A Windows settings Apply whose check for PowerShell fails keeps its saved choices, runs no apply and names the failed check'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bounds-' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -16,3 +20,8 @@ try {
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

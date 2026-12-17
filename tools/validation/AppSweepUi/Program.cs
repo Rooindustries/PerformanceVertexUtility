@@ -14,6 +14,7 @@ void Check(bool condition, string message)
 }
 
 if (args is not ([] or ["firmware-fixture", _, _] or ["without-base-priority", "stop", _, _] or ["without-base-priority", "apply", _, _, _] or ["firmware", _] or ["governor-task", _, _, _, _, _, _]
+    or ["governor-records", _]
     or ["bug-report" or "game-session-presets" or "bug-report-account-forms" or "bug-report-folder" or "governor-actions"
         or "governor-left-as-set" or "action-order" or "poll-guard" or "process-undo" or "native-policy-undo" or "update-install" or "revisit"
         or "cleanup-run" or "game-tune-restore-skips" or "process" or "process-cores" or "game-session-setup" or "startup"
@@ -42,6 +43,12 @@ if (args is ["bug-report-account-forms"])
 }
 
 if (args is ["bug-report-folder"]) { await BugReportChecks.OpenFolderAsync(Check); Console.WriteLine($"Completed {count} bug report folder checks."); return; }
+
+if (args is ["governor-records", var recordRoot])
+{
+    await GovernorChecks.StrandedRecords(Check, recordRoot);
+    return;
+}
 
 if (args is ["governor-actions"])
 {

@@ -7,7 +7,8 @@ function Assert([bool]$Condition, [string]$Message) {
 }
 try {
     New-Item -ItemType Directory -Path $tempRoot | Out-Null
-    . $HarnessPath -Action ListModules -DataRoot $tempRoot | Out-Null
+    . $HarnessPath -Action ListModules -DataRoot ($tempRoot + [IO.Path]::DirectorySeparatorChar) | Out-Null
+    Assert ($DataRoot -ceq [IO.Path]::GetFullPath($tempRoot)) 'A trailing separator gives the same data root'
     # Only operating-system reads are replaced; the real Invoke-SmokeTest decides which checks apply.
     $script:bluetooth = @()
     $script:apps = @()

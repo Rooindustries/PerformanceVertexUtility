@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RooIndustries.Optimizer;
+using RooIndustries.Storage;
 
 string? root = null;
 try
@@ -14,7 +15,7 @@ try
     if (request.SchemaVersion != 1 || !request.Confirm || !Path.IsPathFullyQualified(request.SessionRoot)) throw new InvalidDataException("Incomplete confirmed session request.");
     root = Path.GetFullPath(request.SessionRoot);
     using var protectedRoot = OperationsFolder.LeaseContaining(root);
-    var catalog = OperationFiles.Read<JsonElement>(Path.Combine(request.RepoRoot, "backend", "profiles", "protected-processes.json"));
+    var catalog = OperationFiles.Read<JsonElement>(Path.Combine(RuntimeEnvironment.AppRoot(request.RepoRoot), "backend", "profiles", "protected-processes.json"));
     var excluded = catalog.GetProperty("protectedProcesses").EnumerateArray().SelectMany(item => item.GetProperty("names").EnumerateArray())
         .Select(name => new Regex("^" + Regex.Escape(name.GetString()!).Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))).ToArray();
     var engine = new ProtectedSessions(process => excluded.Any(pattern => pattern.IsMatch(Path.GetFileName(process.ExecutablePath))));
@@ -47,11 +48,15 @@ try
 }
 catch (Exception error)
 {
-    if (root is not null) OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() });
-    else Console.Error.WriteLine(error.Message);
+    var refused = Publication.Refusal(error) is not null;
+    var written = false;
+    if (root is not null && !refused)
+        try { OperationFiles.Write(Path.Combine(root, args.FirstOrDefault() == "watch" ? "watch-error.json" : "worker-error.json"), new { error = error.Message, type = error.GetType().Name, hresult = $"0x{error.HResult:X8}", detail = error.ToString() }, within: root); written = true; }
+        catch (Exception failure) when (Publication.Refusal(failure) is not null || failure is UnauthorizedAccessException) { refused = Publication.Refusal(failure) is not null; Console.Error.WriteLine(failure.Message); }
+    if (!written) Console.Error.WriteLine(error.Message);
     var startRoot = root ?? (args is ["run", var requestPath] && Path.IsPathFullyQualified(requestPath) ? Path.GetDirectoryName(Path.GetFullPath(requestPath)) : null);
     if (startRoot is not null && args.FirstOrDefault() == "run" && !File.Exists(Path.Combine(startRoot, "session.json"))) RemoveTask(startRoot);
-    Environment.ExitCode = 1;
+    Environment.ExitCode = refused ? 2 : 1;
 }
 
 static void RemoveTask(string root)

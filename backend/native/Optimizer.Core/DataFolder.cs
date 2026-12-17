@@ -11,7 +11,11 @@ namespace RooIndustries.Optimizer;
 public static class DataFolder
 {
     public const string NotProtected = "The app's data folder is not protected yet. Open the app as an administrator, then try again.";
-    public const string SuspendKey = @"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove";
+    public static string SuspendKey =>
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.RegistryRoot is { } root ? root + @"\SuspendedForMove" :
+#endif
+        @"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove";
 
     public static readonly ProtectedFolder Kind = new("app's data folder", "open the app again (its saved settings and undo history will be lost)",
         "The app's data folder could not be protected yet because Windows would not let the app move it. Something has a file inside it open: a File Explorer window showing the folder, a game launcher or another task from this app. Close those or restart Windows, then open the app again.",
@@ -54,7 +58,10 @@ public static class DataFolder
 
     public static bool Holds(string child) => string.Equals(Path.GetDirectoryName(PolicyRootSecurity.Normalize(child)), Root, StringComparison.OrdinalIgnoreCase);
 
-    public static bool Secured(string root) => PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) && PolicyRootSecurity.Problem(root, Kind, deep: false) is null;
+    public static bool Secured(string root) =>
+        PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root)) &&
+        !PolicyRootSecurity.Moving(PolicyRootSecurity.MarkerName(root)) &&
+        PolicyRootSecurity.Problem(root, Kind, deep: false) is null;
 
     public static string Ensure()
     {
@@ -76,14 +83,15 @@ public static class DataFolder
         {
             var root = Root;
             if (_lease is { Moved: false }) return root;
-            if (!_resumed) { _resumed = true; ResumeInterrupted(root); }
             if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root))) throw new UnauthorizedAccessException(NotProtected);
+            if (!_resumed) ResumeInterrupted(root);
             PolicyRootSecurity.RepairMarker(root);
             PolicyRootLease lease;
             try { lease = PolicyRootLease.Acquire(root, Kind, deep: false); }
             catch (Exception error) when (error is UnauthorizedAccessException or IOException) { throw new UnauthorizedAccessException(NotProtected + " (" + error.Message + ")", error); }
             _lease?.Dispose();
             _lease = lease;
+            _resumed = true;
             return root;
         }
     }
@@ -210,8 +218,13 @@ public static class DataFolder
     public static void ResumeInterrupted(string root)
     {
         var marker = PolicyRootSecurity.MarkerName(root);
+        if (PolicyRootSecurity.Moving(marker)) PolicyRootSecurity.Secure(root, Kind);
         if (Load(marker) is null) return;
-        using var mutex = new Mutex(false, PolicyRootSecurity.MutexName(marker));
+        if (!PolicyRootSecurity.Marked(marker))
+            throw RooIndustries.Storage.Publication.Refused(RooIndustries.Storage.LockRecordProblem.Missing,
+                "The data folder has a move to finish but no protection record. "
+                + "Open the app as an administrator to protect it again.");
+        using var mutex = RooIndustries.Storage.Publication.Open(marker);
         bool held;
         try { held = mutex.WaitOne(0); } catch (AbandonedMutexException) { held = true; }
         if (!held) return;

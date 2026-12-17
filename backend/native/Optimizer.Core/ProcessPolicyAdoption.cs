@@ -22,7 +22,7 @@ public static class ProcessPolicyAdoption
                 try { rule = OperationFiles.Read<SavedProcessRule>(path); }
                 catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or JsonException) { continue; }
                 if (!FromOtherName(rule.Owner, current)) continue;
-                OperationFiles.Write(path, rule with { Owner = current, Revision = Guid.NewGuid().ToString("N") });
+                OperationFiles.Write(path, rule with { Owner = current, Revision = Guid.NewGuid().ToString("N") }, within: store.Root);
                 adopted.Add(Path.GetFileName(path));
             }
         var discarded = false;

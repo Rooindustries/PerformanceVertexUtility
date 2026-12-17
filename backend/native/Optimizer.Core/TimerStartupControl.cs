@@ -109,6 +109,7 @@ public static class TimerStartupControl
         var confirmed = receipt.Phase == "created";
         if (receipt.Owner.Machine != Environment.MachineName || receipt.Owner.UserSid != sid || receipt.TaskName != (string)GetTaskProperty(registered, "Name")!)
             throw new InvalidDataException("The timer receipt does not match its Windows owner and task.");
+        using (new RooIndustries.Storage.Publication(ReceiptPath(root)))
         using (var receiptFile = NativeFiles.OpenFile(ReceiptPath(root)))
             if (NativeFiles.Info(receiptFile).Links != 1) throw new InvalidDataException("The timer startup receipt has another hard link.");
         var com = new List<object>();
@@ -142,6 +143,7 @@ public static class TimerStartupControl
         {
             var scriptPath = Path.Combine(root, "startup.ps1");
             if (!string.Equals(arguments, LegacyPrefix + scriptPath + "\"", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The timer action or trigger differs from the native definition.");
+            using var publication = new RooIndustries.Storage.Publication(scriptPath);
             using var scriptFile = NativeFiles.OpenFile(scriptPath);
             if (NativeFiles.Info(scriptFile).Links != 1) throw new InvalidDataException("The timer startup script has another hard link.");
             var bytes = File.ReadAllBytes(scriptPath);

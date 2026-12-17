@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -86,10 +87,24 @@ public sealed class ProtectedSessions
     private static string TaskSuffix(string root) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(root).ToLowerInvariant())))[..16];
     // A start can still change something only while its sign-in task can run a worker for it. A request whose task is gone, with nothing saved,
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
-    private static bool Starting(string root)
+    private static ProtectedSessionStatus StartStatus(string root)
     {
-        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) || File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return false;
-        return ScheduledTasks.Registered(StartTaskName(root)) is not false || ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false;
+        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) ||
+            File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return new(null, false, null);
+        if (ScheduledTasks.Registered(StartTaskName(root)) is not false ||
+            ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false)
+            return new(null, true, null);
+        try { Publication.CheckRecordedOwner(root); }
+        catch (Exception error) when (Publication.Refusal(error) is not null)
+        {
+            return new(null, false, error.Message);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+            System.Security.SecurityException or System.ComponentModel.Win32Exception)
+        {
+            return new(null, null, error.Message);
+        }
+        return new(null, false, null);
     }
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     private static readonly string[] StartupFields = ["cpuPriority", "ioPriority", "memoryPriority"];
@@ -210,7 +225,7 @@ public sealed class ProtectedSessions
     public ProtectedSessionStatus Status(string root)
     {
         var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root));
-        if (state is null) return new(null, Starting(root), null);
+        if (state is null) return StartStatus(root);
         VerifyReviewedState(root, state);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
         catch (Exception error) { return new(state, null, error.Message); }

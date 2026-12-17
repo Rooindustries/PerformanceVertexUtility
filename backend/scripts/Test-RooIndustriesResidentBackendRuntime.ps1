@@ -297,6 +297,7 @@ $frontendBefore = @(Get-FrontendProcessIds)
 $backendBefore = @(Get-BackendScriptHostProcesses)
 $stateBefore = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-resident-backend-runtime-$([guid]::NewGuid().ToString('N'))"
+$createdGovernorRoots = @()
 $cleanupDone = $false
 $governorStarted = $false
 $governor = $null
@@ -459,6 +460,7 @@ public sealed class RooIndustriesFileHold : IDisposable {
 }
 
 try {
+    $createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     $hostDirectory = Join-Path $tempRoot 'host'
@@ -1259,6 +1261,8 @@ try {
             Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if ($governorRootsCleanupProblems -gt 0) { Add-Failure "GovernorRoots cleanup count=$governorRootsCleanupProblems" }
 }
 
 Write-Host ''

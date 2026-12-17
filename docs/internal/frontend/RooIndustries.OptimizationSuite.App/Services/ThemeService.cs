@@ -56,50 +56,53 @@ public sealed class ThemeService
         SimpleModeChanged?.Invoke();
     }
 
-    public void SetSimpleMode(bool simple)
+    public string? SetSimpleMode(bool simple)
     {
         if (simple == SimpleMode)
         {
-            return;
+            return null;
         }
 
+        if (_settings.Set(SimpleModeKey, simple ? "1" : "0") is { } error) return error;
         SimpleMode = simple;
-        _settings.Set(SimpleModeKey, simple ? "1" : "0");
         SimpleModeChanged?.Invoke();
+        return null;
     }
 
-    public void SetReducedEffects(bool reduced)
+    public string? SetReducedEffects(bool reduced)
     {
         if (reduced == ReducedEffects)
         {
-            return;
+            return null;
         }
 
+        if (_settings.Set(EffectsKey, reduced ? "1" : "0") is { } error) return error;
         ReducedEffects = reduced;
-        _settings.Set(EffectsKey, reduced ? "1" : "0");
         EffectsChanged?.Invoke();
+        return null;
     }
 
-    public void SetTheme(string themeId)
+    public string? SetTheme(string themeId)
     {
         if (themeId == CurrentThemeId)
         {
-            return;
+            return null;
         }
 
         var option = Options.FirstOrDefault(o => o.Id == themeId);
         if (option is null)
         {
-            return;
+            return null;
         }
 
+        if (_settings.Set(ThemeKey, option.Id) is { } error) return error;
         Repaint(LiveTheme(), option);
         CurrentThemeId = option.Id;
 #if ROO_INDUSTRIES_TEST_HOOKS
         RecordThemeKeys("switch");
 #endif
-        _settings.Set(ThemeKey, option.Id);
         ThemeChanged?.Invoke();
+        return null;
     }
 
     private static ResourceDictionary LiveTheme()

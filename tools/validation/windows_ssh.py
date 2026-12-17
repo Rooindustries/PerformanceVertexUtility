@@ -141,6 +141,24 @@ def harness_tree_helpers():
     return native + text[text.index('function Get-HarnessLongPath('):text.index('function Test-HarnessVisiblePath(')]
 
 
+def interactive_ledger_probe(functions: str, receipt: dict):
+    root = Path(__file__).resolve().parents[2]
+    ownership = (root / 'tools/validation/LoadTimes/CleanupOwnership.Common.ps1').read_text()
+    start = ownership.index('function Get-CanonicalFramePath(')
+    end = ownership.find('\nfunction ', start + 1)
+    canonical_frame_path = ownership[start:end if end >= 0 else None]
+    native = functions[:functions.index('function Get-HarnessLongPath(')]
+    harness_path_helpers = functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
+    probe_helpers = 'function Get-HarnessLongPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Long($Path)}\n' + harness_path_helpers
+    return (
+        native + canonical_frame_path + '\n' + probe_helpers
+        + f"$frameRoot=Get-CanonicalFramePath {ps_literal(receipt['runRoot'])};"
+        + "if((Test-HarnessPath (Join-Path $frameRoot 'ledger.json')) -or "
+        + "(Test-HarnessPath (Join-Path $frameRoot 'ledger.json.previous')))"
+        + "{'FRAME_LEDGER_PRESENT'}else{'NO_FRAME_LEDGER'}"
+    )
+
+
 REMOTE_GUARDS = harness_tree_helpers() + r"""
 function Assert-PlainAncestry([string]$Path) {
  $p=(Get-HarnessPlainPath $Path)
@@ -343,8 +361,9 @@ $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($l|ConvertTo-Json -Depth 30));
 
 def enter_host_lease(host, machine, receipt):
     validate_receipt(machine, receipt)
-    body = ". " + ps_literal(receipt['stagingPath'] + '/tools/validation/Update/Harness.Common.ps1') + ";Open-HarnessRun " + " ".join(ps_literal(receipt[k]) for k in ('runRoot', 'frameId', 'manifestSha256')) + " " + ps_literal(receipt['frameId']) + ";Enter-HarnessHostLease"
-    return invoke(host, machine, body)
+    body = REMOTE_GUARDS + f"\n$m=Assert-FrameSourceSnapshot {ps_literal(receipt['stagingPath'])} {ps_literal(receipt['manifestSha256'])};"
+    body += ". " + ps_literal(receipt['stagingPath'] + '/tools/validation/Update/Harness.Common.ps1') + ";Open-HarnessRun " + " ".join(ps_literal(receipt[k]) for k in ('runRoot', 'frameId', 'manifestSha256')) + " " + ps_literal(receipt['frameId']) + ";Enter-HarnessHostLease"
+    return invoke(host, machine, body, timeout=SOURCE_TIMEOUT)
 
 
 def safe_archive_path(name):
@@ -368,8 +387,9 @@ def read_result(host: str, machine: str, receipt: dict, name: str, nonce: str):
     validate_receipt(machine, receipt)
     if not re.fullmatch('[0-9a-f]{32}', nonce):
         raise ValueError('Result nonce is invalid.')
-    script = f". {ps_literal(receipt['stagingPath'] + '/tools/validation/Update/Harness.Common.ps1')};Open-HarnessRun {ps_literal(receipt['runRoot'])} {ps_literal(receipt['frameId'])} {ps_literal(receipt['manifestSha256'])} {ps_literal(nonce)} -ReadOnly;Read-HarnessLatestResult {ps_literal(name)} -Nonce {ps_literal(nonce)}|ConvertTo-Json -Depth 60 -Compress"
-    return json.loads(invoke(host, machine, script).stdout)
+    script = REMOTE_GUARDS + f"\n$m=Assert-FrameSourceSnapshot {ps_literal(receipt['stagingPath'])} {ps_literal(receipt['manifestSha256'])};"
+    script += f". {ps_literal(receipt['stagingPath'] + '/tools/validation/Update/Harness.Common.ps1')};Open-HarnessRun {ps_literal(receipt['runRoot'])} {ps_literal(receipt['frameId'])} {ps_literal(receipt['manifestSha256'])} {ps_literal(nonce)} -ReadOnly;Read-HarnessLatestResult {ps_literal(name)} -Nonce {ps_literal(nonce)}|ConvertTo-Json -Depth 60 -Compress"
+    return json.loads(invoke(host, machine, script, timeout=SOURCE_TIMEOUT).stdout)
 
 
 def interactive_frame(host: str, machine: str, receipt: dict, script: str, arguments: dict,
@@ -393,7 +413,7 @@ def interactive_frame(host: str, machine: str, receipt: dict, script: str, argum
     context = base64.b64encode(json.dumps(dict(protocol='roo-industries-verification-invocation/v2', run=run, taskName=task_name, nonce=nonce, frame=receipt)).encode()).decode()
     common = ps_literal(receipt['stagingPath'] + '/tools/validation/Update/Harness.Common.ps1')
     scope = f"Open-HarnessRun {ps_literal(receipt['runRoot'])} {ps_literal(receipt['frameId'])} {ps_literal(receipt['manifestSha256'])} '{nonce}'"
-    child = f"$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$global:RooIndustriesVerificationInvocationContext=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{context}'))|ConvertFrom-Json;. {common};{scope};$deadline=[DateTime]::UtcNow.AddSeconds(15);while(-not(Get-HarnessProcess $PID)){{if([DateTime]::UtcNow -gt $deadline){{throw 'Child creation was not recorded'}};Start-Sleep -Milliseconds 50}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$scope=if($p.OutRoot){{$p.OutRoot}}elseif($p.OutputRoot){{$p.OutputRoot}}else{{$run}};Initialize-HarnessInvocation {ps_literal(relative.stem)} $scope|Out-Null;$env:ROO_HARNESS_NONCE='{nonce}';if($scope -ne $run){{Ensure-HarnessOutputDirectory $scope}};$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
+    child = f"$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$OutputEncoding=[Console]::OutputEncoding;try{{$global:RooIndustriesVerificationInvocationContext=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{context}'))|ConvertFrom-Json;. {common};{scope};$deadline=[DateTime]::UtcNow.AddSeconds(15);while(-not(Get-HarnessProcess $PID)){{if([DateTime]::UtcNow -gt $deadline){{throw 'Child creation was not recorded'}};Start-Sleep -Milliseconds 50}};$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}'))|ConvertFrom-Json;$scope=if($p.OutRoot){{$p.OutRoot}}elseif($p.OutputRoot){{$p.OutputRoot}}else{{$run}};Initialize-HarnessInvocation {ps_literal(relative.stem)} $scope|Out-Null;$env:ROO_INDUSTRIES_HARNESS_ROOT=$script:Harness.Root;$env:ROO_INDUSTRIES_HARNESS_FRAME_ID=$script:Harness.FrameId;$env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256=$script:Harness.Manifest;$env:ROO_INDUSTRIES_HARNESS_NONCE=$script:Harness.Nonce;$env:ROO_HARNESS_NONCE='{nonce}';if($scope -ne $run){{Ensure-HarnessOutputDirectory $scope}};$a=@{{}};foreach($v in $p.PSObject.Properties){{$a[$v.Name]=$v.Value}};& (Get-HarnessToolPath {ps_literal(receipt['stagingPath'] + '/' + str(relative))}) @a;if(-not$?){{exit 1}};exit 0}}catch{{Write-Output ('FAIL child exception :: '+$_.Exception.Message+' :: '+$_.ScriptStackTrace);exit 1}}"
     child_encoded = base64.b64encode(child.encode('utf-16le')).decode()
     wrapper = "\n".join([
         "$ErrorActionPreference='Stop'", f". {common}", scope,
@@ -487,11 +507,29 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     task_name = task_name or 'RooIndustries_Verify_' + uuid.uuid4().hex
     if not re.fullmatch('[A-Za-z0-9_-]{1,120}', task_name):
         raise ValueError('Invalid private task name.')
+    try:
+        functions = harness_tree_helpers()
+        harness_path_helpers = functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
+        probe = interactive_ledger_probe(functions, receipt)
+        probe_result = invoke(host, machine, probe)
+        returncode = probe_result.returncode
+        answer = probe_result.stdout.strip()
+    except Exception as error:
+        raise ValueError('Frame receipt refused: the guest ledger probe failed or was unclear.') from error
+    if returncode == 0 and answer == 'FRAME_LEDGER_PRESENT':
+        raise ValueError('Frame receipt refused: frame ledger present on the guest.')
+    try:
+        if returncode != 0:
+            raise subprocess.CalledProcessError(returncode, 'guest frame ledger probe',
+                                                output=probe_result.stdout, stderr=probe_result.stderr)
+        if answer != 'NO_FRAME_LEDGER':
+            raise ValueError('Unexpected guest ledger answer: ' + repr(probe_result.stdout))
+    except Exception as error:
+        raise ValueError('Frame receipt refused: the guest ledger probe failed or was unclear.') from error
     run = receipt['runRoot'] + '\\execution-' + uuid.uuid4().hex
     payload = base64.b64encode(json.dumps(arguments).encode()).decode()
     helpers = 'function Get-HarnessLongPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Long($Path)}\nfunction Get-HarnessPlainPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Plain($Path)}\nfunction Get-HarnessToolPath([string]$Path){[RooIndustriesValidationOwnership.Native]::Tool($Path)}\n'
-    functions = harness_tree_helpers()
-    helpers += functions[functions.index('function Test-HarnessPath('):functions.index('function Get-HarnessItem(')]
+    helpers += harness_path_helpers
     native = functions[:functions.index('function Get-HarnessLongPath(')] + '. ' + ps_literal(receipt['stagingPath'] + '/tools/validation/LoadTimes/CleanupOwnership.Common.ps1') + ';'
     child_path = run + '\\child.ps1'
     wrapper = "\n".join([

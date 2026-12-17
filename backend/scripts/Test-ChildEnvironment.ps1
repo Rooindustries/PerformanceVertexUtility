@@ -1,5 +1,10 @@
 ﻿param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','registry-hook','test-modules','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','app-script-constrained','app-host-constrained')][string]$Scenario='all',[switch]$Release)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
@@ -18,6 +23,12 @@ function Core([string]$Name,[string]$Folder='',[string[]]$Build=@()){
     $runner=Join-Path $work $(if($Build.Count){'core-hooks'}else{'core'})
     if(-not(Test-Path $runner)){& $DotNetPath publish $core -c Release --self-contained false -o $runner @properties @Build|Out-Null;if($LASTEXITCODE -ne 0){throw 'Validation runner publish failed.'}}
     & (Join-Path $runner 'OptimizerCore.exe') @arguments
+}
+function Install([string]$Name){
+    $install=Join-Path $work $Name
+    [IO.Directory]::CreateDirectory((Join-Path $install 'backend\profiles'))|Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'backend\profiles\protected-processes.json') -Destination (Join-Path $install 'backend\profiles')
+    Join-Path $install 'backend\bin\optimizer'
 }
 function Compile([string]$Source,[string]$Output){
     $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -42,12 +53,12 @@ try {
                 Core $name $fixture
             }
             'host-*' {
-                $binaries=Join-Path $work ('host-'+$mode)
+                $binaries=Install ('host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed.'}}
                 Core $name $binaries
             }
             'session-host-watcher' {
-                $binaries=Join-Path $work ('session-host-'+$mode)
+                $binaries=Install ('session-host-'+$mode)
                 if(-not(Test-Path $binaries)){& $DotNetPath publish (Join-Path $root 'backend\native\Optimizer.SessionHost\Optimizer.SessionHost.csproj') -c Release -o $binaries @properties|Out-Null;if($LASTEXITCODE -ne 0){throw 'Session host publish failed.'}}
                 Core $name $binaries
             }
@@ -59,3 +70,8 @@ try {
 } finally {Pop-Location;Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
 if($failed.Count -gt 0){throw ('Child-environment scenarios failed: '+($failed -join ', '))}
 Write-Output ('Child-environment scenarios passed in '+$mode+' mode: '+($scenarios -join ', '))
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

@@ -62,7 +62,12 @@ function Wait-ProofSetup($Child,[string]$Image,[string]$Name){
     $Child.ExitCode
 }
 function Compile([string]$Script,[string]$OutputName){
-    $arguments=@('/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$stage),('/DOutputDir='+$work),('/DOutputName='+$OutputName),$Script)
+    $arguments=@(
+        '/Q','/DAppVersion=0.10.0-beta','/DAppNumericVersion=0.10.0.0',('/DGovernorSetupHash='+$setupHash)
+        ('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash)
+        ('/DPublicationHash='+$publicationHash),('/DSourceDir='+$stage),('/DOutputDir='+$work)
+        ('/DOutputName='+$OutputName),$Script
+    )
     $text=(& $iscc @arguments 2>&1|Out-String);$code=$LASTEXITCODE
     [IO.File]::WriteAllText((Join-Path $OutDir ($OutputName+'-compile.log')),$text,[Text.UTF8Encoding]::new($false))
     Check ($code -eq 0 -and $text -notmatch '(?im)^Error') ($OutputName+' compiles with the real Inno compiler and zero errors') $text
@@ -151,6 +156,10 @@ exit 0
     New-Item -ItemType Directory -Path (Split-Path $stopSource -Parent)|Out-Null
     Copy-Item -LiteralPath (Join-Path $Source 'backend\native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $stopSource
     $stopHash=(Get-FileHash $stopSource).Hash
+    $publication='backend\native\Storage\RooIndustriesPublication.cs'
+    New-Item -ItemType Directory -Path (Split-Path (Join-Path $stage $publication) -Parent)|Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source $publication) -Destination (Join-Path $stage $publication)
+    $publicationHash=(Get-FileHash (Join-Path $stage $publication)).Hash
     $installerPath=Join-Path $Source 'tools\release\RooIndustries.OptimizationSuite.iss'
     $helperPath=Join-Path $Source 'tools\release\SetupProcess.iss'
     $installer=[IO.File]::ReadAllText($installerPath);$helper=[IO.File]::ReadAllText($helperPath)

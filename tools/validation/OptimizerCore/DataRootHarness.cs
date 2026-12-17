@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -9,8 +11,71 @@ static class DataRootHarness
 {
     public static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
+    public static IDisposable CreateRegistryFixture()
+    {
+#if GOVERNOR_TEST_HOOKS
+        return new RegistryFixtureScope(
+            @"Software\RooIndustriesOptimizerCoreFixture-" + Guid.NewGuid().ToString("N"));
+#else
+        throw new InvalidOperationException("Data-root checks require GovernorTestHooks=true.");
+#endif
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    private sealed class RegistryFixtureScope : IDisposable
+    {
+        private const string Variable = "ROO_INDUSTRIES_TEST_REGISTRY_ROOT";
+        private readonly OwnedRegistryKey machineKey;
+        private readonly OwnedRegistryKey userKey;
+        private readonly string? previous;
+
+        public RegistryFixtureScope(string root)
+        {
+            previous = Environment.GetEnvironmentVariable(Variable);
+            machineKey = OwnedRegistryKey.Create(Registry.LocalMachine, root);
+            OwnedRegistryKey? currentUserKey = null;
+            try
+            {
+                currentUserKey = OwnedRegistryKey.Create(Registry.CurrentUser, root);
+                Environment.SetEnvironmentVariable(Variable, root);
+                userKey = currentUserKey;
+            }
+            catch
+            {
+                currentUserKey?.Dispose();
+                machineKey.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { Environment.SetEnvironmentVariable(Variable, previous); }
+            finally
+            {
+                try { userKey.Dispose(); }
+                finally { machineKey.Dispose(); }
+            }
+        }
+    }
+#endif
+
     public static string Name(string label) => "RooIndustriesDataFix-" + label + "-" + Guid.NewGuid().ToString("N")[..12];
 
+#if GOVERNOR_TEST_HOOKS
+    public static void WritableRoot(string path, SecurityIdentifier owner, SecurityIdentifier other)
+    {
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(owner);
+        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        acl.AddAccessRule(new(owner, FileSystemRights.FullControl, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        acl.AddAccessRule(new(other, FileSystemRights.Modify, inherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(path).Create(acl);
+    }
+#endif
 
     public static void Junction(string link, string target)
     {
@@ -125,7 +190,7 @@ static class DataRootHarness
     public static void Forget(params string[] paths)
     {
         using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-        using var suspended = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove", true);
+        using var suspended = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey, true);
         foreach (var path in paths)
         {
             var name = PolicyRootSecurity.MarkerName(path);
@@ -215,6 +280,10 @@ static class DataRootChild
                         return;
                     }
                     Thread.Sleep(TimeSpan.FromMinutes(3)); return;
+                case "--child-resume-data":
+                    DataFolder.ResumeInterrupted(args[1]);
+                    Console.WriteLine("RESUMED " + args[1]);
+                    return;
                 case "--child-secure-data":
                     var migrated = PolicyRootSecurity.Secure(args[1], DataFolder.Kind);
                     if (args.Contains("--resume")) typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])?.Invoke(null, [args[1]]);

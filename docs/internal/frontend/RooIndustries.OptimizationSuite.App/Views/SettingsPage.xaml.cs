@@ -15,6 +15,11 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        ViewModel.SaveFailed += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            RefreshAppearance();
+            SettingsScroller.ChangeView(null, 0, null, true);
+        });
         Loaded += async (_, _) =>
         {
             App.Updates.Changed += RefreshUpdates;

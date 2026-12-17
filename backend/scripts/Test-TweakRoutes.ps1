@@ -32,6 +32,8 @@ try {
     foreach($name in @('scripts','capabilities','catalogs','profiles')){
         Copy-Item -LiteralPath (Join-Path $source ('backend\'+$name)) -Destination $backend -Recurse
     }
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination $scripts
     $hostDirectory=Join-Path $root 'backend\bin\optimizer'
     $redirected=Join-Path $work 'inherited'
     $inherited=@{BaseOutputPath=(Join-Path $redirected 'bin\');BaseIntermediateOutputPath=(Join-Path $redirected 'obj\')}

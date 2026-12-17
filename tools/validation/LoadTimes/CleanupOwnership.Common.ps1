@@ -39,7 +39,7 @@ namespace RooIndustriesValidationOwnership {
   static void Check(bool ok){if(!ok)throw new Win32Exception(Marshal.GetLastWin32Error());}
   public static long Created(IntPtr h){long c,e,k,u;Check(GetProcessTimes(h,out c,out e,out k,out u));return c;}
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
-  public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
+  public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
   public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
@@ -226,4 +226,56 @@ namespace RooIndustriesValidationOwnership {
  }
 }
 '@
+}
+function Get-CanonicalFramePath([string]$Path){
+ $pending=[Collections.Generic.Stack[string]]::new()
+ $cursor=$Path
+ if($cursor.StartsWith('\\?\',[StringComparison]::OrdinalIgnoreCase)){$cursor=[RooIndustriesValidationOwnership.Native]::Plain($cursor)}
+ $cursor=[RooIndustriesValidationOwnership.Native]::FullPath($cursor)
+ $root=[IO.Path]::GetPathRoot($cursor)
+ if($cursor.TrimEnd('\') -ine $root.TrimEnd('\')){$cursor=$cursor.TrimEnd('\')}else{$cursor=$root}
+ while($true){
+  try{$resolved=[RooIndustriesValidationOwnership.Native]::Canonical($cursor);break}
+  catch [System.ComponentModel.Win32Exception]{
+   if($_.Exception.NativeErrorCode -notin 2,3){throw}
+   $plain=[RooIndustriesValidationOwnership.Native]::Plain($cursor).TrimEnd('\')
+   if($plain -match '^\\\\[^\\]+\\[^\\]+$'){$resolved=$plain;break}
+   $leaf=[IO.Path]::GetFileName($plain)
+   $parent=[IO.Path]::GetDirectoryName($plain)
+   if(-not$parent -or -not$leaf){throw}
+   $pending.Push($leaf)
+   $cursor=$parent
+  }
+ }
+ $resolved=[RooIndustriesValidationOwnership.Native]::Plain($resolved)
+ while($pending.Count){$leaf=$pending.Pop();if($resolved.EndsWith('\')){$resolved+=$leaf}else{$resolved+='\'+$leaf}}
+ return $resolved
+}
+function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Lifetime='run',[switch]$Exclusive){
+ if($env:ROO_INDUSTRIES_HARNESS_ROOT){
+  if(-not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){throw 'Harness directory ownership is unavailable.'}
+  if(-not$script:Harness -or $script:Harness.Root -ine $env:ROO_INDUSTRIES_HARNESS_ROOT -or $script:Harness.FrameId -cne $env:ROO_INDUSTRIES_HARNESS_FRAME_ID -or $script:Harness.Manifest -cne $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 -or $script:Harness.Nonce -cne $env:ROO_INDUSTRIES_HARNESS_NONCE){
+   Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE
+  }
+  if($Exclusive){New-HarnessDirectory $Path $Purpose $Lifetime|Out-Null}else{Ensure-HarnessOutputDirectory $Path};return
+ }
+ $full=Get-CanonicalFramePath $Path
+ $root=$full
+ while($root){
+  $trimmed=$root.TrimEnd('\')
+  $leaf=[IO.Path]::GetFileName($trimmed)
+  if($leaf -match '^roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){
+   foreach($ledger in (Join-Path $trimmed 'ledger.json'),(Join-Path $trimmed 'ledger.json.previous')){
+    try{[void][IO.File]::GetAttributes($ledger);throw 'Harness directory ownership is unavailable.'}
+    catch [IO.FileNotFoundException]{}
+    catch [IO.DirectoryNotFoundException]{}
+   }
+  }
+  $pathRoot=[IO.Path]::GetPathRoot($trimmed)
+  if($trimmed -match '^\\\\[^\\]+\\[^\\]+$' -or ($pathRoot -and $trimmed -ieq $pathRoot.TrimEnd('\'))){break}
+  $parent=[IO.Path]::GetDirectoryName($trimmed)
+  if(-not$parent -or $parent -ceq $trimmed){break}
+  $root=$parent
+ }
+ [IO.Directory]::CreateDirectory($Path)|Out-Null
 }

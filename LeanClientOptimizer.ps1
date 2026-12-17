@@ -13,6 +13,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'backend\scripts\FullLanguage.Common.ps1')
 
+$DataRoot = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot))
+if ($DataRoot.Length -gt [IO.Path]::GetPathRoot($DataRoot).Length) {
+    $DataRoot = $DataRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
     $ManifestPath = Join-Path $PSScriptRoot 'modules\tweak_manifest.json'
 }
@@ -30,9 +35,31 @@ function Ensure-Dir {
     }
 }
 
+function Register-DataRoot {
+    param([string]$Root, [string]$Folder)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    if (-not $Root.StartsWith('\\') -and [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root)).DriveType -eq 'Network') { return }
+    Import-RooIndustriesTemporaryFile
+    if ($null -ne [RooIndustries.Storage.Publication]::Recorded([RooIndustries.Storage.Publication]::Marker($Folder))) { return }
+    try {
+        $boundary = if ($Root -ieq 'C:\ProgramData\LeanClientOptimizer') {
+            [Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinUsersSid, $null)
+        } else { [RooIndustries.Storage.Publication]::Classify($Root) }
+        if ($boundary.IsWellKnown([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid) -and
+            -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return }
+        [RooIndustries.Storage.Publication]::Record($Root, $boundary)
+    }
+    catch { if (-not [RooIndustries.Storage.Publication]::RecordDenied($_.Exception.InnerException)) { throw } }
+}
+
 function Write-JsonFile {
     param([object]$Value, [string]$Path)
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    $Path = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataRoot))
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $prefix = $root.TrimEnd($separator) + $separator
+    if ($Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { Register-DataRoot $root ([IO.Path]::GetDirectoryName($Path)) }
     $bytes = [Text.Encoding]::UTF8.GetBytes([string][char]0xFEFF + ($Value | ConvertTo-Json -Depth 12) + [Environment]::NewLine)
     $file = New-RooIndustriesTemporaryFile $Path
     try { $file.Stream.Write($bytes, 0, $bytes.Length); $file.Publish() } finally { $file.Dispose() }
@@ -56,7 +83,16 @@ function Resolve-BackupFile {
     param([string]$Path)
     $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
     $item = Get-Item -LiteralPath $full -Force
-    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink') {
+    $linked = $item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    if (-not $linked) {
+        $publication = Enter-RooIndustriesPublication $full
+        try {
+            $item = Get-Item -LiteralPath $full -Force
+            $linked = $item -isnot [IO.FileInfo] -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType -eq 'HardLink'
+        } finally { if ($publication) { $publication.Dispose() } }
+    }
+    if ($linked) {
         throw "The selected backup $Path is a link or not a file. Select the backup.json file itself. Nothing was changed."
     }
     return $item.FullName

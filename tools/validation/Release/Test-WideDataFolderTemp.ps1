@@ -96,6 +96,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     }
     New-Level $task 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
     Copy-Item -LiteralPath (Join-Path $work 'bin') -Destination (Join-Path $task 'bin') -Recurse
+    Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $task
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $task
     [IO.File]::WriteAllText((Join-Path $task 'child.ps1'),'param($Out) [IO.File]::WriteAllText($Out,$env:TEMP)')
     [IO.File]::WriteAllText((Join-Path $task 'quiet.ps1'),'param($Index) exit 0')

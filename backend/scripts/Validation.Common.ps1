@@ -16,6 +16,185 @@ function Restore-RooIndustriesEnvironment([hashtable]$Saved) {
     foreach ($name in $Saved.Keys) { [Environment]::SetEnvironmentVariable($name, $Saved[$name]) }
 }
 
+function Get-RooIndustriesGovernorRootsCreatedLevels {
+    $levels = @('SOFTWARE\RooIndustries', 'SOFTWARE\RooIndustries\OptimizationSuite', 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots')
+    $created = New-Object System.Collections.Generic.List[string]
+    $missing = $false
+    foreach ($level in $levels) {
+        if (-not $missing) {
+            $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($level)
+            if ($key) { $key.Dispose() } else { $missing = $true }
+        }
+        if ($missing) { $null = $created.Add($level) }
+    }
+    return $created.ToArray()
+}
+
+function Remove-RooIndustriesGovernorRootsCreatedLevel {
+    param([Parameter(Mandatory=$true)][string]$Level,[scriptblock]$Seam)
+    if(-not ('RooIndustriesRegistryTransaction' -as [type])){
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesRegistryTransaction {
+    public static readonly IntPtr HKeyLocalMachine = new IntPtr(unchecked((int)0x80000002));
+    [DllImport("ktmw32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateTransaction(IntPtr transactionAttributes, IntPtr unitOfWork, uint createOptions, uint isolationLevel, uint isolationFlags, uint timeout, string description);
+    [DllImport("ktmw32.dll", SetLastError = true)]
+    public static extern bool CommitTransaction(IntPtr transaction);
+    [DllImport("ktmw32.dll", SetLastError = true)]
+    public static extern bool RollbackTransaction(IntPtr transaction);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern int RegDeleteKeyTransactedW(IntPtr key, string subKey, int samDesired, int reserved, IntPtr transaction, IntPtr extendedParameter);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr handle);
+}
+'@
+    }
+    $transaction=[RooIndustriesRegistryTransaction]::CreateTransaction([IntPtr]::Zero,[IntPtr]::Zero,0,0,0,0,$null)
+    if($transaction -eq [IntPtr]::Zero -or $transaction -eq [IntPtr](-1)){
+        $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "Could not create a registry transaction for level '$Level' (error code $code)."
+    }
+    $transactionOpen=$true
+    $machine=[Microsoft.Win32.Registry]::LocalMachine
+    try {
+        $deleteCode=[RooIndustriesRegistryTransaction]::RegDeleteKeyTransactedW([RooIndustriesRegistryTransaction]::HKeyLocalMachine,$Level,0,0,$transaction,[IntPtr]::Zero)
+        if($deleteCode -eq 2){
+            $transactionOpen=$false
+            if(-not [RooIndustriesRegistryTransaction]::RollbackTransaction($transaction)){
+                $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                throw "Could not roll back the registry transaction for level '$Level' (error code $code)."
+            }
+            return 'missing'
+        }
+        if($deleteCode -ne 0){
+            $transactionOpen=$false
+            if(-not [RooIndustriesRegistryTransaction]::RollbackTransaction($transaction)){
+                $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                throw "Could not roll back the registry transaction for level '$Level' (error code $code)."
+            }
+            $committed=$null
+            try {$committed=$machine.OpenSubKey($Level)} catch {
+                $code=$_.Exception.HResult -band 65535
+                if($_.Exception.PSObject.Properties['NativeErrorCode']){$code=$_.Exception.NativeErrorCode}
+                throw "Could not read committed registry level '$Level' after delete error code $deleteCode (error code $code)."
+            }
+            try {
+                if($committed -and ($committed.ValueCount+$committed.SubKeyCount) -gt 0){return 'kept'}
+            } finally {if($committed){$committed.Dispose()}}
+            throw "Could not delete registry level '$Level' (error code $deleteCode)."
+        }
+        if($Seam){$null=& $Seam 'AfterDelete'}
+        $committed=$null
+        $exists=$false
+        $empty=$true
+        try {
+            $committed=$machine.OpenSubKey($Level)
+            if($committed){
+                $exists=$true
+                $empty=($committed.ValueCount+$committed.SubKeyCount) -eq 0
+            }
+        } catch {
+            $code=$_.Exception.HResult -band 65535
+            if($_.Exception.PSObject.Properties['NativeErrorCode']){$code=$_.Exception.NativeErrorCode}
+            throw "Could not read committed registry level '$Level' (error code $code)."
+        } finally {if($committed){$committed.Dispose()}}
+        if($Seam){$null=& $Seam 'AfterRead'}
+        if(-not $exists){
+            $transactionOpen=$false
+            if(-not [RooIndustriesRegistryTransaction]::RollbackTransaction($transaction)){
+                $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                throw "Could not roll back the registry transaction for level '$Level' (error code $code)."
+            }
+            return 'missing'
+        }
+        if(-not $empty){
+            $transactionOpen=$false
+            if(-not [RooIndustriesRegistryTransaction]::RollbackTransaction($transaction)){
+                $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                throw "Could not roll back the registry transaction for level '$Level' (error code $code)."
+            }
+            return 'kept'
+        }
+        if(-not [RooIndustriesRegistryTransaction]::CommitTransaction($transaction)){
+            $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            $transactionOpen=$false
+            throw "Could not commit deletion of registry level '$Level' (error code $code)."
+        }
+        $transactionOpen=$false
+        return 'deleted'
+    } finally {
+        try {
+            if($transactionOpen){
+                $transactionOpen=$false
+                if(-not [RooIndustriesRegistryTransaction]::RollbackTransaction($transaction)){
+                    $code=[Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                    throw "Could not roll back the registry transaction for level '$Level' (error code $code)."
+                }
+            }
+        } finally {[RooIndustriesRegistryTransaction]::CloseHandle($transaction)|Out-Null}
+    }
+}
+
+function Remove-RooIndustriesGovernorRootsCreatedLevels([string[]]$Levels) {
+    if (-not $Levels -or $Levels.Count -eq 0) { return }
+    $chain = @('SOFTWARE\RooIndustries', 'SOFTWARE\RooIndustries\OptimizationSuite', 'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots')
+    $first = [Array]::IndexOf($chain, $Levels[0])
+    if ($first -lt 0 -or $Levels.Count -ne $chain.Count - $first) { throw 'The recorded GovernorRoots levels do not match the registry chain.' }
+    for ($offset = 0; $offset -lt $Levels.Count; $offset++) {
+        if ($Levels[$offset] -cne $chain[$first + $offset]) { throw 'The recorded GovernorRoots levels do not match the registry chain.' }
+    }
+    for ($index = $Levels.Count - 1; $index -ge 0; $index--) {
+        if((Remove-RooIndustriesGovernorRootsCreatedLevel $Levels[$index]) -eq 'kept'){break}
+    }
+}
+
+function Get-RooIndustriesGovernorRootsCleanupProblemCount([string[]]$Levels) {
+    $problemCount = 0
+    try {
+        $null = Remove-RooIndustriesGovernorRootsCreatedLevels $Levels
+        for ($index = 0; $index -lt $Levels.Count; $index++) {
+            $key = $null
+            try {
+                $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Levels[$index])
+                if ($key) {
+                    $valueCount = $key.ValueCount
+                    $subKeyCount = $key.SubKeyCount
+                    $levelCount = $valueCount + $subKeyCount
+                    if ($index + 1 -lt $Levels.Count) {
+                        $child = $null
+                        try {
+                            $child = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Levels[$index + 1])
+                            if ($child) { $levelCount-- }
+                        } finally { if ($child) { $child.Dispose() } }
+                    }
+                    $problemCount += [Math]::Max(0, $levelCount)
+                }
+            } finally { if ($key) { $key.Dispose() } }
+        }
+    } catch { $problemCount = [Math]::Max(1, $problemCount) }
+    return [int]$problemCount
+}
+
+function Remove-RooIndustriesGovernorRootMarkersForSid([string]$Sid) {
+    if(-not $Sid){return}
+    $base=$null
+    $markers=$null
+    try {
+        $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            $markers=$base.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+            if($markers){
+                foreach($name in @($markers.GetValueNames()|Where-Object {$markers.GetValue($_) -eq $Sid})){
+                    $markers.DeleteValue(($name + '|protected-at'),$false)
+                    $markers.DeleteValue($name,$false)
+                }
+            }
+        } finally {if($markers){$markers.Dispose()}}
+    } finally {if($base){$base.Dispose()}}
+}
+
 function Wait-RooIndustriesValidationProcess {
     param([System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 5)
     if ($null -eq $Process) { return }

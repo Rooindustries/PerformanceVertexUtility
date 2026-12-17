@@ -52,6 +52,8 @@ $hostDirectory=$HostDirectory
 $probeDirectory=Join-Path $work 'probe'
 Initialize-ScenarioFixtures
 $sourceHashes=[ordered]@{}
+$publication=Join-Path $scriptsRoot '..\native\Storage\RooIndustriesPublication.cs'
+$sourceHashes[$publication]=(Get-FileHash -LiteralPath $publication -Algorithm SHA256).Hash
 foreach($file in @(Get-ChildItem -LiteralPath (Join-Path $scriptsRoot 'GovernorScenarios') -File)+@(Get-Item -LiteralPath $PSCommandPath,(Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1'),(Join-Path $hostDirectory 'Optimizer.Host.dll'),(Join-Path $hostDirectory 'Optimizer.Core.dll'))){$sourceHashes[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash}
 $evidence=[ordered]@{sourceHashes=$sourceHashes;startedAtUtc=[DateTime]::UtcNow.ToString('o');machine=$env:COMPUTERNAME;scenarios=[ordered]@{}}
 $failed=0

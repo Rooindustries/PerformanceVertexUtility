@@ -1,12 +1,51 @@
-function Initialize-HistoricalBlackwell([string]$Frame,[string]$Runner,[string]$ExpectedMachine,[string]$ExpectedUserSid) {
+function Get-HistoricalBlackwellRunnerDefinitions([string]$Runner,[string]$CurrentRunner) {
+    $sources=@(
+        [pscustomobject]@{
+            Path=$Runner
+            Names=@(
+                'Initialize-RecoveryNative','Assert-PlainRecoveryPath','Assert-RecoveryEvidenceParent',
+                'New-SealedDirectory','Assert-SealedRecovery','Save-RecoveryJson','Get-RecoveryRows',
+                'Recovery-Lines','Get-TreeFingerprint','Copy-VerifiedTree',
+                'Restore-RecoveryDescriptors','Invoke-Native','Log'
+            )
+        }
+        [pscustomobject]@{
+            Path=$CurrentRunner
+            Names=@('Protect-RecoveryText','Assert-RecoveryEqual')
+        }
+    )
+    $definitions=[Collections.Generic.List[object]]::new()
+    foreach($source in $sources){
+        $tokens=$null;$errors=$null
+        $ast=[Management.Automation.Language.Parser]::ParseFile($source.Path,[ref]$tokens,[ref]$errors)
+        if($errors.Count){throw 'Recovery runner snapshot does not parse'}
+        foreach($name in $source.Names){
+            $nodes=@($ast.FindAll({param($n)
+                $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name
+            },$true))
+            if($nodes.Count -ne 1){throw ('Recovery helper missing/duplicated: '+$name)}
+            $definitions.Add([pscustomobject]@{Name=$name;Text=$nodes[0].Extent.Text})
+        }
+    }
+    return $definitions.ToArray()
+}
+function Initialize-HistoricalBlackwell {
+    param(
+        [string]$Frame,
+        [string]$Runner,
+        [string]$ExpectedMachine,
+        [string]$ExpectedUserSid,
+        [string]$CurrentRunner
+    )
     if(-not $ExpectedMachine -or -not $ExpectedUserSid -or $env:COMPUTERNAME -cne $ExpectedMachine -or [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $ExpectedUserSid){throw 'Wrong historical machine or SID'}
     if(-not[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Recovery requires administrator token'}
     $script:backup=[IO.Path]::GetFullPath($Frame)
     if($backup -cnotmatch '^C:\\ProgramData\\RooRecoveryBlackwell-[a-f0-9]{32}$'){throw 'Unexpected historical frame'}
-    $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($Runner,[ref]$tokens,[ref]$errors)
-    if($errors.Count){throw 'Recovery runner snapshot does not parse'}
-    $names=@('Initialize-RecoveryNative','Assert-PlainRecoveryPath','Assert-RecoveryEvidenceParent','New-SealedDirectory','Assert-SealedRecovery','Save-RecoveryJson','Get-RecoveryRows','Recovery-Lines','Assert-RecoveryEqual','Get-TreeFingerprint','Copy-VerifiedTree','Restore-RecoveryDescriptors','Invoke-Native','Log')
-    foreach($name in $names){$nodes=@($ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true));if($nodes.Count -ne 1){throw ('Native recovery helper missing/duplicated: '+$name)};. ([scriptblock]::Create($nodes[0].Extent.Text));Set-Item -Path ('Function:script:'+ $name) -Value (Get-Item ('Function:'+ $name)).ScriptBlock}
+    foreach($definition in @(Get-HistoricalBlackwellRunnerDefinitions $Runner $CurrentRunner)){
+        . ([scriptblock]::Create($definition.Text))
+        $name=$definition.Name
+        Set-Item -Path ('Function:script:'+$name) -Value (Get-Item ('Function:'+$name)).ScriptBlock
+    }
     Assert-PlainRecoveryPath $backup;Assert-SealedRecovery $backup
     $env:PATH=[Environment]::GetFolderPath('System')+';'+[Environment]::GetFolderPath('Windows')+';'+$PSHOME
     $script:log=Join-Path $backup ('native-'+[Guid]::NewGuid().ToString('N')+'.log')
