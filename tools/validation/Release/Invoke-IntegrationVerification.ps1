@@ -537,7 +537,8 @@ function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {
     $label=Protect-RecoveryText $Label
     $changed=Compare-Object @($Expected) @($Actual) -CaseSensitive|ForEach-Object {
         $change=$_
-        $row=Protect-RecoveryText ([string]$change.InputObject)
+        $row=[string]$change.InputObject;if($row.StartsWith('{"key":',[StringComparison]::Ordinal)){$value=ConvertFrom-Json $row;if($value.kind -cin 'Binary','None'){$bytes=[byte[]]@($value.value);$value.value=[ordered]@{length=$bytes.Length;sha256=(Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash};$row=ConvertTo-Json -InputObject $value -Depth 10 -Compress}}
+        $row=Protect-RecoveryText $row
         $side=if($change.SideIndicator -ceq '<='){'before'}else{'after'}
         Log ($side+' ['+$label+'] '+$row)|Out-Null
         1
