@@ -88,6 +88,21 @@ try {
     $blocked=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @arguments)|ConvertFrom-Json
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*Excluded path:*' -and
         [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $arguments.RollbackManifestPath)) 'Legacy execution cannot bypass the current exclusion list'
+    $empty=Join-Path $root 'roo-industries-no-policy'
+    New-RooIndustriesFixtureFolder $empty
+    $crossed=$arguments.Clone()
+    $crossed.DataRoot=Join-Path $empty 'data'
+    $crossed.BackupRoot=Join-Path $empty 'backup'
+    $crossed.RollbackManifestPath=Join-Path $empty 'journal.json'
+    $blocked=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @crossed)|ConvertFrom-Json
+    $destination=Join-Path $empty 'restored.txt'
+    $restorePath=Join-Path $root 'restore.json'
+    Write-RooIndustriesOperationJson @{realSystemRollback=$true;backupRoot=$target;exactTargetAllowlist=@($destination);fileBackups=@(@{source=$destination;backupPath=$sentinel;type='file';copied=$true})} $restorePath
+    $markerKey='Software\RooIndustriesExclusionFixture-'+[guid]::NewGuid().ToString('N')
+    $restore=(& (Join-Path $scripts 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $restorePath -AllowDisposableFixtureApply -FixtureMarkerKey $markerKey)|ConvertFrom-Json
+    Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*same test fixture*' -and
+        @($restore.gates|Where-Object {$_.gateId -eq 'approved-restore-paths' -and $_.blocking}).Count -eq 1 -and
+        [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $crossed.RollbackManifestPath)) 'Another fixture cannot bypass exclusions or receive restored files'
     $canary=Join-Path $root 'canary';New-RooIndustriesAdminCanary $canary
     $linked=Join-Path $root 'sample\linked';New-RooIndustriesJunction $linked $canary
     $other=Join-Path $root 'sample\other';[IO.Directory]::CreateDirectory($other)|Out-Null;[IO.File]::WriteAllText((Join-Path $other 'data.txt'),'other')

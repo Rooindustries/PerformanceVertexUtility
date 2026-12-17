@@ -394,6 +394,58 @@ try {
     $escaped=Read-Result (& $restoreScript -RollbackManifestPath $escapePath @realRestore)
     $gate=@($escaped.gates | Where-Object { $_.gateId -eq 'approved-restore-paths' })
     Assert ($escaped.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($escaped.gates | Where-Object { $_.blocking }).Count -eq 1 -and -not (Test-Path -LiteralPath $outsideRoot)) 'A test restore whose target sits outside the test fixture is refused and puts nothing there' ($escaped | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    $case=New-Case 'nested-fixture'; $a=$case.args
+    $inner=Join-Path $case.targets[0] 'roo-industries-inner'
+    New-RooIndustriesFixtureFolder $inner
+    $keep=Join-Path $inner 'keep.txt'; [IO.File]::WriteAllText($keep,'excluded')
+    Write-Input @{schemaVersion=1;owner=Get-RooIndustriesOperationOwner;exclusions=@{paths=@($keep);registry=@()}} (Join-Path $inner 'cleanup-exclusions.json')
+    $refused=Read-Result (& $applyScript @a)
+    Assert ($refused.status -eq 'failed' -and $refused.dryRun -and $refused.errors[0].message -like '*another test fixture*' -and
+        -not (Test-Path $a.RollbackManifestPath) -and [IO.File]::ReadAllText($keep) -eq 'excluded') 'Cleaning a parent folder cannot remove a nested fixture and its excluded file'
+    $case=New-Case 'junction-in-tree'; $a=$case.args; $a.FixtureRoot=$claims
+    try {
+        New-RooIndustriesJunction (Join-Path $case.targets[0] 'link') $claims
+        $refused=Read-Result (& $applyScript @a)
+        Assert ($refused.status -eq 'failed' -and $refused.errors[0].message -like '*contains a link*' -and -not (Test-Path $a.RollbackManifestPath) -and (Test-Path $case.targets[1])) 'A junction inside a fixture folder stops the package before its sibling file is removed'
+    } finally { Remove-RooIndustriesFixtureLinks $case.root }
+    $case=New-Case 'owner-marker'; $a=$case.args; $marker=Join-Path $tempRoot $script:RooIndustriesFixtureMarker
+    $case.manifest.items+=@{itemId='marker';type='file';target=$marker;protected=$false}; $a.ExactTargetAllowlist=@($case.targets+$marker); Refresh-Hashes $case
+    $refused=Read-Result (& $applyScript @a)
+    Assert ($refused.status -eq 'failed' -and $refused.errors[0].message -like '*own test fixture marker*' -and -not (Test-Path $a.RollbackManifestPath) -and (Test-Path $marker) -and (Test-Path $case.targets[1]) -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt'))) 'A package cannot remove its own fixture marker or any accompanying files'
+    function Invoke-WithBackupMarker([scriptblock]$markBackup) {
+        function Copy-Item([string]$LiteralPath,[string]$Destination,[switch]$Recurse,[switch]$Force) {
+            Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters; & $markBackup $LiteralPath $Destination
+        }
+        Read-Result (& $applyScript @a)
+        Get-Content -LiteralPath $a.RollbackManifestPath -Raw | ConvertFrom-Json
+    }
+    $case=New-Case 'recovery-owner'; $a=$case.args; $a.BackupRoot=Join-Path $case.root 'roo-industries-recovery'
+    $refused,$saved=Invoke-WithBackupMarker { param($source) if ($source -eq $case.targets[1]) { New-RooIndustriesFixtureFolder $a.BackupRoot } }
+    Assert ($refused.status -eq 'partial' -and $refused.errors[0].message -like '*another test fixture*' -and $saved.fileBackups.Count -eq 2 -and (Test-Path (Join-Path $saved.fileBackups[0].backupPath 'nested\data.txt')) -and (Test-Path (Join-Path $case.targets[0] 'nested\data.txt')) -and (Test-Path $case.targets[1])) 'A marker added after backup keeps both originals and their recovery records'
+    $case=New-Case 'recovery-child'; $a=$case.args
+    [IO.Directory]::Move((Join-Path $case.targets[0] 'nested'),(Join-Path $case.targets[0] 'roo-industries-inner'))
+    $refused,$saved=Invoke-WithBackupMarker { param($source,$copy) if ($source -eq $case.targets[0]) { New-RooIndustriesFixtureFolder (Join-Path $copy 'roo-industries-inner') } }
+    Assert ($refused.status -eq 'failed' -and $refused.errors[0].message -like '*another test fixture*' -and $saved.fileBackups.Count -eq 2 -and (Test-Path (Join-Path $saved.fileBackups[0].backupPath 'roo-industries-inner\data.txt')) -and (Test-Path (Join-Path $case.targets[0] 'roo-industries-inner\data.txt')) -and (Test-Path $case.targets[1])) 'A fixture created inside a backup keeps the originals and recovery records intact'
+    $case=New-Case 'nested-restore'; $a=$case.args
+    $inner=Join-Path $case.targets[0] 'roo-industries-inner'
+    [IO.Directory]::Move((Join-Path $case.targets[0] 'nested'),$inner)
+    $applied=Read-Result (& $applyScript @a)
+    function Restore-WithMarker($markWhenCreated) {
+        function New-Item([string]$Path,[string]$ItemType,[switch]$Force) {
+            Microsoft.PowerShell.Management\New-Item @PSBoundParameters
+            if ($Path -eq $markWhenCreated) { New-RooIndustriesFixtureFolder $inner }
+        }
+        Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    }
+    $refused=Restore-WithMarker $case.targets[0]
+    Assert ($applied.status -eq 'success' -and $refused.status -eq 'partial' -and $refused.errors[0].message -like '*another test fixture*' -and
+        (Test-Path (Join-Path $inner $script:RooIndustriesFixtureMarker)) -and -not (Test-Path (Join-Path $inner 'data.txt'))) 'Restore rechecks a nested fixture created after approval before copying files'
+    $case=New-Case 'standalone-restore'; $a=$case.args; $inner=Join-Path $case.root 'roo-industries-inner'
+    [IO.Directory]::Move((Join-Path $case.targets[0] 'nested'),$inner); $file=Join-Path $inner 'data.txt'
+    $case.manifest.items=@($case.manifest.items[1]); $case.manifest.items[0].target=$file; $a.ExactTargetAllowlist=@($file); Refresh-Hashes $case
+    $applied=Read-Result (& $applyScript @a); [IO.Directory]::Move($inner,(Join-Path $case.root 'empty'))
+    $refused=Restore-WithMarker $inner
+    Assert ($applied.status -eq 'success' -and $refused.status -eq 'partial' -and $refused.errors[0].message -like '*another test fixture*' -and (Test-Path (Join-Path $inner $script:RooIndustriesFixtureMarker)) -and -not (Test-Path $file)) 'A standalone file cannot be restored into a newly marked parent'
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }

@@ -126,7 +126,7 @@ function Test-RooIndustriesCleanupSameFile {
 }
 
 function Get-RooIndustriesCleanupRestoreConflicts {
-    param([string]$Source, [string]$Target, [string]$Type)
+    param([string]$Source, [string]$Target, [string]$Type, [string]$FixtureOwner='')
     if ($Type -eq 'file') {
         if (Test-Path -LiteralPath $Target -PathType Container) {
             [pscustomobject]@{ target = $Target; reason = 'A folder now exists where this file was.' }
@@ -134,14 +134,17 @@ function Get-RooIndustriesCleanupRestoreConflicts {
             [pscustomobject]@{ target = $Target; reason = 'This file changed after cleanup.' }
         }
     } elseif ($Type -eq 'folder') {
+        if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($Source,$Target) }
         if (Test-Path -LiteralPath $Target -PathType Leaf) {
             [pscustomobject]@{ target = $Target; reason = 'A file now exists where this folder was.' }
             return
         }
         $sourceRoot = [IO.Path]::GetFullPath($Source).TrimEnd('\', '/')
-        foreach ($child in Get-ChildItem -LiteralPath $Source -Force -Recurse) {
+        foreach ($child in Get-ChildItem -LiteralPath $Source -Force -Recurse:(!$FixtureOwner)) {
             $relative = $child.FullName.Substring($sourceRoot.Length).TrimStart('\', '/')
             $destination = Join-Path $Target $relative
+            if ($FixtureOwner -and $child.PSIsContainer) { Get-RooIndustriesCleanupRestoreConflicts $child.FullName $destination 'folder' $FixtureOwner; continue }
+            if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($child.FullName,$destination) }
             if ($child.PSIsContainer) {
                 if (Test-Path -LiteralPath $destination -PathType Leaf) {
                     [pscustomobject]@{ target = $destination; reason = 'A file now exists where this folder was.' }
@@ -154,7 +157,7 @@ function Get-RooIndustriesCleanupRestoreConflicts {
 }
 
 function Copy-RooIndustriesCleanupRestoreTree {
-    param([string]$Source, [string]$Target)
+    param([string]$Source, [string]$Target, [string]$FixtureOwner='')
     if ((Test-RooIndustriesCleanupReparsePath $Source) -or (Test-RooIndustriesCleanupReparsePath $Target)) { throw 'Restore encountered a reparse path.' }
     if (Test-Path -LiteralPath $Target -PathType Leaf) { throw "Restore target changed after cleanup: $Target" }
     $alreadyPresent = Test-Path -LiteralPath $Target -PathType Container
@@ -162,8 +165,9 @@ function Copy-RooIndustriesCleanupRestoreTree {
     foreach ($child in Get-ChildItem -LiteralPath $Source -Force) {
         if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Restore encountered a reparse path.' }
         $destination = Join-Path $Target $child.Name
+        if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($child.FullName,$destination) }
         if ($child.PSIsContainer) {
-            if (-not (Copy-RooIndustriesCleanupRestoreTree $child.FullName $destination)) { $alreadyPresent = $false }
+            if (-not (Copy-RooIndustriesCleanupRestoreTree $child.FullName $destination $FixtureOwner)) { $alreadyPresent = $false }
         } else {
             if (Test-RooIndustriesCleanupReparsePath $destination) { throw 'Restore encountered a reparse path.' }
             if (Test-Path -LiteralPath $destination) {
@@ -712,12 +716,18 @@ function Assert-RooIndustriesBulkFixtureRoot {
 }
 
 function Assert-RooIndustriesCleanupExclusions {
-    param([string[]]$Targets,[string]$DataRoot='')
+    param([string[]]$Targets,[string]$DataRoot='',[string]$CheckedTreeOwner='')
     if(@($Targets).Count -eq 0){return}
     $fixtureDataRoot = ''
+    $owner=Get-RooIndustriesFixtureOwner $DataRoot
     if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
-    elseif(Test-RooIndustriesFixturePath $DataRoot){
-        if(@($Targets|Where-Object {-not (Test-RooIndustriesFixturePath $_)}).Count){throw 'Cleanup targets for a test fixture must stay in a test fixture folder.'}
+    elseif($owner){
+        foreach($target in $Targets){
+            $targetOwner=Get-RooIndustriesFixtureOwner $target
+            if(-not $targetOwner){throw 'Cleanup targets for a test fixture must stay in a test fixture folder.'}
+            if(-not $owner.Equals($targetOwner,[StringComparison]::OrdinalIgnoreCase)){throw 'Cleanup targets and exclusions must belong to the same test fixture.'}
+            if(-not $owner.Equals($CheckedTreeOwner,[StringComparison]::OrdinalIgnoreCase) -and (Test-RooIndustriesCleanupReparsePath $target -Recurse -FixtureOwner $owner)){throw 'A cleanup folder contains a link or could not be checked.'}
+        }
         $fixtureDataRoot = $DataRoot
     }
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'

@@ -18,6 +18,11 @@ function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
     if($key){$key=Assert-RooIndustriesFixtureKey $key}
     return @($root,$key)
 }
+function Assert-BulkJournalStorage($Journal) {
+    $stored=Get-BulkFixtureStorage $Journal.plan @($JournalPath)
+    if(-not $Journal.PSObject.Properties['claimRoot']){$Journal|Add-Member -NotePropertyName claimRoot -NotePropertyValue $stored[0]}
+    if($stored[0] -cne $fixtureRoot -or $stored[1] -cne $uninstallKey -or [string]$Journal.claimRoot -cne $claimRoot){throw 'Journal belongs to a different reviewed queue.'}
+}
 function Assert-BulkClaimPlanFixtureOnly($Plan,[string]$FixtureRoot,[string]$UninstallKey) {
     $installed=@($Plan.entries|Where-Object {
         $id=$_.identity
@@ -66,9 +71,7 @@ try {
             try {$lease=Lock-RooIndustriesOperation $JournalPath} catch {throw 'This removal is still running. Let it finish, then start over.'}
             $journal=(Read-RooIndustriesOperationJson $JournalPath).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
-            $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
-            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey -and [string](Get-RooIndustriesUninstallPropertyValue $journal 'claimRoot' '') -ceq $claimRoot
-            if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
+            Assert-BulkJournalStorage $journal
             foreach($state in @($journal.entries)) {
                 if(Test-RooIndustriesBulkInvocationLive $state.invocation){throw 'An app remover from this list is still running or can''t be checked. Let it finish, then start over.'}
                 if($state.state -notin @('reboot-required','restart-initiated')){continue}
@@ -93,9 +96,7 @@ try {
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId -or
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}
-            $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
-            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey -and [string](Get-RooIndustriesUninstallPropertyValue $journal 'claimRoot' '') -ceq $claimRoot
-            if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
+            Assert-BulkJournalStorage $journal
             $plan=$journal.plan;Assert-RooIndustriesOperationOwner $plan.owner
             if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
         } elseif($Action -eq 'Apply') {

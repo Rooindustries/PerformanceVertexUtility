@@ -94,6 +94,7 @@ function Copy-ApplyPackageBackup {
 
     $before = @{}
     foreach ($entry in @((Invoke-RooIndustriesFileHost 'tree-entries' $source).entries)) { $before[($entry | ConvertTo-Json -Compress -Depth 4)] = $true }
+    if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($DataRoot,$destination,$resolvedRollbackManifestPath) }
     if ($type -eq 'folder') {
         Copy-Item -LiteralPath $source -Destination $destination -Recurse -Force
     } elseif ($type -eq 'file') {
@@ -122,8 +123,10 @@ function Copy-ApplyPackageBackup {
 function Remove-ApplyPackageTarget {
     param([object]$Backup)
     $target = [System.IO.Path]::GetFullPath([string]$Backup.source)
+    if ($fixtureOwner -and -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $DataRoot), [StringComparison]::OrdinalIgnoreCase)) { throw 'The cleanup fixture changed after review.' }
     Assert-RooIndustriesCleanupExclusions @($target) -DataRoot $DataRoot
     if (-not (Test-Path -LiteralPath $target)) { return [pscustomobject]@{ deleted = $false; left = @(); removed = @() } }
+    if ($fixtureOwner) { Assert-RooIndustriesFixtureEntry $fixtureOwner @($DataRoot,$Backup.backupPath,$resolvedRollbackManifestPath) }
     $left = @(@((Invoke-RooIndustriesFileHost 'matching-delete' $target @{ entries = @($Backup.entries) }).kept) | ForEach-Object { if ($_) { Join-Path $target $_ } else { $target } })
     if (-not $left.Count -and (Test-Path -LiteralPath $target)) { $left = @($target) }
     $removed = @(@($Backup.entries) | ForEach-Object { Join-RooIndustriesCleanupEntryPath $target ([string]$_.relative) } | Where-Object { $_ -notin $left })
@@ -206,6 +209,7 @@ try {
     }
 
     $safeTargets = $true
+    $fixtureOwner = Get-RooIndustriesFixtureOwner $DataRoot
     $ids = @{}
     $targets = @()
     foreach ($item in $fileFolderItems) {
@@ -214,7 +218,8 @@ try {
         if ([string]::IsNullOrWhiteSpace($id) -or $ids.ContainsKey($id)) { $safeTargets = $false }
         $ids[$id] = $true
         if ($target.TrimEnd('\','/') -eq [System.IO.Path]::GetPathRoot($target).TrimEnd('\','/')) { $safeTargets = $false }
-        $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It is a link, or sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse) { 'It holds a link or a folder that could not be checked, so it was left in place.' } else { '' }
+        if ($fixtureOwner -and (Test-RooIndustriesCleanupPathWithin (Join-Path $fixtureOwner $script:RooIndustriesFixtureMarker) $target)) { throw 'Cleanup cannot remove its own test fixture marker.' }
+        $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It is a link, or sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse -FixtureOwner $fixtureOwner) { 'It holds a link or a folder that could not be checked, so it was left in place.' } else { '' }
         if ($linked) { $skipped.Add([pscustomobject]@{ itemId = $id; target = $target; reason = $linked }) | Out-Null }
         if ((Test-RooIndustriesCleanupPathWithin $resolvedBackupRoot $target) -or (Test-RooIndustriesCleanupPathWithin $resolvedRollbackManifestPath $target)) { $safeTargets = $false }
         foreach ($previous in $targets) {
@@ -227,9 +232,10 @@ try {
         $targets += $target
     }
     $fileFolderItems = @($fileFolderItems | Where-Object { [System.IO.Path]::GetFullPath([string]$_.target) -notin @($skipped | ForEach-Object { $_.target }) })
-    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
+    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot -CheckedTreeOwner $fixtureOwner
     if ((Test-RooIndustriesCleanupReparsePath $resolvedBackupRoot) -or (Test-RooIndustriesCleanupReparsePath $resolvedRollbackManifestPath)) { $safeTargets = $false }
-    if ((Test-RooIndustriesFixturePath $DataRoot) -and -not ((Test-RooIndustriesFixturePath $resolvedBackupRoot) -and (Test-RooIndustriesFixturePath $resolvedRollbackManifestPath))) { $safeTargets = $false }
+    if ($fixtureOwner -and (-not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $resolvedBackupRoot), [StringComparison]::OrdinalIgnoreCase) -or
+        -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $resolvedRollbackManifestPath), [StringComparison]::OrdinalIgnoreCase))) { $safeTargets = $false }
     $inputErrors = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'errors') + @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'errors')
     $sameApp = (-not [string]::IsNullOrWhiteSpace($appId)) -and $commands.Count -eq 1 -and ([string](Get-RooIndustriesUninstallPropertyValue $command 'appId' '') -ceq $appId) -and ($ApprovedAppId -ceq $appId)
     $gates = @(
@@ -277,7 +283,7 @@ try {
             }
             Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath
             foreach ($item in @(if (-not $hasOfficialCommand) { $fileFolderItems })) {
-                if (Test-RooIndustriesCleanupReparsePath ([string]$item.target) -Recurse) { throw 'A cleanup target changed to a reparse path.' }
+                if (Test-RooIndustriesCleanupReparsePath ([string]$item.target) -Recurse -FixtureOwner $fixtureOwner) { throw 'A cleanup target changed to a reparse path.' }
                 $backup = Copy-ApplyPackageBackup $item $resolvedBackupRoot
                 if ($backup.copied) { $backupRecords.Add($backup) | Out-Null }
                 $journal.fileBackups = @($backupRecords.ToArray())
@@ -343,7 +349,7 @@ try {
                 }
             }
             foreach ($backup in $backupRecords) {
-                if ((Test-RooIndustriesCleanupReparsePath $backup.source -Recurse) -or (Test-RooIndustriesCleanupReparsePath $backup.backupPath -Recurse)) { throw 'A cleanup or backup path changed to a reparse path.' }
+                if ((Test-RooIndustriesCleanupReparsePath $backup.source -Recurse:(!$fixtureOwner)) -or (Test-RooIndustriesCleanupReparsePath $backup.backupPath -Recurse -FixtureOwner $fixtureOwner)) { throw 'A cleanup or backup path changed to a reparse path.' }
                 $backup.deleteAttempted = $true
                 $journal.executionStarted = $true
                 Write-RooIndustriesCleanupJournal $journal $resolvedRollbackManifestPath

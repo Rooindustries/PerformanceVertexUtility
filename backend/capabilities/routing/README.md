@@ -20,6 +20,8 @@ The router invokes dispatch sections with `powershell -NoProfile -ExecutionPolic
 - `disposableProbeParam` receives the caller's `-TargetProcessId` value.
 - `requestPathParam` receives the caller's `-RequestPath` JSON file. Only the declared optimizer request wrapper accepts this parameter; it validates allowed fields and dispatches a fixed backend operation.
 
+Before running the `cleanup-uninstall.cleanup-deletion-plan` preview, save a leftover scan at `{cleanupFixtureRoot}/data/leftover-scan-preview.json`. The router uses `ROO_INDUSTRIES_CLEANUP_FIXTURE_ROOT` or the default `roo-industries-capability-router-cleanup-fixture` under the current user's temp directory. Mark the fixture with `roo-industries-fixture.marker`. If you copy `backend/samples/leftover-scan-preview.sample.json`, redirect its file and folder targets into that fixture. Pass `-FixtureRoot <base>\data` to select the exclusion policy. This argument does not change the scan path.
+
 Routes that cannot dispatch use a status-only section:
 
 ```json
