@@ -457,6 +457,8 @@ try {
     $applied=Read-Result (& $applyScript @a); New-RooIndustriesFixtureFolder $late
     $refused=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($applied.status -eq 'success' -and $refused.status -eq 'failed' -and $refused.errors[0].message -like '*another test fixture*' -and -not (Test-Path $case.targets[0]) -and -not (Test-Path $file)) 'Restore checks every file owner before it writes anything'
+    $unkeyed=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply)
+    Assert ($unkeyed.status -eq 'failed' -and $unkeyed.errors[0].message -like '*another test fixture*' -and -not (Test-Path $file)) 'A restore without the test marker key still refuses a newly marked fixture when the cleanup ran in a test fixture' ($unkeyed | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }

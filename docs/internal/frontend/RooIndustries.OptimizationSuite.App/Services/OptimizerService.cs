@@ -144,11 +144,11 @@ public sealed partial class OptimizerService
         return new BulkRemovalSession(new BulkRemovalReview(state.Plan, preview, Hash(preview), journal), state);
     }
 
-    public async Task<OptimizerResult<LeftoverScan>> ScanRemovedAppAsync(string journal, string appId)
-        => await RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1",
+    public Task<OptimizerResult<LeftoverScan>> ScanRemovedAppAsync(string journal, string appId)
+        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1",
             [
                 ("-Action", "Scan"), ("-QueueJournalPath", journal), ("-AppId", appId),
-                .. await LeftoverStorageAsync(journal)
+                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true)
             ]);
 
     public async Task<RemovalCleanupReview> PreviewRemovedFilesAsync(string journal, string appId, string[] itemIds)
@@ -159,7 +159,7 @@ public sealed partial class OptimizerService
             [
                 ("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId),
                 ("-ItemId", itemIds), ("-OutputPath", path),
-                .. await LeftoverStorageAsync(journal)
+                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true)
             ]);
         return new RemovalCleanupReview(RequireData(result), path, Hash(path), journal);
     }
@@ -169,13 +169,13 @@ public sealed partial class OptimizerService
         await ScriptStorageAsync();
         var storage = await EnsureStorageAsync();
         WritePointer(Path.Combine(storage, "files-active.json"), JsonSerializer.Serialize(review));
-        var arguments = await CleanupArgumentsAsync("Apply", review);
+        var arguments = CleanupArguments("Apply", review);
         return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
     }
 
     public async Task<OptimizerResult<FileCleanupResult>> RestoreRemovedFilesAsync(RemovalCleanupReview review)
     {
-        var result = await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", await CleanupArgumentsAsync("Restore", review), waitForRemoval: true);
+        var result = await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", CleanupArguments("Restore", review), waitForRemoval: true);
         if (result.Status == "success") OperationFiles.Retire(Path.Combine(_storage, "files-active.json"));
         return result;
     }
@@ -186,20 +186,13 @@ public sealed partial class OptimizerService
         return OperationFiles.WriteStarted<JsonElement>(path) ? ReadJournalAsync<RemovalCleanupReview>(path) : Task.FromResult<RemovalCleanupReview?>(null);
     }
 
-    private static async Task<(string, object)[]> CleanupArgumentsAsync(string action, RemovalCleanupReview review)
+    private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
         => [
             ("-Action", action), ("-QueueJournalPath", review.QueueJournalPath),
             ("-AppId", review.Plan.AppId), ("-ReviewPath", review.Path),
             ("-ReviewSha256", review.Hash), ("-ConfirmApply", true),
-            .. await LeftoverStorageAsync(review.QueueJournalPath)
+            .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true)
         ];
-
-    private static async Task<(string, object)[]> LeftoverStorageAsync(string journal)
-    {
-        var storage = BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true);
-        if (storage.Length == 0 || (await ReadJournalAsync<BulkRemovalJournal>(journal))?.Plan.FixtureRoot is { Length: > 0 }) return storage;
-        return [.. storage.Where(argument => argument.Name != "-FixtureDataRoot")];
-    }
 
     public string? FindLastJournal(string kind)
     {

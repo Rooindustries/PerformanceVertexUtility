@@ -241,8 +241,6 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
     try
     {
-        var leftoverStorage = await (Task<(string, object)[]>)typeof(OptimizerService).GetMethod("LeftoverStorageAsync", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [removalJournal])!;
-        Check(leftoverStorage.Length > 0 && leftoverStorage.All(argument => argument.Item1 != "-FixtureDataRoot"), "A test-hook app sends the leftover scripts no fixture data folder for a removal list that has none");
         var scan = await removal.ScanRemovedAppAsync(removalJournal, removedApp);
         var scanned = (scan.Data?.Items ?? []).Where(item => item.Type is "file" or "folder" && string.Equals(item.Target, leftoverFolder, StringComparison.OrdinalIgnoreCase)).Select(item => item.ItemId!).ToArray();
         Check(scan.Status == "preview" && scanned.Length == 1, "The real leftover scan finds the removed app's folder under a typographic apostrophe: " + string.Join(" | ", (scan.Data?.Items ?? []).Select(item => item.ItemId + " " + item.Target)) + string.Join(" | ", scan.Errors.Select(error => error.Message)));
