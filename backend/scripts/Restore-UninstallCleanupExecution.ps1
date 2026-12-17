@@ -55,8 +55,8 @@ function Get-CleanupRestoreEntries([object]$Backup) {
     $kept = @(Get-RooIndustriesUninstallPropertyArray $Backup 'kept')
     foreach ($entry in @(Get-RooIndustriesUninstallPropertyArray $Backup 'entries' | Sort-Object { ([string]$_.relative).Length })) {
         $relative = [string]$entry.relative
-        $target = if ($relative) { Join-Path ([string]$Backup.source) $relative } else { [string]$Backup.source }
-        if ($target -notin $kept) { [pscustomobject]@{ source = $(if ($relative) { Join-Path ([string]$Backup.backupPath) $relative } else { [string]$Backup.backupPath }); target = $target; folder = [bool]$entry.folder } }
+        $target = Join-RooIndustriesCleanupEntryPath ([string]$Backup.source) $relative
+        if ($target -notin $kept) { [pscustomobject]@{ source = Join-RooIndustriesCleanupEntryPath ([string]$Backup.backupPath) $relative; target = $target; folder = [bool]$entry.folder } }
     }
 }
 
@@ -101,7 +101,8 @@ try {
             $allowed = @($allowlist | Where-Object { [System.IO.Path]::GetFullPath([string]$_).Equals($target, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
             (-not $allowed) -or (-not (Test-RooIndustriesCleanupPathWithin ([string]$_.backupPath) $backupRoot)) -or
                 (Test-RooIndustriesCleanupPathWithin $backupRoot $target) -or (Test-RooIndustriesCleanupReparsePath $target) -or
-                (Test-RooIndustriesCleanupReparsePath ([string]$_.backupPath)) -or ([string]$_.type -notin @('file','folder'))
+                (Test-RooIndustriesCleanupReparsePath ([string]$_.backupPath)) -or ([string]$_.type -notin @('file','folder')) -or
+                ($FixtureMarkerKey -and -not ((Test-RooIndustriesFixturePath $target) -and (Test-RooIndustriesFixturePath ([string]$_.backupPath))))
         })
         $gates = @(
             (New-CleanupRestoreGate 'confirm-restore' 'Confirmed restore requested' $true ([bool]$ConfirmApply) 'Restore remains preview-only until -ConfirmApply is supplied.' $null),
@@ -137,7 +138,7 @@ try {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesUninstallPropertyValue $backup 'source' '')
             $type = [string](Get-RooIndustriesUninstallPropertyValue $backup 'type' '')
-            if ((-not $realSystemRollback) -and -not (Test-CleanupRestorePathInsideRoot $target $fixtureRoot)) { throw "Restore target escaped fixture root: $target" }
+            if (((-not $realSystemRollback) -and -not (Test-CleanupRestorePathInsideRoot $target $fixtureRoot)) -or ($FixtureMarkerKey -and -not (Test-RooIndustriesFixturePath $target))) { throw "Restore target escaped fixture root: $target" }
             if ((Test-RooIndustriesCleanupReparsePath $target) -or (Test-RooIndustriesCleanupReparsePath $source)) { throw 'Restore encountered a reparse path.' }
             $restoreStarted = $true
             Ensure-RooIndustriesUninstallDirectory (Split-Path $target -Parent)

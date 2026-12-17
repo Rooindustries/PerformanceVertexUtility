@@ -356,7 +356,7 @@ public class RooIndustriesBulkFixture {
     $denied=[Diagnostics.Process]::Start($deniedStart);$liveFixtures.Add($denied)|Out-Null
     $deniedCreated=$denied.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
     [RooIndustriesBulkAccessFixture]::DenyAll($denied.Handle)
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='needs-reconciliation';$journal.entries[0].attemptCount=1
     $journal.entries[0].invocation=[pscustomobject]@{processId=$denied.Id;creationTimeFileTimeUtc=$deniedCreated;descendants=@()}
@@ -473,7 +473,7 @@ function global:Start-Sleep {
     Assert ($recordedAlive -and $recordedDismiss.status -eq 'failed' -and $recordedDismiss.errors[0].message -like "*still running or can't be checked*") "Start over refuses while a queue remover recorded before the host was killed is alive (pid $recordedPid)"
     Stop-RooIndustriesValidationProcess $recordedProcess
     $case=New-Case 'queue-appx-style-claim' 'keep';$a=$case.args
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='dispatching';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath
@@ -512,7 +512,7 @@ function global:Get-FileHash {
     $startChecked=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($startFailed.data.entries[0].attemptCount -eq 1 -and $null -eq $startFailed.data.entries[0].invocation -and $startChecked.data.entries[0].launchUnconfirmed -ne $true) "A remover Windows refused to start is not marked as an unconfirmed launch ($($startFailed.data.entries[0].error))"
     $case=New-Case 'crash-intent';$a=$case.args
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='dispatching';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath
@@ -557,6 +557,8 @@ function global:Get-FileHash {
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busyDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)}finally{$lease.Dispose()}
     Assert ($busyDismiss.status -eq 'failed' -and $busyDismiss.errors[0].message -like '*still running*' -and (Test-Path -LiteralPath $claimPath)) 'Start over refuses a list another process is still running'
+    $otherClaim=Get-Refusal {& $runScript -Action Dismiss -JournalPath $a.JournalPath -FixtureClaimRoot $msiDirectory -AllowFixtureExecution -ConfirmApply}
+    Assert ($otherClaim -ceq 'Journal belongs to a different reviewed queue.' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over from another claim folder is refused and keeps the queue and its claim'
     $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($dismissed.status -eq 'dismissed' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $claimPath) -and @(Get-Content $case.counter).Count -eq 1) 'Start over clears a failed list and releases its app without running anything'
     $replayed=Read-Result (& $runScript @a)
@@ -578,7 +580,7 @@ function global:Get-FileHash {
     $keptWarning=@($keptScan.warnings|Where-Object {$_.code -eq 'REMOVAL_LEFTOVERS_SCRATCH_KEPT'})
     Assert ($keptScan.status -eq 'preview' -and @($keptScan.errors).Count -eq 0 -and $keptScratch.Count -eq 1 -and $keptWarning.Count -eq 1 -and $keptWarning[0].message.Contains($keptScratch[0].FullName)) 'A leftover scan whose temp folder cannot be removed still returns its result and names the kept folder'
     $case=New-Case 'restart-no-invocation';$a=$case.args
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='reboot-required';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath

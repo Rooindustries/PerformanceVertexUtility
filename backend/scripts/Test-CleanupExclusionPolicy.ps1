@@ -38,7 +38,7 @@ try {
     foreach($case in $cases){
         Save-Policy $case.document
         $before=Get-CheckCount
-        Assert-RooIndustriesCleanupExclusions -Targets @('C:\Cleanup\target.txt') -DataRoot $dataRoot
+        Assert-RooIndustriesCleanupExclusions -Targets @((Join-Path $root 'target.txt')) -DataRoot $dataRoot
         $checked=(Get-CheckCount) -gt $before
         Assert ($checked -eq $case.checked) ("Cleanup "+$(if($case.checked){'asks the exclusion host'}else{'skips the exclusion host'})+" for "+$case.name)
     }

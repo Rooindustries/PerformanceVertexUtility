@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-uninstall-apply-package-' + [guid]::NewGuid().ToString('N'))
+$outsideRoot = $tempRoot + '-outside'
 $markerKey = 'Software\RooIndustriesApplyPackageFixture-' + [guid]::NewGuid().ToString('N')
 $dataRoot = Join-Path $tempRoot 'data'
 $claimPath = Get-RooIndustriesBulkClaimPath ([pscustomobject]@{appId='fixture:app'}) $tempRoot
@@ -308,7 +309,7 @@ function Set-FixtureProtection([string]$Root, [DateTime]$ProtectedAtUtc) {
 }
 function Remove-FixtureProtection { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey, $false) }
 try {
-    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot)
+    Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($tempRoot, $outsideRoot)
     New-RooIndustriesFixtureFolder $tempRoot
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow)
     $case=New-Case 'preview'; $a=$case.args
@@ -386,6 +387,13 @@ try {
     $gate=@($earlier.gates | Where-Object { $_.gateId -eq 'written-after-protection' })
     Assert ($earlier.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($earlier.gates | Where-Object { $_.blocking }).Count -eq 1 -and @($earlier.restoredItems).Count -eq 0) 'A backup written before its folder was protected is refused by the protection gate alone'
     Set-FixtureProtection $tempRoot ([DateTime]::UtcNow.AddDays(-1))
+    $escape=Get-Content $a.RollbackManifestPath -Raw | ConvertFrom-Json
+    $outsideTarget=Join-Path $outsideRoot 'loose.txt'
+    @($escape.fileBackups | Where-Object { $_.type -eq 'file' })[0].source=$outsideTarget; $escape.exactTargetAllowlist+=$outsideTarget
+    $escapePath=Join-Path $case.root 'escape-rollback.json'; Write-Input $escape $escapePath
+    $escaped=Read-Result (& $restoreScript -RollbackManifestPath $escapePath @realRestore)
+    $gate=@($escaped.gates | Where-Object { $_.gateId -eq 'approved-restore-paths' })
+    Assert ($escaped.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($escaped.gates | Where-Object { $_.blocking }).Count -eq 1 -and -not (Test-Path -LiteralPath $outsideRoot)) 'A test restore whose target sits outside the test fixture is refused and puts nothing there' ($escaped | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }
@@ -411,6 +419,14 @@ function global:Copy-Item {
     Assert ($changed.summary.deletedCount -eq 1 -and @($changed.skipped | Where-Object { $_.target -eq $case.targets[1] }).Count -eq 0) 'A target that still matches its backup is removed, counted and not named as kept'
     $undone=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
     Assert ($undone.status -eq 'success' -and (Get-Content -LiteralPath $case.targets[1] -Raw).Trim() -eq 'original file' -and (Get-Content -LiteralPath $changedFile -Raw) -like '*changed after backup*' -and @($undone.restoredItems | Where-Object { @($_.left) -contains $changedFile }).Count -eq 1) 'Undo after a partial cleanup puts back what was deleted and leaves the newer kept file as it is, saying so'
+    $entryEscape=Get-Content $a.RollbackManifestPath -Raw | ConvertFrom-Json
+    $escapeFolder=@($entryEscape.fileBackups | Where-Object { $_.type -eq 'folder' })[0]
+    $escapeFolder.entries=@($escapeFolder.entries) + [pscustomobject]@{ relative='..\escape.txt'; folder=$false }
+    Set-Content -LiteralPath (Join-Path (Split-Path $escapeFolder.backupPath -Parent) 'escape.txt') 'escaped'
+    $escapeTarget=Join-Path (Split-Path $escapeFolder.source -Parent) 'escape.txt'
+    $entryEscapePath=Join-Path $case.root 'entry-escape-rollback.json'; Write-Input $entryEscape $entryEscapePath
+    $entryEscaped=Read-Result (& $restoreScript -RollbackManifestPath $entryEscapePath @realRestore)
+    Assert ($entryEscaped.status -eq 'failed' -and @($entryEscaped.errors | Where-Object { $_.message -like '*escaped its saved folder*' }).Count -eq 1 -and -not (Test-Path -LiteralPath $escapeTarget)) 'A saved folder entry that points outside its folder is refused before anything is restored' ($entryEscaped | Select-Object status, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'changed-before-delete'; $a=$case.args
     $nested=Join-Path $case.targets[0] 'nested'; $sibling=Join-Path $nested 'sibling.txt'; $sub=Join-Path $nested 'sub'; $inner=Join-Path $sub 'inner.txt'
     New-Item -ItemType Directory -Path $sub | Out-Null; Set-Content -LiteralPath $sibling 'original sibling'; Set-Content -LiteralPath $inner 'original inner'
@@ -847,7 +863,7 @@ try {
         Write-Host "FAIL Fixture process cleanup failed: $($_.Exception.Message)"
     }
     try {
-        if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop }
+        foreach ($folder in @($tempRoot, $outsideRoot)) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
     }
     catch {
         if ($null -eq $cleanupFailure) { $cleanupFailure=$_ }

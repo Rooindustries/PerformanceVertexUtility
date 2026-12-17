@@ -309,7 +309,18 @@ try {
 
 try {
     New-RooIndustriesFixtureFolder $fixtureData
-    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $outsideOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $outsideErrors = @((($outsideOutput -join [Environment]::NewLine) | ConvertFrom-Json).errors | Where-Object { [string]$_.details.exceptionMessage -eq 'Cleanup targets for a test fixture must stay in a test fixture folder.' })
+    if ($outsideErrors.Count -eq 1) {
+        Add-Pass 'Cleanup deletion manifest refuses targets outside the test fixture even with no exclusion policy'
+    } else {
+        Add-Failure 'Cleanup deletion manifest accepted targets outside the test fixture'
+    }
+    $fixtureScan = Get-Content -LiteralPath $sampleScan -Raw | ConvertFrom-Json
+    foreach ($item in @($fixtureScan.items | Where-Object { $_.type -in @('file','folder') })) { $item.target = Join-Path $fixtureData (([string]$item.itemId).Replace(":","-")) }
+    $fixtureScanPath = Join-Path $fixtureData 'leftover-scan-preview.json'
+    [IO.File]::WriteAllText($fixtureScanPath, ($fixtureScan | ConvertTo-Json -Depth 32), [Text.UTF8Encoding]::new($false))
+    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $fixtureScanPath -FixtureDataRoot $fixtureData -AllowFixtureExecution
     $manifest = ($manifestOutput -join [Environment]::NewLine) | ConvertFrom-Json
     if ($manifest.dryRun -eq $true -and $manifest.summary.willDeleteOnApply -eq $false -and $manifest.summary.willEditRegistry -eq $false -and $manifest.summary.willEditServices -eq $false -and $manifest.summary.willEditScheduledTasks -eq $false) {
         Add-Pass 'Cleanup deletion manifest is dry-run and reports no apply path'

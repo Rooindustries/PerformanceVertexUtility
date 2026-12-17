@@ -67,7 +67,7 @@ try {
             $journal=(Read-RooIndustriesOperationJson $JournalPath).data
             if($journal.kind -ne 'bulk-uninstall-journal' -or $journal.plan.queueId -cne $plan.queueId){throw 'Journal belongs to a different reviewed queue.'}
             $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
-            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
+            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey -and [string](Get-RooIndustriesUninstallPropertyValue $journal 'claimRoot' '') -ceq $claimRoot
             if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             foreach($state in @($journal.entries)) {
                 if(Test-RooIndustriesBulkInvocationLive $state.invocation){throw 'An app remover from this list is still running or can''t be checked. Let it finish, then start over.'}
@@ -94,13 +94,13 @@ try {
                 ($Action -eq 'Apply' -and $journal.reviewSha256 -ine $ReviewSha256)){throw 'Journal belongs to a different reviewed queue.'}
             if($journal.status -eq 'dismissed'){throw 'This removal list was cleared. Choose the apps again to start a new removal.'}
             $stored=Get-BulkFixtureStorage $journal.plan @($JournalPath)
-            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey
+            $same=$stored[0] -ceq $fixtureRoot -and $stored[1] -ceq $uninstallKey -and [string](Get-RooIndustriesUninstallPropertyValue $journal 'claimRoot' '') -ceq $claimRoot
             if(-not $same){throw 'Journal belongs to a different reviewed queue.'}
             $plan=$journal.plan;Assert-RooIndustriesOperationOwner $plan.owner
             if($claimRoot){Assert-BulkClaimPlanFixtureOnly $plan $fixtureRoot $uninstallKey}
         } elseif($Action -eq 'Apply') {
             $states=@($plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})
-            $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$input.sha256;plan=$plan;entries=$states;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}
+            $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='ready';reviewSha256=$input.sha256;plan=$plan;claimRoot=$claimRoot;entries=$states;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}
         } else {throw 'Journal no longer exists.'}
         $attemptsBefore=($journal.entries|Measure-Object -Property attemptCount -Sum).Sum
         foreach($entry in $plan.entries) {

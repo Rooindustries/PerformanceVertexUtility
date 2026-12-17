@@ -110,6 +110,14 @@ function Test-RooIndustriesCleanupPathWithin {
     return ($full.Equals($parent, [System.StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($parent + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase))
 }
 
+function Join-RooIndustriesCleanupEntryPath {
+    param([string]$Root, [string]$Relative)
+    if (-not $Relative) { return $Root }
+    $path = Join-Path $Root $Relative
+    if (-not (Test-RooIndustriesCleanupPathWithin $path $Root)) { throw "A cleanup entry escaped its saved folder: $path" }
+    return $path
+}
+
 function Test-RooIndustriesCleanupSameFile {
     param([string]$Left, [string]$Right)
     if (-not (Test-Path -LiteralPath $Left -PathType Leaf) -or -not (Test-Path -LiteralPath $Right -PathType Leaf)) { return $false }
@@ -706,8 +714,12 @@ function Assert-RooIndustriesBulkFixtureRoot {
 function Assert-RooIndustriesCleanupExclusions {
     param([string[]]$Targets,[string]$DataRoot='')
     if(@($Targets).Count -eq 0){return}
-    $fixtureDataRoot = $DataRoot
+    $fixtureDataRoot = ''
     if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
+    elseif(Test-RooIndustriesFixturePath $DataRoot){
+        if(@($Targets|Where-Object {-not (Test-RooIndustriesFixturePath $_)}).Count){throw 'Cleanup targets for a test fixture must stay in a test fixture folder.'}
+        $fixtureDataRoot = $DataRoot
+    }
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'
     try {Get-Item -LiteralPath $policy -Force -ErrorAction Stop|Out-Null}
     catch [System.Management.Automation.ItemNotFoundException] {return}

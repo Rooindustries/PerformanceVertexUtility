@@ -126,7 +126,7 @@ function Remove-ApplyPackageTarget {
     if (-not (Test-Path -LiteralPath $target)) { return [pscustomobject]@{ deleted = $false; left = @(); removed = @() } }
     $left = @(@((Invoke-RooIndustriesFileHost 'matching-delete' $target @{ entries = @($Backup.entries) }).kept) | ForEach-Object { if ($_) { Join-Path $target $_ } else { $target } })
     if (-not $left.Count -and (Test-Path -LiteralPath $target)) { $left = @($target) }
-    $removed = @(@($Backup.entries) | ForEach-Object { if ($_.relative) { Join-Path $target $_.relative } else { $target } } | Where-Object { $_ -notin $left })
+    $removed = @(@($Backup.entries) | ForEach-Object { Join-RooIndustriesCleanupEntryPath $target ([string]$_.relative) } | Where-Object { $_ -notin $left })
     return [pscustomobject]@{ deleted = $left.Count -eq 0; left = $left; removed = $removed }
 }
 
@@ -229,6 +229,7 @@ try {
     $fileFolderItems = @($fileFolderItems | Where-Object { [System.IO.Path]::GetFullPath([string]$_.target) -notin @($skipped | ForEach-Object { $_.target }) })
     Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot
     if ((Test-RooIndustriesCleanupReparsePath $resolvedBackupRoot) -or (Test-RooIndustriesCleanupReparsePath $resolvedRollbackManifestPath)) { $safeTargets = $false }
+    if ((Test-RooIndustriesFixturePath $DataRoot) -and -not ((Test-RooIndustriesFixturePath $resolvedBackupRoot) -and (Test-RooIndustriesFixturePath $resolvedRollbackManifestPath))) { $safeTargets = $false }
     $inputErrors = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'errors') + @(Get-RooIndustriesUninstallPropertyArray $cleanupManifest 'errors')
     $sameApp = (-not [string]::IsNullOrWhiteSpace($appId)) -and $commands.Count -eq 1 -and ([string](Get-RooIndustriesUninstallPropertyValue $command 'appId' '') -ceq $appId) -and ($ApprovedAppId -ceq $appId)
     $gates = @(
