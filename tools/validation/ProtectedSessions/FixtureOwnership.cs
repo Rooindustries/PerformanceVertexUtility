@@ -191,7 +191,17 @@ sealed class FixtureProcess : IDisposable
             var attributes=new SecurityAttributes{length=Marshal.SizeOf<SecurityAttributes>(),descriptor=descriptor};var startup=new StartupInfo{size=Marshal.SizeOf<StartupInfo>()};
             Check(CreateProcess(executable,new StringBuilder(string.Join(" ",args.Prepend(executable).Select(arg=>"\""+arg+"\""))),ref attributes,IntPtr.Zero,false,0x08000000,IntPtr.Zero,null,ref startup,out var created));
             CloseHandle(created.thread);var held=new SafeProcessHandle(created.process,true);
-            try { for(var watch=Stopwatch.StartNew();ready is not null&&!File.Exists(ready)&&watch.Elapsed.TotalSeconds<30&&WaitForSingleObject(held,100)==258;){} var receipt=new FixtureProcess(held,created.id,evidence);receipt.Token();receipt.Record(evidence);return receipt; } catch { held.Dispose(); throw; }
+            try
+            {
+                if(ready is not null)
+                {
+                    for(var watch=Stopwatch.StartNew();!File.Exists(ready)&&watch.Elapsed.TotalSeconds<30&&WaitForSingleObject(held,100)==258;){}
+                    var state=WaitForSingleObject(held,0);if(state==uint.MaxValue)throw new Win32Exception(Marshal.GetLastWin32Error());
+                    if(!File.Exists(ready)){uint code=0;if(state==0)Check(GetExitCodeProcess(held,out code));throw new InvalidOperationException("Fixture process "+created.id+(state==0?" exited with code 0x"+code.ToString("X8")+" before it wrote "+ready+".":" is still running but did not write "+ready+" within 30 seconds."));}
+                }
+                var receipt=new FixtureProcess(held,created.id,evidence);receipt.Token();receipt.Record(evidence);return receipt;
+            }
+            catch(Exception error){var stopped=WaitForSingleObject(held,0)==0||TerminateProcess(held,1)&&WaitForSingleObject(held,10000)==0;held.Dispose();if(!stopped)throw new AggregateException("Fixture process "+created.id+" is still running after its start failed.",error);throw;}
         }
         finally { if(descriptor!=IntPtr.Zero)LocalFree(descriptor); }
     }
@@ -250,8 +260,7 @@ sealed class FixtureProcess : IDisposable
         {
             CommandStepForTests?.Invoke(0, GetProcessId(handle));
             NtQueryInformationProcess(handle, 60, IntPtr.Zero, 0, out var size); if (size < 16 || size > 1 << 20) throw new InvalidDataException("Native fixture command size invalid."); var memory = Marshal.AllocHGlobal(size);
-            CommandStepForTests?.Invoke(1, GetProcessId(handle));
-            try { var status = NtQueryInformationProcess(handle, 60, memory, size, out _); if (status >= 0) { var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } if (status != unchecked((int)0x8000000D) || watch.ElapsedMilliseconds >= 2000 || WaitForSingleObject(handle, 50) != 258) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); } finally { Marshal.FreeHGlobal(memory); }
+            try { CommandStepForTests?.Invoke(1, GetProcessId(handle)); var status = NtQueryInformationProcess(handle, 60, memory, size, out _); if (status >= 0) { var length = (ushort)Marshal.ReadInt16(memory); var pointer = Marshal.ReadIntPtr(memory, IntPtr.Size == 8 ? 8 : 4); return Marshal.PtrToStringUni(pointer, length / 2)!; } if (status != unchecked((int)0x8000000D) || watch.ElapsedMilliseconds >= 2000 || WaitForSingleObject(handle, 50) != 258) throw new InvalidOperationException("Native command query failed: " + status.ToString("X8")); } finally { Marshal.FreeHGlobal(memory); }
         }
     }
     static string[] Arguments(string command) { var pointer = CommandLineToArgvW(command, out var count); if (pointer == IntPtr.Zero) throw new Win32Exception(); try { return Enumerable.Range(0, count).Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer, i * IntPtr.Size))!).ToArray(); } finally { LocalFree(pointer); } }
