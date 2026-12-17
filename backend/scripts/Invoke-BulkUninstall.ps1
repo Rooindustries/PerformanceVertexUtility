@@ -37,7 +37,7 @@ function Assert-BulkClaimPlanFixtureOnly($Plan,[string]$FixtureRoot,[string]$Uni
     })
     if($installed.Count){throw 'A fixture claim folder applies only to fixture apps; this plan includes installed apps.'}
 }
-$result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;changed=$false;data=$null;errors=@()}
+$result=[pscustomobject]@{schemaVersion=1;actionId='apps.bulkUninstall.'+$Action.ToLowerInvariant();status='failed';dryRun=$true;changed=$false;data=$null;errors=@();warnings=@()}
 $lease=$null;$journal=$null
 $attemptsBefore=$null
 $outputSafe=$false
@@ -87,7 +87,7 @@ try {
                 }
                 if(-not $restarted){throw 'Restart Windows to finish this removal, then start over.'}
             }
-            foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot}
+            $result.warnings=@(foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot})
             $journal.status='dismissed'
             $journal|Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue (Get-RooIndustriesUtcStamp) -Force
             Write-RooIndustriesOperationJson $journal $JournalPath
@@ -132,7 +132,7 @@ try {
                     if(-not(Test-RooIndustriesBulkRestartAfterInvocation $state.invocation)){continue}
                 }
                 if((Test-RooIndustriesBulkInvocationLive $state.invocation)){$state.state='needs-reconciliation';$state.error='The remover is still running or can''t be checked. Let it finish, then check again.';continue}
-                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot}
+                if(-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)){$state.state='removed';$state.registrationAbsent=$true;$state.error=$null;$result.warnings+=@(Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot)}
                 else {$state.state='needs-reconciliation'}
                 continue
             }
@@ -146,7 +146,7 @@ try {
             if($null -ne $state.outcome -and $state.outcome.success) {
                 $state.registrationAbsent=-not(Test-RooIndustriesBulkAppPresent $entry.identity $fixtureRoot $uninstallKey)
                 if(-not $state.registrationAbsent -and -not $state.outcome.rebootRequired){$state.state='needs-reconciliation';$state.error='The remover reported success but the exact registration is still present.'}
-                if($state.registrationAbsent){Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot}
+                if($state.registrationAbsent){$result.warnings+=@(Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot)}
             }
             Write-RooIndustriesOperationJson $journal $JournalPath
             if($state.state -notin @('removed','already-absent') -or ($null -ne $state.outcome -and $state.outcome.stopQueue)) {

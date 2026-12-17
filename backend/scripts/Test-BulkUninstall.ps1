@@ -560,6 +560,15 @@ function global:Get-FileHash {
     $blocked=Read-Result (& $runScript @samePlan)
     $cleared=Read-Result (& $runScript -Action Dismiss -JournalPath $samePlan.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($blocked.data.entries[0].error -like 'Another queue has an unresolved removal claim*' -and $blocked.data.entries[0].attemptCount -eq 0 -and $cleared.status -eq 'dismissed' -and (Test-Path -LiteralPath $claimPath)) 'A second journal for the same plan cannot reuse or clear the first removal claim'
+    $claimBytes=[IO.File]::ReadAllBytes($claimPath)
+    foreach($damaged in ([ordered]@{empty='';broken='{"queueId":'}).GetEnumerator()){
+        [IO.File]::WriteAllText($claimPath,$damaged.Value)
+        $damagedPlan=$a.Clone();$damagedPlan.JournalPath=Join-Path $case.directory ($damaged.Key+'-claim.json')
+        $damagedRun=Read-Result (& $runScript @damagedPlan)
+        $damagedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $damagedPlan.JournalPath -AllowFixtureExecution -ConfirmApply)
+        Assert ($damagedRun.data.entries[0].state -eq 'failed-before-start' -and $damagedRun.data.entries[0].attemptCount -eq 0 -and $damagedDismiss.status -eq 'dismissed' -and $damagedDismiss.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and [IO.File]::ReadAllText($claimPath) -ceq $damaged.Value -and @(Get-Content $case.counter).Count -eq 1) "Another queue's $($damaged.Key) claim still blocks launching the app, and Start over clears the list and leaves that claim in place"
+    }
+    [IO.File]::WriteAllBytes($claimPath,$claimBytes)
     $unconfirmed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution)
     Assert ($unconfirmed.status -eq 'preview' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over without confirmation changes nothing'
     $lease=Lock-RooIndustriesOperation $a.JournalPath
