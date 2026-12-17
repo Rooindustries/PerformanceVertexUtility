@@ -101,7 +101,7 @@ try {
     $markerKey='Software\RooIndustriesExclusionFixture-'+[guid]::NewGuid().ToString('N')
     $restore=(& (Join-Path $scripts 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $restorePath -AllowDisposableFixtureApply -FixtureMarkerKey $markerKey)|ConvertFrom-Json
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*same test fixture*' -and
-        @($restore.gates|Where-Object {$_.gateId -eq 'approved-restore-paths' -and $_.blocking}).Count -eq 1 -and
+        $restore.status -eq 'failed' -and $restore.dryRun -and $restore.errors[0].message -like '*crosses into another test fixture*' -and -not(Test-Path -LiteralPath $destination) -and
         [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $crossed.RollbackManifestPath)) 'Another fixture cannot bypass exclusions or receive restored files'
     $canary=Join-Path $root 'canary';New-RooIndustriesAdminCanary $canary
     $linked=Join-Path $root 'sample\linked';New-RooIndustriesJunction $linked $canary

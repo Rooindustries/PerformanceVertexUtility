@@ -392,8 +392,7 @@ try {
     @($escape.fileBackups | Where-Object { $_.type -eq 'file' })[0].source=$outsideTarget; $escape.exactTargetAllowlist+=$outsideTarget
     $escapePath=Join-Path $case.root 'escape-rollback.json'; Write-Input $escape $escapePath
     $escaped=Read-Result (& $restoreScript -RollbackManifestPath $escapePath @realRestore)
-    $gate=@($escaped.gates | Where-Object { $_.gateId -eq 'approved-restore-paths' })
-    Assert ($escaped.status -eq 'blocked' -and $gate.Count -eq 1 -and $gate[0].blocking -and @($escaped.gates | Where-Object { $_.blocking }).Count -eq 1 -and -not (Test-Path -LiteralPath $outsideRoot)) 'A test restore whose target sits outside the test fixture is refused and puts nothing there' ($escaped | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    Assert ($escaped.status -eq 'failed' -and $escaped.dryRun -and $escaped.errors[0].message -like '*crosses into another test fixture*' -and -not (Test-Path -LiteralPath $outsideRoot)) 'A test restore whose target sits outside the test fixture is refused and puts nothing there' ($escaped | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'nested-fixture'; $a=$case.args
     $inner=Join-Path $case.targets[0] 'roo-industries-inner'
     New-RooIndustriesFixtureFolder $inner
@@ -446,6 +445,12 @@ try {
     $applied=Read-Result (& $applyScript @a); [IO.Directory]::Move($inner,(Join-Path $case.root 'empty'))
     $refused=Restore-WithMarker $inner
     Assert ($applied.status -eq 'success' -and $refused.status -eq 'partial' -and $refused.errors[0].message -like '*another test fixture*' -and (Test-Path (Join-Path $inner $script:RooIndustriesFixtureMarker)) -and -not (Test-Path $file)) 'A standalone file cannot be restored into a newly marked parent'
+    $case=New-Case 'preflight-restore'; $a=$case.args; $late=Join-Path $case.root 'roo-industries-late'; $file=Join-Path $late 'loose.txt'
+    [IO.Directory]::CreateDirectory($late)|Out-Null; [IO.File]::Move($case.targets[1],$file)
+    $case.manifest.items[1].target=$file; $a.ExactTargetAllowlist=@($case.targets[0],$file); Refresh-Hashes $case
+    $applied=Read-Result (& $applyScript @a); New-RooIndustriesFixtureFolder $late
+    $refused=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($applied.status -eq 'success' -and $refused.status -eq 'failed' -and $refused.errors[0].message -like '*another test fixture*' -and -not (Test-Path $case.targets[0]) -and -not (Test-Path $file)) 'Restore checks every file owner before it writes anything'
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }
@@ -659,6 +664,13 @@ public class RooIndustriesHandoffFixture {
     $case=New-HandoffCase 'fixture-root-without-switch' 'handoff'; $a=$case.args; $a.Remove('AllowFixtureClaims')
     $result=Read-Result (& $applyScript @a)
     Assert ($result.status -eq 'failed' -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path $a.RollbackManifestPath)) 'A fixture claim root is refused unless the validation switch is passed'
+    $case=New-Case 'remover-in-another-fixture'; $a=$case.args
+    $foreign=Join-Path $case.root 'roo-industries-other-remover'; New-RooIndustriesFixtureFolder $foreign
+    $foreignExe=Join-Path $foreign 'Roo Industries Other Remover.exe'; Copy-Item -LiteralPath $handoffExe -Destination $foreignExe
+    $case.remover=Join-Path $case.root 'remover state'
+    Set-Remover $case $foreignExe @($case.remover, 'handoff')
+    $result=Read-Result (& $applyScript @a)
+    Assert ($result.status -eq 'failed' -and $result.dryRun -and $result.errors[0].message -like '*remover inside that fixture*' -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path $a.RollbackManifestPath) -and (Test-Path $case.targets[1])) 'A test fixture cleanup never starts a remover from outside its own fixture'
     $killBeforeRecord=@'
 Import-Module Microsoft.PowerShell.Management
 function global:Get-ItemProperty {
@@ -768,7 +780,7 @@ function global:Start-Sleep {
     $case.remover=Join-Path $case.root 'remover state'
     Set-Remover $case (Join-Path $linkDir 'remover.exe') @($case.remover, 'handoff')
     foreach ($name in @('FixtureRoot','AllowFixtureClaims','ConfirmApply','UserApproved','AllowRealSystemExecution')) { $a.Remove($name) }
-    $a.ExecutorMode='Preview'
+    $a.ExecutorMode='Preview'; $a.DataRoot=Join-Path $outsideRoot 'data'
     $linked=Read-Result (& $applyScript @a)
     Assert ((Test-Path -LiteralPath $linkDir) -and $linked.status -eq 'preview' -and @($linked.gates | Where-Object { $_.gateId -eq 'reviewed-executable-unchanged' -and $_.blocking }).Count -eq 1 -and -not (Test-Path -LiteralPath ($case.remover+'.launches'))) 'A remover reached through a junction fails its review gate'
     cmd.exe /c rmdir "$linkDir" | Out-Null
@@ -810,17 +822,16 @@ Add-Type -TypeDefinition 'namespace RooIndustries.Optimization.ProcessOutput { p
     $case.remover=Join-Path $case.root 'remover state'
     Set-Remover $case (Join-Path $binDir 'remover.exe') @($case.remover, 'handoff')
     $linkPrelude=@'
-Import-Module Microsoft.PowerShell.Utility
-function global:Get-FileHash {
-    [CmdletBinding()] param([string]$LiteralPath, [string]$Algorithm)
-    $value = Microsoft.PowerShell.Utility\Get-FileHash @PSBoundParameters
-    if ($LiteralPath -like '*\linked-inside-lease\bin\remover.exe' -and -not $global:RooIndustriesLinked) {
+Import-Module Microsoft.PowerShell.Management
+function global:Test-Path {
+    [CmdletBinding()] param([Parameter(Position=0)][string[]]$Path, [string[]]$LiteralPath, [Microsoft.PowerShell.Commands.TestPathType]$PathType)
+    if ("$LiteralPath" -like '*\.removal-claims\*' -and -not $global:RooIndustriesLinked) {
         $global:RooIndustriesLinked = $true
-        $bin = Split-Path $LiteralPath -Parent
+        $bin = Join-Path (Split-Path (Split-Path "$LiteralPath" -Parent) -Parent) 'linked-inside-lease\bin'
         [IO.Directory]::Move($bin, $bin + '-real')
         cmd.exe /c mklink /J "$bin" "$bin-real" | Out-Null
     }
-    return $value
+    Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
 }
 '@
     $linkedOutput=Invoke-ChildApply $a $linkPrelude $case.root

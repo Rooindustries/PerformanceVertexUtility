@@ -36,6 +36,7 @@ try {
         $Action -eq 'Check' -and -not [string]::IsNullOrWhiteSpace($FixtureDataRoot)
     ) {
         [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_TEST_DATA_ROOT',$FixtureDataRoot,'Process')
+        $request.fixtureDataRoot=$FixtureDataRoot
     }
     if($hostArgs.Count -gt 0){$env:DOTNET_ROOT=Split-Path $DotNetPath -Parent}
     $output=@(($request|ConvertTo-Json -Depth 32)|& $DotNetPath @hostArgs $coreAction '-') -join "`n"

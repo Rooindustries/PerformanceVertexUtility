@@ -584,7 +584,7 @@ function global:Get-FileHash {
     $claimHash=(Get-FileHash -LiteralPath $claimPath).Hash
     $journalHash=(Get-FileHash -LiteralPath $a.JournalPath).Hash
     $status=Read-Result (& $runScript -Action Status -JournalPath $a.JournalPath -AllowFixtureExecution)
-    $earlier='This fixture removal list was saved by an earlier version without its claim folder. Choose the apps again to start a new removal.'
+    $earlier='This fixture removal list was saved by an earlier version without its claim folder. Start with a new fixture folder.'
     $dismiss=Get-Refusal {& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply -FixtureClaimRoot $msiDirectory}
     $check=Get-Refusal {& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply}
     $resume=Get-Refusal {& $runScript @a -FixtureClaimRoot $msiDirectory}

@@ -127,6 +127,7 @@ function Test-RooIndustriesCleanupSameFile {
 
 function Get-RooIndustriesCleanupRestoreConflicts {
     param([string]$Source, [string]$Target, [string]$Type, [string]$FixtureOwner='')
+    if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($Source,$Target) }
     if ($Type -eq 'file') {
         if (Test-Path -LiteralPath $Target -PathType Container) {
             [pscustomobject]@{ target = $Target; reason = 'A folder now exists where this file was.' }
@@ -134,7 +135,6 @@ function Get-RooIndustriesCleanupRestoreConflicts {
             [pscustomobject]@{ target = $Target; reason = 'This file changed after cleanup.' }
         }
     } elseif ($Type -eq 'folder') {
-        if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $FixtureOwner @($Source,$Target) }
         if (Test-Path -LiteralPath $Target -PathType Leaf) {
             [pscustomobject]@{ target = $Target; reason = 'A file now exists where this folder was.' }
             return

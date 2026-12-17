@@ -21,7 +21,7 @@ function Get-BulkFixtureStorage($Plan,[string[]]$Sources) {
 function Assert-BulkJournalStorage($Journal) {
     $stored=Get-BulkFixtureStorage $Journal.plan @($JournalPath)
     if(-not $Journal.PSObject.Properties['claimRoot']){
-        if($stored[0] -or $stored[1] -or $FixtureClaimRoot){throw 'This fixture removal list was saved by an earlier version without its claim folder. Choose the apps again to start a new removal.'}
+        if($stored[0] -or $stored[1] -or $FixtureClaimRoot){throw 'This fixture removal list was saved by an earlier version without its claim folder. Start with a new fixture folder.'}
         $Journal|Add-Member -NotePropertyName claimRoot -NotePropertyValue ''
     }
     if($stored[0] -cne $fixtureRoot -or $stored[1] -cne $uninstallKey -or [string]$Journal.claimRoot -cne $claimRoot){throw 'Journal belongs to a different reviewed queue.'}

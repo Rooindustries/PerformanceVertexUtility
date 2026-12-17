@@ -203,6 +203,8 @@ if($Scenario -eq 'RequestFiles'){
         [Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics','1','Process')
         try {$onValue=Invoke-HostRaw $dll 'policy-status' '-' $statusBody} finally {[Environment]::SetEnvironmentVariable('DOTNET_EnableDiagnostics',$null,'Process')}
         Assert ($onValue.exit -ne 0 -and $onValue.message -like '*DOTNET_EnableDiagnostics*') 'A release helper refuses the diagnostics switch when it holds anything but 0' $onValue
+        $fixtureCheck=Invoke-HostRaw $dll 'cleanup-exclusions-check' '-' (@{schemaVersion=1;repoRoot=$repoRoot;fileTargets=@($caseRoot);fixtureDataRoot=$caseRoot}|ConvertTo-Json -Compress)
+        Assert ($fixtureCheck.exit -ne 0 -and $fixtureCheck.message -clike '*cannot check that test fixture*') 'A helper built without test hooks refuses to check a test fixture''s exclusion list' $fixtureCheck
         $hooks=@(Get-HostHooks $releaseHost)
         Assert ($hooks.Count -eq 0) 'A helper built without test hooks has no test data folder, registry key, fixture marker or fixture switch'
     } finally {
