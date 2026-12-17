@@ -17,7 +17,7 @@ function WatchClaimArguments{foreach($process in @(Get-CimInstance Win32_Process
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null|Where-Object {$_ -match '^8\.'}).Count})
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$guard=$null;$fixture=$null;$seedTemp=$null;$app=$null;$status='fail';$script:window=$null;$failure=$null
+$guard=$null;$fixture=$null;$app=$null;$status='fail';$script:window=$null;$failure=$null
 function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
@@ -117,10 +117,8 @@ finally
  & $dotnet build $seedProject --configuration Release --disable-build-servers -p:UseSharedCompilation=false -o (Join-Path $seedRoot 'bin\proof') *>> $build
  if($LASTEXITCODE -ne 0){throw 'The disposable fixture build failed; see build.log.'}
  $ready=Join-Path $seedRoot 'ready.json'
- $seedTemp=(New-Item -ItemType Directory -Path (Join-Path $env:SystemDrive ('roo-industries-ordinary-'+[guid]::NewGuid().ToString('N')))).FullName
  $start=[Diagnostics.ProcessStartInfo]::new($dotnet,('"'+(Join-Path $seedRoot 'bin\proof\OptimizerCore.dll')+'" "'+$ready+'"'))
  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardError=$true;$start.RedirectStandardOutput=$true
- $start.EnvironmentVariables['TMP']=$seedTemp;$start.EnvironmentVariables['TEMP']=$seedTemp
  $start.EnvironmentVariables.Remove('ROO_INDUSTRIES_TEST_DATA_ROOT');$start.EnvironmentVariables.Remove('ROO_INDUSTRIES_TEST_REGISTRY_ROOT')
  $guard=Start-OwnedProcess -StartInfo $start -Purpose 'disposable-removal-fixture' -Lifetime invocation
  $errorRead=$guard.process.StandardError.ReadToEndAsync();$outRead=$guard.process.StandardOutput.ReadToEndAsync()
@@ -132,11 +130,7 @@ finally
  $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$fixture.key
  $env:ROO_INDUSTRIES_BACKEND_ROOT=$Source
 
- $previousTmp=$env:TMP;$previousTemp=$env:TEMP
- try{
-  $env:TMP=$seedTemp;$env:TEMP=$seedTemp
-  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- }finally{$env:TMP=$previousTmp;$env:TEMP=$previousTemp}
+ $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalTab')){$w}} 180 'the Remove apps page'
  (ById $script:window 'RemovalTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
  (Enabled 'RemovalSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($fixture.name)
@@ -178,7 +172,6 @@ try{
     if($fixture -and ([IO.Directory]::Exists((Split-Path -Parent $fixture.root)) -or (Test-Path -LiteralPath ('HKLM:\'+$fixture.key)) -or (Test-Path -LiteralPath ('HKCU:\'+$fixture.entry)))){throw 'A disposable fixture remained.'}
     $evidence.fixtureCleaned=$true
   }}},
-  {Clean {if($seedTemp){[IO.Directory]::Delete($seedTemp,$true)}}},
   {param($f) $script:status=$(if($f){'fail'}else{'pass'});$evidence.status=$status;Write-HarnessResult $directory 'capture.json' $evidence})
 }catch{$status='fail';throw}finally{Write-Output ('ROO_INDUSTRIES_ORDINARY_REMOVAL_CAPTURE '+$status+' '+$directory)}
 if($status -ne 'pass'){exit 1}
