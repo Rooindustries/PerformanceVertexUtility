@@ -72,6 +72,8 @@ public sealed record CpuSetReview(CpuSetPlan Plan, string PreviewPath, string Ha
 public sealed class BulkRemovalPlan
 {
     public string QueueId { get; set; } = "";
+    public string FixtureRoot { get; set; } = "";
+    public string FixtureUninstallKey { get; set; } = "";
     public List<BulkRemovalEntry> Entries { get; set; } = new();
 }
 

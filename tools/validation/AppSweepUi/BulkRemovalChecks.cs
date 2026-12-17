@@ -83,28 +83,50 @@ static class BulkRemovalChecks
         await model.StartOverCommand.ExecuteAsync(null);
         check(model.CanSelect && model.Detail.Contains("can't tell whether it ran", StringComparison.Ordinal), "The unconfirmed-launch warning survives Check again before Start over");
 
-        var claimed = Journal("needs-reconciliation", ("registry:editor", "needs-reconciliation", false));
-        App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
-        App.Operations.DismissRemoval = _ => { App.Operations.LastRemoval = null; return Task.FromResult(new OptimizerResult<BulkRemovalJournal> { Status = "dismissed", Data = claimed, Warnings = [new() { Code = "BULK_CLAIM_UNREADABLE", Target = @"C:\fixture\.removal-claims\editor.json" }] }); };
-        model = await Start();
-        await model.StartOverCommand.ExecuteAsync(null);
-        check(model.CanSelect && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal) && model.Detail.Contains("stays blocked", StringComparison.Ordinal)
-            && !model.Detail.Contains("Pick any app", StringComparison.Ordinal) && Jargon(model.Detail) is null,
-            "Starting over a list whose saved removal record can't be read clears the list but says that app stays blocked and names the file to delete or repair");
-        var apps = App.Live.InstalledApps;
-        App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
-        model = await Start();
-        App.Live.InstalledApps = new() { Apps = [], Complete = false, Errors = ["The fixture app source failed."] };
-        await model.StartOverCommand.ExecuteAsync(null);
-        App.Live.InstalledApps = apps;
-        check(model.CanSelect && model.Detail.Contains("Press Refresh", StringComparison.Ordinal) && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal),
-            "An app list that can't be fully read after Start over keeps the note naming the unreadable removal record");
-        var cleared = Journal("dismissed", ("registry:editor", "needs-reconciliation", false));
-        cleared.Warnings = [new() { Code = "BULK_CLAIM_UNREADABLE", Target = @"C:\fixture\.removal-claims\editor.json" }];
-        App.Operations.LastRemoval = Session(cleared); App.Operations.RemovalHistory = [(cleared.Status + "-journal.json", cleared)];
-        model = await Start();
-        check(model.CanSelect && !model.CanStartOver && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal) && Jargon(model.Detail) is null,
-            "Reopening the app after a Start over that kept an unreadable removal record still names the file to delete or repair");
+        var claims = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "roo-industries-removal-claims-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var claim = Path.Combine(claims, "editor.json");
+            File.WriteAllText(claim, "{\"queueId\":");
+            List<IssueModel> Unreadable() => [new() { Code = "BULK_CLAIM_UNREADABLE", Target = claim }];
+            var claimed = Journal("needs-reconciliation", ("registry:editor", "needs-reconciliation", false));
+            App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
+            App.Operations.ReconcileRemoval = _ => Task.FromResult(new OptimizerResult<BulkRemovalJournal> { Status = claimed.Status, Data = claimed, Warnings = Unreadable() });
+            App.Operations.DismissRemoval = _ => { App.Operations.LastRemoval = null; return Task.FromResult(new OptimizerResult<BulkRemovalJournal> { Status = "dismissed", Data = claimed, Warnings = Unreadable() }); };
+            model = await Start();
+            await model.ReconcileCommand.ExecuteAsync(null);
+            check(model.CanStartOver && model.Detail.Contains("stays blocked until you delete or repair this file: " + claim, StringComparison.Ordinal) && Jargon(model.Detail.Replace(claim, "")) is null,
+                "Check again on a list whose saved removal record can't be read says to delete or repair that file, since the list can still be checked again");
+            await model.StartOverCommand.ExecuteAsync(null);
+            check(model.CanSelect && model.Detail.Contains("stays blocked until you delete this file: " + claim, StringComparison.Ordinal) && !model.Detail.Contains("repair", StringComparison.Ordinal)
+                && !model.Detail.Contains("Pick any app", StringComparison.Ordinal) && Jargon(model.Detail.Replace(claim, "")) is null,
+                "Starting over a list whose saved removal record can't be read clears the list but says that app stays blocked until that file is deleted, since a cleared list can't be checked again");
+            var apps = App.Live.InstalledApps;
+            App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
+            model = await Start();
+            App.Live.InstalledApps = new() { Apps = [], Complete = false, Errors = ["The fixture app source failed."] };
+            await model.StartOverCommand.ExecuteAsync(null);
+            App.Live.InstalledApps = apps;
+            check(model.CanSelect && model.Detail.Contains("Press Refresh", StringComparison.Ordinal) && model.Detail.Contains(claim, StringComparison.Ordinal),
+                "An app list that can't be fully read after Start over keeps the note naming the unreadable removal record");
+            var cleared = Journal("dismissed", ("registry:editor", "needs-reconciliation", false));
+            cleared.Warnings = Unreadable();
+            App.Operations.LastRemoval = Session(cleared); App.Operations.RemovalHistory = [(cleared.Status + "-journal.json", cleared)];
+            foreach (var (record, kept, says) in new[]
+            {
+                ("{\"queueId\":", true, "still can't be read"),
+                ("{\"queueId\":\"queue-dismissed\",\"entryId\":\"registry:editor\",\"journalPath\":\"dismissed-journal.json\"}", true, "was repaired but still belongs to the cleared list"),
+                ("{\"queueId\":\"queue-later\",\"entryId\":\"registry:editor\",\"journalPath\":\"later-journal.json\"}", false, "now belongs to a later list"),
+            })
+            {
+                File.WriteAllText(claim, record);
+                model = await Start();
+                check(model.CanSelect && !model.CanStartOver && (kept ? model.Detail.Contains("stays blocked until you delete this file: " + claim, StringComparison.Ordinal) : !model.Detail.Contains(claim, StringComparison.Ordinal))
+                    && !model.Detail.Contains("repair", StringComparison.Ordinal) && Jargon(model.Detail.Replace(claim, "")) is null,
+                    "Reopening the app after a Start over, when the kept removal record " + says + (kept ? ", still names the file to delete" : ", drops the note about it"));
+            }
+        }
+        finally { Directory.Delete(claims, true); }
 
         foreach (var status in new[] { "running", "canceled", "ready", "reboot-required" })
         {

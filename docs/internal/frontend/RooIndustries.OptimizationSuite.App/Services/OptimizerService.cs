@@ -92,8 +92,7 @@ public sealed partial class OptimizerService
             schemaVersion = 1, inputPath = review.PreviewPath, reviewSha256 = review.Hash,
             journalPath = review.JournalPath, manualReviewApproved = dependenciesReviewed,
         }, Path.GetDirectoryName(review.JournalPath)!, confirm: true, waitForRemoval: true,
-            additionalArguments: BrandCompatibility.CleanupLaunchArguments(
-                acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot"));
+            additionalArguments: ClaimArguments(review.Plan));
         while (!operation.IsCompleted)
         {
             if (File.Exists(review.JournalPath))
@@ -108,31 +107,31 @@ public sealed partial class OptimizerService
         return result;
     }
 
-    public async Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal)
+    public async Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(BulkRemovalReview review)
     {
-        await EarlierVersionConsent.RequireAsync(journal);
+        await EarlierVersionConsent.RequireAsync(review.JournalPath);
         return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
-            [("-Action", "Cancel"), ("-JournalPath", journal), ("-ConfirmApply", true),
-                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
+            [("-Action", "Cancel"), ("-JournalPath", review.JournalPath), ("-ConfirmApply", true), .. ClaimArguments(review.Plan)]);
     }
 
-    public async Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(string journal)
+    public async Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(BulkRemovalReview review)
     {
-        await EarlierVersionConsent.RequireAsync(journal);
+        await EarlierVersionConsent.RequireAsync(review.JournalPath);
         return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
-            [("-Action", "Reconcile"), ("-JournalPath", journal), ("-ConfirmApply", true),
-                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
+            [("-Action", "Reconcile"), ("-JournalPath", review.JournalPath), ("-ConfirmApply", true), .. ClaimArguments(review.Plan)]);
     }
 
-    public async Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(string journal)
+    public async Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(BulkRemovalReview review)
     {
-        await EarlierVersionConsent.RequireAsync(journal);
+        await EarlierVersionConsent.RequireAsync(review.JournalPath);
         var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
-            [("-Action", "Dismiss"), ("-JournalPath", journal), ("-ConfirmApply", true),
-                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot")]);
-        if (result.Warnings.Count == 0 && string.Equals(FindLastJournal("removal"), journal, StringComparison.OrdinalIgnoreCase)) Forget("removal");
+            [("-Action", "Dismiss"), ("-JournalPath", review.JournalPath), ("-ConfirmApply", true), .. ClaimArguments(review.Plan)]);
+        if (result.Warnings.Count == 0 && string.Equals(FindLastJournal("removal"), review.JournalPath, StringComparison.OrdinalIgnoreCase)) Forget("removal");
         return result;
     }
+
+    private static (string Name, object Value)[] ClaimArguments(BulkRemovalPlan plan) => plan.FixtureRoot.Length > 0 || plan.FixtureUninstallKey.Length > 0
+        ? BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot") : [];
 
     public async Task<BulkRemovalSession?> ReadLastRemovalAsync()
     {
