@@ -71,12 +71,13 @@ try {
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
-    $fixtureScope = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' $FixtureMarkerKey)
+    $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
+    $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
+    $legacyScope = (-not $realSystemRollback) -or ($FixtureMarkerKey -and @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { Get-RooIndustriesFixtureOwner ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) }).Count -gt 0)
+    $fixtureScope = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' $legacyScope)
     $fixtureOwner = if ($fixtureScope) { Get-RooIndustriesFixtureOwner $manifestPath } else { '' }
     $savedOwner = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' '')
     if ($savedOwner -and -not $savedOwner.Equals($fixtureOwner, [StringComparison]::OrdinalIgnoreCase)) { throw 'The test fixture changed after cleanup, so nothing was restored.' }
-    $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
-    $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
     if ($AllowDisposableFixtureApply) {
         Assert-RooIndustriesFixtureSource $manifestPath @($fixtureRoot)
         $fixtureRootInTemp = Test-RooIndustriesFixturePath $fixtureRoot -Recurse
@@ -88,7 +89,7 @@ try {
     $backups = @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { (Get-RooIndustriesUninstallPropertyValue $_ 'copied' $true) -eq $true })
     $escapedTargets = @($backups | Where-Object { -not (Test-CleanupRestorePathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) $fixtureRoot) })
     $missingBackups = @($backups | Where-Object { -not (Test-Path -LiteralPath ([string](Get-RooIndustriesUninstallPropertyValue $_ 'backupPath' ''))) })
-    $conflicts = @($backups | Where-Object { Test-Path -LiteralPath ([string]$_.backupPath) } | ForEach-Object {
+    $conflicts = @($backups | Where-Object { ($realSystemRollback -or $fixtureRootInTemp) -and (Test-Path -LiteralPath ([string]$_.backupPath)) } | ForEach-Object {
         if (-not @(Get-RooIndustriesUninstallPropertyArray $_ 'kept').Count) { Get-RooIndustriesCleanupRestoreConflicts ([string]$_.backupPath) ([string]$_.source) ([string]$_.type) $fixtureOwner }
         else {
             foreach ($entry in @(Get-CleanupRestoreEntries $_)) {

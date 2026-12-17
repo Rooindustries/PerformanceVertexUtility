@@ -149,7 +149,7 @@ function Remove-RooIndustriesBulkOwnedClaim {
     if(-not (Test-Path -LiteralPath $path)){return}
     try {$claim=(Read-RooIndustriesOperationJson $path).data} catch {
         if($_.Exception.InnerException -is [IO.FileNotFoundException] -and $_.Exception.InnerException.FileName -eq [IO.Path]::GetFullPath($path)){return}
-        return [pscustomobject]@{code='BULK_CLAIM_UNREADABLE';message=('The removal claim at '+$path+' can''t be read, so it was left in place. Removing this app again stays blocked until that claim file is repaired or deleted: '+$_.Exception.Message)}
+        return [pscustomobject]@{code='BULK_CLAIM_UNREADABLE';target=$path;message=('The removal claim at '+$path+' can''t be read, so it was left in place. Removing this app again stays blocked until that claim file is repaired or deleted: '+$_.Exception.Message)}
     }
     if(-not (Test-RooIndustriesBulkClaimOwner $claim $Entry $Plan $JournalPath)){return}
     $lease=Lock-RooIndustriesOperation $path

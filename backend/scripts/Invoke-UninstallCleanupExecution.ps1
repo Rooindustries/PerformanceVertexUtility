@@ -175,7 +175,8 @@ try {
     $rootEvidence = [pscustomobject]@{ fixtureRoot = $resolvedFixtureRoot }
     if ($AllowDisposableFixtureApply) {
         $rootIsFixture = Test-RooIndustriesFixturePath $resolvedFixtureRoot -Recurse
-        $rootIsFixture = $rootIsFixture -and (Test-RooIndustriesFixturePath $resolvedBackupRoot -Recurse)
+        $rootIsFixture = $rootIsFixture -and (Test-RooIndustriesFixturePath $resolvedBackupRoot -Recurse) -and
+            (Get-RooIndustriesFixtureOwner $resolvedFixtureRoot).Equals((Get-RooIndustriesFixtureOwner $resolvedBackupRoot), [StringComparison]::OrdinalIgnoreCase)
         $rootReason = 'The fixture root and its backups must stay in a marked test fixture folder, without links.'
         $rootName = 'Fixture root is a test fixture folder'
         $rootGate = New-RooIndustriesCleanupExecutionGate 'fixture-root-temp' $rootName $true $rootIsFixture $rootReason $rootEvidence
@@ -188,7 +189,13 @@ try {
 
     $targetsInsideFixture = $false
     if (-not [string]::IsNullOrWhiteSpace($resolvedFixtureRoot) -and $items.Count -gt 0) {
-        $outside = @($items | Where-Object { -not (Test-RooIndustriesPathInsideRoot ([string](Get-RooIndustriesUninstallPropertyValue $_ 'target' '')) $resolvedFixtureRoot) })
+        $rootOwner = if ($AllowDisposableFixtureApply) { Get-RooIndustriesFixtureOwner $resolvedFixtureRoot } else { '' }
+        $outside = @($items | Where-Object {
+            $target = [string](Get-RooIndustriesUninstallPropertyValue $_ 'target' '')
+            -not (Test-RooIndustriesPathInsideRoot $target $resolvedFixtureRoot) -or
+                ($rootOwner -and $(try { Assert-RooIndustriesFixtureEntry $rootOwner @($target); $null = Test-RooIndustriesCleanupReparsePath $target -Recurse -FixtureOwner $rootOwner
+                (Split-Path $target -Leaf) -eq $script:RooIndustriesFixtureMarker -or ((Test-Path -LiteralPath $target -PathType Container) -and @(Get-ChildItem -LiteralPath $target -Recurse -Force -Filter $script:RooIndustriesFixtureMarker -ErrorAction Stop).Count -gt 0) } catch { $true }))
+        })
         $targetsInsideFixture = ($outside.Count -eq 0)
     }
 
@@ -196,7 +203,7 @@ try {
         (New-RooIndustriesCleanupExecutionGate 'confirm-apply' 'Confirmed apply requested' $true ([bool]$ConfirmApply) 'Execution remains a dry-run until -ConfirmApply is supplied.' $null),
         (New-RooIndustriesCleanupExecutionGate 'disposable-fixture-flag' 'Disposable fixture apply allowed' $true ([bool]$AllowDisposableFixtureApply) 'Live cleanup is allowed only for disposable temp fixtures.' $null),
         $rootGate,
-        (New-RooIndustriesCleanupExecutionGate 'targets-inside-fixture' 'All cleanup targets are inside fixture root' $true $targetsInsideFixture 'Every live deletion target must resolve inside the disposable fixture root.' ([pscustomobject]@{ itemCount = $items.Count })),
+        (New-RooIndustriesCleanupExecutionGate 'targets-inside-fixture' 'All cleanup targets are inside fixture root' $true $targetsInsideFixture 'Every live deletion target must resolve inside the disposable fixture root, outside any other test fixture, and hold no test fixture marker.' ([pscustomobject]@{ itemCount = $items.Count })),
         (New-RooIndustriesCleanupExecutionGate 'official-command-approved' 'Official uninstall command approved' $true ([bool]$OfficialUninstallCommandApproved) 'The official command must be reviewed and approved before the cleanup sequence is considered executable.' ([pscustomobject]@{ commandPreviewCount = $commands.Count; willRunUninstallers = $false })),
         (New-RooIndustriesCleanupExecutionGate 'cleanup-manifest-approved' 'Cleanup deletion manifest approved' $true ([bool]$CleanupDeletionManifestApproved) 'The selected leftover manifest must be approved before fixture deletion.' ([pscustomobject]@{ cleanupManifestId = Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'manifestId' $null })),
         (New-RooIndustriesCleanupExecutionGate 'protected-items-excluded' 'Protected cleanup items excluded' $true ($protectedItems.Count -eq 0) 'Protected leftover items cannot be selected for deletion.' ([pscustomobject]@{ protectedSelectedCount = $protectedItems.Count })),
@@ -233,6 +240,7 @@ try {
             actionId = 'apps.rollbackCleanup'
             sourceManifestId = Get-RooIndustriesUninstallPropertyValue $cleanupManifest 'manifestId' $null
             fixtureRoot = $resolvedFixtureRoot
+            fixtureOwner = Get-RooIndustriesFixtureOwner $resolvedFixtureRoot
             backupRoot = $resolvedBackupRoot
             createdAtUtc = Get-RooIndustriesUninstallUtcStamp
             restoreSupported = $true

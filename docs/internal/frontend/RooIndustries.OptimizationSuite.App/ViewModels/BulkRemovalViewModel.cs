@@ -287,6 +287,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             var result = await App.Operations.ApplyRemovalAsync(_review, DependenciesReviewed, progress);
             _removalRunning = false;
             if (result.Data is not null) UpdateProgress(result.Data);
+            if (KeptClaims(result) is { } kept) Detail += " " + kept;
         }
         catch (InvalidOperationException error) when (error.Message == RunningChanges.Installing) { Status = "Removal didn't start."; Detail = error.Message; }
         catch (Exception error) { _phase = "needs-reconciliation"; Status = "Removal needs checking."; Detail = Plain("Press Check again to see where it got to.", error); }
@@ -317,6 +318,7 @@ public partial class BulkRemovalViewModel : ObservableObject
         {
             var result = await App.Operations.ReconcileRemovalAsync(_review.JournalPath);
             if (result.Data is not null) UpdateProgress(result.Data);
+            if (KeptClaims(result) is { } kept) Detail += " " + kept;
         }
         catch (Exception error) { Status = "Couldn't check the list."; Detail = Plain("Press Check again in a moment.", error); }
         finally { Busy = false; }
@@ -327,22 +329,33 @@ public partial class BulkRemovalViewModel : ObservableObject
     {
         if (!CanStartOver || _review is null) return;
         Busy = true;
+        string? kept = null;
         try
         {
             var dismissed = await App.Operations.DismissRemovalAsync(_review.JournalPath);
             var interrupted = dismissed.Data?.Entries.Any(entry => !entry.RegistrationAbsent && (entry.State == "dispatching" || entry.LaunchUnconfirmed)) == true;
+            kept = KeptClaims(dismissed);
             _review = null; _phase = "selection"; _journalObserved = false; _cancelRequested = false; _selected.Clear(); ReviewRows.Clear();
             DependenciesReviewed = false; RequiresDependencyReview = false; HasProtectedSelection = false;
             SelectionSummary = "Pick the apps to remove."; ApplyLabel = "Remove selected apps";
             Status = "Pick the apps to remove.";
             Detail = interrupted
                 ? "The list was cleared. One app's uninstaller was starting when it stopped, so the app can't tell whether it ran. Check that app before you remove it again."
-                : "The list was cleared. Apps already removed stay removed. Pick any app to try again.";
+                : kept is null ? "The list was cleared. Apps already removed stay removed. Pick any app to try again." : "The list was cleared. Apps already removed stay removed.";
+            if (kept is not null) Detail += " " + kept;
+            var cleared = Detail;
             await LoadAppsAsync();
+            if (kept is not null && Detail != cleared) Detail += " " + kept;
         }
         catch (Exception error) when (_review is not null) { Status = "Couldn't clear this list yet."; Detail = Plain("An uninstaller may still be running, or Windows needs a restart. Let it finish or restart, then try again.", error); }
-        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); }
+        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error) + (kept is null ? "" : " " + kept); }
         finally { Busy = false; }
+    }
+
+    private static string? KeptClaims(OptimizerResult<BulkRemovalJournal> result)
+    {
+        var files = result.Warnings.Where(warning => warning.Code == "BULK_CLAIM_UNREADABLE").Select(warning => warning.Target).ToList();
+        return files.Count == 0 ? null : "A saved removal record couldn't be read, so removing that app again stays blocked until you delete or repair this file: " + string.Join(", ", files);
     }
 
     private void UpdateProgress(BulkRemovalJournal state)

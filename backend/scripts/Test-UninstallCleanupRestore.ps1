@@ -144,6 +144,35 @@ try {
     } else {
         Add-Failure 'Cleanup fixture restore did not rehydrate copied file and folder backups'
     }
+    $journal = Get-Content -LiteralPath $apply.rollback.rollbackManifestPath -Raw | ConvertFrom-Json
+    $splitRoot = Join-Path $tempRoot 'roo-industries-split-backup'
+    New-RooIndustriesFixtureFolder $splitRoot
+    $split = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialPath -CleanupManifestPath $manifestPath -FixtureRoot $tempRoot -BackupRoot (Join-Path $splitRoot 'backup') -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved)
+    $splitGate = @($split.gates | Where-Object { $_.gateId -eq 'fixture-root-temp' -and $_.blocking })
+    if ($journal.fixtureOwner -eq $tempRoot -and $split.status -eq 'blocked' -and $splitGate.Count -eq 1 -and (Test-Path -LiteralPath $folderFile) -and (Test-Path -LiteralPath $fileTarget) -and -not (Test-Path -LiteralPath (Join-Path $splitRoot 'backup'))) {
+        Add-Pass 'A cleanup fixture journal saves its test fixture, and backups in another test fixture are refused before anything is copied or deleted'
+    } else { Add-Failure 'A cleanup fixture journal must save its test fixture, and backups in another test fixture must be refused before anything is copied or deleted' }
+    $nestedRoot = Join-Path $tempRoot 'roo-industries-nested-fixture'
+    New-RooIndustriesFixtureFolder $nestedRoot
+    $nestedFile = Join-Path $nestedRoot 'nested.txt'
+    Set-Content -LiteralPath $nestedFile -Value 'nested payload' -Encoding UTF8
+    $holder = Join-Path $tempRoot 'NestedHolder'
+    New-RooIndustriesFixtureFolder (Join-Path $holder 'roo-industries-held-fixture')
+    $markedCache = Join-Path $tempRoot 'Cache'
+    New-RooIndustriesFixtureFolder $markedCache
+    Set-Content -LiteralPath (Join-Path $markedCache 'cache.txt') -Value 'marked cache payload' -Encoding UTF8
+    $nestedManifest = Join-Path $tempRoot 'nested-cleanup-manifest.json'
+    $nestedBackup = Join-Path $tempRoot 'nested-backup'
+    foreach ($nested in @(@('file', $nestedFile, 'nested'), @('folder', $holder, 'nested'), @('folder', $markedCache, 'roo-industries-cache'), @('file', (Join-Path $tempRoot $script:RooIndustriesFixtureMarker), 'fixture-marker'))) {
+        $cleanup = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        $cleanup.items = @([pscustomobject]@{ itemId = $nested[2]; type = $nested[0]; target = $nested[1]; protected = $false; defaultSelected = $true })
+        $cleanup | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $nestedManifest -Encoding UTF8
+        $nestedRun = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Invoke-UninstallCleanupExecution.ps1') -OfficialPreviewPath $officialPath -CleanupManifestPath $nestedManifest -FixtureRoot $tempRoot -BackupRoot $nestedBackup -ConfirmApply -AllowDisposableFixtureApply -OfficialUninstallCommandApproved -CleanupDeletionManifestApproved)
+        $nestedGates = @($nestedRun.gates | Where-Object { $_.blocking } | ForEach-Object { $_.gateId })
+        if ($nestedRun.status -eq 'blocked' -and ($nestedGates -join ',') -eq 'targets-inside-fixture' -and (Test-Path -LiteralPath $nested[1]) -and -not (Test-Path -LiteralPath $nestedBackup)) {
+            Add-Pass ('A cleanup fixture ' + $nested[0] + ' target ' + $nested[2] + ' in or around another test fixture or a fixture marker is refused before anything is copied or deleted')
+        } else { Add-Failure ('A cleanup fixture ' + $nested[0] + ' target ' + $nested[2] + ' in or around another test fixture or a fixture marker must be refused before anything is copied or deleted') }
+    }
 
     $case = New-RestoreCase 'changed-file'
     $saved = Join-Path $case.backup 'changed.txt'; $changed = Join-Path $case.target 'changed.txt'

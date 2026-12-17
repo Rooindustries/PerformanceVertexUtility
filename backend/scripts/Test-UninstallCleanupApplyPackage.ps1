@@ -393,6 +393,10 @@ try {
     $escapePath=Join-Path $case.root 'escape-rollback.json'; Write-Input $escape $escapePath
     $escaped=Read-Result (& $restoreScript -RollbackManifestPath $escapePath @realRestore)
     Assert ($escaped.status -eq 'failed' -and $escaped.dryRun -and $escaped.errors[0].message -like '*crosses into another test fixture*' -and -not (Test-Path -LiteralPath $outsideRoot)) 'A test restore whose target sits outside the test fixture is refused and puts nothing there' ($escaped | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    $escape.PSObject.Properties.Remove('fixtureOwner'); foreach ($backup in $escape.fileBackups) { $backup.source=Join-Path $outsideRoot (Split-Path $backup.source -Leaf) }
+    $escape.exactTargetAllowlist=@($escape.fileBackups.source); Write-Input $escape $escapePath
+    $legacy=Read-Result (& $restoreScript -RollbackManifestPath $escapePath @realRestore)
+    Assert ($legacy.status -eq 'success' -and (Get-Content (Join-Path $outsideRoot 'cache\nested\data.txt') -Raw).Trim() -eq 'original cache' -and (Get-Content (Join-Path $outsideRoot 'loose.txt') -Raw).Trim() -eq 'original file') 'An earlier backup that saved no test fixture still restores with the test marker when every target sits outside the test fixtures' ($legacy | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'ordinary-scope'; $a=$case.args; $store=Join-Path $case.root 'roo-industries-store'
     New-RooIndustriesFixtureFolder $store
     $a.DataRoot=Join-Path $outsideRoot 'data'; $a.BackupRoot=Join-Path $store 'backup'; $a.RollbackManifestPath=Join-Path $store 'backup\rollback.json'

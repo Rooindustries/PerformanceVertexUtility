@@ -83,6 +83,23 @@ static class BulkRemovalChecks
         await model.StartOverCommand.ExecuteAsync(null);
         check(model.CanSelect && model.Detail.Contains("can't tell whether it ran", StringComparison.Ordinal), "The unconfirmed-launch warning survives Check again before Start over");
 
+        var claimed = Journal("needs-reconciliation", ("registry:editor", "needs-reconciliation", false));
+        App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
+        App.Operations.DismissRemoval = _ => { App.Operations.LastRemoval = null; return Task.FromResult(new OptimizerResult<BulkRemovalJournal> { Status = "dismissed", Data = claimed, Warnings = [new() { Code = "BULK_CLAIM_UNREADABLE", Target = @"C:\fixture\.removal-claims\editor.json" }] }); };
+        model = await Start();
+        await model.StartOverCommand.ExecuteAsync(null);
+        check(model.CanSelect && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal) && model.Detail.Contains("stays blocked", StringComparison.Ordinal)
+            && !model.Detail.Contains("Pick any app", StringComparison.Ordinal) && Jargon(model.Detail) is null,
+            "Starting over a list whose saved removal record can't be read clears the list but says that app stays blocked and names the file to delete or repair");
+        var apps = App.Live.InstalledApps;
+        App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
+        model = await Start();
+        App.Live.InstalledApps = new() { Apps = [], Complete = false, Errors = ["The fixture app source failed."] };
+        await model.StartOverCommand.ExecuteAsync(null);
+        App.Live.InstalledApps = apps;
+        check(model.CanSelect && model.Detail.Contains("Press Refresh", StringComparison.Ordinal) && model.Detail.Contains(@"C:\fixture\.removal-claims\editor.json", StringComparison.Ordinal),
+            "An app list that can't be fully read after Start over keeps the note naming the unreadable removal record");
+
         foreach (var status in new[] { "running", "canceled", "ready", "reboot-required" })
         {
             App.Operations.LastRemoval = Session(Journal(status, ("registry:editor", status == "running" ? "running" : "pending", false)));
