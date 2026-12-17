@@ -459,6 +459,9 @@ try {
     Assert ($applied.status -eq 'success' -and $refused.status -eq 'failed' -and $refused.errors[0].message -like '*another test fixture*' -and -not (Test-Path $case.targets[0]) -and -not (Test-Path $file)) 'Restore checks every file owner before it writes anything'
     $unkeyed=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath -ConfirmApply -AllowRealSystemExecution -UserApproved -AllowDisposableFixtureApply)
     Assert ($unkeyed.status -eq 'failed' -and $unkeyed.errors[0].message -like '*another test fixture*' -and -not (Test-Path $file)) 'A restore without the test marker key still refuses a newly marked fixture when the cleanup ran in a test fixture' ($unkeyed | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
+    $case=New-Case 'roo-industries-successor'; $a=$case.args; $applied=Read-Result (& $applyScript @a); New-RooIndustriesFixtureFolder $case.root
+    $moved=Read-Result (& $restoreScript -RollbackManifestPath $a.RollbackManifestPath @realRestore)
+    Assert ($applied.status -eq 'success' -and $moved.status -eq 'failed' -and $moved.dryRun -and $moved.errors[0].message -like '*test fixture changed after cleanup*' -and -not (Test-Path $case.targets[0]) -and -not (Test-Path $case.targets[1])) 'Restore refuses a cleanup whose files now all sit in a different test fixture than the one it ran in' ($moved | Select-Object status, gates, errors | ConvertTo-Json -Depth 8 -Compress)
     $case=New-Case 'partial'; $a=$case.args
     $held=[IO.File]::Open($case.targets[1],[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     try { $partial=Read-Result (& $applyScript @a) } finally { $held.Dispose() }

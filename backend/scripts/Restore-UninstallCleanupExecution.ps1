@@ -73,6 +73,8 @@ try {
     $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
     $fixtureScope = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' $FixtureMarkerKey)
     $fixtureOwner = if ($fixtureScope) { Get-RooIndustriesFixtureOwner $manifestPath } else { '' }
+    $savedOwner = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureOwner' '')
+    if ($savedOwner -and -not $savedOwner.Equals($fixtureOwner, [StringComparison]::OrdinalIgnoreCase)) { throw 'The test fixture changed after cleanup, so nothing was restored.' }
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
     if ($AllowDisposableFixtureApply) {
