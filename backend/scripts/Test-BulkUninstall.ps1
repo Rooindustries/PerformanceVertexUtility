@@ -346,6 +346,10 @@ public class RooIndustriesBulkFixture {
     Write-RooIndustriesOperationJson ([pscustomobject]@{kind='cleanup-apply';appId=$case.plan.entries[0].appId;invocation=[pscustomobject]@{processId=$PID;creationTimeFileTimeUtc=$self.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();descendants=@()}}) $claimFile
     $busyClaim=Read-Result (& $runScript @a)
     Assert ($busyClaim.status -eq 'needs-reconciliation' -and $busyClaim.data.entries[0].error -like '*Leftover cleanup is still running*' -and -not(Test-Path $case.counter)) 'A running Leftover cleanup remover blocks the same app in the removal queue'
+    $claimHash=(Get-FileHash -LiteralPath $claimFile).Hash
+    $lease=Lock-RooIndustriesOperation $claimFile
+    try{$cleanupDismiss=Read-Result (& {Set-StrictMode -Version Latest; & $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply})}finally{$lease.Dispose()}
+    Assert ($cleanupDismiss.status -eq 'dismissed' -and (Get-FileHash -LiteralPath $claimFile).Hash -eq $claimHash) 'Starting over leaves the running Leftover cleanup claim unchanged while its lock is held'
     Remove-Item -LiteralPath $a.JournalPath
     Write-RooIndustriesOperationJson ([pscustomobject]@{kind='cleanup-apply';appId=$case.plan.entries[0].appId;invocation=[pscustomobject]@{processId=$PID;creationTimeFileTimeUtc='1';descendants=@()}}) $claimFile
     $staleClaim=Read-Result (& $runScript @a)
@@ -552,6 +556,10 @@ function global:Get-FileHash {
     $stuck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($stuck.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0])) 'A failed removal whose app is still installed stays unresolved after checking its state'
     $claimPath=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot)
+    $samePlan=$a.Clone();$samePlan.JournalPath=Join-Path $case.directory 'same-plan.json'
+    $blocked=Read-Result (& $runScript @samePlan)
+    $cleared=Read-Result (& $runScript -Action Dismiss -JournalPath $samePlan.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Assert ($blocked.data.entries[0].error -like 'Another queue has an unresolved removal claim*' -and $blocked.data.entries[0].attemptCount -eq 0 -and $cleared.status -eq 'dismissed' -and (Test-Path -LiteralPath $claimPath)) 'A second journal for the same plan cannot reuse or clear the first removal claim'
     $unconfirmed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution)
     Assert ($unconfirmed.status -eq 'preview' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over without confirmation changes nothing'
     $lease=Lock-RooIndustriesOperation $a.JournalPath
@@ -559,7 +567,7 @@ function global:Get-FileHash {
     Assert ($busyDismiss.status -eq 'failed' -and $busyDismiss.errors[0].message -like '*still running*' -and (Test-Path -LiteralPath $claimPath)) 'Start over refuses a list another process is still running'
     $otherClaim=Get-Refusal {& $runScript -Action Dismiss -JournalPath $a.JournalPath -FixtureClaimRoot $msiDirectory -AllowFixtureExecution -ConfirmApply}
     Assert ($otherClaim -ceq 'Journal belongs to a different reviewed queue.' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over from another claim folder is refused and keeps the queue and its claim'
-    $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath (Join-Path $case.directory 'JOURNAL.JSON') -AllowFixtureExecution -ConfirmApply)
     Assert ($dismissed.status -eq 'dismissed' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $claimPath) -and @(Get-Content $case.counter).Count -eq 1) 'Start over clears a failed list and releases its app without running anything'
     $replayed=Read-Result (& $runScript @a)
     $rechecked=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
@@ -568,6 +576,19 @@ function global:Get-FileHash {
     $retryPath=Join-Path $case.directory 'retry-plan.json';Write-RooIndustriesOperationJson $retryPlan.data $retryPath
     $retry=Read-Result (& $runScript -Action Apply -InputPath $retryPath -ReviewSha256 (Get-FileHash $retryPath).Hash -JournalPath (Join-Path $case.directory 'retry-journal.json') -ConfirmApply -ManualReviewApproved -AllowFixtureExecution)
     Assert ($retry.data.entries[0].attemptCount -eq 1 -and @(Get-Content $case.counter).Count -eq 2) 'After starting over, a new list can retry the app that failed'
+    $case=New-Case 'legacy-claim' 'keep';$a=$case.args
+    $legacy=Read-Result (& $runScript @a -FixtureClaimRoot $msiDirectory)
+    $legacy.data.PSObject.Properties.Remove('claimRoot')
+    Write-RooIndustriesOperationJson $legacy.data $a.JournalPath
+    $claimPath=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] $msiDirectory
+    $claimHash=(Get-FileHash -LiteralPath $claimPath).Hash
+    $journalHash=(Get-FileHash -LiteralPath $a.JournalPath).Hash
+    $status=Read-Result (& $runScript -Action Status -JournalPath $a.JournalPath -AllowFixtureExecution)
+    $earlier='This fixture removal list was saved by an earlier version without its claim folder. Choose the apps again to start a new removal.'
+    $dismiss=Get-Refusal {& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply -FixtureClaimRoot $msiDirectory}
+    $check=Get-Refusal {& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply}
+    $resume=Get-Refusal {& $runScript @a -FixtureClaimRoot $msiDirectory}
+    Assert ($status.status -eq 'needs-reconciliation' -and $dismiss -ceq $earlier -and $check -ceq $earlier -and $resume -ceq $earlier -and (Get-FileHash -LiteralPath $a.JournalPath).Hash -eq $journalHash -and (Get-FileHash -LiteralPath $claimPath).Hash -eq $claimHash) 'An older fixture list still reports its status but cannot be dismissed, checked or resumed without its saved claim folder'
     $case=New-Case 'partial-dismiss' 'cancel';$a=$case.args
     $partial=Read-Result (& $runScript @a)
     $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)

@@ -136,12 +136,27 @@ function Get-RooIndustriesBulkClaimPath {
     return Join-Path $root ($id+'.json')
 }
 
+function Test-RooIndustriesBulkClaimOwner($Claim,$Entry,$Plan,[string]$JournalPath) {
+    foreach($field in 'queueId','entryId','journalPath'){if($null -eq (Get-RooIndustriesUninstallPropertyValue $Claim $field)){return $false}}
+    if(-not [object]::Equals($Claim.queueId,$Plan.queueId) -or -not [object]::Equals($Claim.entryId,$Entry.entryId) -or $Claim.journalPath -isnot [string]){return $false}
+    try {return [string]::Equals([IO.Path]::GetFullPath($Claim.journalPath),[IO.Path]::GetFullPath($JournalPath),[StringComparison]::OrdinalIgnoreCase)}
+    catch {return $false}
+}
+
 function Remove-RooIndustriesBulkOwnedClaim {
-    param($Entry,$Plan,[string]$FixtureRoot='')
+    param($Entry,$Plan,[string]$JournalPath,[string]$FixtureRoot='')
     $path=Get-RooIndustriesBulkClaimPath $Entry $FixtureRoot
+    if(-not (Test-Path -LiteralPath $path)){return}
+    try {$claim=(Read-RooIndustriesOperationJson $path).data} catch [Management.Automation.MethodInvocationException] {
+        if($_.Exception.InnerException -is [IO.FileNotFoundException] -and $_.Exception.InnerException.FileName -eq [IO.Path]::GetFullPath($path)){return}
+        throw
+    }
+    if(-not (Test-RooIndustriesBulkClaimOwner $claim $Entry $Plan $JournalPath)){return}
     $lease=Lock-RooIndustriesOperation $path
     try {
-        if(Test-Path -LiteralPath $path){$claim=(Read-RooIndustriesOperationJson $path).data;if($claim.queueId -ceq $Plan.queueId){Remove-Item -LiteralPath $path -Force}}
+        if(-not (Test-Path -LiteralPath $path)){return}
+        $claim=(Read-RooIndustriesOperationJson $path).data
+        if(Test-RooIndustriesBulkClaimOwner $claim $Entry $Plan $JournalPath){Remove-Item -LiteralPath $path -Force}
     } finally {$lease.Dispose()}
 }
 
@@ -305,9 +320,9 @@ function Invoke-RooIndustriesBulkEntry {
             if([string](Get-RooIndustriesUninstallPropertyValue $claim 'kind' '') -eq 'cleanup-apply') {
                 if(Test-RooIndustriesBulkClaimLive $claim){throw 'An earlier removal of this app from Leftover cleanup is still running or can''t be checked. Let it finish, then try again.'}
                 Remove-Item -LiteralPath $claimPath -Force
-            } elseif($claim.queueId -cne $Journal.plan.queueId -or $claim.entryId -cne $Entry.entryId){throw 'Another queue has an unresolved removal claim for this app. Reconcile that queue before starting a new one.'}
+            } elseif(-not (Test-RooIndustriesBulkClaimOwner $claim $Entry $Journal.plan $JournalPath)){throw 'Another queue has an unresolved removal claim for this app. Reconcile that queue before starting a new one.'}
         }
-        $uninstallKey=[string]$Journal.plan.fixtureUninstallKey
+        $uninstallKey=[string](Get-RooIndustriesUninstallPropertyValue $Journal.plan 'fixtureUninstallKey' '')
         $registration=Get-RooIndustriesBulkRegistrationFingerprint $Entry.identity $FixtureRoot $uninstallKey
         if($registration -cne $Entry.registrationFingerprint){throw 'App registration changed after review. Create a fresh plan for the current installed version.'}
         if((Get-RooIndustriesBulkCommandLine $Entry) -cne [string]$Entry.commandLine){throw 'The removal command differs from the reviewed command. Create a fresh plan.'}
