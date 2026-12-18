@@ -569,10 +569,18 @@ function global:Get-FileHash {
         [IO.File]::WriteAllText($claimPath,$damaged.Value)
         $damagedPlan=$a.Clone();$damagedPlan.JournalPath=Join-Path $case.directory ($damaged.Key+'-claim.json')
         $damagedRun=Read-Result (& $runScript @damagedPlan)
+        $journalHash=(Get-FileHash -LiteralPath $damagedPlan.JournalPath).Hash
         $damagedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $damagedPlan.JournalPath -AllowFixtureExecution -ConfirmApply)
-        Assert ($damagedRun.data.entries[0].state -eq 'failed-before-start' -and $damagedRun.data.entries[0].attemptCount -eq 0 -and $damagedDismiss.status -eq 'dismissed' -and $damagedDismiss.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and (Read-RooIndustriesOperationJson $damagedPlan.JournalPath).data.warnings[0].target -ceq $claimPath -and [IO.File]::ReadAllText($claimPath) -ceq $damaged.Value -and @(Get-Content $case.counter).Count -eq 1) "Another queue's $($damaged.Key) claim still blocks launching the app, and Start over clears the list and leaves that claim in place"
+        $refusedJournal=(Get-FileHash -LiteralPath $damagedPlan.JournalPath).Hash;$refusedClaim=[IO.File]::ReadAllText($claimPath)
+        [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+        $repairedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $damagedPlan.JournalPath -AllowFixtureExecution -ConfirmApply)
+        Assert ($damagedRun.data.entries[0].state -eq 'failed-before-start' -and $damagedRun.data.entries[0].attemptCount -eq 0 -and $damagedDismiss.status -eq 'failed' -and ([string]$damagedDismiss.errors[0].message).StartsWith('The removal claim at '+$claimPath+' ',[StringComparison]::Ordinal) -and $refusedJournal -eq $journalHash -and $refusedClaim -ceq $damaged.Value -and $repairedDismiss.status -eq 'dismissed' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($claimPath)) -ceq [Convert]::ToBase64String($claimBytes) -and @(Get-Content $case.counter).Count -eq 1) "Another queue's $($damaged.Key) claim still blocks launching the app, Start over refuses and names it without changing the list or the claim, and clears the list once the claim reads again"
     }
     [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+    $laterClaim=Get-RooIndustriesBulkClaimPath $case.plan.entries[1] ([string]$case.plan.fixtureRoot);[IO.File]::WriteAllText($laterClaim,'')
+    $laterDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Remove-Item -LiteralPath $laterClaim
+    Assert ($laterDismiss.status -eq 'failed' -and ([string]$laterDismiss.errors[0].message).StartsWith('The removal claim at '+$laterClaim+' ',[StringComparison]::Ordinal) -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($claimPath)) -ceq [Convert]::ToBase64String($claimBytes)) 'Start over refuses a list whose later claim cannot be read before releasing the claims of the apps ahead of it'
     $journalBytes=[IO.File]::ReadAllBytes($a.JournalPath);$markerBytes=[IO.File]::ReadAllBytes($case.markers[0])
     Remove-Item -LiteralPath $case.markers[0];[IO.File]::WriteAllText($claimPath,'')
     $keptCheck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)

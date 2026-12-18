@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using System.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -155,11 +153,7 @@ public partial class BulkRemovalViewModel : ObservableObject
                 SetReview(saved.Review);
                 UpdateProgress(saved.State);
             }
-            var history = await App.Operations.ReadRemovalHistoryAsync();
-            foreach (var (path, state) in history) RememberRemovedApps(state, path);
-            if (KeptClaims(history.Where(removal => removal.State.Status == "dismissed")
-                .SelectMany(removal => removal.State.Warnings.Where(warning => StillClaimed(warning.Target, removal.State.Plan.QueueId)))) is { } kept)
-                Detail = (_review is null ? "An earlier list was cleared. " : Detail + " ") + kept;
+            foreach (var history in await App.Operations.ReadRemovalHistoryAsync()) RememberRemovedApps(history.State, history.Path);
             await RefreshCleanupHistoryAsync();
             _restoreReview = await App.Operations.ReadLastFileCleanupAsync();
             FileRestoreAvailable = _restoreReview is not null && System.IO.File.Exists(_restoreReview.Plan.RollbackPath);
@@ -306,7 +300,7 @@ public partial class BulkRemovalViewModel : ObservableObject
         if (!CanCancel || _review is null) return;
         try
         {
-            await App.Operations.CancelRemovalAsync(_review);
+            await App.Operations.CancelRemovalAsync(_review.JournalPath);
             _cancelRequested = true;
             if (!_removalRunning) return;
             Status = "Stopping after this app.";
@@ -322,7 +316,7 @@ public partial class BulkRemovalViewModel : ObservableObject
         Busy = true;
         try
         {
-            var result = await App.Operations.ReconcileRemovalAsync(_review);
+            var result = await App.Operations.ReconcileRemovalAsync(_review.JournalPath);
             if (result.Data is not null) UpdateProgress(result.Data);
             if (KeptClaims(result.Warnings) is { } kept) Detail += " " + kept;
         }
@@ -335,26 +329,26 @@ public partial class BulkRemovalViewModel : ObservableObject
     {
         if (!CanStartOver || _review is null) return;
         Busy = true;
-        string? kept = null;
         try
         {
-            var dismissed = await App.Operations.DismissRemovalAsync(_review);
+            var dismissed = await App.Operations.DismissRemovalAsync(_review.JournalPath);
             var interrupted = dismissed.Data?.Entries.Any(entry => !entry.RegistrationAbsent && (entry.State == "dispatching" || entry.LaunchUnconfirmed)) == true;
-            kept = KeptClaims(dismissed.Warnings);
             _review = null; _phase = "selection"; _journalObserved = false; _cancelRequested = false; _selected.Clear(); ReviewRows.Clear();
             DependenciesReviewed = false; RequiresDependencyReview = false; HasProtectedSelection = false;
             SelectionSummary = "Pick the apps to remove."; ApplyLabel = "Remove selected apps";
             Status = "Pick the apps to remove.";
             Detail = interrupted
                 ? "The list was cleared. One app's uninstaller was starting when it stopped, so the app can't tell whether it ran. Check that app before you remove it again."
-                : kept is null ? "The list was cleared. Apps already removed stay removed. Pick any app to try again." : "The list was cleared. Apps already removed stay removed.";
-            if (kept is not null) Detail += " " + kept;
-            var cleared = Detail;
+                : "The list was cleared. Apps already removed stay removed. Pick any app to try again.";
             await LoadAppsAsync();
-            if (kept is not null && Detail != cleared) Detail += " " + kept;
         }
-        catch (Exception error) when (_review is not null) { Status = "Couldn't clear this list yet."; Detail = Plain("An uninstaller may still be running, or Windows needs a restart. Let it finish or restart, then try again.", error); }
-        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error) + (kept is null ? "" : " " + kept); }
+        catch (Exception error) when (_review is not null)
+        {
+            Status = "Couldn't clear this list yet.";
+            Detail = error.Message.StartsWith("The removal claim at ", StringComparison.Ordinal) ? error.Message
+                : Plain("An uninstaller may still be running, or Windows needs a restart. Let it finish or restart, then try again.", error);
+        }
+        catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); }
         finally { Busy = false; }
     }
 
@@ -362,20 +356,6 @@ public partial class BulkRemovalViewModel : ObservableObject
     {
         var files = warnings.Where(warning => warning.Code == "BULK_CLAIM_UNREADABLE").Select(warning => warning.Target).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return files.Count == 0 ? null : "A saved removal record couldn't be read, so removing that app again stays blocked. The record is kept at: " + string.Join(", ", files);
-    }
-
-    private static bool StillClaimed(string? path, string queueId)
-    {
-        if (path is null) return false;
-        try
-        {
-            var claim = OperationFiles.Read<JsonElement>(path);
-            if (claim.ValueKind != JsonValueKind.Object) return true;
-            if (claim.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && string.Equals(kind.GetString(), "cleanup-apply", StringComparison.OrdinalIgnoreCase)) return false;
-            return !claim.TryGetProperty("queueId", out var id) || id.ValueKind != JsonValueKind.String || id.GetString() == queueId;
-        }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
-        catch (Exception) { return true; }
     }
 
     private void UpdateProgress(BulkRemovalJournal state)

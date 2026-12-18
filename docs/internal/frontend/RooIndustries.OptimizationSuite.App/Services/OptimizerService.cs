@@ -91,8 +91,7 @@ public sealed partial class OptimizerService
         {
             schemaVersion = 1, inputPath = review.PreviewPath, reviewSha256 = review.Hash,
             journalPath = review.JournalPath, manualReviewApproved = dependenciesReviewed,
-        }, Path.GetDirectoryName(review.JournalPath)!, confirm: true, waitForRemoval: true,
-            additionalArguments: ClaimArguments(review.Plan));
+        }, Path.GetDirectoryName(review.JournalPath)!, confirm: true, waitForRemoval: true);
         while (!operation.IsCompleted)
         {
             if (File.Exists(review.JournalPath))
@@ -107,31 +106,25 @@ public sealed partial class OptimizerService
         return result;
     }
 
-    public async Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(BulkRemovalReview review)
+    public async Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal)
     {
-        await EarlierVersionConsent.RequireAsync(review.JournalPath);
-        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
-            [("-Action", "Cancel"), ("-JournalPath", review.JournalPath), ("-ConfirmApply", true), .. ClaimArguments(review.Plan)]);
+        await EarlierVersionConsent.RequireAsync(journal);
+        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Cancel"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
     }
 
-    public async Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(BulkRemovalReview review)
+    public async Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(string journal)
     {
-        await EarlierVersionConsent.RequireAsync(review.JournalPath);
-        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
-            [("-Action", "Reconcile"), ("-JournalPath", review.JournalPath), ("-ConfirmApply", true), .. ClaimArguments(review.Plan)]);
+        await EarlierVersionConsent.RequireAsync(journal);
+        return await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Reconcile"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
     }
 
-    public async Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(BulkRemovalReview review)
+    public async Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(string journal)
     {
-        await EarlierVersionConsent.RequireAsync(review.JournalPath);
-        var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1",
-            [("-Action", "Dismiss"), ("-JournalPath", review.JournalPath), ("-ConfirmApply", true), .. ClaimArguments(review.Plan)]);
-        if (string.Equals(FindLastJournal("removal"), review.JournalPath, StringComparison.OrdinalIgnoreCase)) Forget("removal");
+        await EarlierVersionConsent.RequireAsync(journal);
+        var result = await RunAsync<BulkRemovalJournal>("Invoke-BulkUninstall.ps1", [("-Action", "Dismiss"), ("-JournalPath", journal), ("-ConfirmApply", true)]);
+        if (string.Equals(FindLastJournal("removal"), journal, StringComparison.OrdinalIgnoreCase)) Forget("removal");
         return result;
     }
-
-    private static (string Name, object Value)[] ClaimArguments(BulkRemovalPlan plan) => plan.FixtureRoot.Length > 0 || plan.FixtureUninstallKey.Length > 0
-        ? BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false, rootArgumentName: "-FixtureClaimRoot") : [];
 
     public async Task<BulkRemovalSession?> ReadLastRemovalAsync()
     {
@@ -270,16 +263,14 @@ public sealed partial class OptimizerService
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(path)));
     private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The backend returned no operation details.");
 
-    private async Task<OptimizerResult<T>> RequestAsync<T>(string feature, string action, object request, string directory, bool confirm = false, bool waitForRemoval = false, (string Name, object Value)[]? additionalArguments = null)
+    private async Task<OptimizerResult<T>> RequestAsync<T>(string feature, string action, object request, string directory, bool confirm = false, bool waitForRemoval = false)
     {
         var path = Path.Combine(directory, "request-" + Guid.NewGuid().ToString("N") + ".json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(request), new UTF8Encoding(false));
         try
         {
             (string, object)[] arguments = [("-Feature", feature), ("-Action", action), ("-RequestPath", path)];
-            if (confirm) arguments = [.. arguments, ("-ConfirmApply", true)];
-            if (additionalArguments is { Length: > 0 }) arguments = [.. arguments, .. additionalArguments];
-            return await RunAsync<T>("Invoke-OptimizerRequest.ps1", arguments, waitForRemoval: waitForRemoval);
+            return await RunAsync<T>("Invoke-OptimizerRequest.ps1", confirm ? [.. arguments, ("-ConfirmApply", true)] : arguments, waitForRemoval: waitForRemoval);
         }
         finally { File.Delete(path); }
     }

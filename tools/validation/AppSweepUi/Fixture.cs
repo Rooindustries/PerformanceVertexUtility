@@ -308,8 +308,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<CleanupBatchSession[]> ReadCleanupHistoryAsync() => Task.FromResult(Array.Empty<CleanupBatchSession>());
         public RemovalCleanupReview? FileRestore { get; set; }
         public Task<RemovalCleanupReview?> ReadLastFileCleanupAsync() => Task.FromResult(FileRestore);
-        public Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(BulkRemovalReview review) { Dismissed.Add(review.JournalPath); return DismissRemoval(review.JournalPath); }
-        public Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(BulkRemovalReview review) => ReconcileRemoval(review.JournalPath);
+        public Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(string journal) { Dismissed.Add(journal); return DismissRemoval(journal); }
+        public Task<OptimizerResult<BulkRemovalJournal>> ReconcileRemovalAsync(string journal) => ReconcileRemoval(journal);
         public Task<BulkRemovalReview> PreviewRemovalAsync(string[] appIds, bool includeAllAppxUsers = false) => throw new InvalidOperationException("Unexpected removal preview call.");
         public string? RemovalPointer { get; set; }
         public Func<Task<OptimizerResult<BulkRemovalJournal>>>? ApplyRemoval { get; set; }
@@ -317,7 +317,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<OptimizerResult<BulkRemovalJournal>> ApplyRemovalAsync(BulkRemovalReview review, bool dependenciesReviewed, IProgress<BulkRemovalJournal> progress)
             => ApplyRemoval is { } apply ? apply() : ServiceSteps.Pause is null ? throw new InvalidOperationException("Unexpected removal call.")
                 : ServiceSteps.Then("removal", () => new OptimizerResult<BulkRemovalJournal> { Status = "success" }, () => RemovalPointer = review.JournalPath);
-        public Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(BulkRemovalReview review) => CancelRemoval?.Invoke() ?? throw new InvalidOperationException("Unexpected cancel call.");
+        public Task<OptimizerResult<BulkRemovalJournal>> CancelRemovalAsync(string journal) => CancelRemoval?.Invoke() ?? throw new InvalidOperationException("Unexpected cancel call.");
         public Task<LeftoverDiscoveryResult> DiscoverLeftoversAsync(string queueJournalPath, string appId, CancellationToken cancellationToken) => throw new InvalidOperationException("Unexpected leftover scan.");
         public Task<CleanupPart> PreviewDeepCleanupAsync(string queueJournalPath, string appId, string[] itemIds, bool acceptKeyRecreation) => throw new InvalidOperationException("Unexpected cleanup preview.");
         public Task<CleanupBatchReview> PreviewCleanupBatchAsync(CleanupPart[] applications) => throw new InvalidOperationException("Unexpected cleanup batch preview.");

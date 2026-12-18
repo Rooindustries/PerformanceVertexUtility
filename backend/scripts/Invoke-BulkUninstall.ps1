@@ -93,9 +93,9 @@ try {
                 }
                 if(-not $restarted){throw 'Restart Windows to finish this removal, then start over.'}
             }
-            $result.warnings=@(foreach($entry in @($plan.entries)){Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot})
+            foreach($entry in @($plan.entries)){if($kept=Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot -CheckOnly){throw $kept.message}}
+            foreach($entry in @($plan.entries)){if($kept=Remove-RooIndustriesBulkOwnedClaim $entry $plan $JournalPath $claimRoot){throw $kept.message}}
             $journal.status='dismissed'
-            $journal|Add-Member -NotePropertyName warnings -NotePropertyValue $result.warnings -Force
             $journal|Add-Member -NotePropertyName updatedAtUtc -NotePropertyValue (Get-RooIndustriesUtcStamp) -Force
             Write-RooIndustriesOperationJson $journal $JournalPath
             $result.status='dismissed';$result.dryRun=$false;$result.changed=$true;$result.data=$journal

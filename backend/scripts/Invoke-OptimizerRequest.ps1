@@ -1,16 +1,13 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('CpuSets','BulkUninstall')][string]$Feature,
     [Parameter(Mandatory=$true)][ValidateSet('Preview','Apply','Restore')][string]$Action,
-    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution,
-    [string]$FixtureClaimRoot=''
+    [string]$RequestPath='', [int]$TargetProcessId=0, [switch]$ConfirmApply, [switch]$AllowFixtureExecution
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 try {
-    if($FixtureClaimRoot -and -not $AllowFixtureExecution){throw 'A fixture claim folder requires AllowFixtureExecution.'}
-    if($FixtureClaimRoot -and ($Feature -ne 'BulkUninstall' -or $Action -ne 'Apply')){throw 'Fixture claim folders are supported only for bulk uninstall Apply.'}
     if(-not $RequestPath) {
         if($Action -ne 'Preview'){throw 'RequestPath is required for this action.'}
         if($Feature -eq 'CpuSets'){& (Join-Path $PSScriptRoot 'Invoke-ProcessCpuSets.ps1') -Action Status -TargetProcessId $TargetProcessId}
@@ -51,9 +48,7 @@ try {
         } else {
             $scriptName='Invoke-BulkUninstall.ps1';$allowed=@('schemaVersion','inputPath','reviewSha256','journalPath','manualReviewApproved','allowFixtureExecution','timeoutSeconds','outputPath')
             $args.Action='Apply';$args.InputPath=[string]$request.inputPath;$args.ReviewSha256=[string]$request.reviewSha256;$args.JournalPath=[string]$request.journalPath
-            $args.ConfirmApply=[bool]$ConfirmApply;$args.ManualReviewApproved=[bool]$request.manualReviewApproved
-            $args.AllowFixtureExecution=$AllowFixtureExecution -and ([bool]$request.allowFixtureExecution -or [bool]$FixtureClaimRoot)
-            if($FixtureClaimRoot){$args.FixtureClaimRoot=$FixtureClaimRoot}
+            $args.ConfirmApply=[bool]$ConfirmApply;$args.ManualReviewApproved=[bool]$request.manualReviewApproved;$args.AllowFixtureExecution=$AllowFixtureExecution -and [bool]$request.allowFixtureExecution
             if($request.timeoutSeconds){$args.TimeoutSeconds=[int]$request.timeoutSeconds}
         }
     }
