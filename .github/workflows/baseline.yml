@@ -25,7 +25,7 @@ concurrency:
 jobs:
   linux:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.windows_only }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'boat' }}
+    runs-on: ${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
@@ -38,6 +38,8 @@ jobs:
       - id: dotnet
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: '8.0.x'
       - if: ${{ !cancelled() && steps.dotnet.outcome == 'success' }}
@@ -212,7 +214,7 @@ jobs:
   verify-shards:
     needs: windows
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'boat' }}
+    runs-on: ${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4

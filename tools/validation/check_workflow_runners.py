@@ -2,7 +2,7 @@ import yaml
 
 RUNNERS = {"ubuntu-24.04", "windows-2025"}
 GUARDED_RUNNERS = {
-    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'boat' }}",
+    "${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}",
     "${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}",
 }
 SAFE_GUARDED_TRIGGERS = {"push", "pull_request", "workflow_dispatch", "merge_group", "schedule"}
