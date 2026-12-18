@@ -685,7 +685,13 @@ public class RooIndustriesHandoffFixture {
     $case.remover=Join-Path $case.root 'remover state'
     Set-Remover $case $foreignExe @($case.remover, 'handoff')
     $result=Read-Result (& $applyScript @a)
-    Assert ($result.status -eq 'failed' -and $result.dryRun -and $result.errors[0].message -like '*remover inside that fixture*' -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path $a.RollbackManifestPath) -and (Test-Path $case.targets[1])) 'A test fixture cleanup never starts a remover from outside its own fixture'
+    Assert ($result.status -eq 'failed' -and $result.dryRun -and $result.errors[0].message -like '*remover from another test fixture*' -and -not (Test-Path -LiteralPath ($case.remover+'.launches')) -and -not (Test-Path $a.RollbackManifestPath) -and (Test-Path $case.targets[1])) 'A test fixture cleanup never starts a remover from another test fixture'
+    [IO.Directory]::CreateDirectory($outsideRoot)|Out-Null; $plainExe=Join-Path $outsideRoot 'Roo Industries Plain Remover.exe'; Copy-Item -LiteralPath $handoffExe -Destination $plainExe
+    Set-Remover $case $plainExe @($case.remover, 'handoff')
+    foreach ($name in @('FixtureRoot','AllowFixtureClaims','ConfirmApply','UserApproved','AllowRealSystemExecution')) { $a.Remove($name) }
+    $a.ExecutorMode='Preview'
+    $plain=Read-Result (& $applyScript @a)
+    Assert ($plain.status -eq 'preview' -and @($plain.errors).Count -eq 0 -and -not (Test-Path -LiteralPath ($case.remover+'.launches'))) 'A test fixture cleanup still offers an approved remover that sits outside every test fixture'
     $killBeforeRecord=@'
 Import-Module Microsoft.PowerShell.Management
 function global:Get-ItemProperty {

@@ -210,7 +210,8 @@ try {
 
     $safeTargets = $true
     $fixtureOwner = Get-RooIndustriesFixtureOwner $DataRoot
-    if ($fixtureOwner -and $hasOfficialCommand -and -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $commandExecutable), [StringComparison]::OrdinalIgnoreCase)) { throw 'A test fixture cleanup runs only a remover inside that fixture.' }
+    $removerOwner = if ($hasOfficialCommand) { Get-RooIndustriesFixtureOwner $commandExecutable } else { '' }
+    if ($fixtureOwner -and $removerOwner -and -not $fixtureOwner.Equals($removerOwner, [StringComparison]::OrdinalIgnoreCase)) { throw 'A test fixture cleanup never runs a remover from another test fixture.' }
     $ids = @{}
     $targets = @()
     foreach ($item in $fileFolderItems) {
