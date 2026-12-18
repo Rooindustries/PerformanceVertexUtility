@@ -16,13 +16,38 @@ public static class BrandCompatibility
     public const string LegacyGameTaskPrefix = "Roo Protected Session ";
     public const string LegacyEnvironmentPrefix = "ROO_";
 
+#if GOVERNOR_TEST_HOOKS
+    private static readonly Lazy<string?> TestDataTree = new(() => TestStorage.DataTree, LazyThreadSafetyMode.PublicationOnly);
+#endif
     private static object? _localGate;
     private static string? _local;
     public static string LocalDataRoot => LazyInitializer.EnsureInitialized(ref _local, ref _localGate, () =>
 #if GOVERNOR_TEST_HOOKS
-        TestStorage.DataTree ??
+        TestDataTree.Value ??
 #endif
         DefaultDataRoot(RuntimeEnvironment.LocalAppData));
+    public static (string Name, object Value)[] CleanupLaunchArguments(
+        bool acceptsMarkerKey,
+        string? rootArgumentName = null,
+        string? rootSubdirectory = null,
+        bool optIn = true)
+    {
+#if GOVERNOR_TEST_HOOKS
+        if (TestDataTree.Value is null) return [];
+        rootArgumentName ??= "-FixtureDataRoot";
+        var root = rootSubdirectory is null ? LocalDataRoot : Path.Combine(LocalDataRoot, rootSubdirectory);
+        var markerKey = acceptsMarkerKey ? TestStorage.RegistryRoot : null;
+        if (markerKey is not null)
+            return optIn
+                ? [(rootArgumentName, root), ("-AllowFixtureExecution", true), ("-FixtureMarkerKey", markerKey)]
+                : [(rootArgumentName, root), ("-FixtureMarkerKey", markerKey)];
+        return optIn
+            ? [(rootArgumentName, root), ("-AllowFixtureExecution", true)]
+            : [(rootArgumentName, root)];
+#else
+        return [];
+#endif
+    }
 
     private static string DefaultDataRoot(string localAppData)
     {

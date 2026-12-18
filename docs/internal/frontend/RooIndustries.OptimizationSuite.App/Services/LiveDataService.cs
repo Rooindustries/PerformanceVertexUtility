@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using RooIndustries.Optimizer;
 using RooIndustries.OptimizationSuite.Models;
 
 namespace RooIndustries.OptimizationSuite.Services;
@@ -642,7 +643,9 @@ public sealed partial class LiveDataService
     public async Task<LiveDataResult<CleanupManifest>> GetCleanupManifestResultAsync(string appId, CancellationToken ct = default)
     {
         var generation = _cleanupReviewGeneration;
-        var text = await RunBackendScriptResultAsync("New-CleanupDeletionManifest.ps1", ct, [("-AppId", appId)]);
+        var text = await RunBackendScriptResultAsync(
+            "New-CleanupDeletionManifest.ps1", ct,
+            [("-AppId", appId), .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false)]);
         var result = DeserializeResult<CleanupManifest>(text);
         if (result.Value is not null && text.Value is not null && generation == _cleanupReviewGeneration) _cleanupReview = new(appId, text.Value, generation);
         return result;
@@ -651,7 +654,8 @@ public sealed partial class LiveDataService
         => (await GetCleanupManifestResultAsync(appId, ct)).Value;
 
     public Task<LiveDataResult<UninstallCleanupExecutionPlan>> GetUninstallCleanupExecutionPlanResultAsync(string appId, CancellationToken ct = default)
-        => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct, [("-AppId", appId)]);
+        => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct,
+            [("-AppId", appId), .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false)]);
     public async Task<UninstallCleanupExecutionPlan?> GetUninstallCleanupExecutionPlanAsync(string appId, CancellationToken ct = default)
         => (await GetUninstallCleanupExecutionPlanResultAsync(appId, ct)).Value;
 
@@ -702,6 +706,8 @@ public sealed partial class LiveDataService
                 ("-RollbackManifestPath", Path.Combine(runRoot, "rollback-manifest.json")),
             };
             if (_operationsRoot is not null) args.Add(("-DataRoot", Path.GetDirectoryName(Path.GetFullPath(_operationsRoot))!));
+            else args.AddRange(BrandCompatibility.CleanupLaunchArguments(
+                acceptsMarkerKey: false, rootArgumentName: "-DataRoot", optIn: false));
 
             if (!string.IsNullOrWhiteSpace(officialExecutable))
             {

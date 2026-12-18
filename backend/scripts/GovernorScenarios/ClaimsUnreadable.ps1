@@ -240,7 +240,7 @@ function Test-ScenarioClaimsGameBackupFirst {
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
     [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'60000')
     $child=Start-ClaimsChild '$scriptsRoot=$hookScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;hookScripts=$hookScripts}
-    $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
+    $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=(Read-RooIndustriesSharedText $file.FullName)|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
     $ready=Wait-Until {$null -ne (& $recorded)} 90 100
     Note 'secondsToRecordedSession' $ready
     $cpuAtRecord=Read-Field $probe 'cpuPriority'
@@ -249,8 +249,8 @@ function Test-ScenarioClaimsGameBackupFirst {
     $sessionFile=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0].FullName
     Assert ($null -ne $ready -and $child.process.HasExited) ('The session recorded itself as restorable and the PowerShell tree was then killed during the apply pause'+$(if($null -eq $ready){': '+$child.job.Output+$child.job.Error}))
     Assert ($cpuAtRecord -eq 'Normal' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'No change had landed on the probe when the session first recorded itself, nor when it was killed'
-    $session=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
-    $backup=[IO.File]::ReadAllText($session.backupManifestPath)|ConvertFrom-Json
+    $session=(Read-RooIndustriesSharedText $sessionFile)|ConvertFrom-Json
+    $backup=(Read-RooIndustriesSharedText $session.backupManifestPath)|ConvertFrom-Json
     $snapshot=@($backup.snapshots)[0]
     Note 'backupAfterKill' $backup
     Assert ((Test-Exact $backup.actionId 'performance.gameTune.startSession') -and $backup.dryRun -eq $false -and @($backup.snapshots).Count -eq 1 -and $snapshot.processId -eq $probe.Id -and $snapshot.originalPriorityClass -eq 'Normal' -and $snapshot.proposedPriorityClass -eq 'AboveNormal') 'backup.json holds the original CPU priority of the probe although the apply never ran'
@@ -301,7 +301,7 @@ function Test-ScenarioClaimsProductionPause {
     Note 'productionSession' @{seconds=$clock.Elapsed.TotalSeconds;status=$result.status}
     Assert ($result.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The production session applies its real probe within the normal bound'
     $backups=@(Get-ChildItem -LiteralPath $sessions -Filter 'backup.json' -Recurse -File)
-    $backup=[IO.File]::ReadAllText($backups[0].FullName)|ConvertFrom-Json
+    $backup=(Read-RooIndustriesSharedText $backups[0].FullName)|ConvertFrom-Json
     Assert (@($backup.snapshots).Count -eq 1 -and $backup.snapshots[0].processId -eq $probe.Id -and $backup.snapshots[0].originalPriorityClass -eq 'Normal' -and $backup.snapshots[0].proposedPriorityClass -eq 'AboveNormal') 'The production proof retains the real priority backup and its exact probe identity'
     $stopped=Read-ClaimsOutput (& (Join-Path $fixtureScripts 'Stop-GameTuneSession.ps1') -SessionPath $result.sessionPath -BackupPath $result.backupManifestPath -StateRoot $state -ConfirmApply)
     Assert ($stopped.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo restores the real production probe from its exact session backup'
@@ -336,8 +336,8 @@ function Test-ScenarioClaimsLinkedRecords {
     $repo=New-ClaimsRepo
     $id='game-tune-claims-linked'
     $outside=New-ClaimsSessionFiles (Join-Path $script:scenarioRoot 'outside') 'game-tune-sessions' $id (New-ClaimsSession $id) ([ordered]@{sessionId=$id;snapshots=@(New-ClaimsSnapshot $probe $path)})
-    $before=[IO.File]::ReadAllText($outside.session)+[IO.File]::ReadAllText($outside.backup)
-    $untouched={([IO.File]::ReadAllText($outside.session)+[IO.File]::ReadAllText($outside.backup)) -ceq $before}
+    $before=(Read-RooIndustriesSharedText $outside.session)+(Read-RooIndustriesSharedText $outside.backup)
+    $untouched={((Read-RooIndustriesSharedText $outside.session)+(Read-RooIndustriesSharedText $outside.backup)) -ceq $before}
     $rule={Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo}
     $sessions=Join-Path $repo 'backend\state\game-tune-sessions'
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
@@ -359,7 +359,7 @@ function Test-ScenarioClaimsLinkedRecords {
     Write-ClaimsRecord $files.session $saved
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A session with no backup.json is not read through the full backup path it saved, which points elsewhere'
     Assert (& $untouched) 'The backup that path names is left as it was'
-    Write-ClaimsRecord $files.backup ([IO.File]::ReadAllText($outside.backup))
+    Write-ClaimsRecord $files.backup (Read-RooIndustriesSharedText $outside.backup)
     Assert-ClaimsRefusedWith $rule @('Undo the Game priority change on ClaimsLinked.exe','CPU priority') 'The same backup copied into the session folder does hold the CPU priority'
     Remove-Item -LiteralPath $files.directory -Recurse -Force
 }
@@ -432,7 +432,7 @@ try {
     Note 'policySessionGate' @{during=$during;status=$result.status;restorable=$result.restorable;changed=@($result.changedItems).Count;warnings=@($result.warnings|ForEach-Object {$_.code});error=$result.error}
     Assert ((@($during) -join ',') -eq 'Normal') 'A persistent policy session did not change the probe while a rule change held the governor gate'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $result.restorable -eq $true) 'The persistent policy session changed the probe after the gate was released and left a restorable session'
-    $saved=([IO.File]::ReadAllText($result.backupManifestPath)|ConvertFrom-Json).snapshots[0]
+    $saved=((Read-RooIndustriesSharedText $result.backupManifestPath)|ConvertFrom-Json).snapshots[0]
     Assert ($saved.originalAffinityMask -eq 0 -and $saved.proposedAffinityMask -eq 0 -and $saved.appliedControls.control -notcontains 'affinityMask') 'A priority-only policy accepts zero affinity as unowned metadata'
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)
     Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the persistent policy session put the probe back'

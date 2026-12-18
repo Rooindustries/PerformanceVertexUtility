@@ -110,6 +110,14 @@ function Test-RooIndustriesCleanupPathWithin {
     return ($full.Equals($parent, [System.StringComparison]::OrdinalIgnoreCase) -or $full.StartsWith($parent + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase))
 }
 
+function Join-RooIndustriesCleanupEntryPath {
+    param([string]$Root, [string]$Relative)
+    if (-not $Relative) { return $Root }
+    $path = Join-Path $Root $Relative
+    if (-not (Test-RooIndustriesCleanupPathWithin $path $Root)) { throw "A cleanup entry escaped its saved folder: $path" }
+    return $path
+}
+
 function Test-RooIndustriesCleanupSameFile {
     param([string]$Left, [string]$Right)
     if (-not (Test-Path -LiteralPath $Left -PathType Leaf) -or -not (Test-Path -LiteralPath $Right -PathType Leaf)) { return $false }
@@ -118,7 +126,8 @@ function Test-RooIndustriesCleanupSameFile {
 }
 
 function Get-RooIndustriesCleanupRestoreConflicts {
-    param([string]$Source, [string]$Target, [string]$Type)
+    param([string]$Source, [string]$Target, [string]$Type, [string]$FixtureOwner='', [string]$BackupOwner=$FixtureOwner)
+    if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $BackupOwner @($Source); Assert-RooIndustriesFixtureEntry $FixtureOwner @($Target) }
     if ($Type -eq 'file') {
         if (Test-Path -LiteralPath $Target -PathType Container) {
             [pscustomobject]@{ target = $Target; reason = 'A folder now exists where this file was.' }
@@ -131,9 +140,11 @@ function Get-RooIndustriesCleanupRestoreConflicts {
             return
         }
         $sourceRoot = [IO.Path]::GetFullPath($Source).TrimEnd('\', '/')
-        foreach ($child in Get-ChildItem -LiteralPath $Source -Force -Recurse) {
+        foreach ($child in Get-ChildItem -LiteralPath $Source -Force -Recurse:(!$FixtureOwner)) {
             $relative = $child.FullName.Substring($sourceRoot.Length).TrimStart('\', '/')
             $destination = Join-Path $Target $relative
+            if ($FixtureOwner -and $child.PSIsContainer) { Get-RooIndustriesCleanupRestoreConflicts $child.FullName $destination 'folder' $FixtureOwner $BackupOwner; continue }
+            if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $BackupOwner @($child.FullName); Assert-RooIndustriesFixtureEntry $FixtureOwner @($destination) }
             if ($child.PSIsContainer) {
                 if (Test-Path -LiteralPath $destination -PathType Leaf) {
                     [pscustomobject]@{ target = $destination; reason = 'A file now exists where this folder was.' }
@@ -146,7 +157,7 @@ function Get-RooIndustriesCleanupRestoreConflicts {
 }
 
 function Copy-RooIndustriesCleanupRestoreTree {
-    param([string]$Source, [string]$Target)
+    param([string]$Source, [string]$Target, [string]$FixtureOwner='', [string]$BackupOwner=$FixtureOwner)
     if ((Test-RooIndustriesCleanupReparsePath $Source) -or (Test-RooIndustriesCleanupReparsePath $Target)) { throw 'Restore encountered a reparse path.' }
     if (Test-Path -LiteralPath $Target -PathType Leaf) { throw "Restore target changed after cleanup: $Target" }
     $alreadyPresent = Test-Path -LiteralPath $Target -PathType Container
@@ -154,8 +165,9 @@ function Copy-RooIndustriesCleanupRestoreTree {
     foreach ($child in Get-ChildItem -LiteralPath $Source -Force) {
         if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Restore encountered a reparse path.' }
         $destination = Join-Path $Target $child.Name
+        if ($FixtureOwner) { Assert-RooIndustriesFixtureEntry $BackupOwner @($child.FullName); Assert-RooIndustriesFixtureEntry $FixtureOwner @($destination) }
         if ($child.PSIsContainer) {
-            if (-not (Copy-RooIndustriesCleanupRestoreTree $child.FullName $destination)) { $alreadyPresent = $false }
+            if (-not (Copy-RooIndustriesCleanupRestoreTree $child.FullName $destination $FixtureOwner $BackupOwner)) { $alreadyPresent = $false }
         } else {
             if (Test-RooIndustriesCleanupReparsePath $destination) { throw 'Restore encountered a reparse path.' }
             if (Test-Path -LiteralPath $destination) {
@@ -704,14 +716,30 @@ function Assert-RooIndustriesBulkFixtureRoot {
 }
 
 function Assert-RooIndustriesCleanupExclusions {
-    param([string[]]$Targets,[string]$DataRoot='')
+    param([string[]]$Targets,[string]$DataRoot='',[string]$CheckedTreeOwner='')
     if(@($Targets).Count -eq 0){return}
+    $fixtureDataRoot = ''
+    $owner=Get-RooIndustriesFixtureOwner $DataRoot
     if(-not $DataRoot){$DataRoot=Get-RooIndustriesLocalDataRoot -Protected}
+    elseif($owner){
+        foreach($target in $Targets){
+            $targetOwner=Get-RooIndustriesFixtureOwner $target
+            if(-not $targetOwner){throw 'Cleanup targets for a test fixture must stay in a test fixture folder.'}
+            if(-not $owner.Equals($targetOwner,[StringComparison]::OrdinalIgnoreCase)){throw 'Cleanup targets and exclusions must belong to the same test fixture.'}
+            if(-not $owner.Equals($CheckedTreeOwner,[StringComparison]::OrdinalIgnoreCase) -and (Test-RooIndustriesCleanupReparsePath $target -Recurse -FixtureOwner $owner)){throw 'A cleanup folder contains a link or could not be checked.'}
+        }
+        $fixtureDataRoot = $DataRoot
+    }
     $policy=Join-Path $DataRoot 'cleanup-exclusions.json'
     try {Get-Item -LiteralPath $policy -Force -ErrorAction Stop|Out-Null}
     catch [System.Management.Automation.ItemNotFoundException] {return}
     $saved=$null
     try {$saved=Read-RooIndustriesSharedText $policy|ConvertFrom-Json} catch {$saved=$null}
     if($null -ne $saved -and $saved.schemaVersion -eq 1 -and $null -ne $saved.owner -and [string]$saved.owner.userSid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -and [string]$saved.owner.machine -ieq $env:COMPUTERNAME -and $null -ne $saved.exclusions -and $null -ne $saved.exclusions.paths -and $null -ne $saved.exclusions.registry -and @($saved.exclusions.paths).Count -eq 0 -and @($saved.exclusions.registry).Count -eq 0){return}
-    & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') -Action Check -FileTarget $Targets|Out-Null
+    $checkArguments = @{
+        Action = 'Check'
+        FileTarget = $Targets
+        FixtureDataRoot = $fixtureDataRoot
+    }
+    & (Join-Path $PSScriptRoot 'Invoke-CleanupExclusions.ps1') @checkArguments|Out-Null
 }

@@ -6700,6 +6700,12 @@
             "type": "object"
           }
         },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
         "changed": {
           "type": "boolean"
         }

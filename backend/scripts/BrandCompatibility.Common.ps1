@@ -96,7 +96,7 @@ function Assert-RooIndustriesGuidSegment([string]$Value,[string]$Name) {
 }
 
 function Test-RooIndustriesCleanupReparsePath {
-    param([string]$Path, [switch]$Recurse)
+    param([string]$Path, [switch]$Recurse, [string]$FixtureOwner='')
     if ([string]::IsNullOrWhiteSpace($Path) -or -not (Split-Path $Path -IsAbsolute)) { return $true }
     $current = $Path
     $target = $null
@@ -117,14 +117,18 @@ function Test-RooIndustriesCleanupReparsePath {
     if ($Recurse -and $null -ne $target -and $target.PSIsContainer) {
         $pending = @{ 0 = $Path }
         $count = 1
+        $linked = $unreadable = $false
         for ($index = 0; $index -lt $count; $index++) {
-            try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { return $true }
+            try { $children = @(Get-ChildItem -LiteralPath $pending[$index] -Force -ErrorAction Stop) } catch { if (-not $FixtureOwner) { return $true }; $unreadable = $true; continue }
             $pending.Remove($index)
             foreach ($child in $children) {
-                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { if (-not $FixtureOwner) { return $true }; $linked = $true; continue }
+                if ($FixtureOwner -and $child.Name -eq $script:RooIndustriesFixtureMarker) { Assert-RooIndustriesFixtureEntry $FixtureOwner $child.FullName }
                 if ($child.PSIsContainer) { $pending[$count] = $child.FullName; $count++ }
             }
         }
+        if ($linked) { throw 'A test fixture cleanup folder contains a link.' }
+        return $unreadable
     }
     return $false
 }
@@ -165,13 +169,31 @@ function Test-RooIndustriesFixturePath([string]$Path,[switch]$Recurse) {
     $full=[IO.Path]::GetFullPath($Path)
     $roots=@([IO.Path]::GetTempPath(),(Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Temp'))
     $marked=@(foreach($root in $roots){
-        $prefix=[IO.Path]::GetFullPath($root).TrimEnd('\','/')+'\'
+        $prefix=[IO.Path]::GetFullPath($root).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
         if(-not $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){continue}
-        $folder=$prefix+$full.Substring($prefix.Length).Split('\')[0]
+        $folder=$prefix+$full.Substring($prefix.Length).Split([IO.Path]::DirectorySeparatorChar)[0]
         $named=(Split-Path $folder -Leaf) -like 'roo-industries-*'
         if($named -and [IO.File]::Exists((Join-Path $folder $script:RooIndustriesFixtureMarker))){$folder}
     })
     return $marked.Count -gt 0 -and -not (Test-RooIndustriesCleanupReparsePath $full -Recurse:$Recurse)
+}
+
+function Get-RooIndustriesFixtureOwner([string]$Path) {
+    if(-not (Test-RooIndustriesFixturePath $Path)){return ''}
+    for($folder=[IO.Path]::GetFullPath($Path).TrimEnd('\','/');$folder;$folder=[IO.Path]::GetDirectoryName($folder)){
+        if([IO.Path]::GetFileName($folder) -notlike 'roo-industries-*'){continue}
+        $marker=[IO.FileInfo]::new([IO.Path]::Combine($folder,$script:RooIndustriesFixtureMarker))
+        if(-not $marker.Exists){continue}
+        if($marker.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'A test fixture marker cannot be a link.'}
+        return $folder
+    }
+    return ''
+}
+
+function Assert-RooIndustriesFixtureEntry([string]$Owner,[string[]]$Paths) {
+    foreach($path in $Paths){
+        if(-not $Owner.Equals((Get-RooIndustriesFixtureOwner $path),[StringComparison]::OrdinalIgnoreCase)){throw "The folder crosses into another test fixture at $path"}
+    }
 }
 
 function Assert-RooIndustriesFixtureSource([string]$Path,[object[]]$Fields) {

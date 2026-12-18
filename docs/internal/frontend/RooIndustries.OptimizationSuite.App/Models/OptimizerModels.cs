@@ -11,6 +11,7 @@ public sealed class OptimizerResult<T>
     public bool RestoreAvailable { get; set; }
     public T? Data { get; set; }
     public List<IssueModel> Errors { get; set; } = new();
+    public List<IssueModel> Warnings { get; set; } = new();
 }
 
 public sealed class CpuProcessIdentity

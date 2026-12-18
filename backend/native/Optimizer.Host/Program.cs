@@ -348,6 +348,8 @@ try
             data = new { deleted = FileLease.DeleteEmptyFolder(emptyFolder) };
             break;
         case "cleanup-exclusions-check":
+            if (request.FixtureDataRoot is { } fixtureDataRoot && !ChecksFixturePolicy(fixtureDataRoot))
+                throw new InvalidDataException("This cleanup host cannot check that test fixture's exclusion list.");
             var exclusions = new CleanupExclusionMatcher(new CleanupExclusionStore(CleanupExclusionStore.DefaultPath).Read().Exclusions);
             foreach (var path in request.FileTargets ?? throw new InvalidDataException("Explicit file targets are required."))
                 if (exclusions.Match(path, directory: true) is { } reason) throw new InvalidDataException(reason);
@@ -412,6 +414,12 @@ static Func<ITweakStore>? FixtureRestoreStore(HostRequest request) =>
     request.FixturePath is { } fixture ? () => new FileTweakStore(fixture) : null;
 #else
     null;
+#endif
+static bool ChecksFixturePolicy(string fixtureDataRoot) =>
+#if GOVERNOR_TEST_HOOKS
+    TestStorage.DataRoot is { } dataRoot && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(fixtureDataRoot)), Path.TrimEndingDirectorySeparator(dataRoot), StringComparison.OrdinalIgnoreCase);
+#else
+    false;
 #endif
 static void WriteNewTweakPreview(string path, object plan) =>
     OperationFiles.WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json), replace: false);
@@ -587,6 +595,7 @@ sealed record HostRequest
     public CleanupExclusions? Exclusions { get; init; }
     public string? ExpectedRevision { get; init; }
     public string[]? FileTargets { get; init; }
+    public string? FixtureDataRoot { get; init; }
     public TreeEntry[]? Entries { get; init; }
     public string[]? RestoreAppIds { get; init; }
 }

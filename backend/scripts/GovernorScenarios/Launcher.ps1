@@ -29,9 +29,16 @@ public static class RooIndustriesGovernorEnvOracle {
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, ref Basic info, int size, out int length);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
     static byte[] Read(IntPtr process, long address, int size) { var buffer=new byte[size]; IntPtr read; if(!ReadProcessMemory(process,(IntPtr)address,buffer,(IntPtr)size,out read)) throw new System.ComponentModel.Win32Exception(); return buffer; }
+    [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr process, uint milliseconds);
     public static Action BeforeRead;
     public static string[] Entries(IntPtr process) {
         if(BeforeRead!=null) BeforeRead();
+        for(var watch=System.Diagnostics.Stopwatch.StartNew();;System.Threading.Thread.Sleep(50)) {
+            try { return Block(process); }
+            catch(System.ComponentModel.Win32Exception error) { if(error.NativeErrorCode!=299 || watch.ElapsedMilliseconds>=2000 || WaitForSingleObject(process,0)!=258) throw; }
+        }
+    }
+    static string[] Block(IntPtr process) {
         var basic=new Basic(); int length;
         if(NtQueryInformationProcess(process,0,ref basic,Marshal.SizeOf(basic),out length)!=0) throw new InvalidOperationException("The process block could not be read.");
         var parameters=BitConverter.ToInt64(Read(process,(long)basic.Peb+0x20,8),0);
@@ -195,7 +202,7 @@ function Use-UserEnvironment {
     $shellEnvironment=@()
     if($shellWindow -ne [IntPtr]::Zero){
         [void][RooIndustriesGovernorEnvOracle]::GetWindowThreadProcessId($shellWindow,[ref]$shellProcessId)
-        $shellProcess=[RooIndustriesGovernorEnvOracle]::OpenProcess(0x1010,$false,$shellProcessId)
+        $shellProcess=[RooIndustriesGovernorEnvOracle]::OpenProcess(0x101010,$false,$shellProcessId)
         if($shellProcess -eq [IntPtr]::Zero){throw [ComponentModel.Win32Exception]::new()}
         try {$shellEnvironment=@([RooIndustriesGovernorEnvOracle]::Entries($shellProcess)|Sort-Object -CaseSensitive)}
         catch {[void][RooIndustriesGovernorEnvOracle]::CloseHandle($shellProcess);throw}

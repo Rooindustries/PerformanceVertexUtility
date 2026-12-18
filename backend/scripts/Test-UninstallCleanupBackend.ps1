@@ -309,7 +309,18 @@ try {
 
 try {
     New-RooIndustriesFixtureFolder $fixtureData
-    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $outsideOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
+    $outsideManifest = ($outsideOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    if (@($outsideManifest.errors).Count -eq 0 -and @($outsideManifest.items | Where-Object { $_.type -in @('file','folder') }).Count -eq 0 -and @($outsideManifest.excludedItems | Where-Object { $_.reason -ceq 'Left out because it sits outside this test fixture.' }).Count -gt 0) {
+        Add-Pass 'Cleanup deletion manifest leaves selected targets outside the test fixture out, with a reason'
+    } else {
+        Add-Failure 'Cleanup deletion manifest kept targets outside the test fixture'
+    }
+    $fixtureScan = Get-Content -LiteralPath $sampleScan -Raw | ConvertFrom-Json
+    foreach ($item in @($fixtureScan.items | Where-Object { $_.type -in @('file','folder') })) { $item.target = Join-Path $fixtureData (([string]$item.itemId).Replace(":","-")) }
+    $fixtureScanPath = Join-Path $fixtureData 'leftover-scan-preview.json'
+    [IO.File]::WriteAllText($fixtureScanPath, ($fixtureScan | ConvertTo-Json -Depth 32), [Text.UTF8Encoding]::new($false))
+    $manifestOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $fixtureScanPath -FixtureDataRoot $fixtureData -AllowFixtureExecution
     $manifest = ($manifestOutput -join [Environment]::NewLine) | ConvertFrom-Json
     if ($manifest.dryRun -eq $true -and $manifest.summary.willDeleteOnApply -eq $false -and $manifest.summary.willEditRegistry -eq $false -and $manifest.summary.willEditServices -eq $false -and $manifest.summary.willEditScheduledTasks -eq $false) {
         Add-Pass 'Cleanup deletion manifest is dry-run and reports no apply path'
@@ -321,6 +332,159 @@ try {
         Add-Pass 'Cleanup deletion manifest includes rollback and export requirement metadata'
     } else {
         Add-Failure 'Cleanup deletion manifest is missing rollback/export metadata'
+    }
+
+    $fixtureInventoryDocument = Get-Content -LiteralPath $sampleInventory -Raw | ConvertFrom-Json
+    $fixtureAppId = [string]$fixtureInventoryDocument.apps[0].appId
+    $fixtureTarget = Join-Path $fixtureData 'planner-exclusion-target'
+    [IO.Directory]::CreateDirectory($fixtureTarget) | Out-Null
+    $fixtureInventoryDocument.apps[0].installLocation = $fixtureTarget
+    $fixtureInventoryPath = Join-Path $fixtureData 'installed-app-inventory.json'
+    $fixtureInventoryJson = $fixtureInventoryDocument | ConvertTo-Json -Depth 32
+    [IO.File]::WriteAllText(
+        $fixtureInventoryPath,
+        $fixtureInventoryJson,
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    $fixtureExclusions = @{
+        schemaVersion = 1
+        owner = @{
+            machine = $env:COMPUTERNAME
+            userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        }
+        exclusions = @{
+            paths = @($fixtureTarget)
+            registry = @()
+        }
+    }
+    $fixturePolicyPath = Join-Path $fixtureData 'cleanup-exclusions.json'
+    $fixturePolicyJson = $fixtureExclusions | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText(
+        $fixturePolicyPath,
+        $fixturePolicyJson,
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    $dotNetPath = if ($env:ROO_INDUSTRIES_DOTNET_EXE) { $env:ROO_INDUSTRIES_DOTNET_EXE } else { 'dotnet.exe' }
+    $fixtureHostBuildRoot = Join-Path $fixtureData 'cleanup-exclusion-host-build'
+    $fixtureHostOutput = Join-Path $fixtureData 'cleanup-exclusion-host-output'
+    Publish-RooIndustriesValidationHost `
+        -DotNetPath $dotNetPath `
+        -RepoRoot $repoRoot `
+        -BuildRoot $fixtureHostBuildRoot `
+        -Output $fixtureHostOutput `
+        -Properties @('-p:GovernorTestHooks=true')
+    $fixtureHostDll = Join-Path $fixtureHostOutput 'Optimizer.Host.dll'
+    if (-not (Test-Path -LiteralPath $fixtureHostDll -PathType Leaf)) {
+        throw 'The private cleanup exclusion Host build did not produce Optimizer.Host.dll.'
+    }
+
+    $savedHostEnvironment = Save-RooIndustriesEnvironment @(
+        'ROO_INDUSTRIES_DOTNET_EXE',
+        'ROO_INDUSTRIES_TEST_DATA_ROOT',
+        'ROO_INDUSTRIES_CLEANUP_TEST_DOTNET',
+        'ROO_INDUSTRIES_CLEANUP_TEST_HOST',
+        'ROO_INDUSTRIES_CLEANUP_TEST_DATA_ROOT'
+    )
+    $fixtureHostRunner = Join-Path $fixtureData 'invoke-private-cleanup-host.ps1'
+    $fixtureHostRunnerScript = @'
+if (
+    $args.Count -ne 3 -or
+    [IO.Path]::GetFileName($args[0]) -ne 'Optimizer.Host.dll' -or
+    $args[1] -ne 'cleanup-exclusions-check' -or
+    $args[2] -ne '-'
+) {
+    throw 'Unexpected cleanup exclusion host invocation.'
+}
+if (
+    [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_TEST_DATA_ROOT', 'Process') -ne
+    [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_CLEANUP_TEST_DATA_ROOT', 'Process')
+) {
+    throw 'The planner did not forward the fixture data root to the cleanup host.'
+}
+$privateHostArguments = @(
+    $env:ROO_INDUSTRIES_CLEANUP_TEST_HOST,
+    $args[1],
+    $args[2]
+)
+$privateDotNetCommand = Get-Command -Name $env:ROO_INDUSTRIES_CLEANUP_TEST_DOTNET `
+    -CommandType Application -ErrorAction Stop
+$privateDotNet = $privateDotNetCommand.Source
+$previousDotNetRoot = [Environment]::GetEnvironmentVariable('DOTNET_ROOT', 'Process')
+try {
+    [Environment]::SetEnvironmentVariable('DOTNET_ROOT', (Split-Path $privateDotNet -Parent), 'Process')
+    $input | & $privateDotNet @privateHostArguments
+} finally {
+    [Environment]::SetEnvironmentVariable('DOTNET_ROOT', $previousDotNetRoot, 'Process')
+}
+'@
+    [IO.File]::WriteAllText($fixtureHostRunner, $fixtureHostRunnerScript, [Text.UTF8Encoding]::new($false))
+    $fixturePlanScript = Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'
+    $fixturePlanArguments = @{
+        AppId = $fixtureAppId
+        InventoryPath = $fixtureInventoryPath
+        FixtureDataRoot = $fixtureData
+        AllowFixtureExecution = $true
+    }
+    try {
+        $env:ROO_INDUSTRIES_CLEANUP_TEST_DOTNET = $dotNetPath
+        $env:ROO_INDUSTRIES_CLEANUP_TEST_HOST = $fixtureHostDll
+        $env:ROO_INDUSTRIES_CLEANUP_TEST_DATA_ROOT = $fixtureData
+        $env:ROO_INDUSTRIES_TEST_DATA_ROOT = ''
+        $env:ROO_INDUSTRIES_DOTNET_EXE = $fixtureHostRunner
+        $fixturePlanOutput = & $fixturePlanScript @fixturePlanArguments
+        $fixturePlan = ($fixturePlanOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    } finally {
+        Restore-RooIndustriesEnvironment $savedHostEnvironment
+    }
+    $fixtureExclusionReason = 'Excluded path: ' + $fixtureTarget
+    $fixtureExclusionErrors = @(
+        $fixturePlan.errors | Where-Object {
+            $_.code -eq 'CLEANUP_MANIFEST_PREVIEW_FAILED' -and
+            [string]$_.details.exceptionMessage -eq $fixtureExclusionReason -and
+            [string]$_.details.step -eq 'Check cleanup exclusions'
+        }
+    )
+    if ($fixturePlan.status -eq 'blocked' -and $fixtureExclusionErrors.Count -eq 1) {
+        Add-Pass 'Uninstall cleanup execution plan reports the exact fixture-only exclusion and step'
+    } else {
+        Add-Failure (
+            'Uninstall cleanup execution plan did not report the exact fixture-only exclusion and step: ' +
+            ($fixturePlan | ConvertTo-Json -Depth 8 -Compress) +
+            ' expected: ' + $fixtureExclusionReason
+        )
+    }
+
+    $refusalArgs = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'New-UninstallCleanupExecutionPlan.ps1'), '-AppId', $fixtureAppId, '-InventoryPath', $sampleInventory, '-FixtureDataRoot', $fixtureData)
+    $refusalStart = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), (Join-RooIndustriesWindowsArguments $refusalArgs))
+    $refusalStart.UseShellExecute = $false
+    $refusalStart.RedirectStandardOutput = $true
+    $refusalStart.RedirectStandardError = $true
+    $refusalProcess = [Diagnostics.Process]::Start($refusalStart)
+    try {
+        $refusalOutputTask = $refusalProcess.StandardOutput.ReadToEndAsync()
+        $refusalErrorTask = $refusalProcess.StandardError.ReadToEndAsync()
+        if (-not $refusalProcess.WaitForExit(30000)) {
+            $refusalProcess.Kill()
+            throw 'Uninstall cleanup fixture refusal did not finish.'
+        }
+        $refusalOutput = $refusalOutputTask.GetAwaiter().GetResult()
+        $null = $refusalErrorTask.GetAwaiter().GetResult()
+        $refusalPlan = $refusalOutput | ConvertFrom-Json
+        $refusalErrors = @(
+            $refusalPlan.errors | Where-Object {
+                $_.code -eq 'CLEANUP_MANIFEST_PREVIEW_FAILED' -and
+                [string]$_.details.exceptionMessage -eq 'Fixture storage requires AllowFixtureExecution.'
+            }
+        )
+        if ($refusalPlan.status -eq 'blocked' -and $refusalErrors.Count -eq 1) {
+            Add-Pass 'Uninstall cleanup execution plan refuses fixture storage without opt-in'
+        } else {
+            Add-Failure 'Uninstall cleanup execution plan did not refuse fixture storage without opt-in'
+        }
+    } finally {
+        $refusalProcess.Dispose()
     }
 } catch {
     Add-Failure "Cleanup deletion manifest preview failed: $($_.Exception.Message)"

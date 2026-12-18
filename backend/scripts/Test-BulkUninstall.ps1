@@ -346,6 +346,10 @@ public class RooIndustriesBulkFixture {
     Write-RooIndustriesOperationJson ([pscustomobject]@{kind='cleanup-apply';appId=$case.plan.entries[0].appId;invocation=[pscustomobject]@{processId=$PID;creationTimeFileTimeUtc=$self.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();descendants=@()}}) $claimFile
     $busyClaim=Read-Result (& $runScript @a)
     Assert ($busyClaim.status -eq 'needs-reconciliation' -and $busyClaim.data.entries[0].error -like '*Leftover cleanup is still running*' -and -not(Test-Path $case.counter)) 'A running Leftover cleanup remover blocks the same app in the removal queue'
+    $claimHash=(Get-FileHash -LiteralPath $claimFile).Hash
+    $lease=Lock-RooIndustriesOperation $claimFile
+    try{$cleanupDismiss=Read-Result (& {Set-StrictMode -Version Latest; & $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply})}finally{$lease.Dispose()}
+    Assert ($cleanupDismiss.status -eq 'dismissed' -and (Get-FileHash -LiteralPath $claimFile).Hash -eq $claimHash) 'Starting over leaves the running Leftover cleanup claim unchanged while its lock is held'
     Remove-Item -LiteralPath $a.JournalPath
     Write-RooIndustriesOperationJson ([pscustomobject]@{kind='cleanup-apply';appId=$case.plan.entries[0].appId;invocation=[pscustomobject]@{processId=$PID;creationTimeFileTimeUtc='1';descendants=@()}}) $claimFile
     $staleClaim=Read-Result (& $runScript @a)
@@ -356,7 +360,7 @@ public class RooIndustriesBulkFixture {
     $denied=[Diagnostics.Process]::Start($deniedStart);$liveFixtures.Add($denied)|Out-Null
     $deniedCreated=$denied.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()
     [RooIndustriesBulkAccessFixture]::DenyAll($denied.Handle)
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='needs-reconciliation';$journal.entries[0].attemptCount=1
     $journal.entries[0].invocation=[pscustomobject]@{processId=$denied.Id;creationTimeFileTimeUtc=$deniedCreated;descendants=@()}
@@ -473,7 +477,7 @@ function global:Start-Sleep {
     Assert ($recordedAlive -and $recordedDismiss.status -eq 'failed' -and $recordedDismiss.errors[0].message -like "*still running or can't be checked*") "Start over refuses while a queue remover recorded before the host was killed is alive (pid $recordedPid)"
     Stop-RooIndustriesValidationProcess $recordedProcess
     $case=New-Case 'queue-appx-style-claim' 'keep';$a=$case.args
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='dispatching';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath
@@ -512,7 +516,7 @@ function global:Get-FileHash {
     $startChecked=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($startFailed.data.entries[0].attemptCount -eq 1 -and $null -eq $startFailed.data.entries[0].invocation -and $startChecked.data.entries[0].launchUnconfirmed -ne $true) "A remover Windows refused to start is not marked as an unconfirmed launch ($($startFailed.data.entries[0].error))"
     $case=New-Case 'crash-intent';$a=$case.args
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='dispatching';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath
@@ -537,6 +541,10 @@ function global:Get-FileHash {
     Assert ($resumedQueue.status -eq 'reboot-required' -and $resumedQueue.data.entries[1].attemptCount -eq 0) 'An earlier reboot recorded for the queue cannot clear a later remover restart requirement'
     $journal.entries[0].invocation.creationTimeFileTimeUtc=([datetime](Get-RooIndustriesBulkBootTime)).ToUniversalTime().AddMinutes(-1).ToFileTimeUtc().ToString()
     Write-RooIndustriesOperationJson $journal $a.JournalPath
+    $rebootClaim=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot);[IO.Directory]::CreateDirectory((Split-Path $rebootClaim -Parent))|Out-Null;[IO.File]::WriteAllText($rebootClaim,'')
+    $rebootKept=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Remove-Item -LiteralPath $rebootClaim
+    Assert ($rebootKept.status -eq 'needs-reconciliation' -and $rebootKept.data.entries[0].state -eq 'needs-reconciliation' -and $rebootKept.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and $rebootKept.data.entries[1].attemptCount -eq 0 -and -not(Test-Path $case.counter)) 'After the restart a removed app whose removal claim cannot be read stays open for Check again instead of asking for another restart'
     $afterReboot=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($afterReboot.status -eq 'ready' -and $afterReboot.data.entries[0].state -eq 'removed' -and -not(Test-Path $case.counter)) 'A boot after the remover creation time and absent registration reconcile without dispatching an uninstaller'
     $case=New-Case 'changed-registration';$a=$case.args
@@ -552,12 +560,42 @@ function global:Get-FileHash {
     $stuck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
     Assert ($stuck.status -eq 'needs-reconciliation' -and (Test-Path $case.markers[0])) 'A failed removal whose app is still installed stays unresolved after checking its state'
     $claimPath=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] ([string]$case.plan.fixtureRoot)
+    $samePlan=$a.Clone();$samePlan.JournalPath=Join-Path $case.directory 'same-plan.json'
+    $blocked=Read-Result (& $runScript @samePlan)
+    $cleared=Read-Result (& $runScript -Action Dismiss -JournalPath $samePlan.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Assert ($blocked.data.entries[0].error -like 'Another queue has an unresolved removal claim*' -and $blocked.data.entries[0].attemptCount -eq 0 -and $cleared.status -eq 'dismissed' -and (Test-Path -LiteralPath $claimPath)) 'A second journal for the same plan cannot reuse or clear the first removal claim'
+    $claimBytes=[IO.File]::ReadAllBytes($claimPath)
+    foreach($damaged in ([ordered]@{empty='';broken='{"queueId":'}).GetEnumerator()){
+        [IO.File]::WriteAllText($claimPath,$damaged.Value)
+        $damagedPlan=$a.Clone();$damagedPlan.JournalPath=Join-Path $case.directory ($damaged.Key+'-claim.json')
+        $damagedRun=Read-Result (& $runScript @damagedPlan)
+        $journalHash=(Get-FileHash -LiteralPath $damagedPlan.JournalPath).Hash
+        $damagedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $damagedPlan.JournalPath -AllowFixtureExecution -ConfirmApply)
+        $refusedJournal=(Get-FileHash -LiteralPath $damagedPlan.JournalPath).Hash;$refusedClaim=[IO.File]::ReadAllText($claimPath)
+        [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+        $repairedDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $damagedPlan.JournalPath -AllowFixtureExecution -ConfirmApply)
+        Assert ($damagedRun.data.entries[0].state -eq 'failed-before-start' -and $damagedRun.data.entries[0].attemptCount -eq 0 -and $damagedDismiss.status -eq 'failed' -and ([string]$damagedDismiss.errors[0].message).StartsWith('The removal claim at '+$claimPath+' ',[StringComparison]::Ordinal) -and $refusedJournal -eq $journalHash -and $refusedClaim -ceq $damaged.Value -and $repairedDismiss.status -eq 'dismissed' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($claimPath)) -ceq [Convert]::ToBase64String($claimBytes) -and @(Get-Content $case.counter).Count -eq 1) "Another queue's $($damaged.Key) claim still blocks launching the app, Start over refuses and names it without changing the list or the claim, and clears the list once the claim reads again"
+    }
+    [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+    $laterClaim=Get-RooIndustriesBulkClaimPath $case.plan.entries[1] ([string]$case.plan.fixtureRoot);[IO.File]::WriteAllText($laterClaim,'')
+    $laterDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Remove-Item -LiteralPath $laterClaim
+    Assert ($laterDismiss.status -eq 'failed' -and ([string]$laterDismiss.errors[0].message).StartsWith('The removal claim at '+$laterClaim+' ',[StringComparison]::Ordinal) -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($claimPath)) -ceq [Convert]::ToBase64String($claimBytes)) 'Start over refuses a list whose later claim cannot be read before releasing the claims of the apps ahead of it'
+    $journalBytes=[IO.File]::ReadAllBytes($a.JournalPath);$markerBytes=[IO.File]::ReadAllBytes($case.markers[0])
+    Remove-Item -LiteralPath $case.markers[0];[IO.File]::WriteAllText($claimPath,'')
+    $keptCheck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    [IO.File]::WriteAllBytes($claimPath,$claimBytes)
+    $releasedCheck=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    Assert ($keptCheck.status -eq 'needs-reconciliation' -and $keptCheck.data.entries[0].state -eq 'needs-reconciliation' -and $keptCheck.data.entries[0].registrationAbsent -and $keptCheck.warnings[0].code -eq 'BULK_CLAIM_UNREADABLE' -and $releasedCheck.status -eq 'ready' -and $releasedCheck.data.entries[0].state -eq 'removed' -and $releasedCheck.data.entries[1].attemptCount -eq 0 -and -not(Test-Path -LiteralPath $claimPath)) 'Check again keeps a removed app open while its own removal claim cannot be read, and releases it once the claim reads again'
+    [IO.File]::WriteAllBytes($a.JournalPath,$journalBytes);[IO.File]::WriteAllBytes($case.markers[0],$markerBytes);[IO.File]::WriteAllBytes($claimPath,$claimBytes)
     $unconfirmed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution)
     Assert ($unconfirmed.status -eq 'preview' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over without confirmation changes nothing'
     $lease=Lock-RooIndustriesOperation $a.JournalPath
     try{$busyDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)}finally{$lease.Dispose()}
     Assert ($busyDismiss.status -eq 'failed' -and $busyDismiss.errors[0].message -like '*still running*' -and (Test-Path -LiteralPath $claimPath)) 'Start over refuses a list another process is still running'
-    $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
+    $otherClaim=Get-Refusal {& $runScript -Action Dismiss -JournalPath $a.JournalPath -FixtureClaimRoot $msiDirectory -AllowFixtureExecution -ConfirmApply}
+    Assert ($otherClaim -ceq 'Journal belongs to a different reviewed queue.' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'needs-reconciliation' -and (Test-Path -LiteralPath $claimPath)) 'Start over from another claim folder is refused and keeps the queue and its claim'
+    $dismissed=Read-Result (& $runScript -Action Dismiss -JournalPath (Join-Path $case.directory 'JOURNAL.JSON') -AllowFixtureExecution -ConfirmApply)
     Assert ($dismissed.status -eq 'dismissed' -and (Read-RooIndustriesOperationJson $a.JournalPath).data.status -eq 'dismissed' -and -not(Test-Path -LiteralPath $claimPath) -and @(Get-Content $case.counter).Count -eq 1) 'Start over clears a failed list and releases its app without running anything'
     $replayed=Read-Result (& $runScript @a)
     $rechecked=Read-Result (& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
@@ -566,6 +604,19 @@ function global:Get-FileHash {
     $retryPath=Join-Path $case.directory 'retry-plan.json';Write-RooIndustriesOperationJson $retryPlan.data $retryPath
     $retry=Read-Result (& $runScript -Action Apply -InputPath $retryPath -ReviewSha256 (Get-FileHash $retryPath).Hash -JournalPath (Join-Path $case.directory 'retry-journal.json') -ConfirmApply -ManualReviewApproved -AllowFixtureExecution)
     Assert ($retry.data.entries[0].attemptCount -eq 1 -and @(Get-Content $case.counter).Count -eq 2) 'After starting over, a new list can retry the app that failed'
+    $case=New-Case 'legacy-claim' 'keep';$a=$case.args
+    $legacy=Read-Result (& $runScript @a -FixtureClaimRoot $msiDirectory)
+    $legacy.data.PSObject.Properties.Remove('claimRoot')
+    Write-RooIndustriesOperationJson $legacy.data $a.JournalPath
+    $claimPath=Get-RooIndustriesBulkClaimPath $case.plan.entries[0] $msiDirectory
+    $claimHash=(Get-FileHash -LiteralPath $claimPath).Hash
+    $journalHash=(Get-FileHash -LiteralPath $a.JournalPath).Hash
+    $status=Read-Result (& $runScript -Action Status -JournalPath $a.JournalPath -AllowFixtureExecution)
+    $earlier='This fixture removal list was saved by an earlier version without its claim folder. Start with a new fixture folder.'
+    $dismiss=Get-Refusal {& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply -FixtureClaimRoot $msiDirectory}
+    $check=Get-Refusal {& $runScript -Action Reconcile -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply}
+    $resume=Get-Refusal {& $runScript @a -FixtureClaimRoot $msiDirectory}
+    Assert ($status.status -eq 'needs-reconciliation' -and $dismiss -ceq $earlier -and $check -ceq $earlier -and $resume -ceq $earlier -and (Get-FileHash -LiteralPath $a.JournalPath).Hash -eq $journalHash -and (Get-FileHash -LiteralPath $claimPath).Hash -eq $claimHash) 'An older fixture list still reports its status but cannot be dismissed, checked or resumed without its saved claim folder'
     $case=New-Case 'partial-dismiss' 'cancel';$a=$case.args
     $partial=Read-Result (& $runScript @a)
     $partialDismiss=Read-Result (& $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply)
@@ -578,7 +629,7 @@ function global:Get-FileHash {
     $keptWarning=@($keptScan.warnings|Where-Object {$_.code -eq 'REMOVAL_LEFTOVERS_SCRATCH_KEPT'})
     Assert ($keptScan.status -eq 'preview' -and @($keptScan.errors).Count -eq 0 -and $keptScratch.Count -eq 1 -and $keptWarning.Count -eq 1 -and $keptWarning[0].message.Contains($keptScratch[0].FullName)) 'A leftover scan whose temp folder cannot be removed still returns its result and names the kept folder'
     $case=New-Case 'restart-no-invocation';$a=$case.args
-    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;updatedAtUtc=Get-RooIndustriesUtcStamp;
+    $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='reboot-required';reviewSha256=$a.ReviewSha256.ToLowerInvariant();plan=$case.plan;claimRoot=[string]$case.plan.fixtureRoot;updatedAtUtc=Get-RooIndustriesUtcStamp;
         entries=@($case.plan.entries|ForEach-Object {[pscustomobject]@{entryId=$_.entryId;appId=$_.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}})}
     $journal.entries[0].state='reboot-required';$journal.entries[0].attemptCount=1
     Write-RooIndustriesOperationJson $journal $a.JournalPath
@@ -688,8 +739,22 @@ function global:Get-FileHash {
     foreach($refusal in $refusals){
         $message=Get-Refusal $refusal[2]
         $unchanged=-not(Test-Path -LiteralPath $unswitched) -and -not(Test-Path -LiteralPath ($a.JournalPath+'.cancel'))
-        $refused=$message -ceq $refusal[1] -and $unchanged
-        Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
+        if ($refusal[0] -ceq 'New-CleanupDeletionManifest.ps1 -FixtureDataRoot') {
+            $diagnostic = [regex]::Match(
+                [string]$message,
+                '^Exception type: [^;]+; Exception message: (?<exceptionMessage>[^;\r\n]*); ' +
+                'Step: [^;\r\n]+; Source: [^;\r\n]+:\d+(?:; Item: [^\r\n]+)?\z'
+            )
+            $refused = $diagnostic.Success -and
+                $diagnostic.Groups['exceptionMessage'].Value -ceq $storage -and $unchanged
+            Assert $refused (
+                'Without its fixture switch, ' + $refusal[0] +
+                ' is refused with D35 form and exception message: ' + $storage
+            )
+        } else {
+            $refused=$message -ceq $refusal[1] -and $unchanged
+            Assert $refused ('Without its fixture switch, '+$refusal[0]+' is refused')
+        }
     }
     foreach($held in @(@('Restore-UninstallCleanupExecution.ps1',$fixtureRollback),@('Restore-StutterOptimization.ps1',$fixtureStutter))){
         $blocked=Read-Result (& (Join-Path $PSScriptRoot $held[0]) -RollbackManifestPath $held[1] -ConfirmApply)

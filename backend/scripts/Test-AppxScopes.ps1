@@ -87,7 +87,9 @@ try {
         $state=[pscustomobject]@{entryId=$Entry.entryId;appId=$Entry.appId;state='pending';attemptCount=0;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}
         $journal=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='running';plan=[pscustomobject]@{queueId=$preview.data.queueId;fixtureUninstallKey=''};entries=@($state)}
         Assert-RooIndustriesValidationScript $recorder
-        Invoke-RooIndustriesBulkEntry $Entry $state $journal (Join-Path $work ('journal-'+[guid]::NewGuid().ToString('N')+'.json')) 60 '' $work
+        $journalPath=Join-Path $work ('journal-'+[guid]::NewGuid().ToString('N')+'.json')
+        Invoke-RooIndustriesBulkEntry $Entry $state $journal $journalPath 60 '' $work
+        if($null -ne $state.outcome -and $state.outcome.success -and -not (Test-RooIndustriesBulkAppPresent $Entry.identity)){Remove-RooIndustriesBulkOwnedClaim $Entry $journal.plan $journalPath $work}
         return $state
     }
     $state=Invoke-QueueEntry (New-QueueEntry)
@@ -103,6 +105,7 @@ try {
     $old.arguments=@('-NoProfile','-NonInteractive','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("[IO.File]::WriteAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($oldRan))','ran')")))
     $old.commandLine=Get-RooIndustriesBulkCommandLine $old
     $oldPlan=Join-Path $work 'old-plan.json';$oldResult=$preview|ConvertTo-Json -Depth 32|ConvertFrom-Json;$oldResult.data.entries=@($old)
+    $oldResult.data.PSObject.Properties.Remove('fixtureRoot')
     Write-RooIndustriesOperationJson $oldResult $oldPlan
     $oldHash=(Get-FileHash -LiteralPath $oldPlan).Hash;$oldJournal=Join-Path $work 'old-journal.json'
     $review=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $oldPlan -ReviewSha256 $oldHash -JournalPath $oldJournal)|Out-String|ConvertFrom-Json
@@ -111,10 +114,28 @@ try {
     $earlier='This removal list was reviewed by an earlier version of the app. Choose the apps again to review it with this version.'
     Assert ($review.status -eq 'preview' -and $apply.status -eq 'failed' -and $apply.errors[0].message -ceq $earlier -and -not (Test-Path -LiteralPath $oldJournal) -and $state.state -eq 'failed-before-start' -and $state.error -ceq $earlier -and -not (Test-Path -LiteralPath $oldRan) -and -not (Test-Path -LiteralPath $removed)) 'A saved plan with an encoded package removal command still opens for review, but Apply refuses it before anything is written or run'
     $oldState=[pscustomobject]@{entryId=$old.entryId;appId=$old.appId;state='needs-reconciliation';attemptCount=1;invocation=$null;outcome=$null;error=$null;registrationAbsent=$false;updatedAtUtc=Get-RooIndustriesUtcStamp}
-    Write-RooIndustriesOperationJson ([pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$oldHash;plan=$oldResult.data;entries=@($oldState);bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}) $oldJournal
+    Set-StrictMode -Version Latest
+    function Get-QueueDataRoot {param([switch]$Protected) $work}
+    Set-Alias Get-RooIndustriesLocalDataRoot Get-QueueDataRoot
+    $legacy=[pscustomobject]@{schemaVersion=1;kind='bulk-uninstall-journal';status='needs-reconciliation';reviewSha256=$oldHash;plan=$oldResult.data;entries=@($oldState);bootTimeUtc=Get-RooIndustriesBulkBootTime;updatedAtUtc=Get-RooIndustriesUtcStamp}
+    Write-RooIndustriesOperationJson $legacy $oldJournal
     $status=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Status -JournalPath $oldJournal)|Out-String|ConvertFrom-Json
     $check=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Reconcile -JournalPath $oldJournal -ConfirmApply)|Out-String|ConvertFrom-Json
     Assert ($status.status -eq 'needs-reconciliation' -and $check.status -eq 'needs-reconciliation' -and -not $check.errors.Count -and $check.data.entries[0].attemptCount -eq 1 -and -not (Test-Path -LiteralPath $oldRan)) 'A journal an earlier version wrote for such a plan still reports and checks its removal without running anything'
+    Write-RooIndustriesOperationJson $legacy $oldJournal
+    $claim=Get-RooIndustriesBulkClaimPath $old
+    if(-not (Test-RooIndustriesCleanupPathWithin $claim $work)){throw 'The package claim must stay in the test folder.'}
+    Write-RooIndustriesOperationJson @{queueId=$legacy.plan.queueId;entryId=$old.entryId;journalPath=$oldJournal} $claim
+    $dismiss=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Dismiss -JournalPath $oldJournal -ConfirmApply)|Out-String|ConvertFrom-Json
+    Assert ($dismiss.status -eq 'dismissed' -and $check.data.claimRoot -ceq '' -and $dismiss.data.claimRoot -ceq '' -and -not (Test-Path -LiteralPath $claim)) 'Checking and dismissing an older list use the default claim folder and release its claim in the test folder'
+    $oldResult.data.entries=@(New-QueueEntry)
+    Write-RooIndustriesOperationJson $oldResult $oldPlan
+    $legacy.reviewSha256=(Get-FileHash -LiteralPath $oldPlan).Hash
+    $legacy.status='ready';$oldState.state='pending';$oldState.attemptCount=0
+    Write-RooIndustriesOperationJson $legacy $oldJournal
+    [IO.File]::WriteAllText($removed,'removed')
+    $resume=(& (Join-Path $PSScriptRoot 'Invoke-BulkUninstall.ps1') -Action Apply -InputPath $oldPlan -ReviewSha256 $legacy.reviewSha256 -JournalPath $oldJournal -ConfirmApply -ManualReviewApproved)|Out-String|ConvertFrom-Json
+    Assert ($resume.status -eq 'cleanup-review-required' -and $resume.data.claimRoot -ceq '' -and $resume.data.entries[0].state -eq 'already-absent' -and -not (Test-Path -LiteralPath $received)) 'An older journal with a reviewed script resumes and skips an absent package without launching its remover'
 } finally {
     Remove-Item -LiteralPath Env:ROO_INDUSTRIES_APPX_USER_SID,Env:ROO_INDUSTRIES_APPX_PACKAGE -ErrorAction SilentlyContinue
     if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}

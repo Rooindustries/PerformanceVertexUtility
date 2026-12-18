@@ -137,14 +137,22 @@ public sealed partial class OptimizerService
     }
 
     public Task<OptimizerResult<LeftoverScan>> ScanRemovedAppAsync(string journal, string appId)
-        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1", [("-Action", "Scan"), ("-QueueJournalPath", journal), ("-AppId", appId)]);
+        => RunAsync<LeftoverScan>("Invoke-RemovalLeftovers.ps1",
+            [
+                ("-Action", "Scan"), ("-QueueJournalPath", journal), ("-AppId", appId),
+                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true)
+            ]);
 
     public async Task<RemovalCleanupReview> PreviewRemovedFilesAsync(string journal, string appId, string[] itemIds)
     {
         await EarlierVersionConsent.RequireAsync(journal);
         var path = Path.Combine(await NewScriptOperationDirectoryAsync("files"), "review.json");
         var result = await RunAsync<RemovalCleanupPlan>("Invoke-RemovalLeftovers.ps1",
-            [("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId), ("-ItemId", itemIds), ("-OutputPath", path)]);
+            [
+                ("-Action", "Preview"), ("-QueueJournalPath", journal), ("-AppId", appId),
+                ("-ItemId", itemIds), ("-OutputPath", path),
+                .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true)
+            ]);
         return new RemovalCleanupReview(RequireData(result), path, Hash(path), journal);
     }
 
@@ -171,8 +179,12 @@ public sealed partial class OptimizerService
     }
 
     private static (string, object)[] CleanupArguments(string action, RemovalCleanupReview review)
-        => [("-Action", action), ("-QueueJournalPath", review.QueueJournalPath), ("-AppId", review.Plan.AppId),
-            ("-ReviewPath", review.Path), ("-ReviewSha256", review.Hash), ("-ConfirmApply", true)];
+        => [
+            ("-Action", action), ("-QueueJournalPath", review.QueueJournalPath),
+            ("-AppId", review.Plan.AppId), ("-ReviewPath", review.Path),
+            ("-ReviewSha256", review.Hash), ("-ConfirmApply", true),
+            .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true).Where(argument => action != "Restore" || argument.Name != "-FixtureDataRoot")
+        ];
 
     public string? FindLastJournal(string kind)
     {
