@@ -210,7 +210,7 @@ try {
 
     $safeTargets = $true
     $fixtureOwner = Get-RooIndustriesFixtureOwner $DataRoot
-    $removerOwner = if ($hasOfficialCommand) { Get-RooIndustriesFixtureOwner $commandExecutable } else { '' }
+    $removerOwner = if ($hasOfficialCommand -and $fixtureOwner) { Get-RooIndustriesFixtureOwner $commandExecutable } else { '' }
     if ($fixtureOwner -and $removerOwner -and -not $fixtureOwner.Equals($removerOwner, [StringComparison]::OrdinalIgnoreCase)) { throw 'A test fixture cleanup never runs a remover from another test fixture.' }
     $ids = @{}
     $targets = @()
@@ -220,7 +220,7 @@ try {
         if ([string]::IsNullOrWhiteSpace($id) -or $ids.ContainsKey($id)) { $safeTargets = $false }
         $ids[$id] = $true
         if ($target.TrimEnd('\','/') -eq [System.IO.Path]::GetPathRoot($target).TrimEnd('\','/')) { $safeTargets = $false }
-        if ($fixtureOwner -and (Test-RooIndustriesCleanupPathWithin (Join-Path $fixtureOwner $script:RooIndustriesFixtureMarker) $target)) { throw 'Cleanup cannot remove its own test fixture marker.' }
+        if ($fixtureOwner -and -not $hasOfficialCommand -and (Test-RooIndustriesCleanupPathWithin (Join-Path $fixtureOwner $script:RooIndustriesFixtureMarker) $target)) { throw 'Cleanup cannot remove its own test fixture marker.' }
         $linked = if (Test-RooIndustriesCleanupReparsePath $target) { 'It is a link, or sits under a link or a folder that could not be checked, so it was left in place.' } elseif (Test-RooIndustriesCleanupReparsePath $target -Recurse -FixtureOwner $fixtureOwner) { 'It holds a link or a folder that could not be checked, so it was left in place.' } else { '' }
         if ($linked) { $skipped.Add([pscustomobject]@{ itemId = $id; target = $target; reason = $linked }) | Out-Null }
         if ((Test-RooIndustriesCleanupPathWithin $resolvedBackupRoot $target) -or (Test-RooIndustriesCleanupPathWithin $resolvedRollbackManifestPath $target)) { $safeTargets = $false }
@@ -234,7 +234,7 @@ try {
         $targets += $target
     }
     $fileFolderItems = @($fileFolderItems | Where-Object { [System.IO.Path]::GetFullPath([string]$_.target) -notin @($skipped | ForEach-Object { $_.target }) })
-    Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot -CheckedTreeOwner $fixtureOwner
+    if (-not $fixtureOwner -or -not $hasOfficialCommand) { Assert-RooIndustriesCleanupExclusions @($fileFolderItems | ForEach-Object { [string]$_.target }) -DataRoot $DataRoot -CheckedTreeOwner $fixtureOwner }
     if ((Test-RooIndustriesCleanupReparsePath $resolvedBackupRoot) -or (Test-RooIndustriesCleanupReparsePath $resolvedRollbackManifestPath)) { $safeTargets = $false }
     if ($fixtureOwner -and (-not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $resolvedBackupRoot), [StringComparison]::OrdinalIgnoreCase) -or
         -not $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner $resolvedRollbackManifestPath), [StringComparison]::OrdinalIgnoreCase))) { $safeTargets = $false }
@@ -316,6 +316,8 @@ try {
                         try { $digest = ([BitConverter]::ToString($sha.ComputeHash($executableLease))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
                         if ($digest -cne $reviewedExecutableSha256) { throw 'The remover file changed after review. Check the removal path again.' }
                         if (Test-RooIndustriesCleanupReparsePath $commandExecutable) { throw 'The remover is now reached through a link. Check the removal path again.' }
+                        $removerOwner = if ($fixtureOwner) { Get-RooIndustriesFixtureOwner $commandExecutable } else { '' }
+                        if ($removerOwner -and -not $fixtureOwner.Equals($removerOwner, [StringComparison]::OrdinalIgnoreCase)) { throw 'A test fixture cleanup never runs a remover from another test fixture.' }
                         $officialResult = Invoke-RooIndustriesObservedRemover $commandExecutable $argumentText $OfficialRunnerWorkingDirectory $TimeoutSeconds {
                             param($invocation)
                             Write-RooIndustriesOperationJson ([pscustomobject]@{ kind = 'cleanup-apply'; appId = $appId; rollbackManifestPath = $resolvedRollbackManifestPath; launchConfirmed = [bool]$invocation.resumed; invocation = $invocation }) $claimPath

@@ -310,11 +310,11 @@ try {
 try {
     New-RooIndustriesFixtureFolder $fixtureData
     $outsideOutput = & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') -ScanPath $sampleScan -FixtureDataRoot $fixtureData -AllowFixtureExecution
-    $outsideErrors = @((($outsideOutput -join [Environment]::NewLine) | ConvertFrom-Json).errors | Where-Object { [string]$_.details.exceptionMessage -eq 'Cleanup targets for a test fixture must stay in a test fixture folder.' })
-    if ($outsideErrors.Count -eq 1) {
-        Add-Pass 'Cleanup deletion manifest refuses targets outside the test fixture even with no exclusion policy'
+    $outsideManifest = ($outsideOutput -join [Environment]::NewLine) | ConvertFrom-Json
+    if (@($outsideManifest.errors).Count -eq 0 -and @($outsideManifest.items | Where-Object { $_.type -in @('file','folder') }).Count -eq 0 -and @($outsideManifest.excludedItems | Where-Object { $_.reason -ceq 'Left out because it sits outside this test fixture.' }).Count -gt 0) {
+        Add-Pass 'Cleanup deletion manifest leaves selected targets outside the test fixture out, with a reason'
     } else {
-        Add-Failure 'Cleanup deletion manifest accepted targets outside the test fixture'
+        Add-Failure 'Cleanup deletion manifest kept targets outside the test fixture'
     }
     $fixtureScan = Get-Content -LiteralPath $sampleScan -Raw | ConvertFrom-Json
     foreach ($item in @($fixtureScan.items | Where-Object { $_.type -in @('file','folder') })) { $item.target = Join-Path $fixtureData (([string]$item.itemId).Replace(":","-")) }

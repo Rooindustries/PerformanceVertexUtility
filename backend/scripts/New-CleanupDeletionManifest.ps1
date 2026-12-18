@@ -91,6 +91,15 @@ try {
 
     $currentStep = 'Validate fixture root'
     $dataRoot = if ($FixtureDataRoot) { Assert-RooIndustriesBulkFixtureRoot $FixtureDataRoot } else { '' }
+    $fixtureOwner = Get-RooIndustriesFixtureOwner $dataRoot
+    if ($fixtureOwner) {
+        $inFixture = New-Object System.Collections.Generic.List[object]
+        foreach ($item in @($selected.ToArray())) {
+            if ($item.type -notin @('file','folder') -or $fixtureOwner.Equals((Get-RooIndustriesFixtureOwner ([string]$item.target)), [StringComparison]::OrdinalIgnoreCase)) { $inFixture.Add($item) | Out-Null }
+            else { $excluded.Add([pscustomobject]@{ itemId = [string]$item.itemId; target = [string]$item.target; reason = 'Left out because it sits outside this test fixture.' }) | Out-Null }
+        }
+        $selected = $inFixture
+    }
     $currentStep = 'Build file target list'
     $fileTargets = @($selected.ToArray() | Where-Object { $_.type -in @('file','folder') } | ForEach-Object { [string]$_.target })
     $currentStep = 'Check cleanup exclusions'

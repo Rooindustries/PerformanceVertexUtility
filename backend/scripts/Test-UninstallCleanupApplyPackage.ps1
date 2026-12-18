@@ -793,6 +793,11 @@ function global:Start-Sleep {
     $firstRun=Read-Result (& $applyScript @a)
     $replayRun=Read-Result (& $applyScript @a)
     Assert ($firstRun.status -eq 'cleanup-review-required' -and -not (Test-Path -LiteralPath $ownExe) -and $replayRun.status -eq 'cleanup-review-required' -and $replayRun.executionReused -and @(Get-Content -LiteralPath ($case.remover+'.launches')).Count -eq 1) "Replaying a finished run whose remover deleted itself returns the recorded result ($($firstRun.status), $($replayRun.status))"
+    $case=New-HandoffCase 'remover-with-outside-leftover' 'handoff'; $a=$case.args
+    $outsideLeftover=Join-Path $outsideRoot 'leftover.txt'; [IO.Directory]::CreateDirectory($outsideRoot)|Out-Null; Set-Content -LiteralPath $outsideLeftover 'outside leftover'
+    $case.manifest.items+=@{itemId='outside'; type='file'; target=$outsideLeftover; protected=$false}; $a.ExactTargetAllowlist+=$outsideLeftover; Refresh-Hashes $case
+    $outsideRun=Read-Result (& $applyScript @a)
+    Assert ($outsideRun.status -eq 'cleanup-review-required' -and (Test-Path -LiteralPath ($case.remover+'.done')) -and (Get-Content -LiteralPath $outsideLeftover -Raw).Trim() -eq 'outside leftover') "A fixture remover still runs beside a reviewed leftover outside the fixture, and that leftover is never deleted ($($outsideRun.status))"
     $case=New-Case 'linked-remover'; $a=$case.args
     $realDir=Join-Path $case.root 'real remover'; $linkDir=Join-Path $case.root 'linked remover'
     New-Item -ItemType Directory -Path $realDir | Out-Null

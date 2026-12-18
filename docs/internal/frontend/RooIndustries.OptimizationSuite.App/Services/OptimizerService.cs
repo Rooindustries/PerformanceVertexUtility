@@ -183,7 +183,7 @@ public sealed partial class OptimizerService
             ("-Action", action), ("-QueueJournalPath", review.QueueJournalPath),
             ("-AppId", review.Plan.AppId), ("-ReviewPath", review.Path),
             ("-ReviewSha256", review.Hash), ("-ConfirmApply", true),
-            .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true)
+            .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: true).Where(argument => action != "Restore" || argument.Name != "-FixtureDataRoot")
         ];
 
     public string? FindLastJournal(string kind)
