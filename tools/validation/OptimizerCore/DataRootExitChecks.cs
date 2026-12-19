@@ -63,7 +63,7 @@ static partial class DataFolderChecks
                     try { migrated = PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
                     check(failure is null && migrated && H.Read(Path.Combine(operations, "journal.json")) == "journal bytes", "The first migration completes when the old timer state holds " + item.Label + ": " + failure?.Message);
                     check(!probe.HasExited, "No program is ended because of " + item.Label);
-                    if (item.EndsWorker) check(fake.WaitForExit(15000), "A timer worker identified by the old state, its executable and its command line is ended before its folder is moved");
+                    if (item.EndsWorker) check(fake.WaitForExit(RooIndustriesJobChild.ChildDeadline), "A timer worker identified by the old state, its executable and its command line is ended before its folder is moved" + (fake.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(fake) + ")"));
                     else check(!fake.HasExited && !lookalike.HasExited, "The timer worker of another case keeps running");
                     check(!lookalike.HasExited, "A program whose command line only contains --timer-worker inside a longer argument is never ended");
                 }
@@ -134,7 +134,7 @@ static partial class DataFolderChecks
                         if (!move.TryFinish(1000)) drain = "; output drain timed out";
                     }
                     catch (Exception error) { drain = "; output drain failed: " + error.GetType().FullName; }
-                    details = " Mover exit code " + move.ExitCode + drain;
+                    details = " Mover exit code " + move.ExitCode + drain + ": " + (move.Output + " " + move.Error).Trim();
                 }
             }
             catch (Exception error) { details = " Mover diagnostics failed: " + error.GetType().FullName; }
@@ -197,7 +197,7 @@ static partial class DataFolderChecks
             move = mover;
             var movingClock = System.Diagnostics.Stopwatch.StartNew();
             var movingSeen = false;
-            while (movingClock.ElapsedMilliseconds < 40000)
+            while (movingClock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
             {
                 movingSeen = PolicyRootSecurity.Moving(marker);
                 if (movingSeen || mover.HasExited) break;
@@ -205,9 +205,11 @@ static partial class DataFolderChecks
             }
             if (!movingSeen)
             {
-                check(false, Failure(mover.HasExited
+                var movingExited = mover.HasExited;
+                if (!movingExited) mover.Kill();
+                check(false, Failure(movingExited
                     ? "the mover exited before MOVING became visible."
-                    : "MOVING did not become visible before the timeout."));
+                    : "MOVING did not become visible within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, so the still running mover was ended."));
                 return;
             }
 
@@ -217,22 +219,27 @@ static partial class DataFolderChecks
 
             var readyClock = System.Diagnostics.Stopwatch.StartNew();
             var ready = false;
-            while (readyClock.ElapsedMilliseconds < 40000)
+            while (readyClock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
             {
                 ready = moveReady.WaitOne(0);
                 if (ready || mover.HasExited) break;
                 Thread.Sleep(50);
             }
             if (!ready)
-                check(false, Failure(mover.HasExited
+            {
+                var readyExited = mover.HasExited;
+                if (!readyExited) mover.Kill();
+                check(false, Failure(readyExited
                     ? "the mover exited before READY at moving."
-                    : "the mover did not reach READY at moving before the timeout."));
+                    : "the mover did not reach READY at moving within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, so it was ended while still running."));
+                return;
+            }
             releaseMove.Set();
 
             var moveFinished = false;
-            try { moveFinished = mover.TryFinish(40000); }
+            try { moveFinished = mover.TryFinish(RooIndustriesJobChild.ChildDeadline); }
             catch (Exception error) { check(false, Failure("the mover failed while exiting: " + error.GetType().FullName)); }
-            if (!moveFinished) check(false, Failure("the mover did not exit after CONTINUE."));
+            if (!moveFinished) { mover.Kill(); check(false, Failure("the mover did not finish within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s after CONTINUE, so it was ended.")); }
             else if (mover.ExitCode != 0) check(false, Failure("the mover exited unsuccessfully."));
             if (!saveFinished || !moveFinished) return;
 
@@ -417,7 +424,7 @@ static partial class DataFolderChecks
             child = H.Job(["--child-secure-data", root], env);
             if (!RooIndustriesJobChild.Reached(reached, child.Process))
             {
-                if (!child.HasExited) child.Stop("The move did not reach " + label);
+                if (!child.HasExited) child.Stop("The move was still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s without reaching " + label + ", so it was ended");
                 child.Finish(10000, "The move at " + label);
                 throw new InvalidOperationException("The move exited " + (reached.WaitOne(0) ? "after reaching " : "before ") + label + " (exit " + child.ExitCode + ": " + (child.Output + " " + child.Error).Trim() + ")");
             }
@@ -451,7 +458,7 @@ static partial class DataFolderChecks
             else
             {
                 proceed.Set();
-                child.Finish(40000, "The move at " + label);
+                child.Finish(RooIndustriesJobChild.ChildDeadline, "The move at " + label);
                 check(child.ExitCode == 0, "The move finishes at " + label);
             }
             check(paths.Select(File.ReadAllText).SequenceEqual(values),
@@ -522,7 +529,7 @@ static partial class DataFolderChecks
             saves = [Save(Path.Combine(root, "A.txt")), Save(Path.Combine(root, "sub", "C.txt"))];
             if (!waiting.Wait(4000)) throw new TimeoutException("The saves did not wait for the move at " + at);
             child.Kill(true);
-            if (!child.WaitForExit(10000)) throw new TimeoutException("The interrupted move did not exit at " + at);
+            if (!child.WaitForExit(10000)) throw new TimeoutException("The interrupted move did not exit at " + at + " (" + RooIndustriesJobChild.Ended(child) + ")");
             if (at == "copied")
             {
                 var result = H.Child(["--child-resume-data", root], timeout: 50000);
@@ -543,7 +550,7 @@ static partial class DataFolderChecks
             if (!child.HasExited) child.Kill(true);
             var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
             if (!stopped)
-                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root));
+                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root) + " (move " + RooIndustriesJobChild.Ended(child) + ")");
             busy = false;
         }
     }
@@ -616,7 +623,7 @@ static partial class DataFolderChecks
                     busy = true;
                     if (!child.HasExited) child.Kill(true);
                     if (!child.WaitForExit(10000))
-                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window);
+                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window + " (" + RooIndustriesJobChild.Ended(child) + ")");
                     busy = saving;
                 }
                 var again = H.Child(["--child-resume-data", windowRoot]);
@@ -664,14 +671,20 @@ static partial class DataFolderChecks
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "5000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached", ["ROO_INDUSTRIES_TEST_MIGRATION_STRAY_PAUSE_MS"] = "250" };
             using var child = H.Job(["--child-secure-data", strayRoot], env);
             var clock = Stopwatch.StartNew();
-            while (Directory.Exists(strayRoot) && clock.Elapsed < TimeSpan.FromSeconds(40)) Thread.Sleep(50);
+            while (Directory.Exists(strayRoot) && !child.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(50);
+            if (Directory.Exists(strayRoot))
+            {
+                if (!child.HasExited) child.Stop("The data folder protection was still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s without moving the folder aside, so it was ended");
+                child.Finish(10000, "The data folder protection");
+                throw new InvalidOperationException("The data folder protection exited before it moved the folder aside (exit " + child.ExitCode + ": " + (child.Output + " " + child.Error).Trim() + ")");
+            }
             using var writer = H.Job(["--child-writer", strayRoot, "9000", "6"]);
-            child.Finish(60000, "The data folder protection");
-            writer.Finish(30000, "The folder writer");
+            child.Finish(RooIndustriesJobChild.ChildDeadline, "The data folder protection");
+            writer.Finish(RooIndustriesJobChild.ChildDeadline, "The folder writer");
             if (writer.ExitCode != 0) throw new InvalidOperationException("The folder writer failed: " + writer.Output + writer.Error);
             var childOutput = child.Output + child.Error;
             var writerOutput = writer.Output;
-            check(child.ExitCode == 0 && childOutput.Contains("SECURED"), "A writer that recreates the data folder six times while it is being protected does not stop the migration: " + childOutput.Trim() + " / " + writerOutput.Trim());
+            check(child.ExitCode == 0 && childOutput.Contains("SECURED"), "A writer that recreates the data folder six times while it is being protected does not stop the migration: exit " + child.ExitCode + ", " + childOutput.Trim() + " / " + writerOutput.Trim());
             check(PolicyRootSecurity.Problem(strayRoot, DataFolder.Kind) is null && H.Read(Path.Combine(strayRoot, "A.txt")) == "A" && H.Read(Path.Combine(strayRoot, "B.txt")) == "B", "The protected data folder keeps the original data after the writer interfered");
             var count = int.Parse(System.Text.RegularExpressions.Regex.Match(writerOutput, @"recreated (\d+)").Groups[1].Value);
             check(count >= 4 && Enumerable.Range(0, count).All(index => File.Exists(Path.Combine(strayRoot, "writer-" + index + ".txt"))), "Everything the writer saved while the folder was missing is folded in (" + count + " files)");
@@ -818,7 +831,7 @@ static partial class DataFolderChecks
                         File.WriteAllText(goneState, JsonSerializer.Serialize(state with { ReleaseStatus = unchecked((int)0xC0000245), Error = "release refused by the fake worker" }, OperationFiles.Json));
                     }
                     ending.Kill();
-                    ending.WaitForExit();
+                    if (!ending.WaitForExit(10000)) throw new TimeoutException("The fake timer worker did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(ending) + ")");
                 }));
                 Exception? failure = null;
                 try { typeof(TimerControl).GetMethod("Stop", flags, [typeof(TimerControl.Roots)])!.Invoke(null, [goneRoots]); }
@@ -857,7 +870,7 @@ static partial class DataFolderChecks
             {
                 var session = WorkerState(PolicyRootSecurity.Normalize(timer), legacy.Id, legacy.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!);
                 File.WriteAllText(Path.Combine(timer, "session.json"), session);
-                hook?.SetValue(null, (Func<int>)(() => { if (!live) { legacy.Kill(); legacy.WaitForExit(); } return 299; }));
+                hook?.SetValue(null, (Func<int>)(() => { if (!live) { legacy.Kill(); if (!legacy.WaitForExit(10000)) throw new TimeoutException("The fake timer worker did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(legacy) + ")"); } return 299; }));
                 Exception? failure = null;
                 var ended = false;
                 try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
@@ -1008,9 +1021,15 @@ static partial class DataFolderChecks
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix, ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached" };
             using var child = H.Start(["--child-secure-data", root], env);
             var clock = Stopwatch.StartNew();
-            while (Directory.Exists(root) && clock.Elapsed < TimeSpan.FromSeconds(40)) Thread.Sleep(100);
+            while (Directory.Exists(root) && !child.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(100);
+            if (Directory.Exists(root))
+            {
+                var running = !child.HasExited;
+                var missed = "The migration " + (running ? "did not move the data folder aside within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s" : "exited before it moved the data folder aside") + " (" + RooIndustriesJobChild.Ended(child) + ")";
+                throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
+            }
             check(!Enabled(task), "The migration disables the task while it moves the folder");
-            child.Kill(true); child.WaitForExit();
+            child.Kill(true); if (!child.WaitForExit(10000)) throw new TimeoutException("The killed migration did not exit within 10 s (" + RooIndustriesJobChild.Ended(child) + ")");
             check(!Enabled(task), "A killed migration leaves the task disabled until the next start");
             check(LastRunYear(task) < 2000, "The task has not run yet");
             var again = H.Child(["--child-secure-data", root, "--resume"], new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix });
@@ -1054,12 +1073,12 @@ static partial class DataFolderChecks
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "8000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached" };
             using var first = H.Start(["--child-secure-data", legacy], env);
             var clock = Stopwatch.StartNew();
-            while (Directory.Exists(legacy) && clock.Elapsed < TimeSpan.FromSeconds(40)) Thread.Sleep(50);
-            check(!Directory.Exists(legacy) && !first.HasExited, "The first launch is in the middle of moving the legacy data folder");
+            while (Directory.Exists(legacy) && !first.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(50);
+            check(!Directory.Exists(legacy) && !first.HasExited, "The first launch is in the middle of moving the legacy data folder" + (!Directory.Exists(legacy) && !first.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(first) + ")"));
             var resolved = H.Child(["--child-resolve", selection]);
             check(resolved.Output == "ROOT " + legacy, "A second launch during the migration still resolves the legacy data folder: " + resolved.Output);
             var second = H.Child(["--child-secure-data", resolved.Output["ROOT ".Length..]]);
-            first.WaitForExit(60000);
+            if (!first.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The first launch did not finish within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(first) + ")");
             check(second.Exit == 0 && second.Output.Contains("SECURED migrated=False") && !Directory.Exists(current), "A second launch waits for the first and does not create a second data folder: " + second.Output);
             var plantedSelection = Path.Combine(H.Local, id + "-planted");
             var plantedLegacy = Path.Combine(plantedSelection, BrandCompatibility.LegacyDataFolder);
