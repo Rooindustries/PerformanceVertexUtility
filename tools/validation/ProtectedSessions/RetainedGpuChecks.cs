@@ -194,7 +194,7 @@ static class RetainedGpuChecks
                 Thread.Sleep(20);
             }
         }
-        finally { foreach (var child in children) { if (!child.HasExited) { using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop(); if (!child.WaitForExit(10000)) throw new TimeoutException("A game the launcher fixture started (" + RooIndustriesJobChild.Ended(child) + ")"); } child.Dispose(); } }
+        finally { FixtureScope.Finish(children.Select(child => (Action)(() => { try { if (!child.HasExited) { using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop(); if (!child.WaitForExit(10000)) throw new TimeoutException("A game the launcher fixture started (" + RooIndustriesJobChild.Ended(child) + ")"); } } finally { child.Dispose(); } })).ToArray()); }
     }
 
     internal static void Game(string root, string session)

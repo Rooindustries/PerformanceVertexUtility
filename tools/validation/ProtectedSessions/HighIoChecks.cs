@@ -388,7 +388,7 @@ static class HighIoChecks
                 Thread.Sleep(20);
             }
         }
-        finally { foreach (var child in children) { if (!child.HasExited) { using var owned = FixtureProcess.Started(child, Path.Combine(root, "process-receipts")); owned.Stop(); child.WaitForExit(10000); } child.Dispose(); } }
+        finally { FixtureScope.Finish(children.Select(child => (Action)(() => { try { if (!child.HasExited) { using var owned = FixtureProcess.Started(child, Path.Combine(root, "process-receipts")); owned.Stop(); if (!child.WaitForExit(10000)) throw new TimeoutException("A stub the launcher fixture started (" + RooIndustriesJobChild.Ended(child) + ")"); } } finally { child.Dispose(); } })).ToArray()); }
     }
 
     internal static void Stub(string root, string? refuse = null)
