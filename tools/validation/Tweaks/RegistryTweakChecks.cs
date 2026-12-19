@@ -58,6 +58,7 @@ static class RegistryTweakChecks
             if (add) security.AddAccessRule(deny); else security.RemoveAccessRule(deny);
             key.SetAccessControl(security);
         }
+        Exception? wayBackFailure = null;
         try
         {
             using (var key = hive.CreateSubKey(locked.KeyPath)) key.SetValue(locked.ValueName, 1, RegistryValueKind.DWord);
@@ -65,6 +66,7 @@ static class RegistryTweakChecks
             check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1 && Locked() == writable,
                 "Review of a delete Windows allows both ways passes, and its way-back check leaves the data, type and key write time unchanged");
             Deny(true);
+            Exception? denyFailure = null;
             try
             {
                 var refused = Locked();
@@ -82,7 +84,16 @@ static class RegistryTweakChecks
                 engine.Apply(path, OperationFiles.HashFile(path));
                 check(Open("First") is null && Open("Second") is null, "Undo of the preset removes both values");
             }
-            finally { Deny(false); }
+            catch (Exception error)
+            {
+                denyFailure = error;
+                throw;
+            }
+            finally
+            {
+                try { Deny(false); }
+                catch (Exception error) when (denyFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", denyFailure, error); }
+            }
             check(engine.Preview("locked", [new("locked", "remove")]).Changes.Length == 1, "Review passes again once Windows allows the write");
 
             hive.CreateSubKey(parentKey).Dispose();
@@ -103,6 +114,7 @@ static class RegistryTweakChecks
                     key.SetAccessControl(security);
                 }
                 Rule(true);
+                Exception? ruleFailure = null;
                 try
                 {
                     var refusal = "";
@@ -110,7 +122,16 @@ static class RegistryTweakChecks
                     using var key = hive.OpenSubKey(parentKey);
                     check(refusal == "child is not supported on this Windows build or edition." && key!.SubKeyCount == 0, "A write into a missing key " + what + " is refused at review and leaves no key behind: " + refusal);
                 }
-                finally { Rule(false); }
+                catch (Exception error)
+                {
+                    ruleFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    try { Rule(false); }
+                    catch (Exception error) when (ruleFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", ruleFailure, error); }
+                }
             }
 
             var gone = locked with { KeyPath = Root + @"\Gone", ValueName = "Gone" };
@@ -123,7 +144,16 @@ static class RegistryTweakChecks
             using (var key = hive.OpenSubKey(gone.KeyPath)) check(answers is [false] && key is null && RootTime() == rootBefore,
                 "A key deleted after it was read makes the way-back check refuse, without creating the key or touching its parent");
         }
-        finally { Remove(hive, parentExisted, check); }
+        catch (Exception error)
+        {
+            wayBackFailure = error;
+            throw;
+        }
+        finally
+        {
+            try { Remove(hive, parentExisted, check); }
+            catch (Exception error) when (wayBackFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", wayBackFailure, error); }
+        }
     }
     public static void Run(string files, Action<bool, string> check, Action<Action, string> reject)
     {
@@ -146,6 +176,7 @@ static class RegistryTweakChecks
         TweakState Apply(string id, TweakSelection[] selected) { var plan = Preview(id, selected); return engine.Apply(plan.Path, plan.Hash).State; }
         object? Value(string name) { using var key = hive.OpenSubKey(address.KeyPath); return key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames); }
         byte[]? State() { using var key = hive.OpenSubKey(recovery.KeyPath); return key?.GetValue("State") as byte[]; }
+        Exception? runFailure = null;
         try
         {
             var initial = Preview("a", [new("first", "zero"), new("alias", "zero")]);
@@ -197,7 +228,16 @@ static class RegistryTweakChecks
             check(store.Recover(store.Recovery().PendingHash!) && store.Recovery().Pending is null, "A restart check after a new boot closes the pending feature record");
             Apply("restart", []);
         }
-        finally { Remove(hive, parentExisted, check); }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
+        finally
+        {
+            try { Remove(hive, parentExisted, check); }
+            catch (Exception error) when (runFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", runFailure, error); }
+        }
     }
     public static void WindowsDefaults(string files, string repo, TweakCatalog catalog, Action<bool, string> check, Action<Action, string> reject)
     {
@@ -208,6 +248,7 @@ static class RegistryTweakChecks
         var recovery = new RegistryAddress("CurrentUser", "Registry64", Root + @"\Recovery", "value", "State");
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(repo, "backend", "catalogs", "windows-default-values.json")));
         byte[]? State() { using var key = hive.OpenSubKey(recovery.KeyPath); return key?.GetValue("State") as byte[]; }
+        Exception? defaultsFailure = null;
         try
         {
             foreach (var stock in document.RootElement.GetProperty("values").EnumerateArray())
@@ -293,7 +334,16 @@ static class RegistryTweakChecks
                 check(Dword() == on && Siblings() && (State() ?? []).SequenceEqual(before ?? []), definition.Name + ": the rolled-back write leaves the earlier value and the recovery record unchanged");
             }
         }
-        finally { Remove(hive, parentExisted, check); }
+        catch (Exception error)
+        {
+            defaultsFailure = error;
+            throw;
+        }
+        finally
+        {
+            try { Remove(hive, parentExisted, check); }
+            catch (Exception error) when (defaultsFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", defaultsFailure, error); }
+        }
     }
     sealed class HeldControl(JsonElement value) : IControlStore
     {
@@ -404,6 +454,7 @@ static class RegistryTweakChecks
         bool Exact() => Stored().SequenceEqual(Referenced()) && Named().SequenceEqual(Stored());
         string Undone(string text) => text.Replace("SwapEffectUpgradeEnable=1", "SwapEffectUpgradeEnable=0");
         Process? child = null;
+        Exception? sizesFailure = null;
         try
         {
             Put(value, "SwapEffectUpgradeEnable=0;Outside=" + new string('a', 2000) + ";");
@@ -472,10 +523,19 @@ static class RegistryTweakChecks
                 + " fails with Windows' own error and changes nothing: the value, the receipt and its saved values"
                 + " stay as they were: " + refusal);
         }
+        catch (Exception error)
+        {
+            sizesFailure = error;
+            throw;
+        }
         finally
         {
-            if (child is { HasExited: false }) child.Kill(entireProcessTree: true);
-            Remove(hive, parentExisted, check);
+            try
+            {
+                try { if (child is { HasExited: false }) child.Kill(entireProcessTree: true); }
+                finally { Remove(hive, parentExisted, check); }
+            }
+            catch (Exception error) when (sizesFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", sizesFailure, error); }
         }
     }
     internal static void Remove(RegistryKey hive, bool parentExisted, Action<bool, string> check)

@@ -35,7 +35,7 @@ var ownedProcesses=new Dictionary<Process,FixtureProcess>();
 ulong originalMask=0,firstMask=0,secondMask=0;
 Process? launcher=null,worker=null;var links=new List<string>();var files=new List<string>();string? mappedDrive=null,sharedFolder=null;var activeRoots=new List<string>();var sameName=new List<(FixtureProcess Process,string Root)>();var session=new ProtectedSessions(_=>false);int passed=0;
 void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text);Console.WriteLine("PASS "+text);passed++;}
-void Until(Func<bool> condition,string text,int seconds=20,Process? child=null){var clock=Stopwatch.StartNew();while(!condition()){if(child is {HasExited:true})throw new InvalidOperationException(text+" (exit "+child.ExitCode+")");if(clock.ElapsedMilliseconds>(child is null?seconds*1000:RooIndustriesJobChild.ChildDeadline))throw new TimeoutException(text+(child is null?"":" (still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s)"));Thread.Sleep(100);}}
+void Until(Func<bool> condition,string text,int seconds=20,Process? child=null){var clock=Stopwatch.StartNew();while(!condition()){if(child is {HasExited:true}){if(condition())return;throw new InvalidOperationException(text+" (exit "+child.ExitCode+")");}if(clock.ElapsedMilliseconds>(child is null?seconds*1000:RooIndustriesJobChild.ChildDeadline))throw new TimeoutException(text+(child is null?"":" (still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s)"));Thread.Sleep(100);}}
 void Exits(Process child,string text,int milliseconds=RooIndustriesJobChild.ChildDeadline)=>Check(child.WaitForExit(milliseconds),text+(child.HasExited?"":" (still running after "+milliseconds/1000+" s)"));
 JsonElement V<T>(T value)=>JsonSerializer.SerializeToElement(value,OperationFiles.Json);
 Dictionary<string,JsonElement> Wanted()=>new(){["cpuPriority"]=V("AboveNormal"),["ioPriority"]=V(2),["memoryPriority"]=V(5),["affinity"]=V(new AffinityState(0,"0x"+firstMask.ToString("X"))),["gpuPriority"]=V(3)};
@@ -69,6 +69,7 @@ int captureStatus=0;
 void Skip(string text)=>Console.WriteLine("SKIP "+text+" (this Windows build has no native launch capture)");
 void CaughtWithin(string target,Process game,string text){if(captureAvailable)Check(Captured(target,game)<=50,text);else Skip(text);}
 void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery-result.json")),"Recovery watcher did not finish");var state=State(target);Check(state.Status=="stopped"&&state.RegistryStatus=="restored"&&state.JobStatus=="cleared","Recovery reports cleared job and restored launch state");using var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe");Check(key is null,"Approved fixture IFEO image key is absent after restoration");Check(Oracle.Affinity(launcher!)==originalMask&&Oracle.Io(launcher!)==1&&Oracle.Memory(launcher!)==2,"Independent launcher oracle returns original controls");}
+Exception? bodyFailure=null;
 try{
  fixture.Secure();
  using(var owner=System.Security.Principal.WindowsIdentity.GetCurrent())
@@ -177,12 +178,14 @@ try{
   var refusedBefore=(Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher));string refusedError;int refusedExit;
   using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
    var markerName=PolicyRootSecurity.MarkerName(fixture.Root);var savedMarker=markers.GetValue(markerName,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!;
+   Exception? refusedFailure=null;
    try{
     markers.SetValue(markerName,"S-1-5-32-544",RegistryValueKind.String);
     var info=new ProcessStartInfo(workerExe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};info.ArgumentList.Add("run");info.ArgumentList.Add(refusedRequest);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);
     using var refusedWorker=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(refusedWorker,FixtureProcess.Started(refusedWorker,evidence));var stderr=refusedWorker.StandardError.ReadToEndAsync();
     if(!refusedWorker.WaitForExit(RooIndustriesJobChild.ChildDeadline))throw new TimeoutException("The refused session worker was still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s");refusedExit=refusedWorker.ExitCode;refusedError=stderr.Result;
-   }finally{markers.SetValue(markerName,savedMarker,RegistryValueKind.String);}
+   }catch(Exception error){refusedFailure=error;throw;}
+   finally{try{markers.SetValue(markerName,savedMarker,RegistryValueKind.String);}catch(Exception error) when(refusedFailure is not null){throw new AggregateException("The refused-session check failed and its marker was not put back.",refusedFailure,error);}}
   }
   Check(refusedExit==2&&refusedError.Contains("must identify a Windows user",StringComparison.Ordinal),"A session worker whose folder's lock record names no Windows user exits with code 2 and names the reason on stderr");
   Check(Directory.GetFileSystemEntries(refusedRoot).Select(Path.GetFileName).SequenceEqual(["request.json"]),"A refused session worker writes nothing into the refused folder");
@@ -310,10 +313,11 @@ try{
   Check(Refusal(@"\\.\pipe\"+unnamed)==$"Windows can't tell where {unnamed} is really stored, so a session couldn't recognize the game when it starts. Pick the game from the drive or folder it's installed in.","A pick Windows opens but can't name is refused in plain words instead of being reviewed at the picked path");
  }
  Console.WriteLine("Protected-session assertions: "+passed);
-}finally{
+}catch(Exception error){bodyFailure=error;throw;}
+finally{
  bool finished=true;
  void Step(Action action){try{action();}catch{finished=false;throw;}}
- FixtureScope.Finish(
+ try{FixtureScope.Finish(
   ()=>Step(()=>{if(worker is not null){ownedProcesses[worker].Stop();worker.Dispose();}}),
   ()=>Step(()=>{if(holder is not null){StandardFixtureHolder.SignalStop(holderDir);if(!holder.Wait(15000))holder.Stop();holder.Dispose();}}),
   ()=>Step(()=>{if(launcher is not null){File.WriteAllText(Path.Combine(root,"stop-launcher"),"");if(!launcher.WaitForExit(15000))ownedProcesses[launcher].Stop();launcher.Dispose();}}),
@@ -326,7 +330,8 @@ try{
   ()=>{fixture.Cleanup(finished);},
   ()=>{launcherCopy.Remove();},
   ()=>{if(finished && holder is not null && Directory.Exists(holderDir))Directory.Delete(holderDir,true);},
-  ()=>{foreach(var identity in ownedProcesses.Values)identity.Dispose();foreach(var(probe,_) in sameName)probe.Dispose();});
+  ()=>{foreach(var identity in ownedProcesses.Values)identity.Dispose();foreach(var(probe,_) in sameName)probe.Dispose();});}
+ catch(Exception error) when(bodyFailure is not null){throw new AggregateException("The protected-session checks failed and their cleanup was not complete.",bodyFailure,error);}
 
 }
 

@@ -18,7 +18,7 @@ static class HighIoChecks
     static void Until(Func<bool> condition, string message, int seconds = 30, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (child is { HasExited: true }) throw new InvalidOperationException(message + " (exit " + child.ExitCode + ")"); if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(50); }
+        while (!condition()) { if (child is { HasExited: true }) { if (condition()) return; throw new InvalidOperationException(message + " (exit " + child.ExitCode + ")"); } if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(50); }
     }
     static Process Start(string executable, params string[] args)
     {
@@ -55,6 +55,7 @@ static class HighIoChecks
                 Thread.Sleep(1000);
             }
         }
+        Exception? bodyFailure = null;
         try
         {
             using (var existing = Registry.LocalMachine.OpenSubKey(ImageKey)) { if (existing is not null) throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it."); }
@@ -351,19 +352,31 @@ static class HighIoChecks
             Check(State(session).Status == "stopped" && Oracle.Io(game) == baselineIo && Oracle.Affinity(game) == original, "Stop clears the CPU limit and leaves I/O priority as it was");
             Close(game);
         }
+        catch (Exception error)
+        {
+            bodyFailure = error;
+            throw;
+        }
         finally
         {
             bool finished = true;
             void Step(Action action) { try { action(); } catch { finished = false; throw; } }
-            FixtureScope.Finish(
-                () => Step(() => { foreach (var worker in workers) { identities[worker].Stop(); worker.Dispose(); } }),
-                () => Step(() => { foreach (var session in states) { if (File.Exists(Path.Combine(session, "session.json"))) { FixtureScope.AwaitRecovery(session, evidence); engine.Recover(session, State(session).Preview.OperationId); } } }),
-                () => Step(() => { if (launcher is not null) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) identities[launcher].Stop(); launcher.Dispose(); } }),
-                () => Step(() => { foreach (var identity in identities.Values) identity.Stop(); }),
-                () => { fixture.Cleanup(finished); },
-                () => { launcherCopy.Remove(); },
-                () => { stubCopy.Remove(); },
-                () => { foreach (var identity in identities.Values) identity.Dispose(); });
+            try
+            {
+                FixtureScope.Finish(
+                    () => Step(() => { foreach (var worker in workers) { identities[worker].Stop(); worker.Dispose(); } }),
+                    () => Step(() => { foreach (var session in states) { if (File.Exists(Path.Combine(session, "session.json"))) { FixtureScope.AwaitRecovery(session, evidence); engine.Recover(session, State(session).Preview.OperationId); } } }),
+                    () => Step(() => { if (launcher is not null) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) identities[launcher].Stop(); launcher.Dispose(); } }),
+                    () => Step(() => { foreach (var identity in identities.Values) identity.Stop(); }),
+                    () => { fixture.Cleanup(finished); },
+                    () => { launcherCopy.Remove(); },
+                    () => { stubCopy.Remove(); },
+                    () => { foreach (var identity in identities.Values) identity.Dispose(); });
+            }
+            catch (Exception error) when (bodyFailure is not null)
+            {
+                throw new AggregateException("The High I/O checks failed and their cleanup was not complete.", bodyFailure, error);
+            }
         }
         Check(!Directory.Exists(root), "Fixture cleanup removes its folder");
         OperationFiles.Write(Path.Combine(repo, "artifacts", "validation", "high-io-result.json"), new { passed, proof });
@@ -373,6 +386,7 @@ static class HighIoChecks
     internal static void Launcher(string root)
     {
         var children = new List<Process>(); Directory.CreateDirectory(Path.Combine(root, "process-receipts")); File.WriteAllText(Path.Combine(root, "launcher-ready"), "");
+        Exception? bodyFailure = null;
         try
         {
             var until = DateTime.UtcNow.AddMinutes(15);
@@ -390,7 +404,16 @@ static class HighIoChecks
                 Thread.Sleep(20);
             }
         }
-        finally { FixtureScope.Finish(children.Select(child => (Action)(() => { try { if (!child.HasExited) { using var owned = FixtureProcess.Started(child, Path.Combine(root, "process-receipts")); owned.Stop(); if (!child.WaitForExit(10000)) throw new TimeoutException("A stub the launcher fixture started (" + RooIndustriesJobChild.Ended(child) + ")"); } } finally { child.Dispose(); } })).ToArray()); }
+        catch (Exception error)
+        {
+            bodyFailure = error;
+            throw;
+        }
+        finally
+        {
+            try { FixtureScope.Finish(children.Select(child => (Action)(() => { try { if (!child.HasExited) { using var owned = FixtureProcess.Started(child, Path.Combine(root, "process-receipts")); owned.Stop(); if (!child.WaitForExit(10000)) throw new TimeoutException("A stub the launcher fixture started (" + RooIndustriesJobChild.Ended(child) + ")"); } } finally { child.Dispose(); } })).ToArray()); }
+            catch (Exception error) when (bodyFailure is not null) { throw new AggregateException("The launcher fixture failed and its stubs were not stopped.", bodyFailure, error); }
+        }
     }
 
     internal static void Stub(string root, string? refuse = null)

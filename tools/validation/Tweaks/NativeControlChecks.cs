@@ -40,6 +40,7 @@ static class NativeControlChecks
         using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
         var owned = false;
         var createdRule = false;
+        Exception? ownedFailure = null;
         try
         {
             using (var key = CreateFixtureRoot(hive)) { owned = true; key.SetValue("Sentinel", "unrelated", RegistryValueKind.String); }
@@ -85,25 +86,34 @@ static class NativeControlChecks
             using (var key = hive.OpenSubKey(RegistryTweakChecks.Root))
                 check(missing.Contains("ownership receipt", StringComparison.Ordinal) && key is null, "Recovery refuses a missing receipt without creating a registry tree");
         }
+        catch (Exception error)
+        {
+            ownedFailure = error;
+            throw;
+        }
         finally
         {
-            if (owned)
+            try
             {
-                var rule = native.Read(firewall);
-                if (rule.Value.ValueKind != JsonValueKind.Null)
+                if (owned)
                 {
-                    if (!createdRule) throw new InvalidDataException("The recovery test did not create this firewall rule; the registry receipt was kept.");
-                    RequireFixtureOwner(hive);
-                    if (!ControlValues.Equal(rule.Value, ControlValues.From(new { enabled = true, addresses = new[] { "203.0.113.254" } }))) throw new InvalidDataException("The test rule was changed externally.");
-                    native.Write(rule, ControlValues.From<object?>(null));
+                    var rule = native.Read(firewall);
+                    if (rule.Value.ValueKind != JsonValueKind.Null)
+                    {
+                        if (!createdRule) throw new InvalidDataException("The recovery test did not create this firewall rule; the registry receipt was kept.");
+                        RequireFixtureOwner(hive);
+                        if (!ControlValues.Equal(rule.Value, ControlValues.From(new { enabled = true, addresses = new[] { "203.0.113.254" } }))) throw new InvalidDataException("The test rule was changed externally.");
+                        native.Write(rule, ControlValues.From<object?>(null));
+                    }
+                    hive.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
                 }
-                hive.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
+                if (!parentExisted)
+                {
+                    using var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests");
+                    if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); hive.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                }
             }
-            if (!parentExisted)
-            {
-                using var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests");
-                if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); hive.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
-            }
+            catch (Exception error) when (ownedFailure is not null) { throw new AggregateException("The native checks failed and their cleanup was not complete.", ownedFailure, error); }
         }
     }
     public static void Run(string files, Action<bool, string> check, Action<Action, string> reject)
@@ -128,6 +138,7 @@ static class NativeControlChecks
         using (var existing = machine.OpenSubKey(RegistryTweakChecks.Root)) if (existing is not null) throw new InvalidDataException("The machine test registry root already exists.");
         using (var key = CreateFixtureRoot(hive)) { key.SetValue("FixtureOwner", FixtureOwner, RegistryValueKind.String); key.Flush(); }
         var createdService = false; var createdTask = false;
+        Exception? controlFailure = null;
         try
         {
             var executable = Path.Combine(new DirectoryInfo(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()).Parent!.Parent!.Parent!.FullName, "dotnet.exe");
@@ -209,44 +220,53 @@ static class NativeControlChecks
             check(native.Read(task).Same(originalTask) && resumed.Recovery().Pending is null, "Recovery after a simulated interruption restores the real task from its journal");
             check(store.ReadState()!.Profiles.Length == 0 && store.Recovery().Pending is null, "Completed native operations leave no pending journal or active fixture profiles");
         }
+        catch (Exception error)
+        {
+            controlFailure = error;
+            throw;
+        }
         finally
         {
-            var errors = new List<string>();
-            void Cleanup(string name, Action action)
+            try
             {
-                try { action(); } catch (Exception error) { errors.Add(name + ": " + error.Message); }
-            }
-            Cleanup("task", () => { if (createdTask) folder.DeleteTask(TaskName, 0); });
-            Cleanup("task handles", () => { Marshal.FinalReleaseComObject(folder); Marshal.FinalReleaseComObject(scheduler); });
-            Cleanup("firewall", () =>
-            {
-                var rule = native.Read(firewall);
-                if (rule.Value.ValueKind != JsonValueKind.Null)
+                var errors = new List<string>();
+                void Cleanup(string name, Action action)
                 {
-                    if (!ControlValues.Equal(rule.Value, ControlValues.From(new { enabled = true, addresses = new[] { "203.0.113.254" } }))) throw new InvalidDataException("The test rule was changed externally.");
-                    native.Write(rule, ControlValues.From<object?>(null));
+                    try { action(); } catch (Exception error) { errors.Add(name + ": " + error.Message); }
                 }
-            });
-            Cleanup("service", () =>
-            {
-                if (!createdService) return;
-                if (native.Read(running).Value.GetBoolean()) native.Write(native.Read(running), ControlValues.From(false));
-                var deletion = Command("sc.exe", "delete", ServiceProbe.Name);
-                if (deletion.Exit != 0) throw new IOException("Service fixture cleanup failed: " + deletion.Output);
-                check(Command("sc.exe", "query", ServiceProbe.Name).Exit == 1060, "Disposable service registration and service process are removed");
-            });
-            if (errors.Count > 0) throw new IOException("Fixture cleanup needs recovery; registry receipts were retained: " + string.Join("; ", errors));
-            using (var remainingMachine = machine.OpenSubKey(RegistryTweakChecks.Root))
-                if (remainingMachine is not null) throw new InvalidDataException("The machine fixture needs restoration; its recovery record was retained.");
-            RequireFixtureOwner(hive);
-            hive.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
-            if (!parentExisted)
-            {
-                using var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests");
-                if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); hive.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                Cleanup("task", () => { if (createdTask) folder.DeleteTask(TaskName, 0); });
+                Cleanup("task handles", () => { Marshal.FinalReleaseComObject(folder); Marshal.FinalReleaseComObject(scheduler); });
+                Cleanup("firewall", () =>
+                {
+                    var rule = native.Read(firewall);
+                    if (rule.Value.ValueKind != JsonValueKind.Null)
+                    {
+                        if (!ControlValues.Equal(rule.Value, ControlValues.From(new { enabled = true, addresses = new[] { "203.0.113.254" } }))) throw new InvalidDataException("The test rule was changed externally.");
+                        native.Write(rule, ControlValues.From<object?>(null));
+                    }
+                });
+                Cleanup("service", () =>
+                {
+                    if (!createdService) return;
+                    if (native.Read(running).Value.GetBoolean()) native.Write(native.Read(running), ControlValues.From(false));
+                    var deletion = Command("sc.exe", "delete", ServiceProbe.Name);
+                    if (deletion.Exit != 0) throw new IOException("Service fixture cleanup failed: " + deletion.Output);
+                    check(Command("sc.exe", "query", ServiceProbe.Name).Exit == 1060, "Disposable service registration and service process are removed");
+                });
+                if (errors.Count > 0) throw new IOException("Fixture cleanup needs recovery; registry receipts were retained: " + string.Join("; ", errors));
+                using (var remainingMachine = machine.OpenSubKey(RegistryTweakChecks.Root))
+                    if (remainingMachine is not null) throw new InvalidDataException("The machine fixture needs restoration; its recovery record was retained.");
+                RequireFixtureOwner(hive);
+                hive.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
+                if (!parentExisted)
+                {
+                    using var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests");
+                    if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); hive.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                }
+                using var remaining = hive.OpenSubKey(RegistryTweakChecks.Root);
+                check(remaining is null && native.Read(firewall).Value.ValueKind == JsonValueKind.Null, "Disposable native recovery keys and firewall rule are removed");
             }
-            using var remaining = hive.OpenSubKey(RegistryTweakChecks.Root);
-            check(remaining is null && native.Read(firewall).Value.ValueKind == JsonValueKind.Null, "Disposable native recovery keys and firewall rule are removed");
+            catch (Exception error) when (controlFailure is not null) { throw new AggregateException("The native checks failed and their cleanup was not complete.", controlFailure, error); }
         }
     }
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegCreateKeyEx(SafeRegistryHandle key, string subKey, int reserved, string? className, int options, int access, IntPtr security, out SafeRegistryHandle result, out int disposition);

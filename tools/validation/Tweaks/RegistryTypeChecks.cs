@@ -15,6 +15,7 @@ static class RegistryTypeChecks
         var recovery = new RegistryAddress("CurrentUser", "Registry64", root + @"\Recovery", "value", "State");
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(repo, "backend", "catalogs", "windows-value-types.json")));
         byte[]? State() { using var key = hive.OpenSubKey(recovery.KeyPath); return key?.GetValue("State") as byte[]; }
+        Exception? typeFailure = null;
         try
         {
             var index = 0;
@@ -104,6 +105,15 @@ static class RegistryTypeChecks
                 check(Now().SequenceEqual(start) && (State() ?? []).SequenceEqual(before ?? []), label + ": the rolled-back write leaves Windows' values and the recovery record unchanged");
             }
         }
-        finally { RegistryTweakChecks.Remove(hive, parentExisted, check); }
+        catch (Exception error)
+        {
+            typeFailure = error;
+            throw;
+        }
+        finally
+        {
+            try { RegistryTweakChecks.Remove(hive, parentExisted, check); }
+            catch (Exception error) when (typeFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", typeFailure, error); }
+        }
     }
 }

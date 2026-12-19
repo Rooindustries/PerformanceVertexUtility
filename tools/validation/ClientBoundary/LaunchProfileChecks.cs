@@ -26,7 +26,11 @@ static class LaunchProfileChecks
         var clock = Stopwatch.StartNew();
         while (!await ready())
         {
-            if (child is { HasExited: true } && !await ready()) throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            if (child is { HasExited: true })
+            {
+                if (await ready()) return;
+                throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            }
             if (clock.ElapsedMilliseconds > milliseconds) throw new TimeoutException(message);
             await Task.Delay(250);
         }
@@ -470,6 +474,7 @@ static class LaunchProfileChecks
                 var folder = new DirectoryInfo(operations);
                 var access = folder.GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorSddlForm(AccessControlSections.Access);
                 Process seventh;
+                Exception? folderFailure = null;
                 try
                 {
                     watcher.WatchGameSessions(watching.Token);
@@ -489,12 +494,24 @@ static class LaunchProfileChecks
                         (await Profile()).State is { Status: "armed" } armed && armed.Launcher.ProcessId == seventh.Id, "The background check stopped after one failed folder read, so the next launcher run was not set up.");
                     Check(Equals(Launch("CpuPriorityClass"), 6) && Affinity(seventh) == core, "After a failed folder read the background check keeps going and sets up the next launcher run on its own");
                 }
+                catch (Exception error)
+                {
+                    folderFailure = error;
+                    throw;
+                }
                 finally
                 {
                     watching.Cancel();
-                    var reset = folder.GetAccessControl(AccessControlSections.Access);
-                    reset.SetSecurityDescriptorSddlForm(access, AccessControlSections.Access);
-                    folder.SetAccessControl(reset);
+                    try
+                    {
+                        var reset = folder.GetAccessControl(AccessControlSections.Access);
+                        reset.SetSecurityDescriptorSddlForm(access, AccessControlSections.Access);
+                        folder.SetAccessControl(reset);
+                    }
+                    catch (Exception error) when (folderFailure is not null)
+                    {
+                        throw new AggregateException("The background check failed and the saved-settings folder's access was not put back.", folderFailure, error);
+                    }
                 }
 
                 var idle = App();
@@ -648,6 +665,7 @@ static class LaunchProfileChecks
                 bool signInSafe;
                 bool updateBlocked = false;
                 bool retryRestored = false;
+                Exception? retryFailure = null;
                 try
                 {
                     Check(originalBoost && !game.PriorityBoostEnabled, "The native probe's priority boost changed from its saved enabled value to disabled");
@@ -661,23 +679,45 @@ static class LaunchProfileChecks
                     using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!;
                     var marker = PolicyRootSecurity.MarkerName(operations) + PolicyRootSecurity.ProtectedAtSuffix;
                     var protectedAt = markers.GetValue(marker)!;
+                    Exception? protectionFailure = null;
                     try
                     {
                         markers.SetValue(marker, DateTime.UtcNow.AddMinutes(1).ToFileTimeUtc(), RegistryValueKind.QWord);
                         updateBlocked = await UpdateBlocker(App()) is not null;
                     }
-                    finally { markers.SetValue(marker, protectedAt, RegistryValueKind.QWord); }
+                    catch (Exception error)
+                    {
+                        protectionFailure = error;
+                        throw;
+                    }
+                    finally
+                    {
+                        try { markers.SetValue(marker, protectedAt, RegistryValueKind.QWord); }
+                        catch (Exception error) when (protectionFailure is not null) { throw new AggregateException("The protection time could not be put back after the check failed.", protectionFailure, error); }
+                    }
+                }
+                catch (Exception error)
+                {
+                    retryFailure = error;
+                    throw;
                 }
                 finally
                 {
-                    File.Move(retained, journal);
-                    var recovered = await App().RecoverGameSessionAsync(native.SessionRoot);
-                    game.Refresh();
-                    retryRestored = GameSessionDisplay.Restored(recovered) && !TaskExists(native.SessionRoot) && game.PriorityBoostEnabled == originalBoost;
-                    if (!retryRestored)
+                    try
                     {
-                        File.WriteAllBytes(statePath, checkpoint);
-                        await App().RecoverGameSessionAsync(native.SessionRoot);
+                        File.Move(retained, journal);
+                        var recovered = await App().RecoverGameSessionAsync(native.SessionRoot);
+                        game.Refresh();
+                        retryRestored = GameSessionDisplay.Restored(recovered) && !TaskExists(native.SessionRoot) && game.PriorityBoostEnabled == originalBoost;
+                        if (!retryRestored)
+                        {
+                            File.WriteAllBytes(statePath, checkpoint);
+                            await App().RecoverGameSessionAsync(native.SessionRoot);
+                        }
+                    }
+                    catch (Exception error) when (retryFailure is not null)
+                    {
+                        throw new AggregateException("The sign-in recovery check failed and its cleanup was not complete.", retryFailure, error);
                     }
                 }
                 Console.WriteLine(JsonSerializer.Serialize(new { discoveryFailed, signInSafe, updateBlocked }));
@@ -703,6 +743,7 @@ static class LaunchProfileChecks
                 expiredField.Status = "conflict"; expiredField.PreviewHash = null; expiredState.Status = "recoveryRequired";
                 OperationFiles.Write(Path.Combine(expired.SessionRoot, "session.json"), expiredState);
                 File.Move(missing, missing + ".retained");
+                Exception? expiredFailure = null;
                 try
                 {
                     Check(!GameSessionDisplay.Restored(await App().RecoverGameSessionAsync(expired.SessionRoot)) && TaskExists(expired.SessionRoot),
@@ -713,10 +754,22 @@ static class LaunchProfileChecks
                         "After the original game exits, recovery expires its missing native backup and removes the task");
                     Check(await UpdateBlocker(App()) is null && NoLaunchPolicy(), "An expired native control no longer blocks an update");
                 }
+                catch (Exception error)
+                {
+                    expiredFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    File.Move(missing + ".retained", missing);
-                    await App().RecoverGameSessionAsync(expired.SessionRoot);
+                    try
+                    {
+                        File.Move(missing + ".retained", missing);
+                        await App().RecoverGameSessionAsync(expired.SessionRoot);
+                    }
+                    catch (Exception error) when (expiredFailure is not null)
+                    {
+                        throw new AggregateException("The expired native control check failed and its cleanup was not complete.", expiredFailure, error);
+                    }
                 }
 
                 var unchangedLauncher = await OpenLauncher();
@@ -733,6 +786,7 @@ static class LaunchProfileChecks
                 unchangedField.Status = "conflict"; unchangedField.Observed = ControlRead.From(V(false)); unchangedState.Status = "recoveryRequired";
                 OperationFiles.Write(unchangedPath, unchangedState);
                 File.Move(absent, absent + ".retained");
+                Exception? unchangedFailure = null;
                 try
                 {
                     Check(!GameSessionDisplay.Restored(await App().RecoverGameSessionAsync(unchanged.SessionRoot)) && TaskExists(unchanged.SessionRoot),
@@ -740,23 +794,45 @@ static class LaunchProfileChecks
                     unchangedGame.PriorityBoostEnabled = baseline;
                     var nativePreview = Path.Combine(Path.GetDirectoryName(absent)!, "preview.json");
                     var bytes = File.ReadAllBytes(nativePreview);
+                    Exception? previewFailure = null;
                     try
                     {
                         File.AppendAllText(nativePreview, " ");
                         Check(!GameSessionDisplay.Restored(await App().RecoverGameSessionAsync(unchanged.SessionRoot)) && TaskExists(unchanged.SessionRoot),
                             "Changed native preview bytes cannot certify that a missing-journal control is unchanged");
                     }
-                    finally { File.WriteAllBytes(nativePreview, bytes); }
+                    catch (Exception error)
+                    {
+                        previewFailure = error;
+                        throw;
+                    }
+                    finally
+                    {
+                        try { File.WriteAllBytes(nativePreview, bytes); }
+                        catch (Exception error) when (previewFailure is not null) { throw new AggregateException("The native preview bytes could not be put back after the check failed.", previewFailure, error); }
+                    }
                     var recovered = await App().RecoverGameSessionAsync(unchanged.SessionRoot);
                     unchangedGame.Refresh();
                     Check(GameSessionDisplay.Restored(recovered) && recovered.State!.Games.Single().Fields.Single().Status == "restored" &&
                         !unchangedGame.HasExited && unchangedGame.PriorityBoostEnabled == baseline && !TaskExists(unchanged.SessionRoot) && !File.Exists(absent),
                         "A verified original native value completes recovery without a journal while its game remains alive");
                 }
+                catch (Exception error)
+                {
+                    unchangedFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    File.Move(absent + ".retained", absent);
-                    await App().RecoverGameSessionAsync(unchanged.SessionRoot);
+                    try
+                    {
+                        File.Move(absent + ".retained", absent);
+                        await App().RecoverGameSessionAsync(unchanged.SessionRoot);
+                    }
+                    catch (Exception error) when (unchangedFailure is not null)
+                    {
+                        throw new AggregateException("The unchanged native control check failed and its cleanup was not complete.", unchangedFailure, error);
+                    }
                 }
                 EndGame(unchangedGame);
             }
@@ -829,6 +905,7 @@ static class LaunchProfileChecks
                 using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)!;
                 var marker = PolicyRootSecurity.MarkerName(operations) + PolicyRootSecurity.ProtectedAtSuffix;
                 var protectedAt = markers.GetValue(marker)!;
+                Exception? legacyFailure = null;
                 try
                 {
                     markers.SetValue(marker, DateTime.UtcNow.AddMinutes(1).ToFileTimeUtc(), RegistryValueKind.QWord);
@@ -839,7 +916,16 @@ static class LaunchProfileChecks
                     Check(older.Exit != 0 && failures.Length == 1 && failures[0].GetProperty("sessionRoot").GetString() == legacy.SessionRoot && TaskExists(legacy.SessionRoot) && Equals(Launch("CpuPriorityClass"), 6),
                         "Earlier restored journals do not block cleanup, while an earlier unrestored journal still requires approval");
                 }
-                finally { markers.SetValue(marker, protectedAt, RegistryValueKind.QWord); }
+                catch (Exception error)
+                {
+                    legacyFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    try { markers.SetValue(marker, protectedAt, RegistryValueKind.QWord); }
+                    catch (Exception error) when (legacyFailure is not null) { throw new AggregateException("The protection time could not be put back after the check failed.", legacyFailure, error); }
+                }
                 Check((await RemoveAll()).Exit == 0 && await Restored(legacy.SessionRoot) && NoLaunchPolicy(), "After the fixture protection time is restored, cleanup recovers the last session");
 
                 var boosted = new Dictionary<string, JsonElement>(controls) { ["priorityBoost"] = V(true) };

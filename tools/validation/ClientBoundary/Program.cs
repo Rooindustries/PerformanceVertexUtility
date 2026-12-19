@@ -47,6 +47,7 @@ string? savedRollback = null;
 string? fixtureOperations = null;
 string? gateRoot = null;
 LiveDataService? service = null;
+Exception? scenarioFailure = null;
 void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
@@ -243,6 +244,7 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", removalBackend);
     var removal = new OptimizerService(new BackendLocator(), fixtureOperations!);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", fixture);
+    Exception? removalFailure = null;
     try
     {
         var scan = await removal.ScanRemovedAppAsync(removalJournal, removedApp);
@@ -257,10 +259,19 @@ try
         Check(refusal == "A selected leftover is unavailable, protected or not a file/folder." && !File.Exists(injected) && File.Exists(Path.Combine(leftoverFolder, "settings.ini")),
             "The real leftover script refuses a crafted item ID with its own message and runs nothing: " + refusal);
     }
+    catch (Exception error)
+    {
+        removalFailure = error;
+        throw;
+    }
     finally
     {
-        File.Delete(injected);
-        (typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(removal) as IDisposable)?.Dispose();
+        Exception? removalCleanup = null;
+        try { File.Delete(injected); }
+        catch (Exception error) { removalCleanup = error; }
+        try { (typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(removal) as IDisposable)?.Dispose(); }
+        catch (Exception error) { removalCleanup ??= error; }
+        if (removalCleanup is not null) throw removalFailure is null ? removalCleanup : new AggregateException("The leftover checks failed and their cleanup was not complete.", removalFailure, removalCleanup);
     }
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
@@ -272,10 +283,22 @@ try
     }
     Check(stranded.Count == 0, "Every record left under a temporary name keeps Restore" + string.Concat(stranded.Select(item => "\n    " + item)));
 }
+catch (Exception error)
+{
+    scenarioFailure = error;
+    throw;
+}
 finally
 {
-    if (service is not null)
+    var cleanupErrors = new List<Exception>();
+    void Clean(Action action)
     {
+        try { action(); }
+        catch (Exception error) { cleanupErrors.Add(error); }
+    }
+    Clean(() =>
+    {
+        if (service is null) return;
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var lazy = typeof(LiveDataService).GetField("_operations", flags)?.GetValue(service);
         if (lazy?.GetType().GetProperty("IsValueCreated")?.GetValue(lazy) is true)
@@ -283,16 +306,21 @@ finally
             var created = lazy.GetType().GetProperty("Value")!.GetValue(lazy)!;
             (created.GetType().GetField("_storageLease", flags)?.GetValue(created) as IDisposable)?.Dispose();
         }
-    }
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousRoot);
+    });
+    Clean(() => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousRoot));
     recoveryRoot ??= savedRollback is { } savedPath ? Path.GetDirectoryName(savedPath) : null;
-    if (recoveryRoot is not null && Directory.Exists(recoveryRoot)) Directory.Delete(recoveryRoot, true);
-    if (Directory.Exists(fixture)) Directory.Delete(fixture, true);
+    Clean(() => { if (recoveryRoot is not null && Directory.Exists(recoveryRoot)) Directory.Delete(recoveryRoot, true); });
+    Clean(() => { if (Directory.Exists(fixture)) Directory.Delete(fixture, true); });
     foreach (var protectedRoot in new[] { fixtureOperations, gateRoot })
     {
         if (protectedRoot is null) continue;
-        using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
-        markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot), false);
-        markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+        Clean(() =>
+        {
+            using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
+            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot), false);
+            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(protectedRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+        });
     }
+    if (scenarioFailure is not null && cleanupErrors.Count != 0) throw new AggregateException("The checks failed and their cleanup was not complete.", [scenarioFailure, .. cleanupErrors]);
+    if (cleanupErrors.Count != 0) throw new AggregateException("The cleanup was not complete.", cleanupErrors);
 }

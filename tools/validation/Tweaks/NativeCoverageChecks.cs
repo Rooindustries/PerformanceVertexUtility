@@ -57,6 +57,7 @@ static class NativeCoverageChecks
             var plan = new ControlPlan([before], [new(before, after, fields)], []);
             var directory = Path.Combine(root, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
             OperationFiles.Write(Path.Combine(directory, "review.json"), plan); var attempted = 0;
+            Exception? rollbackFailure = null;
             try
             {
                 ControlExecution.Apply(plan, store, count => { attempted = count; OperationFiles.Write(Path.Combine(directory, "attempt.json"), new { attempted }); });
@@ -67,12 +68,21 @@ static class NativeCoverageChecks
                     check(status == 0 && words[1] == 1, "Windows independently reports ASLR BottomUp ON with its override unchanged");
                 }
             }
+            catch (Exception error)
+            {
+                rollbackFailure = error;
+                throw;
+            }
             finally
             {
-                ControlExecution.Rollback(plan, attempted, store);
-                check(store.Read(address).Same(before), "Native " + address.Kind + "/" + address.Property + " restores its captured configuration");
-                if (address.Kind == "mitigations") check(RtlQueryImageMitigationPolicy(null, 1, 0, new ulong[3], 24) == unchecked((int)0xc0000034), "Windows independently confirms the original ASLR policy absence after restore");
-                Directory.Delete(directory, true);
+                try
+                {
+                    ControlExecution.Rollback(plan, attempted, store);
+                    check(store.Read(address).Same(before), "Native " + address.Kind + "/" + address.Property + " restores its captured configuration");
+                    if (address.Kind == "mitigations") check(RtlQueryImageMitigationPolicy(null, 1, 0, new ulong[3], 24) == unchecked((int)0xc0000034), "Windows independently confirms the original ASLR policy absence after restore");
+                    Directory.Delete(directory, true);
+                }
+                catch (Exception error) when (rollbackFailure is not null) { throw new AggregateException("The native checks failed and their cleanup was not complete.", rollbackFailure, error); }
             }
         }
         if (request.StartAt == "")
@@ -102,16 +112,26 @@ static class NativeCoverageChecks
         if (startup.Value.GetInt32() != 4 || running.Value.GetBoolean()) throw new InvalidDataException("SysMain no longer matches the approved disabled/stopped baseline.");
         var servicePlan = new ControlPlan([startup, running], [new(startup, ControlValues.From(3)), new(running, ControlValues.From(true))], []); var serviceAttempt = 0;
         OperationFiles.Write(Path.Combine(root, "sysmain-before.json"), servicePlan);
+        Exception? serviceFailure = null;
         try
         {
             ControlExecution.Apply(servicePlan, store, attempted => { serviceAttempt = attempted; OperationFiles.Write(Path.Combine(root, "sysmain-attempt.json"), new { attempted }); });
             Roundtrip(new("memory", "system", "compression"), before => ControlValues.From(!before.Value.GetBoolean()));
         }
+        catch (Exception error)
+        {
+            serviceFailure = error;
+            throw;
+        }
         finally
         {
-            ControlExecution.Rollback(servicePlan, serviceAttempt, store);
-            check(store.Read(startup.Address).Same(startup) && store.Read(running.Address).Same(running), "SysMain returns to its captured startup and running states");
-            check(store.Read(memoryBeforeService.Address).Same(memoryBeforeService), "Memory compression returns to its original state after the service dependency is restored");
+            try
+            {
+                ControlExecution.Rollback(servicePlan, serviceAttempt, store);
+                check(store.Read(startup.Address).Same(startup) && store.Read(running.Address).Same(running), "SysMain returns to its captured startup and running states");
+                check(store.Read(memoryBeforeService.Address).Same(memoryBeforeService), "Memory compression returns to its original state after the service dependency is restored");
+            }
+            catch (Exception error) when (serviceFailure is not null) { throw new AggregateException("The native checks failed and their cleanup was not complete.", serviceFailure, error); }
         }
         }
         Roundtrip(new("mitigations", "system", "policy"), before =>
@@ -169,22 +189,32 @@ static class NativeCoverageChecks
         {
             var plan = engine.Preview("dns", choices); var path = Path.Combine(root, plan.OperationId + ".json"); OperationFiles.Write(path, plan); engine.Apply(path, OperationFiles.HashFile(path));
         }
+        Exception? dnsFailure = null;
         try
         {
             Apply([new("dns", "test")]);
             using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64); using var observed = machine.OpenSubKey(key);
             check((string?)observed?.GetValue("NameServer") == "203.0.113.253", "Disconnected Wi-Fi DNS writes through the shared registry transaction and independent Windows reader");
         }
+        catch (Exception error)
+        {
+            dnsFailure = error;
+            throw;
+        }
         finally
         {
-            if (store.ReadState()?.Profiles.Length > 0) Apply([]);
-            check(store.Read(address).Same(before), "Wi-Fi DNS restores the exact original value type, bytes and absence");
-            user.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
-            if (!parentExisted)
+            try
             {
-                using var parent = user.OpenSubKey(@"Software\RooIndustriesTweakTests");
-                if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); user.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                if (store.ReadState()?.Profiles.Length > 0) Apply([]);
+                check(store.Read(address).Same(before), "Wi-Fi DNS restores the exact original value type, bytes and absence");
+                user.DeleteSubKeyTree(RegistryTweakChecks.Root, false);
+                if (!parentExisted)
+                {
+                    using var parent = user.OpenSubKey(@"Software\RooIndustriesTweakTests");
+                    if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); user.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                }
             }
+            catch (Exception error) when (dnsFailure is not null) { throw new AggregateException("The native checks failed and their cleanup was not complete.", dnsFailure, error); }
         }
     }
 }

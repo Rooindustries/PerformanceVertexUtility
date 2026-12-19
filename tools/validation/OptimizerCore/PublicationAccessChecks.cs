@@ -578,6 +578,7 @@ static class PublicationAccessChecks
         {
             if (process.WaitForExit(0))
             {
+                if (File.Exists(readyPath)) return;
                 process.Finish(10000, "The governor save child");
                 throw new InvalidOperationException("The governor save child exited " + process.ExitCode + " before becoming ready: " + (process.Error + Environment.NewLine + process.Output).Trim());
             }
@@ -1458,6 +1459,7 @@ static class PublicationAccessChecks
             {
                 if (WaitForSingleObject(handle.DangerousGetHandle(), 250) == 0)
                 {
+                    if (File.Exists(readyPath)) return;
                     GetExitCodeProcess(handle.DangerousGetHandle(), out var code);
                     throw new InvalidOperationException(
                         "The disposable account's process exited with 0x" + code.ToString("X") +

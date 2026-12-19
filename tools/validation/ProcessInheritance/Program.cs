@@ -28,6 +28,7 @@ static class Fixture
         Directory.CreateDirectory(root);
         using var launcher = Start("--launcher", root, eventName);
         var released = false;
+        Exception? failure = null;
         try
         {
             WaitFor(Path.Combine(root, "launcher-ready.json"), launcher);
@@ -67,12 +68,15 @@ static class Fixture
             var after = Launch(2, false);
             Check(after.Affinity == original && Affinity.Read(after.Identity.ProcessId) == original, "A later child inherits the restored launcher affinity");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             exit.Set();
             released = launcher.WaitForExit(10000);
-            if (!released) launcher.Kill();
-            Directory.Delete(root, true);
+            Exception? cleanup = null;
+            try { if (!released) launcher.Kill(); } catch (Exception error) { cleanup = error; }
+            try { Directory.Delete(root, true); } catch (Exception error) { cleanup ??= error; }
+            if (cleanup is not null) throw failure is null ? cleanup : new AggregateException("The inheritance checks failed and their cleanup was not complete.", failure, cleanup);
         }
         Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + (released ? "" : "did not exit within 10 s and was ended, ") + "exit " + launcher.ExitCode + ": " + launcher.Output + launcher.Error));
     }
@@ -140,7 +144,7 @@ static class Fixture
         var clock = Stopwatch.StartNew();
         while (!File.Exists(path))
         {
-            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early, exit " + launcher.ExitCode + ": " + Said(launcher, "The launcher"));
+            if (launcher.HasExited) { if (File.Exists(path)) return; throw new InvalidOperationException("Launcher exited early, exit " + launcher.ExitCode + ": " + Said(launcher, "The launcher")); }
             if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) launcher.Stop("The inheritance fixture did not report readiness within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s");
             Thread.Sleep(20);
         }

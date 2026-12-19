@@ -18,6 +18,7 @@ static class TimerChecks
     {
         var address = new ControlAddress("timer", "fixture:" + Path.Combine(root, "timer"), "half-millisecond");
         var store = new WindowsControlStore();
+        Exception? detachedFailure = null;
         try
         {
             var parent = OperationFiles.Read<System.Text.Json.JsonElement>(Path.Combine(root, "parent.json"));
@@ -31,11 +32,20 @@ static class TimerChecks
             if (parentRunning || !store.Read(address).Value.GetBoolean()) throw new InvalidDataException("Timer did not survive the exited parent process.");
             Console.WriteLine("PASS worker survives the exited parent process and SSH session");
         }
+        catch (Exception error)
+        {
+            detachedFailure = error;
+            throw;
+        }
         finally
         {
-            var current = store.Read(address);
-            if (current.Value.GetBoolean() || current.LostLease) store.Write(current, ControlValues.From(false));
-            Directory.Delete(root, true);
+            try
+            {
+                var current = store.Read(address);
+                if (current.Value.GetBoolean() || current.LostLease) store.Write(current, ControlValues.From(false));
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (detachedFailure is not null) { throw new AggregateException("The timer checks failed and their cleanup was not complete.", detachedFailure, error); }
         }
         Console.WriteLine("PASS detached worker released and fixture removed");
     }
@@ -54,6 +64,7 @@ static class TimerChecks
         {
             var root = Path.Combine(Path.GetTempPath(), "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
             var address = new ControlAddress("timer", "fixture:" + Path.Combine(root, "timer"), "half-millisecond");
+            Exception? jobFailure = null;
             try
             {
                 var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -66,11 +77,20 @@ static class TimerChecks
                 check(child.ExitCode == 0 && read.Value.GetBoolean() && !read.LostLease,
                     "A timer started inside a job that forbids breakaway" + (endsOnClose ? " and ends its processes on close" : "") + " keeps running after that job's process exits: " + output.Result.Trim() + error.Result.Trim());
             }
+            catch (Exception error)
+            {
+                jobFailure = error;
+                throw;
+            }
             finally
             {
-                var store = new WindowsControlStore(); var current = store.Read(address);
-                if (current.Value.GetBoolean() || current.LostLease) store.Write(current, ControlValues.From(false));
-                if (Directory.Exists(root)) Directory.Delete(root, true);
+                try
+                {
+                    var store = new WindowsControlStore(); var current = store.Read(address);
+                    if (current.Value.GetBoolean() || current.LostLease) store.Write(current, ControlValues.From(false));
+                    if (Directory.Exists(root)) Directory.Delete(root, true);
+                }
+                catch (Exception error) when (jobFailure is not null) { throw new AggregateException("The timer checks failed and their cleanup was not complete.", jobFailure, error); }
             }
         }
     }
@@ -97,6 +117,7 @@ static class TimerChecks
         var store = new WindowsControlStore(); var before = store.Read(address);
         if (before.Value.GetBoolean()) throw new InvalidDataException("A disposable timer fixture must start inactive.");
         var plan = new ControlPlan([before], [new(before, ControlValues.From(true))], []);
+        Exception? nativeFailure = null;
         try
         {
             ControlExecution.Apply(plan, store, _ => { });
@@ -114,11 +135,20 @@ static class TimerChecks
             store.Write(lost, ControlValues.From(false));
             check(!File.Exists(Path.Combine(root, "timer", "session.json")), "A dead worker's owned session can be cleaned without targeting a reused process ID");
         }
+        catch (Exception error)
+        {
+            nativeFailure = error;
+            throw;
+        }
         finally
         {
-            var current = store.Read(address);
-            if (current.Value.GetBoolean() || current.LostLease) store.Write(current, ControlValues.From(false));
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            try
+            {
+                var current = store.Read(address);
+                if (current.Value.GetBoolean() || current.LostLease) store.Write(current, ControlValues.From(false));
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+            catch (Exception error) when (nativeFailure is not null) { throw new AggregateException("The timer checks failed and their cleanup was not complete.", nativeFailure, error); }
         }
         check(!Directory.Exists(root), "Native timer validation leaves no helper or fixture directory");
     }

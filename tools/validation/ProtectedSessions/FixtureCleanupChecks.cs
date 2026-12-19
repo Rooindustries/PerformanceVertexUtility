@@ -29,6 +29,7 @@ static class FixtureCleanupChecks
         foreach (var file in Directory.GetFiles(Path.GetDirectoryName(dll)!)) File.Copy(file, Path.Combine(sealedBin, Path.GetFileName(file)));
         var unreadableDll = Path.Combine(sealedBin, Path.GetFileName(dll));
         var legacy = NewRoot();var legacyScope=new FixtureScope(legacy,evidence);legacyScope.Secure(()=>{Directory.CreateDirectory(legacy);Mark(legacy);});
+        Exception? legacyFailure = null;
         try
         {
             try { StandardFixtureHolder.Start(dotnet, unreadableDll, Path.Combine(legacy, "lock"), Path.Combine(frame, "legacy-holder"), evidence, 30, true); throw new Exception("Unreadable holder unexpectedly ran"); }
@@ -39,10 +40,23 @@ static class FixtureCleanupChecks
             File.WriteAllText(Path.Combine(frame, "registry-baseline.json"), Snapshot());
             File.WriteAllText(Path.Combine(frame, "baseline-recovery.json"), JsonSerializer.Serialize(new { legacy, legacyOwner=key.GetValue(PolicyRootSecurity.MarkerName(legacy)), legacyTime=key.GetValue(PolicyRootSecurity.MarkerName(legacy)+PolicyRootSecurity.ProtectedAtSuffix) }));
         }
-        finally { legacyScope.Cleanup(true); }
+        catch (Exception error)
+        {
+            legacyFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                legacyScope.Cleanup(true);
+            }
+            catch (Exception error) when (legacyFailure is not null) { throw new AggregateException("The fixture cleanup checks failed and their cleanup was not complete.", legacyFailure, error); }
+        }
         foreach (var failure in new[] { "secure-before", "secure-partial", "copy", "timeout" })
         {
             var root = NewRoot(); var scope = new FixtureScope(root, evidence);
+            Exception? scopeFailure = null;
             try
             {
                 scope.Secure(() => { if (failure == "secure-before") throw new IOException("Secure before mutation"); Directory.CreateDirectory(root); if (failure == "secure-partial") { key.SetValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord); throw new IOException("Secure after timestamp"); } Mark(root); });
@@ -50,17 +64,23 @@ static class FixtureCleanupChecks
                 if (failure == "timeout") StandardFixtureHolder.Start(dotnet, unreadableDll, Path.Combine(root, "lock"), Path.Combine(frame, "fixed-holder"), evidence, 30, true);
             }
             catch (Exception error) when (error is IOException or TimeoutException) { File.WriteAllText(Path.Combine(evidence, failure + ".txt"), error.ToString()); }
-            finally { scope.Cleanup(true); }
+            catch (Exception error) { scopeFailure = error; throw; }
+            finally
+            {
+                try { scope.Cleanup(true); }
+                catch (Exception error) when (scopeFailure is not null) { throw new AggregateException("The fixture cleanup checks failed and their cleanup was not complete.", scopeFailure, error); }
+            }
             if(failure=="timeout")Check(Probed(Path.Combine(frame,"fixed-holder")).Contains("System.UnauthorizedAccessException"),"Fixed exact timeout reaches the same unreadable DLL");
             Check(!Directory.Exists(root) && key.GetValue(PolicyRootSecurity.MarkerName(root)) is null && key.GetValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix) is null && Snapshot() == before, failure + " restores exact owned fields and preserves all siblings");
         }
-        var copied=Path.Combine(Path.GetDirectoryName(dll)!,"owned-copy.exe");var copy=new FixtureCopy(Path.ChangeExtension(dll,".exe"),copied);copy.Create();try{var copiedStart=new ProcessStartInfo(copied){UseShellExecute=false,CreateNoWindow=true};copiedStart.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);copiedStart.ArgumentList.Add("--cleanup-sentinel");copiedStart.ArgumentList.Add(frame);using(var copyProcess=Process.Start(copiedStart)!){using var copyOwned=FixtureProcess.Started(copyProcess,evidence);try{Check(!copyProcess.HasExited,"Held native copy remains executable");}finally{copyOwned.Stop();}}Reject(()=>{try{File.WriteAllText(copied,"foreign");}catch(IOException error){throw new InvalidDataException("Held file excludes foreign writer",error);}},"Held native fixture copy refuses foreign replacement");}finally{copy.Remove();}Check(!File.Exists(copied),"Owned copied executable is removed through its held native file handle");
+        var copied=Path.Combine(Path.GetDirectoryName(dll)!,"owned-copy.exe");var copy=new FixtureCopy(Path.ChangeExtension(dll,".exe"),copied);copy.Create();try{var copiedStart=new ProcessStartInfo(copied){UseShellExecute=false,CreateNoWindow=true};copiedStart.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);copiedStart.ArgumentList.Add("--cleanup-sentinel");copiedStart.ArgumentList.Add(frame);using(var copyProcess=Process.Start(copiedStart)!){using var copyOwned=FixtureProcess.Started(copyProcess,evidence);Exception? copyFailure=null;try{Check(!copyProcess.HasExited,"Held native copy remains executable");}catch (Exception error) { copyFailure = error; throw; }finally{try{copyOwned.Stop();}catch (Exception error) when (copyFailure is not null) { throw new AggregateException("The fixture cleanup checks failed and their cleanup was not complete.", copyFailure, error); }}}Reject(()=>{try{File.WriteAllText(copied,"foreign");}catch(IOException error){throw new InvalidDataException("Held file excludes foreign writer",error);}},"Held native fixture copy refuses foreign replacement");}finally{copy.Remove();}Check(!File.Exists(copied),"Owned copied executable is removed through its held native file handle");
         var priorCopy=Path.Combine(frame,"prior-copy.exe");File.WriteAllText(priorCopy,"prior");try{try{new FixtureCopy(dll,priorCopy).Create();throw new Exception("Copy collision was accepted");}catch(System.ComponentModel.Win32Exception){Check(File.ReadAllText(priorCopy)=="prior","Preexisting launcher copy collision preserves original bytes");}}finally{File.Delete(priorCopy);}
         var partialCopy=Path.Combine(frame,"partial-copy.exe");var brokenCopy=new FixtureCopy(Path.Combine(frame,"absent-copy-source"),partialCopy);try{try{brokenCopy.Create();throw new Exception("Absent copy source accepted");}catch(FileNotFoundException){Check(File.Exists(partialCopy),"Partial native copy failure retains exact owned destination handle");}}finally{brokenCopy.Remove();}Check(!File.Exists(partialCopy),"Partial native copy is removed without touching other files");
         var readable=Path.Combine(frame,"readable-holder-source");Directory.CreateDirectory(readable);var readAcl=new DirectoryInfo(readable).GetAccessControl();readAcl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid),FileSystemRights.ReadAndExecute,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(readable).SetAccessControl(readAcl);foreach(var file in Directory.GetFiles(Path.GetDirectoryName(dll)!))File.Copy(file,Path.Combine(readable,Path.GetFileName(file)));
         var successfulDir=Path.Combine(frame,"successful-holder");using(var held=StandardFixtureHolder.Start(dotnet,Path.Combine(readable,Path.GetFileName(dll)),Path.Combine(successfulDir,"lock"),successfulDir,evidence,30,true)){try{Check(!held.Wait(0) && File.Exists(Path.Combine(successfulDir,"holder-ready.json")),"Actual standard holder is bound by native handle creation image command and token");StandardFixtureHolder.SignalStop(successfulDir);Check(held.Wait(RooIndustriesJobChild.ChildDeadline),"Bound standard holder exits gracefully and releases lock"+(held.Wait(0)?"":" (still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s)"));}finally{held.Stop();}}Check(!File.Exists(Path.Combine(successfulDir,"lock")),"Bound holder leaves no native file lock");
         var sentinelInfo = new ProcessStartInfo(dotnet) { UseShellExecute = false, CreateNoWindow = true }; sentinelInfo.ArgumentList.Add(dll); sentinelInfo.ArgumentList.Add("--cleanup-sentinel"); sentinelInfo.ArgumentList.Add(frame);var privateArgument="roo-private-sentinel-"+Guid.NewGuid().ToString("N");sentinelInfo.ArgumentList.Add(privateArgument);
         using var sentinel = Process.Start(sentinelInfo)!; using var owned = FixtureProcess.Started(sentinel, evidence,false);
+        Exception? sentinelFailure = null;
         try
         {
         File.WriteAllText(Path.Combine(evidence, "forged-ready.json"), JsonSerializer.Serialize(new { pid = sentinel.Id, administrator = false, creationTimeFileTimeUtc = owned.Creation.ToString() }));
@@ -85,7 +105,7 @@ static class FixtureCleanupChecks
         foreach(var status in new[]{"stopped","stoppedWithErrors"}){
             var recoveredRoot=NewRoot();var recoveredScope=new FixtureScope(recoveredRoot,evidence);recoveredScope.Secure(()=>{Directory.CreateDirectory(recoveredRoot);Mark(recoveredRoot);});
             var hostInfo=new ProcessStartInfo(Path.ChangeExtension(dll,".exe")){UseShellExecute=false,CreateNoWindow=true};hostInfo.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);hostInfo.ArgumentList.Add("run");hostInfo.ArgumentList.Add(Path.Combine(recoveredRoot,"request.json"));
-            using(var host=Process.Start(hostInfo)!){using var hostOwned=FixtureProcess.Started(host,evidence);try{
+            using(var host=Process.Start(hostInfo)!){using var hostOwned=FixtureProcess.Started(host,evidence);Exception? hostFailure=null;try{
                 var identity=new RunningProcess(host.Id,hostOwned.Creation.ToString(),Path.ChangeExtension(dll,".exe"));var journal=Path.Combine(recoveredRoot,"gpu-journal.json");
                 void Save(string fieldStatus,string journalStatus,RunningProcess? gameIdentity=null,bool hasJournal=true){var game=gameIdentity??identity;OperationFiles.Write(journal,new{status=journalStatus,preview=new{identity=game}});OperationFiles.Write(Path.Combine(recoveredRoot,"session.json"),new {status,registryStatus="restored",jobStatus="cleared",host=identity,errors=status=="stoppedWithErrors"?new[]{"Native restoration needs reconciliation: gpuPriority"}:Array.Empty<string>(),games=new[]{new{identity=game,fields=new[]{new{name="gpuPriority",route="native",status=fieldStatus,journalPath=hasJournal?journal:null}}}}});}
                 Save("restored","restored");Reject(()=>recoveredScope.Cleanup(true),status+" live native host prevents deletion");Check(!host.HasExited && Directory.Exists(recoveredRoot),status+" active native host and recovery evidence survive");hostOwned.Stop();
@@ -94,11 +114,11 @@ static class FixtureCleanupChecks
                 Save("restored","restored",hasJournal:false);Reject(()=>recoveredScope.Cleanup(true),status+" restored field without its native journal preserves recovery");
                 Save("restored","restored",new RunningProcess(sentinel.Id,owned.Creation.ToString(),dotnet));Reject(()=>recoveredScope.Cleanup(true),status+" live exact native game actor preserves recovery");Check(!sentinel.HasExited && Directory.Exists(recoveredRoot),status+" live unrelated sentinel and fixture survive actor refusal");
                 Save("restored","restored");recoveredScope.Cleanup(true);Check(!Directory.Exists(recoveredRoot),status+" terminal native host and restored field/journal allow exact fixture cleanup");
-            }finally{hostOwned.Stop();}}
+            }catch (Exception error) { hostFailure = error; throw; }finally{try{hostOwned.Stop();}catch (Exception error) when (hostFailure is not null) { throw new AggregateException("The fixture cleanup checks failed and their cleanup was not complete.", hostFailure, error); }}}
         }
         var watchRoot=NewRoot();var watchScope=new FixtureScope(watchRoot,evidence);watchScope.Secure(()=>{Directory.CreateDirectory(watchRoot);Mark(watchRoot);});
         var watchInfo=new ProcessStartInfo(Path.ChangeExtension(dll,".exe")){UseShellExecute=false,CreateNoWindow=true};watchInfo.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);watchInfo.ArgumentList.Add("watch");watchInfo.ArgumentList.Add(Path.Combine(watchRoot,"watch-request.json"));
-        using(var watcher=Process.Start(watchInfo)!){using var watchOwned=FixtureProcess.Started(watcher,evidence);try{var native=new RunningProcess(watcher.Id,watchOwned.Creation.ToString(),Path.ChangeExtension(dll,".exe"));OperationFiles.Write(Path.Combine(watchRoot,"watch.json"),new ProtectedWatchReady(OperationOwner.Current(),Guid.NewGuid().ToString("N"),native,native,true));Reject(()=>FixtureScope.AwaitRecovery(watchRoot,evidence),"Held live recovery watcher times out without termination");Check(!watcher.HasExited && File.Exists(Path.Combine(watchRoot,"watch.json")),"Live recovery watcher and exact evidence survive timeout");}finally{watchOwned.Stop();}}
+        using(var watcher=Process.Start(watchInfo)!){using var watchOwned=FixtureProcess.Started(watcher,evidence);Exception? watchFailure=null;try{var native=new RunningProcess(watcher.Id,watchOwned.Creation.ToString(),Path.ChangeExtension(dll,".exe"));OperationFiles.Write(Path.Combine(watchRoot,"watch.json"),new ProtectedWatchReady(OperationOwner.Current(),Guid.NewGuid().ToString("N"),native,native,true));Reject(()=>FixtureScope.AwaitRecovery(watchRoot,evidence),"Held live recovery watcher times out without termination");Check(!watcher.HasExited && File.Exists(Path.Combine(watchRoot,"watch.json")),"Live recovery watcher and exact evidence survive timeout");}catch (Exception error) { watchFailure = error; throw; }finally{try{watchOwned.Stop();}catch (Exception error) when (watchFailure is not null) { throw new AggregateException("The fixture cleanup checks failed and their cleanup was not complete.", watchFailure, error); }}}
         watchScope.Cleanup(true);
         var changedTimeRoot=NewRoot();var changedTime=new FixtureScope(changedTimeRoot,evidence);changedTime.Secure(()=>{Directory.CreateDirectory(changedTimeRoot);Mark(changedTimeRoot);});var changedTimeName=PolicyRootSecurity.MarkerName(changedTimeRoot)+PolicyRootSecurity.ProtectedAtSuffix;var oldTime=key.GetValue(changedTimeName)!;key.SetValue(changedTimeName,"foreign-time",RegistryValueKind.String);Reject(()=>changedTime.Cleanup(true),"Foreign timestamp kind/value preserves both markers and tree");Check(Equals(key.GetValue(changedTimeName),"foreign-time") && Equals(key.GetValue(PolicyRootSecurity.MarkerName(changedTimeRoot)),sid),"Timestamp conflict cannot partially delete owner");key.SetValue(changedTimeName,oldTime,RegistryValueKind.QWord);changedTime.Cleanup(true);
         var heldRoot=NewRoot();var heldScope=new FixtureScope(heldRoot,evidence);heldScope.Secure(()=>{Directory.CreateDirectory(heldRoot);Mark(heldRoot);});var heldPath=Path.Combine(heldRoot,"held-recovery.txt");using(var heldFile=new FileStream(heldPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){Reject(()=>heldScope.Cleanup(true),"Native held file prevents tree deletion and cleanup failure is surfaced");Check(Directory.Exists(heldRoot) && File.Exists(heldPath),"Held recovery bytes survive failed directory deletion");}heldScope.Cleanup(true);
@@ -109,7 +129,12 @@ static class FixtureCleanupChecks
         Check(!Directory.GetDirectories(frame, "case-*").Any() && !Directory.Exists(legacy), "Zero disposable root leftovers");
         File.WriteAllText(Path.Combine(frame, "cleanup-result.json"), JsonSerializer.Serialize(new { passed = checks.Count, checks, sentinel = new {pid=sentinel.Id,creationTimeFileTimeUtc=owned.Creation.ToString()}, sentinelExited = sentinel.HasExited, registryEqual = before == after, roots = Directory.GetDirectories(frame, "case-*"), sourceHash = OperationFiles.HashFile(dll), unreadableSourceHash = OperationFiles.HashFile(unreadableDll) }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        finally { owned.Stop(); }
+        catch (Exception error) { sentinelFailure = error; throw; }
+        finally
+        {
+            try { owned.Stop(); }
+            catch (Exception error) when (sentinelFailure is not null) { throw new AggregateException("The fixture cleanup checks failed and their cleanup was not complete.", sentinelFailure, error); }
+        }
     }
     internal static void Sentinel() { Thread.Sleep(RooIndustriesJobChild.ChildDeadline * 2); }
 }

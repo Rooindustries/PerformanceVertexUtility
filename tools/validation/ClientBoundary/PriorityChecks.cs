@@ -42,6 +42,7 @@ static class PriorityChecks
     public static void Run()
     {
         var live = new List<Process>();
+        Exception? failure = null;
         try
         {
             using var root = Sleeper(); live.Add(root);
@@ -111,7 +112,17 @@ static class PriorityChecks
                 Stop(late);
             }
         }
-        finally { foreach (var process in live) { Stop(process); process.Dispose(); } }
+        catch (Exception error) { failure = error; throw; }
+        finally
+        {
+            Exception? stop = null;
+            foreach (var process in live)
+            {
+                try { Stop(process); } catch (Exception error) { stop ??= error; }
+                process.Dispose();
+            }
+            if (stop is not null) throw failure is null ? stop : new AggregateException("The priority checks failed and their cleanup was not complete.", failure, stop);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]

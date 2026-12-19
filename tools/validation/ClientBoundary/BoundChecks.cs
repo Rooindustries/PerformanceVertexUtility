@@ -217,6 +217,7 @@ static class BoundChecks
                     _ => false,
                 };
             }
+            Exception? mutationFailure = null;
             try
             {
                 if (action == "process-restore") await service.ApplyControlsAsync(review);
@@ -243,10 +244,19 @@ static class BoundChecks
                 Console.WriteLine($"{action}: retryDone={done}, retryError={retryError?.GetType().Name ?? "none"}, retryState={retryState}, recoveryPointerAfter={pointerAfter}, newHelper={matching}, changing={DataGeneration.Changing}, result={retried.ValueKind}");
                 return TimedOut(error) && value.ValueKind == JsonValueKind.Undefined && gone && preserved && pointer && backup && released && done && retryError is null && retryState && pointerAfter && matching && !DataGeneration.Changing;
             }
+            catch (Exception error)
+            {
+                mutationFailure = error;
+                throw;
+            }
             finally
             {
-                KillTree(Path.Combine(state, "host-pids.txt"));
-                if (File.Exists(journal)) engine.Restore(journal);
+                try
+                {
+                    KillTree(Path.Combine(state, "host-pids.txt"));
+                    if (File.Exists(journal)) engine.Restore(journal);
+                }
+                catch (Exception error) when (mutationFailure is not null) { throw new AggregateException("The mutation check failed and its cleanup was not complete.", mutationFailure, error); }
             }
         }
         catch (Exception error) { failure = error; throw; }
@@ -275,6 +285,7 @@ static class BoundChecks
                 saved.Changes.Single().Status = intent;
                 OperationFiles.Write(journal, saved);
             }
+            Exception? intentFailure = null;
             try
             {
                 await service.ApplyControlsAsync(review);
@@ -323,14 +334,23 @@ static class BoundChecks
                 Console.WriteLine("changed reviewed bytes: refused=" + (done && error is InvalidOperationException));
                 return done && error is InvalidOperationException && !DataGeneration.Changing;
             }
+            catch (Exception error)
+            {
+                intentFailure = error;
+                throw;
+            }
             finally
             {
-                OperationFiles.Write(preview, plan);
-                if (File.Exists(journal))
+                try
                 {
-                    Seed("applied", "restoreIntent", "BelowNormal");
-                    engine.Restore(journal);
+                    OperationFiles.Write(preview, plan);
+                    if (File.Exists(journal))
+                    {
+                        Seed("applied", "restoreIntent", "BelowNormal");
+                        engine.Restore(journal);
+                    }
                 }
+                catch (Exception error) when (intentFailure is not null) { throw new AggregateException("The engine intents check failed and its cleanup was not complete.", intentFailure, error); }
             }
         }
         catch (Exception error) { failure = error; throw; }
@@ -413,12 +433,22 @@ static class BoundChecks
                 File.WriteAllText(Path.Combine(state, "host-hang"), "");
                 var service = Service(state);
                 service.HostReadTimeout = Timeout.InfiniteTimeSpan;
+                Exception? hungFailure = null;
                 try
                 {
                     var (_, _, finished) = await HungCall(state, () => service.ReadRulesAsync());
                     return !finished && await TreeGone(Path.Combine(state, "host-pids.txt")) && !DataGeneration.Changing;
                 }
-                finally { KillTree(Path.Combine(state, "host-pids.txt")); }
+                catch (Exception error)
+                {
+                    hungFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    try { KillTree(Path.Combine(state, "host-pids.txt")); }
+                    catch (Exception error) when (hungFailure is not null) { throw new AggregateException("The bound check failed and its cleanup was not complete.", hungFailure, error); }
+                }
             });
             await Scenario("An ordinary Host read that hangs is bounded, its process tree exits, and retry succeeds", async () =>
             {
@@ -426,6 +456,7 @@ static class BoundChecks
                 var hang = Path.Combine(state, "host-hang");
                 File.WriteAllText(hang, "");
                 var service = Service(state);
+                Exception? readFailure = null;
                 try
                 {
                     var (first, _, finished) = await HungCall(state, () => service.ReadRulesAsync());
@@ -436,7 +467,16 @@ static class BoundChecks
                     var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log"));
                     return TimedOut(first) && gone && retried && second is null && rules is { Length: 0 } && calls.Length == 2 && !DataGeneration.Changing;
                 }
-                finally { KillTree(Path.Combine(state, "host-pids.txt")); }
+                catch (Exception error)
+                {
+                    readFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    try { KillTree(Path.Combine(state, "host-pids.txt")); }
+                    catch (Exception error) when (readFailure is not null) { throw new AggregateException("The bound check failed and its cleanup was not complete.", readFailure, error); }
+                }
             });
             foreach (var action in new[] { "process-apply", "process-restore", "rule-save", "rule-delete", "cleanup-batch-cancel", "tweak-custom-import" })
                 await Scenario("mutation " + action + " times out after a durable commit, preserves state and retries", () => Mutation(action));

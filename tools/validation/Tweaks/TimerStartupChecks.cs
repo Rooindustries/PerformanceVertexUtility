@@ -241,7 +241,7 @@ static class TimerStartupChecks
                 finally { Marshal.FinalReleaseComObject(registered); }
             }
             try { var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
-            Marshal.FinalReleaseComObject(scheduler);
+            try { Marshal.FinalReleaseComObject(scheduler); } catch (Exception error) { leftovers.Add(error); }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (leftovers.Count != 0) throw new AggregateException("Startup validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
@@ -338,8 +338,8 @@ static class TimerStartupChecks
         catch (Exception error) { reuseFailure = error; throw; }
         finally
         {
-            hook.SetValue(null, null);
             var leftovers = new List<Exception>();
+            try { hook.SetValue(null, null); } catch (Exception error) { leftovers.Add(error); }
             try { if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } } catch (Exception error) { leftovers.Add(error); }
             try { File.Delete(Path.Combine(control, "startup-worker-fixture.txt")); } catch (Exception error) { leftovers.Add(error); }
             try { File.Delete(Path.Combine(control, "startup-worker-probe.json")); } catch (Exception error) { leftovers.Add(error); }
