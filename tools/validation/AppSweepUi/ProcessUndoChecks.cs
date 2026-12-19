@@ -19,6 +19,7 @@ static class ProcessUndoChecks
         Directory.CreateDirectory(root);
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
             ?? throw new InvalidOperationException("The fixture did not start.");
+        var stuck = false;
         try
         {
             probe.PriorityClass = ProcessPriorityClass.Normal;
@@ -154,9 +155,10 @@ static class ProcessUndoChecks
             App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null; App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
             App.Operations.CpuPointer = null;
             App.Operations.CpuApplyError = null;
-            if (!probe.HasExited) { probe.Kill(); probe.WaitForExit(); }
+            if (!probe.HasExited) { probe.Kill(); stuck = !probe.WaitForExit(10000); }
             Directory.Delete(root, true);
         }
+        if (stuck) throw new TimeoutException("The PING fixture " + probe.Id + " was still running 10 s after it was ended");
     }
 
     public static void WithoutBasePriority(string[] args)
@@ -210,10 +212,12 @@ static class ProcessUndoChecks
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
             var error = child.StandardError.ReadToEndAsync();
-            if (!child.WaitForExit(120000)) { child.Kill(); throw new TimeoutException(Path.GetFileName(file) + " did not finish."); }
+            if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { child.Kill(true); throw new TimeoutException(Path.GetFileName(file) + " " + (child.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
             return output.Result + error.Result;
         }
         string Child(params string[] args) => Run(Environment.ProcessPath!, ["without-base-priority", .. args]);
+        var stuck = "";
+        var failed = false;
         try
         {
             var governed = Start("roo-industries-governed-" + Guid.NewGuid().ToString("N")[..8]);
@@ -364,19 +368,25 @@ static class ProcessUndoChecks
                 "A governor pass and Restore preserve the damaged backup and pointer, name the missing start time and keep Undo"
                 + " | kept after pass " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
         }
+        catch
+        {
+            failed = true;
+            throw;
+        }
         finally
         {
             App.Operations.GovernorRead = null; App.Operations.RetryRestore = retry; App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null;
             App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
             App.Live.ProcessRestore = null; App.Live.ProcessProfileRecovery = null; App.Live.Classification = null;
-            foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); fixture.WaitForExit(); }
-            Directory.Delete(root, true);
+            foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); if (!fixture.WaitForExit(10000)) stuck += " " + fixture.Id; }
+            if (stuck.Length == 0) Directory.Delete(root, true);
             if (secured is not null)
             {
                 using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured), false);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured) + PolicyRootSecurity.ProtectedAtSuffix, false);
             }
+            if (stuck.Length != 0 && !failed) throw new TimeoutException("The PING fixtures" + stuck + " were still running 10 s after they were ended, so " + root + " was left");
         }
         check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
     }

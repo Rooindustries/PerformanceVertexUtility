@@ -1650,9 +1650,9 @@ static class BugReportChecks
         var script = Path.Combine(folder, "diskpart-" + Guid.NewGuid().ToString("N") + ".txt");
         File.WriteAllLines(script, lines);
         using var run = Process.Start(new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"") { RedirectStandardOutput = true, UseShellExecute = false })!;
-        var output = run.StandardOutput.ReadToEnd();
-        run.WaitForExit();
-        if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.ReplaceLineEndings(" "));
+        var output = run.StandardOutput.ReadToEndAsync();
+        if (!run.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { run.Kill(true); throw new TimeoutException("diskpart " + (run.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s")); }
+        if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.Result.ReplaceLineEndings(" "));
     }
 
     private static void GovernorRotation(Action<bool, string> check, string root, ref bool kept)
