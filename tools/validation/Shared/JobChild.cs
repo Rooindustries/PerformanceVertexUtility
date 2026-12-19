@@ -296,8 +296,10 @@ public sealed class RooIndustriesJobChild : IDisposable
         var running = !child.HasExited;
         if (running) child.Kill(true);
         var exited = child.WaitForExit(10000);
-        var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + (child.StartInfo.RedirectStandardOutput ? child.StandardOutput.ReadToEnd() : ""), TaskScheduler.Default);
-        var error = child.StartInfo.RedirectStandardError ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
+        ProcessStartInfo? start;
+        try { start = child.StartInfo; } catch (InvalidOperationException) { start = null; }
+        var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + (start?.RedirectStandardOutput == true ? child.StandardOutput.ReadToEnd() : ""), TaskScheduler.Default);
+        var error = start?.RedirectStandardError == true ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
         var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
         return (!exited ? "still running 10 s after it was ended" : (running ? "ended while still running, exit " : "exit ") + child.ExitCode) + ": " + said;
     }
