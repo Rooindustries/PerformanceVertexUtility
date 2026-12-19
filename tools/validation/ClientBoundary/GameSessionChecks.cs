@@ -207,12 +207,13 @@ static class GameSessionChecks
                     try { if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } }
                     catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
                     game?.Dispose(); launcher?.Dispose();
-                    try { File.Delete(launcherPath); } catch (Exception error) { stuck += " Removing the launcher copy failed: " + error.Message; }
-                    if (stuck.Length != 0)
+                    var cleanupFailures = new List<Exception>();
+                    try { File.Delete(launcherPath); } catch (Exception error) { cleanupFailures.Add(error); }
+                    if (stuck.Length != 0) cleanupFailures.Insert(0, new TimeoutException(stuck.Trim()));
+                    if (cleanupFailures.Count != 0)
                     {
-                        var stuckFailure = new TimeoutException(stuck.Trim());
-                        if (recoveryFailure is null) throw stuckFailure;
-                        throw new AggregateException("The game session could not be stopped or recovered, and the fixture was still running or its copy was not removed.", recoveryFailure, stuckFailure);
+                        if (recoveryFailure is null && cleanupFailures.Count == 1) throw cleanupFailures[0];
+                        throw new AggregateException("The game session could not be stopped or recovered, and the fixture was still running or its copy was not removed.", recoveryFailure is null ? cleanupFailures : cleanupFailures.Prepend(recoveryFailure));
                     }
                 }
                 if (review is not null && Directory.Exists(review.SessionRoot))

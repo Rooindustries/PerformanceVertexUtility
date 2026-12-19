@@ -79,8 +79,10 @@ static class CpuPanelChecks
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
             var lease = typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic);
-            (lease?.GetValue(operations) as IDisposable)?.Dispose();
-            if (!probe.HasExited) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The CPU panel probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); }
+            try { (lease?.GetValue(operations) as IDisposable)?.Dispose(); }
+            catch (Exception cleanup) { Soft(false, "The CPU panel check could not release its storage lease: " + cleanup.GetType().Name + ": " + cleanup.Message); }
+            try { if (!probe.HasExited) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The CPU panel probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } }
+            catch (Exception cleanup) { Soft(false, "The CPU panel probe was not ended: " + cleanup.GetType().Name + ": " + cleanup.Message); }
         }
     }
 }

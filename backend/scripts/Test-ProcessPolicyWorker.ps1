@@ -85,7 +85,7 @@ function Invoke-Cleanup($Original,[scriptblock]$Cleanup){
 function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseconds=50){
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while($true){
-        $met=$false;try {$met=[bool](& $Condition)} catch {}
+        $met=[bool](& $Condition)
         if($met){break}
         if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null}
         Start-Sleep -Milliseconds $PollMilliseconds
@@ -143,7 +143,7 @@ function Wait-Governor([string]$Missed,[scriptblock]$Condition,[Diagnostics.Proc
     $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew()
     $sample=try {Get-CpuSample $Governor} catch {$_}
     while($true){
-        $met=$false;try {$met=[bool](& $Condition)} catch {}
+        $met=[bool](& $Condition)
         $Governor.Refresh();$used=($Governor.TotalProcessorTime-$start).TotalSeconds;$wall=$clock.Elapsed.TotalSeconds
         $limit=if($used -ge 1){'its 1 s governor processor-time budget'}elseif($wall -ge 30){'its 30 s wall-clock cap'}
         if($limit){
