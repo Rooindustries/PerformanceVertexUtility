@@ -165,8 +165,8 @@ static class LaunchProfileChecks
         }
         async Task CloseLauncher(Process launcher)
         {
-            File.WriteAllText(Path.Combine(launchers.Single(item => item.Process == launcher).Root, "stop-launcher"), "");
-            if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")"); }
+            try { File.WriteAllText(Path.Combine(launchers.Single(item => item.Process == launcher).Root, "stop-launcher"), ""); launcher.WaitForExit(15000); }
+            finally { if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")"); } }
             await Task.Delay(500);
         }
         async Task<GameSessionEntry[]> Sessions() => await App().ReadGameSessionsAsync();
@@ -195,7 +195,7 @@ static class LaunchProfileChecks
             var worker = Process.GetProcessById(OperationFiles.Read<ProtectedSessionState>(Path.Combine(sessionRoot, "session.json")).Host.ProcessId);
             var watcher = Process.GetProcessById(OperationFiles.Read<ProtectedWatchReady>(Path.Combine(sessionRoot, "watch.json")).Watcher.ProcessId);
             Check(NtSuspendProcess(worker.Handle) == 0 && NtSuspendProcess(watcher.Handle) == 0, "The session worker and its watcher are frozen together, like a power loss");
-            worker.Kill(); watcher.Kill();
+            try { worker.Kill(); } finally { watcher.Kill(); }
             if (!worker.WaitForExit(10000) | !watcher.WaitForExit(10000)) throw new TimeoutException("The session worker " + worker.Id + " or its watcher " + watcher.Id + " was still running 10 s after they were ended");
         }
         async Task<Process> Game(Process? launcher, bool failReadiness = false, string mode = "none", string? launchPath = null)
@@ -1112,12 +1112,12 @@ static class LaunchProfileChecks
             });
             foreach (var (game, folder, _) in games) Clean(() =>
             {
-                try { if (!game.HasExited) { File.WriteAllText(Path.Combine(folder, "stop"), ""); if (!game.WaitForExit(10000)) { game.Kill(); if (!game.WaitForExit(10000)) throw new TimeoutException("The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")"); } } }
+                try { if (!game.HasExited) try { File.WriteAllText(Path.Combine(folder, "stop"), ""); game.WaitForExit(10000); } finally { if (!game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) throw new TimeoutException("The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")"); } } }
                 finally { game.Dispose(); }
             });
             foreach (var (launcher, folder, _) in launchers) Clean(() =>
             {
-                try { if (!launcher.HasExited) { File.WriteAllText(Path.Combine(folder, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")"); } } }
+                try { if (!launcher.HasExited) try { File.WriteAllText(Path.Combine(folder, "stop-launcher"), ""); launcher.WaitForExit(15000); } finally { if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")"); } } }
                 finally { launcher.Dispose(); }
             });
             await Task.Delay(1000);

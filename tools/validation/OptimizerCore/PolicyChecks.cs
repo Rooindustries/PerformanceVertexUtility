@@ -18,10 +18,11 @@ static class PolicyChecks
                 RooIndustriesJobChild.Line(process, "The policy fixture", "ready");
                 return process;
             }
-            catch
+            catch (Exception error)
             {
-                if (!process.HasExited) process.Kill();
-                process.WaitForExit(10000); process.Dispose();
+                try { if (!process.HasExited) process.Kill(); if (!process.WaitForExit(10000)) throw new TimeoutException("The policy fixture " + process.Id + " did not exit 10 s after it was ended."); }
+                catch (Exception cleanup) { throw new AggregateException("The policy fixture failed and was not ended.", error, cleanup); }
+                finally { process.Dispose(); }
                 throw;
             }
         }
@@ -52,7 +53,7 @@ static class PolicyChecks
             host.Tick();
             check(first.Instances.Count(instance => instance.Status == "active") == 3 && first.Instances.Select(instance => instance.Field).Distinct().Count() == 3 && Oracle.Gpu(probe.Handle) == gpu, "Repeated policy polling retains one healthy operation per field with the independently observed GPU priority");
             var oldId = probe.Id;
-            probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose();
+            probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose(); probe = null;
             probe = StartProbe();
             var relaunchedOriginal = Oracle.Memory(probe.Handle);
             var relaunchedGpu = Oracle.Gpu(probe.Handle);
@@ -102,7 +103,7 @@ static class PolicyChecks
         finally
         {
             var leftovers = new List<Exception>();
-            try { if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+            try { if (probe is not null) try { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } finally { probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
             try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             try { using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true); markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false); markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false); } catch (Exception error) { leftovers.Add(error); }
             if (leftovers.Count != 0) throw new AggregateException("Policy validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));

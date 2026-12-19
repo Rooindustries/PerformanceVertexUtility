@@ -332,7 +332,7 @@ catch (Exception error) { failure = error; throw; }
 finally
 {
     var leftovers = new List<Exception>();
-    try { if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ")."); probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+    try { if (probe is not null) try { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ")."); } finally { probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
     try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
     if (leftovers.Count != 0) throw new AggregateException("Core validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
 }
