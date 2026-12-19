@@ -170,6 +170,21 @@ static class DataRootHarness
         return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
+    public static bool Reached(WaitHandle ready, Process child, int timeout = 180000)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!ready.WaitOne(50))
+            if (child.HasExited || clock.ElapsedMilliseconds > timeout) return false;
+        return !child.HasExited;
+    }
+
+    public static string Ended(Process child)
+    {
+        var running = !child.HasExited;
+        if (running) { child.Kill(true); child.WaitForExit(); }
+        return (running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + (child.StandardOutput.ReadToEnd() + " " + child.StandardError.ReadToEnd()).Trim();
+    }
+
     public static string Standard(params string[] args)
     {
         var result = Path.Combine(Local, "RooIndustriesDataFix-std-" + Guid.NewGuid().ToString("N") + ".txt");

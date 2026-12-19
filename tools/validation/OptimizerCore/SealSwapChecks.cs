@@ -17,7 +17,7 @@ static class SealSwapChecks
         var ready = env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = name + "-" + env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"];
         using var reached = new EventWaitHandle(false, EventResetMode.ManualReset, ready);
         var child = H.Start(["--child-secure-data", root], env);
-        paused = reached.WaitOne(TimeSpan.FromSeconds(40)) && !child.HasExited;
+        paused = H.Reached(reached, child);
         return child;
     }
 
@@ -45,14 +45,14 @@ static class SealSwapChecks
             child = Start(root, name, env, out var paused);
             if (at != "detached" && at != "sealed")
             {
-                if (!paused) { check(false, "The first migration pauses before the restart at " + at); return; }
+                if (!paused) { check(false, "The first migration pauses before the restart at " + at + " (" + H.Ended(child) + ")"); return; }
                 child.Kill(true); child.WaitForExit(); child.Dispose();
                 if (at == "folding") { Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "B.txt"), "B"); }
                 env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at;
                 child = Start(root, name, env, out paused);
             }
             var secure = Directory.GetDirectories(H.Local, name + ".secure-*");
-            if (!paused || child.HasExited || secure.Length != 1) { check(false, "The migration is paused at " + at); return; }
+            if (!paused || child.HasExited || secure.Length != 1) { check(false, "The migration is paused at " + at + " with " + secure.Length + " protected copies (" + H.Ended(child) + ")"); return; }
             var swapped = false;
             try { Directory.Move(secure[0], Path.Combine(H.Local, name + "-moved")); swapped = true; }
             catch (IOException) { swapped = false; }
