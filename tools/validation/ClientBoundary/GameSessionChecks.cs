@@ -197,7 +197,7 @@ static class GameSessionChecks
                     var stuck = "";
                     try { if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; } }
                     catch (Exception error) { stuck += " Ending the game fixture failed: " + error.Message; }
-                    try { if (launcher is not null && !launcher.HasExited) try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } finally { if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } }
+                    try { if (launcher is not null && !launcher.HasExited) { Exception? first = null; try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } catch (Exception error) { first = error; throw; } finally { try { if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } catch (Exception error) when (first is not null) { throw new AggregateException(first, error); } } } }
                     catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
