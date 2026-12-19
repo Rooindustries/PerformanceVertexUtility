@@ -283,7 +283,7 @@ static class ProcessEnvironmentReader
             for (var watch = Stopwatch.StartNew(); ; Thread.Sleep(50))
             {
                 try { bytes = Block(handle, id); break; }
-                catch (Win32Exception error) when (error.NativeErrorCode == 299 && watch.ElapsedMilliseconds < 2000 && WaitForSingleObject(handle, 0) == 258) { }
+                catch (Win32Exception error) when (error.NativeErrorCode == 299 && watch.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline &&WaitForSingleObject(handle, 0) == 258) { }
             }
             var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in Encoding.Unicode.GetString(bytes).Split('\0'))
