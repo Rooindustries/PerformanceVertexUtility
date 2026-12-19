@@ -39,6 +39,7 @@ static class StorageMeasurement
         var trials = new List<object>();
         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, priority, trials });
         Directory.CreateDirectory(root); Directory.CreateDirectory(evidence);
+        var leftovers = new List<Exception>();
         try
         {
             var foregroundExe = Path.Combine(root, "RooIndustriesIoForeground.exe");
@@ -61,14 +62,15 @@ static class StorageMeasurement
                     var store = new ProcessPolicyStore(Path.Combine(trialDirectory, "policies"));
                     var foregroundArgs = Arguments(foregroundFile, prefix, true, seconds);
                     var backgroundArgs = Arguments(backgroundFile, prefix, false, seconds);
-                    using var foreground = new CapturedProcess(foregroundExe, foregroundArgs);
-                    using var background = new CapturedProcess(backgroundExe, backgroundArgs);
-                    CapturedProcess? worker = null;
+                    CapturedProcess? foreground = null, background = null, worker = null;
                     var label = $"block-{block + 1:D2}-{(enabled ? "rule" : "normal")}";
                     var foregroundXml = Path.Combine(evidence, label + "-foreground.xml");
                     var backgroundXml = Path.Combine(evidence, label + "-background.xml");
+                    var failures = new List<Exception>();
                     try
                     {
+                        foreground = new CapturedProcess(foregroundExe, foregroundArgs);
+                        background = new CapturedProcess(backgroundExe, backgroundArgs);
                         foreground.Process.PriorityClass = ProcessPriorityClass.Normal;
                         background.Process.PriorityClass = ProcessPriorityClass.Normal;
                         IoPriority.Set(foreground.Process, 2); IoPriority.Set(background.Process, 2);
@@ -84,17 +86,17 @@ static class StorageMeasurement
                             OperationFiles.Write(request, new { schemaVersion = 1, repoRoot = repository, policyRoot = store.Root, confirm = true });
                             worker = new CapturedProcess(dotnet, [hostPath, "policy-run", request]);
                             var wait = Stopwatch.StartNew();
-                            while (IoPriority.Read(background.Process) != priority && wait.Elapsed < TimeSpan.FromSeconds(15))
+                            while (IoPriority.Read(background.Process) != priority && wait.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
                             {
                                 worker.RequireAlive(); Thread.Sleep(20);
                             }
                             if (IoPriority.Read(background.Process) != priority) throw new InvalidOperationException("The I/O rule was not independently observed.");
-                            store.RequestStop(); worker.Finish(8000); worker.Dispose(); worker = null;
+                            store.RequestStop(); worker.Finish(); worker.Dispose(); worker = null;
                             if (IoPriority.Read(background.Process) != 2 || store.Status().State?.Status != "stopped")
                                 throw new InvalidOperationException("The live I/O fixture did not restore its original priority.");
                             worker = new CapturedProcess(dotnet, [hostPath, "policy-run", request]);
                             wait.Restart();
-                            while (IoPriority.Read(background.Process) != priority && wait.Elapsed < TimeSpan.FromSeconds(15))
+                            while (IoPriority.Read(background.Process) != priority && wait.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
                             {
                                 worker.RequireAlive(); Thread.Sleep(20);
                             }
@@ -116,10 +118,10 @@ static class StorageMeasurement
                         }
                         foregroundIdentity.Verify(Identity(foreground.Process)); backgroundIdentity.Verify(Identity(background.Process));
                         stop.Set();
-                        foreground.Finish(10000); background.Finish(10000);
+                        foreground.Finish(); background.Finish();
                         if (worker is not null)
                         {
-                            store.RequestStop(); worker.Finish(8000);
+                            store.RequestStop(); worker.Finish();
                             var state = store.Status().State;
                             if (state?.Status != "stopped" || state.Instances.Any(instance => instance.Status is not ("restored" or "expired")))
                                 throw new InvalidOperationException("The I/O worker did not reconcile its exited fixture.");
@@ -139,18 +141,28 @@ static class StorageMeasurement
                         stop.Set(); start.Set();
                         if (worker is not null)
                         {
-                            try { if (!worker.Process.HasExited) store.RequestStop(); }
-                            finally { worker.Dispose(); }
+                            try { if (!worker.Process.HasExited) store.RequestStop(); } catch (Exception error) { failures.Add(error); }
+                            try { worker.Dispose(); } catch (Exception error) { failures.Add(error); }
                         }
-                        if (!File.Exists(foregroundXml) && foreground.Process.WaitForExit(5000)) File.WriteAllText(foregroundXml, foreground.Output);
-                        if (!File.Exists(backgroundXml) && background.Process.WaitForExit(5000)) File.WriteAllText(backgroundXml, background.Output);
+                        foreach (var (fixture, xml) in new[] { (foreground, foregroundXml), (background, backgroundXml) })
+                        {
+                            if (fixture is null) continue;
+                            try { if (!File.Exists(xml) && fixture.Process.WaitForExit(RooIndustriesJobChild.ChildDeadline)) File.WriteAllText(xml, fixture.Output); }
+                            catch (Exception error) { failures.Add(error); }
+                            try { fixture.Dispose(); } catch (Exception error) { failures.Add(error); }
+                        }
                     }
+                    if (failures.Count != 0) throw new AggregateException("Fixture shutdown was not clean.", failures);
                 }
             }
             if (OperationFiles.HashFile(foregroundFile) != hashes[0] || OperationFiles.HashFile(backgroundFile) != hashes[1])
                 throw new InvalidDataException("A read-only workload changed its disposable file contents.");
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+        }
+        if (leftovers.Count != 0) throw new AggregateException("Measurement cleanup was not complete.", leftovers);
         OperationFiles.Write(output, new
         {
             schemaVersion = 1, status = "completed", measuredAtUtc = DateTime.UtcNow, machine = Environment.MachineName,
@@ -227,16 +239,20 @@ sealed class CapturedProcess : IDisposable
         _output = Process.StandardOutput.ReadToEndAsync(); _errors = Process.StandardError.ReadToEndAsync();
     }
     public void RequireAlive() { if (Process.HasExited) throw new InvalidOperationException(Path.GetFileName(Process.StartInfo.FileName) + " exited early with code " + Process.ExitCode + ": " + _errors.GetAwaiter().GetResult()); }
-    public void Finish(int milliseconds)
+    public void Finish()
     {
-        if (!Process.WaitForExit(milliseconds)) throw new TimeoutException("Measurement process did not exit in time.");
+        if (!Process.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+        {
+            Process.Kill(true);
+            throw new TimeoutException("Measurement process did not exit in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (Process.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([_output, _errors], 10000) ? _output.Result + " " + _errors.Result : "its output stayed open for 10 s"));
+        }
         if (Process.ExitCode != 0) throw new InvalidOperationException("Measurement process exit " + Process.ExitCode + ": " + _errors.GetAwaiter().GetResult());
     }
     public void Dispose()
     {
         try
         {
-            if (!Process.HasExited && !Process.WaitForExit(10000)) { Process.Kill(); if (!Process.WaitForExit(10000)) throw new TimeoutException("Owned measurement process did not terminate."); }
+            if (!Process.HasExited && !Process.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { Process.Kill(true); if (!Process.WaitForExit(10000)) throw new TimeoutException("Owned measurement process was still running 10 s after it was ended."); }
         }
         finally { Process.Dispose(); }
     }
