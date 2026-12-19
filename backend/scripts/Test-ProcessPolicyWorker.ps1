@@ -116,13 +116,31 @@ function Reap-WorkerProcess($Run){
         if(-not $Run.Process.WaitForExit(10000)){throw 'The policy worker child did not exit after termination.'}
     }
 }
+function Get-CpuSample([Diagnostics.Process]$Governor){
+    $Governor.Refresh();$idle=[long]0;$kernel=[long]0;$user=[long]0
+    if(-not [RooIndustriesGovernorOracle]::GetSystemTimes([ref]$idle,[ref]$kernel,[ref]$user)){throw [ComponentModel.Win32Exception]::new()}
+    $threads=@{};foreach($thread in $Governor.Threads){try {$threads[$thread.Id]=$thread.TotalProcessorTime.Ticks} catch [ComponentModel.Win32Exception],[InvalidOperationException] {continue}}
+    $processes=@{};foreach($process in [Diagnostics.Process]::GetProcesses()){try {$processes[$process.Id]=@($process.ProcessName,$process.TotalProcessorTime.Ticks)} catch [ComponentModel.Win32Exception],[InvalidOperationException] {continue} finally {$process.Dispose()}}
+    return @{Idle=$idle;Total=$kernel+$user;Threads=$threads;Processes=$processes}
+}
+function Format-CpuWindow($Start,[Diagnostics.Process]$Governor){
+    if($Start -is [Management.Automation.ErrorRecord]){throw $Start}
+    $end=Get-CpuSample $Governor;$total=$end.Total-$Start.Total
+    $threads=@($end.Threads.Keys | Sort-Object {$end.Threads[$_]-[long]$Start.Threads[$_]} -Descending | ForEach-Object {''+$_+'='+[Math]::Round(($end.Threads[$_]-[long]$Start.Threads[$_])/1e7,2)})
+    $others=@($end.Processes.Keys | Where-Object {$_ -ne $Governor.Id} | ForEach-Object {[pscustomobject]@{Name=$end.Processes[$_][0];Id=$_;Used=($end.Processes[$_][1]-$(if($Start.Processes.ContainsKey($_)){$Start.Processes[$_][1]}else{0}))/1e7}} | Sort-Object Used -Descending | Select-Object -First 5 | ForEach-Object {$_.Name+' '+$_.Id+' '+[Math]::Round($_.Used,2)})
+    return ' Governor threads (id=s): '+($threads -join ', ')+'; governor age '+[Math]::Round(((Get-Date)-$Governor.StartTime).TotalSeconds,1)+' s; host CPU busy '+[Math]::Round(100*($total-($end.Idle-$Start.Idle))/[Math]::Max($total,1),1)+' %; top other processes (name pid s): '+($others -join ', ')+'.'
+}
 function Wait-Governor([string]$Missed,[scriptblock]$Condition,[Diagnostics.Process]$Governor){
+    $sample=try {Get-CpuSample $Governor} catch {$_}
     $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew()
     while($true){
         $met=$false;try {$met=[bool](& $Condition)} catch {}
         $Governor.Refresh();$used=($Governor.TotalProcessorTime-$start).TotalSeconds;$wall=$clock.Elapsed.TotalSeconds
         $limit=if($used -ge 1){'its 1 s governor processor-time budget'}elseif($wall -ge 30){'its 30 s wall-clock cap'}
-        if($limit){throw ($Missed+' after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($used,2)+' s of governor processor time, past '+$limit+'.')}
+        if($limit){
+            $detail=if($used -ge 1){try {Format-CpuWindow $sample $Governor} catch {' CPU diagnostics failed: '+$_.Exception.Message}}
+            throw ($Missed+' after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($used,2)+' s of governor processor time, past '+$limit+'.'+$detail)
+        }
         if($met){return $wall}
         Start-Sleep -Milliseconds 50
     }
@@ -139,6 +157,7 @@ public static class RooIndustriesGovernorOracle {
     [DllImport("kernel32.dll", SetLastError=true, EntryPoint="GetProcessInformation")] static extern bool GetThrottling(IntPtr process, int kind, ref Throttling value, uint size);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetProcessInformation(IntPtr process, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessPriorityBoost(IntPtr process, out bool disabled);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessDefaultCpuSets(IntPtr process, uint[] ids, uint count, out uint required);
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, out int value, int size, IntPtr length);
     [DllImport("gdi32.dll")] static extern int D3DKMTGetProcessSchedulingPriorityClass(IntPtr process, out int value);
