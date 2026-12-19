@@ -424,16 +424,13 @@ static class RegistryTweakChecks
             start.ArgumentList.Add("--undo-kill-child");
             start.ArgumentList.Add(files);
             child = Process.Start(start)!;
-            var errors = child.StandardError.ReadToEndAsync();
-            var paused = child.StandardOutput.ReadLineAsync();
-            var reached = paused.Wait(TimeSpan.FromMinutes(3)) && paused.Result == "PAUSED";
+            RooIndustriesJobChild.Line(child, "The undo kill child", "PAUSED");
             child.Kill(entireProcessTree: true);
-            child.WaitForExit();
+            if (!child.WaitForExit(10000)) throw new TimeoutException("The undo kill child did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(child) + ")");
             var kept = State().SequenceEqual(before) && Stored().SequenceEqual(names) && Exact() && Text() == grown;
-            check(reached && kept && store.ReadState()!.Profiles.Length == 2,
+            check(kept && store.ReadState()!.Profiles.Length == 2,
                 "Killed after writing the value, the receipt and its saved values but before committing them,"
-                + " the Undo leaves the old receipt and every value it names, and the setting unchanged"
-                + (reached ? "" : " (child: " + errors.Result + ")"));
+                + " the Undo leaves the old receipt and every value it names, and the setting unchanged");
             Apply("a");
             var holder = store.ReadState()!.Profiles.Single().Id;
             check(Text() == Undone(grown) && holder == "b" && Exact() && State().Length < 65536,

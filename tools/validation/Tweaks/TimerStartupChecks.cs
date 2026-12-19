@@ -50,7 +50,7 @@ static class TimerStartupChecks
                 using var process = Process.GetProcessById(probe.ProcessId);
                 _ = process.SafeHandle;
                 if (!process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == probe.CreationTime)
-                { process.Kill(); process.WaitForExit(5000); }
+                { process.Kill(); if (!process.WaitForExit(10000)) throw new TimeoutException("The timer worker " + probe.ProcessId + " was still running 10 s after it was ended"); }
             }
             catch (ArgumentException) { }
         }
@@ -82,6 +82,7 @@ static class TimerStartupChecks
             return named;
         }
         var shippedBytes = File.ReadAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()));
+        Exception? failure = null;
         try
         {
             ControlExecution.Apply(plan, store, _ => { });
@@ -214,6 +215,7 @@ static class TimerStartupChecks
         }
         catch (Exception error)
         {
+            failure = error;
             OperationFiles.Write(Path.Combine(evidence, "failure.json"), new { error = error.ToString(), diagnostics = registered is null ? null : StartupDiagnostics(registered, control) });
             var snapshot = Path.Combine(evidence, "failed-fixture");
             Directory.CreateDirectory(snapshot);
@@ -224,18 +226,24 @@ static class TimerStartupChecks
         }
         finally
         {
-            StopProbe();
-            File.WriteAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()), shippedBytes);
-            var runtime = store.Read(timer); if (runtime.Value.GetBoolean() || runtime.LostLease) store.Write(runtime, ControlValues.From(false));
+            var leftovers = new List<Exception>();
+            try { StopProbe(); } catch (Exception error) { leftovers.Add(error); }
+            try { File.WriteAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()), shippedBytes); } catch (Exception error) { leftovers.Add(error); }
+            try { var runtime = store.Read(timer); if (runtime.Value.GetBoolean() || runtime.LostLease) store.Write(runtime, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
             if (registered is not null)
             {
-                ((dynamic)registered).Stop(0);
-                Finished(registered, 10, requireScriptExit: false);
-                Marshal.FinalReleaseComObject(registered);
+                try
+                {
+                    ((dynamic)registered).Stop(0);
+                    Finished(registered, 10, requireScriptExit: false);
+                }
+                catch (Exception error) { leftovers.Add(error); }
+                finally { Marshal.FinalReleaseComObject(registered); }
             }
-            var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false));
+            try { var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
             Marshal.FinalReleaseComObject(scheduler);
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (leftovers.Count != 0) throw new AggregateException("Startup validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
         check(!Directory.Exists(root) && Residents(control).Length == 0, "Startup validation leaves no task, helper, script or fixture directory");
         OperationFiles.Write(Path.Combine(evidence, "cleanup.json"), new { removed = true });
@@ -298,6 +306,7 @@ static class TimerStartupChecks
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--timer-worker"); start.ArgumentList.Add(probeLaunch);
         using var probe = Process.Start(start)!;
+        Exception? reuseFailure = null;
         try
         {
             File.WriteAllText(Path.Combine(control, "startup-worker-fixture.txt"), "exit");
@@ -326,13 +335,16 @@ static class TimerStartupChecks
                 check(probeAlive, "Failure cleanup leaves a live probe with the substituted worker PID untouched");
             }
         }
+        catch (Exception error) { reuseFailure = error; throw; }
         finally
         {
             hook.SetValue(null, null);
-            if (!probe.WaitForExit(0)) { probe.Kill(); probe.WaitForExit(); }
-            File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
-            File.Delete(Path.Combine(control, "startup-worker-probe.json"));
-            Directory.Delete(probeRoot, true);
+            var leftovers = new List<Exception>();
+            try { if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } } catch (Exception error) { leftovers.Add(error); }
+            try { File.Delete(Path.Combine(control, "startup-worker-fixture.txt")); } catch (Exception error) { leftovers.Add(error); }
+            try { File.Delete(Path.Combine(control, "startup-worker-probe.json")); } catch (Exception error) { leftovers.Add(error); }
+            try { Directory.Delete(probeRoot, true); } catch (Exception error) { leftovers.Add(error); }
+            if (leftovers.Count != 0) throw new AggregateException("The PID-reuse check" + (reuseFailure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), reuseFailure is null ? leftovers : leftovers.Prepend(reuseFailure));
         }
     }
 
@@ -409,7 +421,7 @@ static class TimerStartupChecks
             "@($owned | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) start.ArgumentList.Add(argument);
         using var reader = RooIndustriesJobChild.Start(start);
-        reader.Finish(15000, "The fixture process inventory");
+        reader.Finish(RooIndustriesJobChild.ChildDeadline, "The fixture process inventory");
         if (reader.ExitCode != 0) throw new IOException(reader.Error);
         var json = reader.Output.Trim();
         if (json.Length == 0) return [];

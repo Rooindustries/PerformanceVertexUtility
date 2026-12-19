@@ -15,17 +15,17 @@ static class PolicyChecks
             var process = Process.Start(start)!;
             try
             {
-                var ready = process.StandardOutput.ReadLineAsync();
-                if (ready.Wait(5000) && ready.Result == "ready") return process;
-                throw new InvalidOperationException("The policy fixture did not become ready.");
+                RooIndustriesJobChild.Line(process, "The policy fixture", "ready");
+                return process;
             }
             catch
             {
                 if (!process.HasExited) process.Kill();
-                process.WaitForExit(); process.Dispose();
+                process.WaitForExit(10000); process.Dispose();
                 throw;
             }
         }
+        Exception? failure = null;
         try
         {
             probe = StartProbe();
@@ -52,7 +52,7 @@ static class PolicyChecks
             host.Tick();
             check(first.Instances.Count(instance => instance.Status == "active") == 3 && first.Instances.Select(instance => instance.Field).Distinct().Count() == 3 && Oracle.Gpu(probe.Handle) == gpu, "Repeated policy polling retains one healthy operation per field with the independently observed GPU priority");
             var oldId = probe.Id;
-            probe.Kill(); probe.WaitForExit(); probe.Dispose();
+            probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose();
             probe = StartProbe();
             var relaunchedOriginal = Oracle.Memory(probe.Handle);
             var relaunchedGpu = Oracle.Gpu(probe.Handle);
@@ -98,13 +98,16 @@ static class PolicyChecks
             store.Save(rule);
             check(store.ReadRules().Single().Rule.Revision != revision, "An explicit rule resubmission has a distinct revision for conflict recovery");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (probe is not null) { if (!probe.HasExited) probe.Kill(); probe.WaitForExit(); probe.Dispose(); }
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var leftovers = new List<Exception>();
+            try { if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            if (leftovers.Count != 0) throw new AggregateException("Policy validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
         check(!Directory.Exists(root), "Policy validation removes its process, saved rules and journals");
     }

@@ -250,8 +250,8 @@ static partial class DataFolderChecks
             var stopped = store.Read(address);
             check(!stopped.Value.GetBoolean(), "The timer stops again and the app reads it as stopped");
             var gone = false;
-            for (var index = 0; index < 50 && !gone; index++) { try { using var process = System.Diagnostics.Process.GetProcessById(worker); gone = process.HasExited; } catch (ArgumentException) { gone = true; } if (!gone) Thread.Sleep(100); }
-            check(gone, "The worker has ended");
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); !gone && waited.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline;) { try { using var process = System.Diagnostics.Process.GetProcessById(worker); gone = process.HasExited; } catch (ArgumentException) { gone = true; } if (!gone) Thread.Sleep(100); }
+            check(gone, "The worker has ended" + (gone ? "" : " (process " + worker + " was still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
 
             Directory.CreateDirectory(victim);
             File.WriteAllText(Path.Combine(victim, "session.json"), File.ReadAllText(Path.Combine(state, "session.json")));
@@ -295,13 +295,14 @@ static partial class DataFolderChecks
             OperationFiles.Write(launchPath, new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), control, assembly, OperationFiles.HashFile(assembly)));
             legacy = H.Start(["--timer-worker", launchPath], new() { ["ROO_INDUSTRIES_TEST_TIMER_CONTROL"] = control, ["ROO_INDUSTRIES_TEST_TIMER_STATE"] = control, ["ROO_INDUSTRIES_TEST_ALLOW_ELEVATED_TIMER_WORKER"] = "1" });
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (!File.Exists(Path.Combine(control, "session.json")) && !legacy.HasExited && clock.Elapsed < TimeSpan.FromSeconds(20)) Thread.Sleep(100);
+            while (!File.Exists(Path.Combine(control, "session.json")) && !legacy.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(100);
             Thread.Sleep(1500);
-            check(!legacy.HasExited && File.Exists(Path.Combine(control, "session.json")), "A timer worker of the earlier layout is running with its state in the old timer folder");
+            var started = !legacy.HasExited && File.Exists(Path.Combine(control, "session.json"));
+            check(started, "A timer worker of the earlier layout is running with its state in the old timer folder" + (started ? "" : " (" + RooIndustriesJobChild.Ended(legacy) + ")"));
             Exception? failure = null; var migrated = false;
             try { migrated = PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
             check(failure is null && migrated && PolicyRootSecurity.Problem(root, DataFolder.Kind) is null, "The first migration completes with the earlier timer worker running: " + failure?.Message);
-            check(legacy.WaitForExit(15000), "The earlier worker is ended before its folder is moved");
+            check(legacy.WaitForExit(RooIndustriesJobChild.ChildDeadline), "The earlier worker is ended before its folder is moved" + (legacy.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(legacy) + ")"));
             check(H.Read(Path.Combine(operations, "journal.json")) == "journal bytes" && PolicyRootSecurity.WriterOf(control) is null && !File.Exists(Path.Combine(control, "session.json")), "The data is carried and the timer folder is administrators-only without the old worker state");
             var address = new ControlAddress("timer", "system", "half-millisecond");
             if (Shell)
@@ -489,8 +490,8 @@ static partial class DataFolderChecks
             store.Write(store.Read(timer), ControlValues.From(false));
             check(!store.Read(timer).Value.GetBoolean(), "The app stops the sign-in worker through the administrators-only control folder");
             var gone = false;
-            for (var index = 0; index < 50 && !gone; index++) { try { using var process = System.Diagnostics.Process.GetProcessById(worker); gone = process.HasExited; } catch (ArgumentException) { gone = true; } if (!gone) Thread.Sleep(100); }
-            check(gone, "The sign-in worker has ended");
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); !gone && waited.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline;) { try { using var process = System.Diagnostics.Process.GetProcessById(worker); gone = process.HasExited; } catch (ArgumentException) { gone = true; } if (!gone) Thread.Sleep(100); }
+            check(gone, "The sign-in worker has ended" + (gone ? "" : " (process " + worker + " was still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
             store.Write(store.Read(startup), ControlValues.From(false)); enabled = false;
             check(H.Run("schtasks.exe", "/Query /TN \"" + task + "\"").Exit != 0 && !File.Exists(Path.Combine(control, "startup.json")), "Turning the sign-in timer off removes its task and receipt");
         }

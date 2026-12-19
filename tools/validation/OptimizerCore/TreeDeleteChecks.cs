@@ -208,7 +208,8 @@ static class TreeDeleteChecks
     private static void DenyReading(string path, bool link)
     {
         using var icacls = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("icacls.exe", "\"" + path + "\" /deny *S-1-5-32-544:(RD)" + (link ? " /L" : "")) { UseShellExecute = false, CreateNoWindow = true })!;
-        icacls.WaitForExit();
+        if (!icacls.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("icacls did not deny reading " + path + " within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(icacls) + ").");
+
         if (icacls.ExitCode != 0) throw new InvalidOperationException("The fixture could not deny reading " + path);
     }
 

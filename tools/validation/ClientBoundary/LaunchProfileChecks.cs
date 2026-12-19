@@ -21,10 +21,15 @@ static class LaunchProfileChecks
         if (!value) throw new InvalidOperationException(message);
         passed++; Console.WriteLine("PASS " + message);
     }
-    static async Task Until(Func<Task<bool>> ready, string message, int seconds = 60)
+    static async Task Until(Func<Task<bool>> ready, string message, int milliseconds = RooIndustriesJobChild.ChildDeadline, Process? child = null)
     {
-        var until = DateTime.UtcNow.AddSeconds(seconds);
-        while (!await ready()) { if (DateTime.UtcNow > until) throw new TimeoutException(message); await Task.Delay(250); }
+        var clock = Stopwatch.StartNew();
+        while (!await ready())
+        {
+            if (child is { HasExited: true } && !await ready()) throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            if (clock.ElapsedMilliseconds > milliseconds) throw new TimeoutException(message);
+            await Task.Delay(250);
+        }
     }
     static JsonElement V<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     static Process Start(string path, params string[] arguments)
@@ -78,7 +83,7 @@ static class LaunchProfileChecks
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var schtasks = RooIndustriesJobChild.Start(start);
-        schtasks.Finish(60000, "schtasks");
+        schtasks.Finish(RooIndustriesJobChild.ChildDeadline, "schtasks");
         return (schtasks.ExitCode, schtasks.Output);
     }
     static Task<string?> UpdateBlocker(OptimizerService app) => new InstallGate(app.RecoverAndReadGameSessionsAsync,
@@ -88,7 +93,7 @@ static class LaunchProfileChecks
         if (link.Contains('"') || target.Contains('"')) throw new ArgumentException("A junction path can't contain quotes.");
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         using var cmd = RooIndustriesJobChild.Start(start);
-        cmd.Finish(60000, "mklink");
+        cmd.Finish(RooIndustriesJobChild.ChildDeadline, "mklink");
         return cmd.ExitCode;
     }
     static bool TaskExists(string sessionRoot) => Schtasks("/Query", "/TN", TaskName(sessionRoot)).Exit == 0;
@@ -105,7 +110,7 @@ static class LaunchProfileChecks
             start.ArgumentList.Add(repo); start.ArgumentList.Add(mode);
             using var child = Process.Start(start)!;
             var output = child.StandardOutput.ReadToEndAsync(); var error = child.StandardError.ReadToEndAsync();
-            await child.WaitForExitAsync();
+            if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { child.Kill(true); throw new TimeoutException("The " + mode + " child " + (child.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
             var stdout = await output; var stderr = await error;
             Console.WriteLine(stdout);
             if (!stderr.Contains(expected, StringComparison.Ordinal)) Console.WriteLine(stderr);
@@ -151,13 +156,13 @@ static class LaunchProfileChecks
         {
             var folder = Path.Combine(root, "launcher-" + (launchers.Count + 1)); Directory.CreateDirectory(folder);
             var process = Start(launcherPath, "--launcher", folder); launchers.Add((process, folder, process.StartTime.ToUniversalTime().ToFileTimeUtc()));
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "launcher-ready.json"))), "Launcher fixture did not start.");
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "launcher-ready.json"))), "Launcher fixture did not start.", child: process);
             return process;
         }
         async Task CloseLauncher(Process launcher)
         {
             File.WriteAllText(Path.Combine(launchers.Single(item => item.Process == launcher).Root, "stop-launcher"), "");
-            if (!launcher.WaitForExit(15000)) { launcher.Kill(); launcher.WaitForExit(10000); }
+            if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")"); }
             await Task.Delay(500);
         }
         async Task<GameSessionEntry[]> Sessions() => await App().ReadGameSessionsAsync();
@@ -169,7 +174,7 @@ static class LaunchProfileChecks
                 await app.RearmLaunchProfilesAsync();
                 armed = (await app.ReadGameSessionsAsync()).FirstOrDefault(entry => entry.Worker.HostRunning == true && entry.Worker.State?.Preview.Launcher.ProcessId == launcher.Id);
                 return armed is not null && GameSessionDisplay.Title(armed.Worker).StartsWith("Ready", StringComparison.Ordinal);
-            }, "The restarted launcher was not set up again with the saved settings.", 90);
+            }, "The restarted launcher was not set up again with the saved settings.");
             return armed!;
         }
         async Task<LaunchProfileEntry> Profile() => (await App().ReadLaunchProfilesAsync()).Single();
@@ -186,7 +191,8 @@ static class LaunchProfileChecks
             var worker = Process.GetProcessById(OperationFiles.Read<ProtectedSessionState>(Path.Combine(sessionRoot, "session.json")).Host.ProcessId);
             var watcher = Process.GetProcessById(OperationFiles.Read<ProtectedWatchReady>(Path.Combine(sessionRoot, "watch.json")).Watcher.ProcessId);
             Check(NtSuspendProcess(worker.Handle) == 0 && NtSuspendProcess(watcher.Handle) == 0, "The session worker and its watcher are frozen together, like a power loss");
-            worker.Kill(); watcher.Kill(); worker.WaitForExit(10000); watcher.WaitForExit(10000);
+            worker.Kill(); watcher.Kill();
+            if (!worker.WaitForExit(10000) | !watcher.WaitForExit(10000)) throw new TimeoutException("The session worker " + worker.Id + " or its watcher " + watcher.Id + " was still running 10 s after they were ended");
         }
         async Task<Process> Game(Process? launcher, bool failReadiness = false, string mode = "none", string? launchPath = null)
         {
@@ -198,11 +204,11 @@ static class LaunchProfileChecks
                 games.Add((game, folder, game.StartTime.ToUniversalTime().ToFileTimeUtc()));
             }
             else OperationFiles.Write(Path.Combine(launchers.Single(item => item.Process == launcher).Root, "launch.json"), new { root = folder, mode, exe = launchPath ?? Path.GetFileName(gamePath) });
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), failReadiness ? "Deliberate standalone readiness failure" : "The game fixture did not start.", failReadiness ? 2 : 60);
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), failReadiness ? "Deliberate standalone readiness failure" : "The game fixture did not start.", failReadiness ? 2000 : RooIndustriesJobChild.ChildDeadline, game ?? launcher);
             if (game is null) { game = Process.GetProcessById(OperationFiles.Read<JsonElement>(Path.Combine(folder, "ready.json")).GetProperty("pid").GetInt32()); games.Add((game, folder, game.StartTime.ToUniversalTime().ToFileTimeUtc())); }
             return game;
         }
-        void EndGame(Process game) { File.WriteAllText(Path.Combine(games.Single(item => item.Process == game).Root, "stop"), ""); Check(game.WaitForExit(15000), "The game fixture exits"); }
+        void EndGame(Process game) { File.WriteAllText(Path.Combine(games.Single(item => item.Process == game).Root, "stop"), ""); Check(game.WaitForExit(RooIndustriesJobChild.ChildDeadline), "The game fixture exits" + (game.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(game) + ")")); }
         async Task<bool> Restored(string sessionRoot) => GameSessionDisplay.Restored(await App().ReadGameSessionAsync(sessionRoot));
         async Task<(int Exit, string Output, string Error)> RemoveAll(string? operationsRoot = null, bool failTaskDiscovery = false)
         {
@@ -222,7 +228,8 @@ static class LaunchProfileChecks
             using var uninstall = Process.Start(start)!;
             var output = uninstall.StandardOutput.ReadToEndAsync();
             var error = uninstall.StandardError.ReadToEndAsync();
-            await uninstall.WaitForExitAsync();
+            var exited = uninstall.WaitForExitAsync();
+            if (await Task.WhenAny(exited, Task.Delay(RooIndustriesJobChild.ChildDeadline)) != exited) { uninstall.Kill(true); throw new TimeoutException("The RemoveAll child " + (uninstall.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
             return (uninstall.ExitCode, await output, await error);
         }
 
@@ -237,7 +244,7 @@ static class LaunchProfileChecks
             {
                 var receipt = Path.Combine(root, "runtime.txt");
                 using var probe = Start(gamePath, "--runtime-root", receipt);
-                if (!probe.WaitForExit(15000)) { probe.Kill(); probe.WaitForExit(10000); throw new TimeoutException("The runtime probe did not finish."); }
+                if (!probe.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The runtime probe did not finish within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(probe) + ")");
                 Check(probe.ExitCode == 0 && File.ReadAllText(receipt).StartsWith(Path.GetFullPath(runtime).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase), "The fixture apphost loads the runtime selected by the caller");
             }
             if (harnessFault == "readiness") { await Game(null, true); return; }
@@ -318,7 +325,7 @@ static class LaunchProfileChecks
                     var resetRoot = games.Single(item => item.Process == resetting).Root;
                     await Until(async () => File.Exists(Path.Combine(resetRoot, "priority-reset.json")) &&
                         (await app.ReadGameSessionAsync(review.SessionRoot)).State?.Games.SingleOrDefault(entry => entry.Identity.ProcessId == resetting.Id)?.Fields.Single(field => field.Name == "cpuPriority")
-                            is { Status: "applied", Reapplications: > 0 }, "The session did not put the saved CPU priority back after the game reset its own.", 60);
+                            is { Status: "applied", Reapplications: > 0 }, "The session did not put the saved CPU priority back after the game reset its own.");
                     Check(Observe(resetting, "Game reset its CPU priority") == expected, choice.Name + " puts the saved CPU priority back after the game resets its own, as Counter-Strike 2 does");
                 }
                 var stopped = await app.StopGameSessionAsync(review.SessionRoot);
@@ -479,7 +486,7 @@ static class LaunchProfileChecks
                     seventh = await OpenLauncher();
                     await Until(async () => (await Sessions()).Any(entry => entry.Worker.HostRunning == true && entry.Worker.State?.Preview.Launcher.ProcessId == seventh.Id &&
                         GameSessionDisplay.Title(entry.Worker).StartsWith("Ready", StringComparison.Ordinal)) &&
-                        (await Profile()).State is { Status: "armed" } armed && armed.Launcher.ProcessId == seventh.Id, "The background check stopped after one failed folder read, so the next launcher run was not set up.", 60);
+                        (await Profile()).State is { Status: "armed" } armed && armed.Launcher.ProcessId == seventh.Id, "The background check stopped after one failed folder read, so the next launcher run was not set up.");
                     Check(Equals(Launch("CpuPriorityClass"), 6) && Affinity(seventh) == core, "After a failed folder read the background check keeps going and sets up the next launcher run on its own");
                 }
                 finally
@@ -525,7 +532,7 @@ static class LaunchProfileChecks
                 File.Copy(gamePath, Path.Combine(other, Path.GetFileName(gamePath)));
                 var folder = Path.Combine(root, "game-" + (games.Count + 1)); Directory.CreateDirectory(folder);
                 var copy = Start(Path.Combine(other, Path.GetFileName(gamePath)), "--game", folder, "none"); games.Add((copy, folder, copy.StartTime.ToUniversalTime().ToFileTimeUtc()));
-                await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), "The same-name program did not start.");
+                await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), "The same-name program did not start.", child: copy);
                 string? ended = null; var clock = Stopwatch.StartNew();
                 while (ended is null && clock.Elapsed.TotalSeconds < 6)
                 {
@@ -629,7 +636,7 @@ static class LaunchProfileChecks
                 var native = await Arm(first, new() { ["priorityBoost"] = V(false) });
                 var game = await Game(first);
                 await Until(async () => (await App().ReadGameSessionAsync(native.SessionRoot)).State?.Status == "active", "The native probe control did not apply.");
-                PowerLoss(native.SessionRoot); first.Kill(); first.WaitForExit(10000);
+                PowerLoss(native.SessionRoot); first.Kill(); if (!first.WaitForExit(10000)) throw new TimeoutException("The first launcher did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(first) + ")");
                 Check(!game.HasExited, "The native game probe survives the lost launcher");
                 var statePath = Path.Combine(native.SessionRoot, "session.json");
                 var checkpoint = File.ReadAllBytes(statePath);
@@ -645,7 +652,7 @@ static class LaunchProfileChecks
                 {
                     Check(originalBoost && !game.PriorityBoostEnabled, "The native probe's priority boost changed from its saved enabled value to disabled");
                     using var retry = Start(Path.Combine(repo, "backend", "bin", "optimizer", "session", "RooIndustries.SessionHost.exe"), "run", Path.Combine(native.SessionRoot, "worker-request.json"));
-                    if (!retry.WaitForExit(30000)) { retry.Kill(); retry.WaitForExit(10000); throw new TimeoutException("Sign-in recovery did not finish."); }
+                    if (!retry.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("Sign-in recovery did not finish within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(retry) + ")");
                     var result = OperationFiles.Read<ProtectedSessionState>(Path.Combine(native.SessionRoot, "recovery-result.json"));
                     game.Refresh();
                     signInSafe = retry.ExitCode != 0 && result.Status == "recoveryRequired" && TaskExists(native.SessionRoot) && !game.PriorityBoostEnabled;
@@ -686,7 +693,7 @@ static class LaunchProfileChecks
                 var expired = await Arm(expiredLauncher, new() { ["priorityBoost"] = V(false) });
                 var expiredGame = await Game(expiredLauncher);
                 await Until(async () => (await App().ReadGameSessionAsync(expired.SessionRoot)).State?.Status == "active", "The expiring native probe did not apply.");
-                PowerLoss(expired.SessionRoot); expiredLauncher.Kill(); expiredLauncher.WaitForExit(10000);
+                PowerLoss(expired.SessionRoot); expiredLauncher.Kill(); if (!expiredLauncher.WaitForExit(10000)) throw new TimeoutException("The expired launcher did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(expiredLauncher) + ")");
                 Check(!expiredGame.HasExited, "The legacy native probe survives the lost launcher");
                 var expiredState = OperationFiles.Read<ProtectedSessionState>(Path.Combine(expired.SessionRoot, "session.json"));
                 var expiredField = expiredState.Games.Single().Fields.Single();
@@ -716,7 +723,7 @@ static class LaunchProfileChecks
                 var unchanged = await Arm(unchangedLauncher, new() { ["priorityBoost"] = V(false) });
                 var unchangedGame = await Game(unchangedLauncher);
                 await Until(async () => (await App().ReadGameSessionAsync(unchanged.SessionRoot)).State?.Status == "active", "The unchanged native probe did not apply.");
-                PowerLoss(unchanged.SessionRoot); unchangedLauncher.Kill(); unchangedLauncher.WaitForExit(10000);
+                PowerLoss(unchanged.SessionRoot); unchangedLauncher.Kill(); if (!unchangedLauncher.WaitForExit(10000)) throw new TimeoutException("The unchanged launcher did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(unchangedLauncher) + ")");
                 Check(!unchangedGame.HasExited, "The unchanged-value probe survives the lost launcher");
                 var unchangedPath = Path.Combine(unchanged.SessionRoot, "session.json");
                 var unchangedState = OperationFiles.Read<ProtectedSessionState>(unchangedPath);
@@ -790,7 +797,7 @@ static class LaunchProfileChecks
                 var reboot = await Arm(launcher, controls);
                 var orphan = await Game(launcher);
                 await Until(async () => (await App().ReadGameSessionAsync(reboot.SessionRoot)).State?.Status == "active", "The game under the session was not verified.");
-                PowerLoss(reboot.SessionRoot); launcher.Kill(); launcher.WaitForExit(10000);
+                PowerLoss(reboot.SessionRoot); launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The reboot launcher did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")");
                 var refused = await App().RecoverGameSessionAsync(reboot.SessionRoot);
                 Check(!GameSessionDisplay.Restored(refused) && Affinity(orphan) == core && refused.State!.Errors.Any(error => error.Contains("job is unavailable", StringComparison.Ordinal)),
                     "Recover still refuses while a game left from the crashed session keeps its core limit");
@@ -1101,12 +1108,12 @@ static class LaunchProfileChecks
             });
             foreach (var (game, folder, _) in games) Clean(() =>
             {
-                try { if (!game.HasExited) { File.WriteAllText(Path.Combine(folder, "stop"), ""); if (!game.WaitForExit(10000)) { game.Kill(); game.WaitForExit(10000); } } }
+                try { if (!game.HasExited) { File.WriteAllText(Path.Combine(folder, "stop"), ""); if (!game.WaitForExit(10000)) { game.Kill(); if (!game.WaitForExit(10000)) throw new TimeoutException("The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")"); } } }
                 finally { game.Dispose(); }
             });
             foreach (var (launcher, folder, _) in launchers) Clean(() =>
             {
-                try { if (!launcher.HasExited) { File.WriteAllText(Path.Combine(folder, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); launcher.WaitForExit(10000); } } }
+                try { if (!launcher.HasExited) { File.WriteAllText(Path.Combine(folder, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")"); } } }
                 finally { launcher.Dispose(); }
             });
             await Task.Delay(1000);
