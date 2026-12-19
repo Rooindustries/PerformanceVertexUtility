@@ -184,7 +184,7 @@ static class DataRootHarness
     {
         var line = child.StandardOutput.ReadLineAsync();
         var reported = line.Wait(ChildDeadline);
-        if (reported && line.Result?.StartsWith(expected, StringComparison.Ordinal) == true) return line.Result;
+        if (reported && line.Result is { } said && (expected.EndsWith(' ') ? said.StartsWith(expected, StringComparison.Ordinal) : said == expected)) return said;
         var missed = label + (!reported ? " did not print " + expected.Trim() + " within " + ChildDeadline / 1000 + " s" : line.Result is null ? " closed its output before it printed " + expected.Trim() : " printed something other than " + expected.Trim()) + " (" + Ended(child, line) + ").";
         throw reported ? new InvalidOperationException(missed) : new TimeoutException(missed);
     }
@@ -193,7 +193,7 @@ static class DataRootHarness
     {
         var line = probe.ReadLine(ChildDeadline, "The ready probe");
         if (line == "ready") return;
-        if (!probe.HasExited) probe.Stop("The ready probe printed " + line + " instead of ready");
+        if (!probe.HasExited) probe.Stop("The ready probe printed " + (line ?? "nothing") + " instead of ready");
         probe.Finish(10000, "The ready probe");
         throw new InvalidOperationException("The ready probe exited before it was ready (exit " + probe.ExitCode + ": " + (probe.Output + " " + probe.Error).Trim() + ")");
     }

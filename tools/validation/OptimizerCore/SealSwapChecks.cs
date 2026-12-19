@@ -68,7 +68,7 @@ static class SealSwapChecks
                 "identified" => "An interrupted protected copy cannot be moved aside once the next start has picked it, before it is checked",
                 _ => "A completed protected copy can be moved aside before it is put in place (" + at + ")",
             });
-            if (!child.WaitForExit(60000)) { check(false, "The paused migration finishes or refuses (" + at + ")"); return; }
+            if (!child.WaitForExit(H.ChildDeadline)) { check(false, "The paused migration finishes or refuses (" + at + ", " + H.Ended(child) + ")"); return; }
             var output = child.StandardOutput.ReadToEnd();
             check(File.Exists(Path.Combine(canary, "keep.txt")) && FileLease.IdentityOf(Path.Combine(canary, "keep.txt")) == original && Directory.GetFiles(canary).Length == 1,
                 "A protected copy swapped for another folder at " + at + " never has anything written or removed through a link inside it");

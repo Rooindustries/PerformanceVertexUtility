@@ -287,16 +287,13 @@ static class WriterCutChecks
                     string Read(string phase)
                     {
                         var reading = writer.StandardOutput.ReadLineAsync();
-                        if (!reading.Wait(30000))
-                        {
-                            writer.Kill();
-                            throw new TimeoutException("Governor writer timed out waiting for " + phase);
-                        }
-                        return reading.Result ?? throw new IOException("Governor writer exited before " + phase);
+                        if (reading.Wait(DataRootHarness.ChildDeadline) && reading.Result is { } line) return line;
+                        var missed = "Governor writer " + (reading.IsCompleted ? "exited" : "did not report") + " before " + phase + " (" + DataRootHarness.Ended(writer, reading) + ")";
+                        throw reading.IsCompleted ? new IOException(missed) : new TimeoutException(missed);
                     }
                     var ready = Read("ready");
                     if (!ready.StartsWith("ready ", StringComparison.Ordinal))
-                        throw new InvalidOperationException("Governor writer did not report ready.");
+                        throw new InvalidOperationException("Governor writer printed " + ready + " instead of ready (" + DataRootHarness.Ended(writer) + ").");
                     string? outcome;
                     var threadId = int.Parse(ready[6..]);
                     using (var image = ReplaceRaceChecks.Image(path, duration, hold: true))
