@@ -21,7 +21,7 @@ static class PolicyChecks
             catch
             {
                 if (!process.HasExited) process.Kill();
-                process.WaitForExit(); process.Dispose();
+                process.WaitForExit(10000); process.Dispose();
                 throw;
             }
         }

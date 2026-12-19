@@ -46,7 +46,7 @@ static class SealSwapChecks
             if (at != "detached" && at != "sealed")
             {
                 if (!paused) { check(false, "The first migration pauses before the restart at " + at + " (" + H.Ended(child) + ")"); return; }
-                child.Kill(true); child.WaitForExit(); child.Dispose();
+                child.Kill(true); child.WaitForExit(10000); child.Dispose();
                 if (at == "folding") { Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "B.txt"), "B"); }
                 env["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at;
                 child = Start(root, name, env, out paused);

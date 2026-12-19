@@ -288,8 +288,9 @@ static class WriterCutChecks
                     {
                         var reading = writer.StandardOutput.ReadLineAsync();
                         if (reading.Wait(DataRootHarness.ChildDeadline) && reading.Result is { } line) return line;
-                        var missed = "Governor writer " + (reading.IsCompleted ? "exited" : "did not report") + " before " + phase + " (" + DataRootHarness.Ended(writer, reading) + ")";
-                        throw reading.IsCompleted ? new IOException(missed) : new TimeoutException(missed);
+                        var exited = reading.IsCompleted;
+                        var missed = "Governor writer " + (exited ? "exited" : "did not report") + " before " + phase + " (" + DataRootHarness.Ended(writer, reading) + ")";
+                        throw exited ? new IOException(missed) : new TimeoutException(missed);
                     }
                     var ready = Read("ready");
                     if (!ready.StartsWith("ready ", StringComparison.Ordinal))

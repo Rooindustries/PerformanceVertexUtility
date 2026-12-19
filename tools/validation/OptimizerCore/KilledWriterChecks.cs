@@ -45,7 +45,7 @@ static class KilledWriterChecks
                     DataRootHarness.Line(child, "The writer", "ready");
                     Thread.Sleep(random.Next(1, 60));
                 }
-                finally { child.Kill(); child.WaitForExit(); }
+                finally { child.Kill(); child.WaitForExit(10000); }
                 kills++;
                 try
                 {

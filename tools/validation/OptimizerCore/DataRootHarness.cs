@@ -206,7 +206,7 @@ static class DataRootHarness
         var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + child.StandardOutput.ReadToEnd(), TaskScheduler.Default);
         var error = child.StartInfo.RedirectStandardError ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
         var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
-        return (!exited ? "still running 10 s after it was ended" : running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + said;
+        return (!exited ? "still running 10 s after it was ended" : (running ? "ended while still running, exit " : "exit ") + child.ExitCode) + ": " + said;
     }
 
     public static string Standard(params string[] args)
