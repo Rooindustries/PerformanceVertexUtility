@@ -12,10 +12,10 @@ static class RetainedGpuChecks
     sealed class CleanupSignal : Exception { }
     static readonly string Bin = Path.GetDirectoryName(typeof(RetainedGpuChecks).Assembly.Location)!;
     static readonly string GamePath = Path.Combine(Bin, "RooIndustriesLaunchPolicyProbe.exe");
-    static void Until(Func<bool> condition, string message, int seconds = 30)
+    static void Until(Func<bool> condition, string message, int seconds = 30, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (clock.Elapsed.TotalSeconds > seconds) throw new TimeoutException(message); Thread.Sleep(20); }
+        while (!condition()) { if (child is { HasExited: true }) throw new InvalidOperationException(message + " (exit " + child.ExitCode + ")"); if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(20); }
     }
     static Process Start(string executable, params string[] args)
     {
@@ -54,7 +54,7 @@ static class RetainedGpuChecks
         Check(!classifier(Failure(0xC000000D, "OpenProcess"), Age(10)), "An error from a different API cannot authorize initialization waiting");
         Check(!classifier(Failure(0xC000000D, kind: "win32"), Age(10)), "An error from a different status namespace cannot authorize initialization waiting");
         launcher = Start(launcherPath, "--retained-launcher", root); identities.Add(launcher,FixtureProcess.Started(launcher,evidence));
-            Until(() => File.Exists(Path.Combine(root, "launcher-ready")), "Fixture launcher not ready.");
+            Until(() => File.Exists(Path.Combine(root, "launcher-ready")), "Fixture launcher not ready.", child: launcher);
             for (var trial = 0; trial < 8; trial++)
             {
                 var session = Path.Combine(root, "session-" + trial); states.Add(session);
@@ -66,7 +66,7 @@ static class RetainedGpuChecks
                 var request = Path.Combine(session, "request.json");
                 OperationFiles.Write(request, new { schemaVersion = 1, repoRoot = Path.GetFullPath(repo), sessionRoot = session, previewPath, reviewHash = OperationFiles.HashFile(previewPath), confirm = true });
                 var worker = Start(Path.Combine(repo, "backend", "bin", "optimizer", "session", "RooIndustries.SessionHost.exe"), "run", request); workers.Add(worker); identities.Add(worker,FixtureProcess.Started(worker,evidence));
-                Until(() => File.Exists(Path.Combine(session, "session.json")) && State(session).Status == "armed", "GPU session did not arm.");
+                Until(() => File.Exists(Path.Combine(session, "session.json")) && State(session).Status == "armed", "GPU session did not arm.", child: worker);
                 var gameRoot = Path.Combine(root, "game-" + trial); Directory.CreateDirectory(gameRoot);
                 OperationFiles.Write(Path.Combine(root, "launch.json"), new { root = gameRoot, session });
                 Until(() => File.Exists(Path.Combine(gameRoot, "born.json")), "GPU fixture not born.");
@@ -96,12 +96,12 @@ static class RetainedGpuChecks
                     Until(() => State(session).Games.Any(item => item.Fields.Any(value => value.Status == refusal)), "Contradictory recovery evidence was accepted.");
                     Check(Oracle.Gpu(game) == 2 && State(session).Games.Single().Fields.Single().JournalPath is null, trial == 4 ? "An original the watcher couldn't read shows Unavailable and changes nothing" : "Conflicting or stale recovery evidence cannot authorize a GPU change");
                     engine.Command(session, "stop");
-                    Check(worker.WaitForExit(20000), "Rejected session stops");
+                    Check(worker.WaitForExit(RooIndustriesJobChild.ChildDeadline), "Rejected session stops" + (worker.HasExited ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
                     Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "Rejected session watcher did not finish.");
                     Check(Oracle.Gpu(game) == 2, "Rejected recovery evidence leaves original GPU class unchanged");
                     proof.Add(new { trial, game.Id, actual = Oracle.Gpu(game), state = State(session) });
                     File.WriteAllText(Path.Combine(gameRoot, "stop"), "");
-                    Check(game.WaitForExit(15000) && game.ExitCode == 0, "Rejected fixture exits successfully");
+                    Check(game.WaitForExit(RooIndustriesJobChild.ChildDeadline) && game.ExitCode == 0, "Rejected fixture exits successfully" + (!game.HasExited ? " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)" : game.ExitCode == 0 ? "" : " (exit " + game.ExitCode + ")"));
                     continue;
                 }
                 Until(() => State(session).Status == "active", "Retained GPU session did not apply.");
@@ -141,9 +141,9 @@ static class RetainedGpuChecks
                     using var watcher = Process.GetProcessById(watch.Watcher.ProcessId);
                     Check(watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() == watch.Watcher.CreationTimeFileTimeUtc, "Crash test binds to the owned watcher identity");
                     using var watcherIdentity=FixtureProcess.Identity(watch.Watcher,["watch",Path.Combine(session,"watch-request.json")],true,evidence)??throw new InvalidDataException("Fixture watcher exited.");
-                    watcherIdentity.Stop(); watcher.WaitForExit(10000);
+                    watcherIdentity.Stop(); if (!watcher.WaitForExit(10000)) throw new TimeoutException("The recovery watcher was still running 10 s after it was ended");
                 }
-                Check(worker.WaitForExit(20000), "The owned controller exits");
+                Check(worker.WaitForExit(RooIndustriesJobChild.ChildDeadline), "The owned controller exits" + (worker.HasExited ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
                 if (trial != 3) Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "Recovery watcher did not finish.");
                 var actual = Oracle.Gpu(game);
                 Check(actual == (trial == 2 ? 1 : 2), trial == 2 ? "A foreign GPU class is preserved during stop and recovery" : "Actual GPU class restores through a retained handle");
@@ -151,7 +151,7 @@ static class RetainedGpuChecks
                 Check(State(session).Status == (trial == 2 ? "recoveryRequired" : trial == 3 ? "stoppedWithErrors" : "stopped"), "Session outcome matches independent recovery evidence");
                 proof.Add(new { trial, game.Id, actual, locked, journal.UpdatedAtUtc, state = State(session) });
                 File.WriteAllText(Path.Combine(gameRoot, "stop"), "");
-                Check(game.WaitForExit(15000) && game.ExitCode == 0, "Owned GPU workload exits successfully");
+                Check(game.WaitForExit(RooIndustriesJobChild.ChildDeadline) && game.ExitCode == 0, "Owned GPU workload exits successfully" + (!game.HasExited ? " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)" : game.ExitCode == 0 ? "" : " (exit " + game.ExitCode + ")"));
                 var gpu = OperationFiles.Read<JsonElement>(Path.Combine(gameRoot, "gpu-result.json"));
                 Check(gpu.GetProperty("adapter").GetProperty("vendorId").GetUInt32() == 0x1002 && gpu.GetProperty("adapter").GetProperty("deviceId").GetUInt32() == 0x7550 && gpu.GetProperty("dispatches").GetInt64() > 0 && gpu.GetProperty("verified").GetArrayLength() == 4, "RX9070XT GPU output is independently verified");
             }
@@ -194,7 +194,7 @@ static class RetainedGpuChecks
                 Thread.Sleep(20);
             }
         }
-        finally { foreach (var child in children) { if (!child.HasExited) { using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop(); child.WaitForExit(10000); } child.Dispose(); } }
+        finally { foreach (var child in children) { if (!child.HasExited) { using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop(); if (!child.WaitForExit(10000)) throw new TimeoutException("A game the launcher fixture started (" + RooIndustriesJobChild.Ended(child) + ")"); } child.Dispose(); } }
     }
 
     internal static void Game(string root, string session)
