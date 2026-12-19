@@ -13,16 +13,21 @@ static class PolicyChecks
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
             start.ArgumentList.Add("--probe-ready");
             var process = Process.Start(start)!;
+            Exception? probeFailure = null;
             try
             {
                 RooIndustriesJobChild.Line(process, "The policy fixture", "ready");
                 return process;
             }
-            catch
+            catch (Exception error) { probeFailure = error; throw; }
+            finally
             {
-                if (!process.HasExited) process.Kill();
-                process.WaitForExit(10000); process.Dispose();
-                throw;
+                if (probeFailure is not null)
+                {
+                    try { if (!process.HasExited) process.Kill(); process.WaitForExit(10000); }
+                    catch (Exception cleanup) { throw new AggregateException("The policy fixture failed and was not ended.", probeFailure, cleanup); }
+                    finally { process.Dispose(); }
+                }
             }
         }
         Exception? failure = null;

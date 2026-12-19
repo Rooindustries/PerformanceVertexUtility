@@ -284,7 +284,7 @@ static class AliasOwnershipChecks
             {
                 if (mapping.Length != 0 && !DefineDosDevice(15, mapping, mappedTarget)) throw new IOException("Could not remove own DOS mapping.");
                 foreach (var link in links.AsEnumerable().Reverse())
-                    try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
+                    try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { Console.WriteLine("Alias link was already gone: " + link + " (" + error.Message + ")"); }
                 Directory.Delete(root, true);
             }
             catch (Exception error) when (runFailure2 is not null)

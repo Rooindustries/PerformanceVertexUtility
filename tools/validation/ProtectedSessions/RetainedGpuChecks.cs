@@ -15,7 +15,7 @@ static class RetainedGpuChecks
     static void Until(Func<bool> condition, string message, int seconds = 30, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (child is { HasExited: true }) { if (condition()) return; throw new InvalidOperationException(message + " (exit " + child.ExitCode + ")"); } if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(20); }
+        while (!condition()) { if (child is { HasExited: true }) { if (condition()) return; throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")"); } if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(20); }
     }
     static Process Start(string executable, params string[] args)
     {

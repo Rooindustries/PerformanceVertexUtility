@@ -18,7 +18,7 @@ static class HighIoChecks
     static void Until(Func<bool> condition, string message, int seconds = 30, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (child is { HasExited: true }) { if (condition()) return; throw new InvalidOperationException(message + " (exit " + child.ExitCode + ")"); } if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(50); }
+        while (!condition()) { if (child is { HasExited: true }) { if (condition()) return; throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")"); } if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(50); }
     }
     static Process Start(string executable, params string[] args)
     {
@@ -444,12 +444,21 @@ static class HighIoChecks
         using var self = Process.GetCurrentProcess();
         using var replacement = Start(GamePath, "--high-io-game", nextRoot);
         using var owned = FixtureProcess.Started(replacement, Path.Combine(root, "process-receipts"));
+        Exception? failure = null;
         try
         {
             OperationFiles.Write(Path.Combine(root, "restart-started.json"), new { parent = self.Id, child = replacement.Id, creation = owned.Creation.ToString(System.Globalization.CultureInfo.InvariantCulture) });
             Until(() => File.Exists(Path.Combine(root, "restart-ack")), "The runner did not adopt the restarted game.");
         }
-        catch { owned.Stop(); throw; }
+        catch (Exception error) { failure = error; throw; }
+        finally
+        {
+            if (failure is not null)
+            {
+                try { owned.Stop(); }
+                catch (Exception cleanup) { throw new AggregateException("The restarted game was not stopped after the runner failed to adopt it.", failure, cleanup); }
+            }
+        }
     }
 
     internal static void Game(string root)
@@ -474,12 +483,21 @@ static class HighIoChecks
                 }
                 using var replacement = Start(GamePath, "--high-io-game", nextRoot);
                 using var owned = FixtureProcess.Started(replacement, Path.Combine(root, "process-receipts"));
+                Exception? failure = null;
                 try
                 {
                     OperationFiles.Write(Path.Combine(root, "restart-started.json"), new { parent = self.Id, child = replacement.Id, creation = owned.Creation.ToString(System.Globalization.CultureInfo.InvariantCulture) });
                     Until(() => File.Exists(Path.Combine(root, "restart-ack")), "The runner did not adopt the restarted game.");
                 }
-                catch { owned.Stop(); throw; }
+                catch (Exception error) { failure = error; throw; }
+                finally
+                {
+                    if (failure is not null)
+                    {
+                        try { owned.Stop(); }
+                        catch (Exception cleanup) { throw new AggregateException("The restarted game was not stopped after the runner failed to adopt it.", failure, cleanup); }
+                    }
+                }
                 return;
             }
             if (File.Exists(Path.Combine(root, "lock")) && !File.Exists(Path.Combine(root, "locked")))

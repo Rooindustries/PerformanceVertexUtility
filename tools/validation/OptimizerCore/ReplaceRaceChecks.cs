@@ -220,6 +220,7 @@ static class ReplaceRaceChecks
             ArgumentList = { "--image-holder", path, milliseconds.ToString() }
         };
         var process = Process.Start(start)!;
+        Exception? failure = null;
         try
         {
             RooIndustriesJobChild.Line(process, "The image holder", "mapped");
@@ -229,12 +230,15 @@ static class ReplaceRaceChecks
             if (!hold) holder.Release();
             return holder;
         }
-        catch
+        catch (Exception error) { failure = error; throw; }
+        finally
         {
-            process.Kill();
-            if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit (" + RooIndustriesJobChild.Ended(process) + ").");
-            process.Dispose();
-            throw;
+            if (failure is not null)
+            {
+                try { if (!process.HasExited) process.Kill(); if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit (" + RooIndustriesJobChild.Ended(process) + ")."); }
+                catch (Exception cleanup) { throw new AggregateException("The image holder failed and was not ended.", failure, cleanup); }
+                finally { process.Dispose(); }
+            }
         }
     }
 

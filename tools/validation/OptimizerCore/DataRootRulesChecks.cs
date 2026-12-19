@@ -342,7 +342,7 @@ static partial class DataFolderChecks
             {
                 Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", null); Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null); Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
                 var stray = WorkerId(state);
-                if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { } }
+                if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { Console.WriteLine("Stray worker " + stray + " had already exited: " + error.Message); } }
                 H.Forget(root, operations); H.Delete(root, state, state + "-moved", victim); H.Sweep(id);
             }
             catch (Exception error) when (timerSplitFailure is not null)
@@ -413,7 +413,7 @@ static partial class DataFolderChecks
                 Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", null); Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null); Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
                 if (legacy is not null && !legacy.HasExited) legacy.Kill(true);
                 var stray = WorkerId(state);
-                if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { } }
+                if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { Console.WriteLine("Stray worker " + stray + " had already exited: " + error.Message); } }
                 Thread.Sleep(500);
                 H.Forget(root, operations); H.Delete(root, state); H.Sweep(id);
             }
@@ -672,7 +672,7 @@ static partial class DataFolderChecks
             {
                 Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", null); Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
                 var stray = WorkerId(state);
-                if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { } }
+                if (stray > 0) { try { using var process = System.Diagnostics.Process.GetProcessById(stray); process.Kill(true); } catch (Exception error) when (error is ArgumentException or InvalidOperationException) { Console.WriteLine("Stray worker " + stray + " had already exited: " + error.Message); } }
                 if (enabled) H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
                 File.WriteAllBytes(script, shipped);
                 Thread.Sleep(300);
