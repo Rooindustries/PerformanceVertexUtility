@@ -223,7 +223,8 @@ static class LaunchProfileChecks
             using var uninstall = Process.Start(start)!;
             var output = uninstall.StandardOutput.ReadToEndAsync();
             var error = uninstall.StandardError.ReadToEndAsync();
-            await uninstall.WaitForExitAsync();
+            var exited = uninstall.WaitForExitAsync();
+            if (await Task.WhenAny(exited, Task.Delay(RooIndustriesJobChild.ChildDeadline)) != exited) { uninstall.Kill(true); throw new TimeoutException("The RemoveAll child " + (uninstall.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
             return (uninstall.ExitCode, await output, await error);
         }
 

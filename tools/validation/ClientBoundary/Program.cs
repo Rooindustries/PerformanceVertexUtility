@@ -197,11 +197,10 @@ try
         savedCpu.Preview.Identity.ProcessId = sleeper.Id;
         savedCpu.Preview.Identity.CreationTimeFileTimeUtc = sleeper.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();
         SaveCpu();
-        sleeper.Kill();
-        await sleeper.WaitForExitAsync();
-        Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     }
-    finally { if (!sleeper.HasExited) { sleeper.Kill(); await sleeper.WaitForExitAsync(); } }
+    finally { sleeper.Kill(); }
+    if (!sleeper.WaitForExit(10000)) throw new TimeoutException("The CPU ticket process did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(sleeper) + ")");
+    Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     var injected = Path.Combine(RooIndustries.Optimizer.RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
     var rejectedId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(injected) + "; \u2019";
     var removalRoot = Path.Combine(fixture, "O\u2019Neil caf\u00e9 removal");

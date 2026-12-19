@@ -195,7 +195,7 @@ static partial class DataFolderChecks
                 }
                 Console.WriteLine("MEASURE repairRace " + JsonSerializer.Serialize(new { paused, moved, root, swapped, victim }, OperationFiles.Json));
                 check(paused && !moved, "The created repair root is held against a concurrent namespace swap before its notice write" + (paused ? "" : " (" + (child.HasExited ? "exit " + child.ExitCode : "still running") + ": " + (child.Output + " " + child.Error).Trim() + ")"));
-                var finished = child.WaitForExit(10000);
+                var finished = child.WaitForExit(RooIndustriesJobChild.ChildDeadline);
                 if (finished) child.Finish(30000, "The held repair");
                 if (finished) Console.WriteLine("MEASURE repairChild exit=" + child.ExitCode + " " + child.Output + child.Error);
                 check(finished && child.ExitCode == 0 && File.Exists(Path.Combine(root, "data-root-recovery.json")), "The held repair completes its own notice at the same protected root" + (finished ? "" : ": " + child.Output + child.Error));
