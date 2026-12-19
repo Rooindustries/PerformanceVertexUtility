@@ -63,12 +63,14 @@ static class PriorityChecks
             var releasedId = released.Id;
             var later = new BackgroundPriority();
             later.Register(released);
+            var replacement = Process.GetProcessById(releasedId);
+            _ = replacement.Handle;
             released.Dispose();
-            live[live.IndexOf(released)] = Process.GetProcessById(releasedId);
-            using (var probe = Process.GetProcessById(releasedId)) Check(probe.PriorityClass == ProcessPriorityClass.BelowNormal, "The registered process is still below normal after its Process object is released");
+            live[live.IndexOf(released)] = replacement;
+            Check(replacement.PriorityClass == ProcessPriorityClass.BelowNormal, "The registered process is still below normal after its Process object is released");
             later.Raise();
-            using (var probe = Process.GetProcessById(releasedId)) Check(probe.PriorityClass == ProcessPriorityClass.Normal, "Raising reaches the registered process even after its Process object was released");
-            using (var probe = Process.GetProcessById(releasedId)) Stop(probe);
+            Check(replacement.PriorityClass == ProcessPriorityClass.Normal, "Raising reaches the registered process even after its Process object was released");
+            Stop(replacement);
 
             var gone = Sleeper(); live.Add(gone);
             var goneId = gone.Id;

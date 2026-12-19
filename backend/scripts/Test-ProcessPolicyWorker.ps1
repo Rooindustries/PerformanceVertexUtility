@@ -839,13 +839,11 @@ public static class RooIndustriesGovernorDenied {
         $run=Start-WorkerProcess $startupArguments $startupRequest $case.failures;$caseFailure=$null
         try {
             $seen=Wait-Until {
-                $exited=$run.Process.HasExited
-                @(Get-StartupFailures).Count -ge 2 -or $exited
+                $run.Process.HasExited -or (@(Get-StartupFailures).Count -ge 2)
             } 10
             $continued=$null -ne $seen -and -not $run.Process.HasExited
-            $enforced=($null -ne (Wait-Until {$exited=$run.Process.HasExited;(Same (Read-Controls $first) $wanted) -or $exited} 10)) -and -not $run.Process.HasExited
+            $enforced=($null -ne (Wait-Until {$run.Process.HasExited -or (Same (Read-Controls $first) $wanted)} 10)) -and -not $run.Process.HasExited
             $completed=Complete-WorkerProcess $run 15
-            $failures=@($completed.text|ConvertFrom-Json)
             $firstSave=@(Get-StartupFailures)
             $ordered=$firstSave.Count -eq 2 -and $firstSave[0] -match '"exception":"IOException"' -and
                 $firstSave[1] -match ('"exception":"'+$case.second+'"')
@@ -856,6 +854,7 @@ public static class RooIndustriesGovernorDenied {
                 continued=$continued;enforced=$enforced;exit=$completed.exit;error=$completed.error
                 saveFailures=$firstSave.Count;order=$ordered;restored=$restored
             })
+            $failures=if($completed.exit -eq 0){@($completed.text|ConvertFrom-Json)}
             Assert ($continued -and $enforced -and $completed.exit -eq 0 -and $failures[0].status -eq 'completed' -and
                 $ordered -and $restored -and [string]::IsNullOrWhiteSpace($completed.error)) (
                 $case.failures+' keeps the governor running and enforcing, logs both failures in order and restores on stop')

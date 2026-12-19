@@ -200,11 +200,13 @@ static class GameSessionChecks
                 }
                 finally
                 {
-                    var stuck = "";
-                    if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; }
-                    if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } }
-                    game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
+                    var stuck = "";
+                    try { if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; } }
+                    catch (Exception error) { stuck += " Ending the game fixture failed: " + error.Message; }
+                    try { if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } }
+                    catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
+                    game?.Dispose(); launcher?.Dispose();
                     try { File.Delete(launcherPath); } catch (Exception error) { stuck += " Removing the launcher copy failed: " + error.Message; }
                     if (stuck.Length != 0)
                     {
