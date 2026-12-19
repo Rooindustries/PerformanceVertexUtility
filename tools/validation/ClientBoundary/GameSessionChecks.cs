@@ -19,7 +19,11 @@ static class GameSessionChecks
         var clock = Stopwatch.StartNew();
         while (!await ready())
         {
-            if (child is { HasExited: true } && !await ready()) throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            if (child is { HasExited: true })
+            {
+                if (await ready()) return;
+                throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            }
             if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException(message);
             await Task.Delay(150);
         }
