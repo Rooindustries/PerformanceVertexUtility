@@ -55,11 +55,15 @@ static class ToolLauncherChecks
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", Path.Combine(root, "absent"));
             service.OpenAsync(tool).GetAwaiter().GetResult();
             var calls = Path.Combine(cache, "Utilities", "Other", "Fixture", "calls.log");
-            var until = DateTime.UtcNow.AddSeconds(10);
+            var until = DateTime.UtcNow.AddMilliseconds(RooIndustriesJobChild.ChildDeadline);
             while (!File.Exists(calls) && DateTime.UtcNow < until) Thread.Sleep(50);
             check(File.Exists(calls) && File.Exists(Path.Combine(cache, "Utilities", "Other", "Fixture", "dependency.txt")), "Open launches the disposable executable with its companion files after extraction completes");
             check(!service.Resolve(tool).FromArchive && service.Resolve(tool).Action == "Open", "A completely extracted portable tool is reused without a download");
-            Thread.Sleep(150);
+            var launchedReport = Path.Combine(cache, "Utilities", "Other", "Fixture", "env-report.txt");
+            var launchedPid = File.Exists(calls) ? int.Parse(File.ReadLines(launchedReport).First(line => line.StartsWith("#PID=", StringComparison.Ordinal))[5..]) : 0;
+            foreach (var launched in System.Diagnostics.Process.GetProcessesByName("SCEWIN64"))
+                using (launched)
+                    if (launched.Id == launchedPid && !launched.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(launched) + ")");
         }
         finally
         {
@@ -198,7 +202,7 @@ static class ToolLauncherChecks
                 lines.Add("route: " + service.Resolve(tool).Path + " (user-writable fallback folder, no shipped archive)");
                 Exception? refused = null;
                 try { service.OpenAsync(tool).GetAwaiter().GetResult(); } catch (InvalidOperationException error) { refused = error; }
-                var until = DateTime.UtcNow.AddSeconds(shell ? 20 : 3);
+                var until = DateTime.UtcNow.AddMilliseconds(shell ? RooIndustriesJobChild.ChildDeadline : 3000);
                 while (!File.Exists(report) && DateTime.UtcNow < until) Thread.Sleep(50);
                 var text = File.Exists(report) ? File.ReadAllText(report).TrimEnd() : "";
                 lines.Add(text.Length > 0 ? "probe report:" : "probe report: none (the probe never ran)");
