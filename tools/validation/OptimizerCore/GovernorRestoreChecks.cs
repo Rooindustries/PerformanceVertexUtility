@@ -168,7 +168,7 @@ static class GovernorRestoreChecks
             if (way == Closed)
             {
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 var closed = Mine(Governor().Tick());
                 var stays = OperationFiles.WriteStarted<ProcessControlJournal>(journal);
                 var kept = recorded ? closed.Length == 1 && closed[0].Status == "expired" && stays : closed.Length == 0;
@@ -247,7 +247,7 @@ static class GovernorRestoreChecks
             OperationFiles.Write(store.StatePath, state);
             var entry = ProcessSnapshot.Take()[probe.Id];
             probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
             ProcessSnapshot.Taken = found =>
             {
                 if (listed) found[entry.ProcessId] = entry;
@@ -292,7 +292,7 @@ static class GovernorRestoreChecks
             var entry = ProcessSnapshot.Take()[probe.Id];
             Thread.Sleep(2500);
             probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
             ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry;
             var left = host.Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
             var ended = left.Length == 2 && left.All(item => item.Status == "expired");
@@ -328,7 +328,7 @@ static class GovernorRestoreChecks
             {
                 if (stage != (opened ? "opened" : "restoring")) return;
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 if (reused) ProcessPolicyStore.ReusedPid = probe.Id;
             };
             if (removal) store.Delete(rule.RuleId);
@@ -373,7 +373,7 @@ static class GovernorRestoreChecks
             {
                 if (stage != (recheck ? "rechecked" : "applying")) return;
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 ProcessPolicyStore.ReusedPid = probe.Id;
                 ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
             };
@@ -413,7 +413,7 @@ static class GovernorRestoreChecks
             journal.Status = "expired";
             OperationFiles.Write(mine[0].JournalPath, journal);
             probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
             ProcessPolicyStore.ReusedPid = probe.Id;
             var host = Host(store);
             ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
@@ -454,7 +454,7 @@ static class GovernorRestoreChecks
                 else if (stage == (reconcile ? "opened" : "applying"))
                 {
                     probe.Kill();
-                    probe.WaitForExit();
+                    if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                     if (reconcile) ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
                 }
             };
@@ -591,7 +591,7 @@ static class GovernorRestoreChecks
             if (!live)
             {
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 ProcessPolicyStore.ReusedPid = probe.Id;
                 entry = entry with { CreationTimeFileTimeUtc = "1" };
             }
@@ -775,11 +775,12 @@ static class GovernorRestoreChecks
     private static void Clean(ProcessPolicyStore store, Process probe, SavedProcessRule rule)
     {
         if (!probe.HasExited) probe.Kill();
-        probe.WaitForExit();
+        var exited = probe.WaitForExit(10000);
         File.Delete(store.StatePath);
         var operations = Path.Combine(store.Root, "operations");
         if (Directory.Exists(operations)) Directory.Delete(operations, true);
         store.Delete(rule.RuleId);
+        if (!exited) throw new TimeoutException("The governor probe " + probe.Id + " was still running 10 s after it was ended");
     }
 
     private static ProcessControlJournal Stage(ProcessControlJournal applied, string stage)
