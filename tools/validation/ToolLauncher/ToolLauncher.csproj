@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
+    <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/FirmwareViewModel.cs" Link="FirmwareViewModel.cs" /><Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/ToolLauncherService.cs" Link="ToolLauncherService.cs" /><Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/DataGeneration.cs" Link="DataGeneration.cs" /><Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/AppLog.cs" Link="AppLog.cs" /><Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/LanguageCheck.cs" Link="LanguageCheck.cs" /><Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs" Link="BugRedactor.cs" /></ItemGroup>
 </Project>

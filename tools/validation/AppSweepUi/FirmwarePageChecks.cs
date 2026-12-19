@@ -37,7 +37,7 @@ static class FirmwarePageChecks
         }
         static async Task<bool> Until(Func<bool> condition)
         {
-            for (var i = 0; i < 400 && !condition(); i++) await Task.Delay(50);
+            for (var i = 0; i < RooIndustriesJobChild.ChildDeadline / 50 && !condition(); i++) await Task.Delay(50);
             return condition();
         }
         async Task<FirmwareViewModel> Revisit()
