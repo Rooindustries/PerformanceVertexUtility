@@ -25,6 +25,7 @@ static class PolicyChecks
                 throw;
             }
         }
+        Exception? failure = null;
         try
         {
             probe = StartProbe();
@@ -97,13 +98,16 @@ static class PolicyChecks
             store.Save(rule);
             check(store.ReadRules().Single().Rule.Revision != revision, "An explicit rule resubmission has a distinct revision for conflict recovery");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose(); }
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var leftovers = new List<Exception>();
+            try { if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            if (leftovers.Count != 0) throw new AggregateException("Policy validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
         check(!Directory.Exists(root), "Policy validation removes its process, saved rules and journals");
     }

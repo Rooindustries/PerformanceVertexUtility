@@ -516,6 +516,7 @@ static partial class DataFolderChecks
             waiting.Signal();
             if (!resume.Wait(60000)) throw new TimeoutException("Recovery did not release the waiting save.");
         };
+        Exception? failure = null;
         try
         {
             Task<bool> Save(string path) => Task.Run(() =>
@@ -542,16 +543,21 @@ static partial class DataFolderChecks
             if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + at);
             check(saves.All(save => save.Result), "Root and child saves name the interrupted move at " + at);
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            busy = true;
-            resume.Set();
-            Publication.Step = null;
-            if (!child.HasExited) child.Kill(true);
-            var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
-            if (!stopped)
-                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root) + " (move " + RooIndustriesJobChild.Ended(child) + ")");
-            busy = false;
+            try
+            {
+                busy = true;
+                resume.Set();
+                Publication.Step = null;
+                if (!child.HasExited) child.Kill(true);
+                var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
+                if (!stopped)
+                    throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root) + " (move " + RooIndustriesJobChild.Ended(child) + ")");
+                busy = false;
+            }
+            catch (Exception error) when (failure is not null) { throw new AggregateException("The save and move check failed and its cleanup was not complete.", failure, error); }
         }
     }
 #endif
@@ -597,6 +603,7 @@ static partial class DataFolderChecks
                     ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal
                 };
                 using var child = H.Start(["--child-secure-data", windowRoot], env);
+                Exception? failure = null;
                 try
                 {
                     if (!RooIndustriesJobChild.Reached(reached, child))
@@ -617,14 +624,19 @@ static partial class DataFolderChecks
                         File.WriteAllText(Path.Combine(windowRoot, "B.txt"), "B changed before the switch");
                     if (at != "marked") CheckPendingSaves(check, windowRoot, child, at, ref busy);
                 }
+                catch (Exception error) { failure = error; throw; }
                 finally
                 {
-                    var saving = busy;
-                    busy = true;
-                    if (!child.HasExited) child.Kill(true);
-                    if (!child.WaitForExit(10000))
-                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window + " (" + RooIndustriesJobChild.Ended(child) + ")");
-                    busy = saving;
+                    try
+                    {
+                        var saving = busy;
+                        busy = true;
+                        if (!child.HasExited) child.Kill(true);
+                        if (!child.WaitForExit(10000))
+                            throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window + " (" + RooIndustriesJobChild.Ended(child) + ")");
+                        busy = saving;
+                    }
+                    catch (Exception error) when (failure is not null) { throw new AggregateException("The migration check failed and its cleanup was not complete.", failure, error); }
                 }
                 var again = H.Child(["--child-resume-data", windowRoot]);
                 using var account = WindowsIdentity.GetCurrent();

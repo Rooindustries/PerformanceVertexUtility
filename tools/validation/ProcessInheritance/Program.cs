@@ -81,6 +81,7 @@ static class Fixture
     {
         using var exit = EventWaitHandle.OpenExisting(eventName);
         var children = new List<RooIndustriesJobChild>();
+        Exception? failure = null;
         try
         {
             OperationFiles.Write(Path.Combine(root, "launcher-ready.json"), Environment.ProcessId);
@@ -93,6 +94,7 @@ static class Fixture
                 index++;
             }
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             var failures = new List<Exception>();
@@ -109,7 +111,7 @@ static class Fixture
                 }
                 catch (Exception error) { failures.Add(error); }
             }
-            if (failures.Count != 0) throw new AggregateException("Inheritance fixture shutdown was incomplete.", failures);
+            if (failures.Count != 0) throw new AggregateException(failure is null ? "Inheritance fixture shutdown was incomplete." : "The inheritance check failed and its fixture shutdown was incomplete.", failure is null ? failures : failures.Prepend(failure));
         }
     }
 

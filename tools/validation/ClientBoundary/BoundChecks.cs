@@ -152,6 +152,7 @@ static class BoundChecks
         var service = Service(state);
         var storage = Path.Combine(state, "operations");
         using var target = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+        Exception? failure = null;
         try
         {
             var engine = new ProcessControlEngine(_ => false);
@@ -248,7 +249,8 @@ static class BoundChecks
                 if (File.Exists(journal)) engine.Restore(journal);
             }
         }
-        finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } }
+        catch (Exception error) { failure = error; throw; }
+        finally { try { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } } catch (Exception error) when (failure is not null) { throw new AggregateException("The bound check failed and its cleanup was not complete.", failure, error); } }
     }
 
     static async Task<bool> EngineIntents()
@@ -256,6 +258,7 @@ static class BoundChecks
         var state = NewState("engine-intents");
         var service = Service(state);
         using var target = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+        Exception? failure = null;
         try
         {
             var engine = new ProcessControlEngine(_ => false);
@@ -330,7 +333,8 @@ static class BoundChecks
                 }
             }
         }
-        finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } }
+        catch (Exception error) { failure = error; throw; }
+        finally { try { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } } catch (Exception error) when (failure is not null) { throw new AggregateException("The bound check failed and its cleanup was not complete.", failure, error); } }
     }
 
     public static async Task Run(string repo, string? filter)
@@ -386,6 +390,7 @@ static class BoundChecks
                 var state = NewState("cleanup-identity");
                 var file = Path.Combine(state, "host-pids.txt");
                 using var target = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+                Exception? failure = null;
                 try
                 {
                     var started = target.StartTime.ToUniversalTime().Ticks;
@@ -399,7 +404,8 @@ static class BoundChecks
                     var exited = target.WaitForExitAsync();
                     return await Task.WhenAny(exited, Task.Delay(RooIndustriesJobChild.ChildDeadline)) == exited && target.HasExited;
                 }
-                finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } }
+                catch (Exception error) { failure = error; throw; }
+                finally { try { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } } catch (Exception error) when (failure is not null) { throw new AggregateException("The bound check failed and its cleanup was not complete.", failure, error); } }
             });
             await Scenario("ordinary-exceptional-cleanup stops an unbounded fixture helper at the safety cutoff", async () =>
             {

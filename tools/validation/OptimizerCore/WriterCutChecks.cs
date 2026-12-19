@@ -282,6 +282,7 @@ static class WriterCutChecks
                 var start = Writer(path);
                 start.RedirectStandardInput = start.RedirectStandardOutput = true;
                 using var writer = Process.Start(start) ?? throw new InvalidOperationException("No governor writer.");
+                Exception? failure = null;
                 try
                 {
                     string Read(string phase)
@@ -325,14 +326,19 @@ static class WriterCutChecks
                             && !Directory.GetFiles(folder, "*.tmp").Any(),
                             $"The governor keeps the mapped file after 5 seconds: {outcome} after {clock.Elapsed}");
                 }
+                catch (Exception error) { failure = error; throw; }
                 finally
                 {
-                    writer.StandardInput.Close();
-                    if (!writer.WaitForExit(10000))
+                    try
                     {
-                        writer.Kill();
-                        if (!writer.WaitForExit(5000)) throw new TimeoutException("Governor writer did not exit (" + RooIndustriesJobChild.Ended(writer) + ").");
+                        writer.StandardInput.Close();
+                        if (!writer.WaitForExit(10000))
+                        {
+                            writer.Kill();
+                            if (!writer.WaitForExit(5000)) throw new TimeoutException("Governor writer did not exit (" + RooIndustriesJobChild.Ended(writer) + ").");
+                        }
                     }
+                    catch (Exception error) when (failure is not null) { throw new AggregateException("The governor writer check failed and its cleanup was not complete.", failure, error); }
                 }
             });
     }
@@ -602,6 +608,7 @@ static class WriterCutChecks
         start.RedirectStandardOutput = true;
         using var child = Process.Start(start) ?? throw new InvalidOperationException("The writer did not start.");
         var attached = false;
+        Exception? failure = null;
         try
         {
             var ready = RooIndustriesJobChild.Line(child, "The writer", "ready ");
@@ -623,15 +630,20 @@ static class WriterCutChecks
             var (labels, cut, planted, temporary) = Trace(child, writer, done, at, mode);
             return (labels, cut, planted, temporary, done.IsSet ? ended : null);
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (!child.HasExited)
+            try
             {
-                if (attached) DebugActiveProcessStop(child.Id);
-                child.Kill();
-            }
-            if (!child.WaitForExit(TimeSpan.FromSeconds(30))) throw new TimeoutException("The writer was still running 30 s after it was ended (pid " + child.Id + ").");
+                if (!child.HasExited)
+                {
+                    if (attached) DebugActiveProcessStop(child.Id);
+                    child.Kill();
+                }
+                if (!child.WaitForExit(TimeSpan.FromSeconds(30))) throw new TimeoutException("The writer was still running 30 s after it was ended (pid " + child.Id + ").");
 
+            }
+            catch (Exception error) when (failure is not null) { throw new AggregateException("The writer cut check failed and its cleanup was not complete.", failure, error); }
         }
     }
 

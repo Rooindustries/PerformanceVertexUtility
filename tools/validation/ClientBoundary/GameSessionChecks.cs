@@ -14,10 +14,15 @@ static class GameSessionChecks
         if (!value) throw new InvalidOperationException(message);
         passed++; Console.WriteLine("PASS " + message);
     }
-    static async Task Until(Func<Task<bool>> ready, string message)
+    static async Task Until(Func<Task<bool>> ready, string message, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!await ready()) { if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException(message); await Task.Delay(150); }
+        while (!await ready())
+        {
+            if (child is { HasExited: true } && !await ready()) throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException(message);
+            await Task.Delay(150);
+        }
     }
     static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, OperationFiles.Json), OperationFiles.Json)!;
     static JsonElement V<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
@@ -91,11 +96,12 @@ static class GameSessionChecks
         var service = new OptimizerService(new BackendLocator(), Path.Combine(root, "operations"));
         Process? launcher = null, game = null;
         GameSessionReview? review = null;
+        Exception? failure = null;
         try
         {
             using (var key = Registry.LocalMachine.OpenSubKey(registryPath)) Check(key is null, "Fixture starts without an IFEO policy");
             launcher = Start(launcherPath, "--retained-launcher", root);
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(root, "launcher-ready"))), "Launcher not ready.");
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(root, "launcher-ready"))), "Launcher not ready.", launcher);
             var originalMask = Affinity(launcher);
             var first = originalMask & (~originalMask + 1);
             var remaining = originalMask & ~first;
@@ -119,7 +125,7 @@ static class GameSessionChecks
             Check(history.Length == 1 && history[0].SessionRoot == review.SessionRoot && history[0].Worker.HostRunning == true, "A new app client rediscovers the running session");
             var gameRoot = Path.Combine(root, "game"); Directory.CreateDirectory(gameRoot);
             OperationFiles.Write(Path.Combine(root, "launch.json"), new { root = gameRoot, session = review.SessionRoot });
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(gameRoot, "born.json"))), "Game fixture not born.");
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(gameRoot, "born.json"))), "Game fixture not born.", launcher);
             var born = OperationFiles.Read<JsonElement>(Path.Combine(gameRoot, "born.json"));
             game = Process.GetProcessById(born.GetProperty("pid").GetInt32()); _ = game.Handle;
             File.WriteAllText(Path.Combine(gameRoot, "oracle-ready"), "");
@@ -158,8 +164,9 @@ static class GameSessionChecks
             using (var key = Registry.LocalMachine.OpenSubKey(registryPath)) Check(key is null, "Integration finishes without an IFEO policy");
             Console.WriteLine("Game-session client assertions: " + passed);
         }
-        catch
+        catch (Exception error)
         {
+            failure = error;
             if (review is not null && Directory.Exists(review.SessionRoot))
             {
                 var evidence = Path.Combine(repo, "artifacts", "validation", "game-session-client-failure");
@@ -172,34 +179,40 @@ static class GameSessionChecks
         {
             try
             {
+                try
+                {
+                    if (review is not null && Directory.Exists(review.SessionRoot))
+                    {
+                        var status = await service.ReadGameSessionAsync(review.SessionRoot);
+                        if (status.HostRunning == true) await service.StopGameSessionAsync(review.SessionRoot);
+                        else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
+                    }
+                }
+                finally
+                {
+                    var stuck = "";
+                    if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; }
+                    if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } }
+                    game?.Dispose(); launcher?.Dispose();
+                    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
+                    File.Delete(launcherPath);
+                    if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
+                }
                 if (review is not null && Directory.Exists(review.SessionRoot))
                 {
-                    var status = await service.ReadGameSessionAsync(review.SessionRoot);
-                    if (status.HostRunning == true) await service.StopGameSessionAsync(review.SessionRoot);
-                    else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
+                    var watchPath = Path.Combine(review.SessionRoot, "watch.json");
+                    if (File.Exists(watchPath))
+                    {
+                        var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
+                        bool gone;
+                        try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
+                        catch (ArgumentException) { gone = true; }
+                        if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                    }
                 }
+                Directory.Delete(root, true);
             }
-            finally
-            {
-                var stuck = "";
-                if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; }
-                if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } }
-                game?.Dispose(); launcher?.Dispose();
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
-                File.Delete(launcherPath);
-                if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
-            }
-            if (review is not null && Directory.Exists(review.SessionRoot))
-            {
-                var watchPath = Path.Combine(review.SessionRoot, "watch.json");
-                if (File.Exists(watchPath))
-                {
-                    var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
-                    try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); if (watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() == watch.Watcher.CreationTimeFileTimeUtc && !watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new InvalidOperationException("Recovery watcher " + watcher.Id + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s."); }
-                    catch (ArgumentException) { }
-                }
-            }
-            Directory.Delete(root, true);
+            catch (Exception error) when (failure is not null) { throw new AggregateException("The game-session checks failed and their cleanup was not complete.", failure, error); }
         }
     }
 

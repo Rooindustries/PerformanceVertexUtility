@@ -27,6 +27,7 @@ static class SealSwapChecks
         var root = Path.Combine(H.Local, name);
         var canary = Path.Combine(H.Local, name + "-canary");
         Process? child = null;
+        Exception? failure = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -75,13 +76,18 @@ static class SealSwapChecks
             check(swapped ? child.ExitCode != 0 && output.Contains("The folder was replaced before it could be moved.") && !Directory.Exists(root) : child.ExitCode == 0,
                 "A swapped protected copy is refused by its identity check and nothing is put at the live path, and a held one is finished (" + at + "): " + output.Trim());
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (child is { HasExited: false }) { child.Kill(true); if (!child.WaitForExit(10000)) throw new TimeoutException("The migration at " + at + " did not exit, so the fixture is kept."); }
-            child?.Dispose();
-            H.Forget(root);
-            H.Delete(root);
-            H.Sweep(name);
+            try
+            {
+                if (child is { HasExited: false }) { child.Kill(true); if (!child.WaitForExit(10000)) throw new TimeoutException("The migration at " + at + " did not exit, so the fixture is kept."); }
+                child?.Dispose();
+                H.Forget(root);
+                H.Delete(root);
+                H.Sweep(name);
+            }
+            catch (Exception error) when (failure is not null) { throw new AggregateException("The seal swap check failed and its cleanup was not complete.", failure, error); }
         }
         check(!Directory.Exists(canary) && Directory.GetDirectories(H.Local, name + "*").Length == 0, "The seal swap fixture is removed (" + at + ")");
     }

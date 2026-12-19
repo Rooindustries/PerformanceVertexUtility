@@ -82,6 +82,7 @@ static class TimerStartupChecks
             return named;
         }
         var shippedBytes = File.ReadAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()));
+        Exception? failure = null;
         try
         {
             ControlExecution.Apply(plan, store, _ => { });
@@ -214,6 +215,7 @@ static class TimerStartupChecks
         }
         catch (Exception error)
         {
+            failure = error;
             OperationFiles.Write(Path.Combine(evidence, "failure.json"), new { error = error.ToString(), diagnostics = registered is null ? null : StartupDiagnostics(registered, control) });
             var snapshot = Path.Combine(evidence, "failed-fixture");
             Directory.CreateDirectory(snapshot);
@@ -224,7 +226,8 @@ static class TimerStartupChecks
         }
         finally
         {
-            StopProbe();
+            var leftovers = new List<Exception>();
+            try { StopProbe(); } catch (Exception error) { leftovers.Add(error); }
             File.WriteAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()), shippedBytes);
             var runtime = store.Read(timer); if (runtime.Value.GetBoolean() || runtime.LostLease) store.Write(runtime, ControlValues.From(false));
             if (registered is not null)
@@ -236,6 +239,7 @@ static class TimerStartupChecks
             var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false));
             Marshal.FinalReleaseComObject(scheduler);
             if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (leftovers.Count != 0) throw new AggregateException("Startup validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
         check(!Directory.Exists(root) && Residents(control).Length == 0, "Startup validation leaves no task, helper, script or fixture directory");
         OperationFiles.Write(Path.Combine(evidence, "cleanup.json"), new { removed = true });
@@ -298,6 +302,7 @@ static class TimerStartupChecks
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--timer-worker"); start.ArgumentList.Add(probeLaunch);
         using var probe = Process.Start(start)!;
+        Exception? reuseFailure = null;
         try
         {
             File.WriteAllText(Path.Combine(control, "startup-worker-fixture.txt"), "exit");
@@ -326,13 +331,16 @@ static class TimerStartupChecks
                 check(probeAlive, "Failure cleanup leaves a live probe with the substituted worker PID untouched");
             }
         }
+        catch (Exception error) { reuseFailure = error; throw; }
         finally
         {
             hook.SetValue(null, null);
-            if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); }
+            var leftovers = new List<Exception>();
+            try { if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } } catch (Exception error) { leftovers.Add(error); }
             File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
             File.Delete(Path.Combine(control, "startup-worker-probe.json"));
             Directory.Delete(probeRoot, true);
+            if (leftovers.Count != 0) throw new AggregateException("The PID-reuse check" + (reuseFailure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), reuseFailure is null ? leftovers : leftovers.Prepend(reuseFailure));
         }
     }
 

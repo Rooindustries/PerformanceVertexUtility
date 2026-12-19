@@ -40,12 +40,14 @@ static class KilledWriterChecks
                 start.ArgumentList.Add("--killed-writer-child");
                 start.ArgumentList.Add(path);
                 using var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started.");
+                Exception? writerFailure = null;
                 try
                 {
                     RooIndustriesJobChild.Line(child, "The writer", "ready");
                     Thread.Sleep(random.Next(1, 60));
                 }
-                finally { child.Kill(); if (!child.WaitForExit(10000)) throw new TimeoutException("The killed writer did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(child) + ")"); }
+                catch (Exception error) { writerFailure = error; throw; }
+                finally { try { child.Kill(); if (!child.WaitForExit(10000)) throw new TimeoutException("The killed writer did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(child) + ")"); } catch (Exception error) when (writerFailure is not null) { throw new AggregateException("The killed writer check failed and its cleanup was not complete.", writerFailure, error); } }
                 kills++;
                 try
                 {

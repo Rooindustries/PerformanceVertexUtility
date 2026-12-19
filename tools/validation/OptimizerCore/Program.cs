@@ -220,6 +220,7 @@ foreach (var missing in new[] { "{\"stateMask\":1}", "{\"controlMask\":0}", "{}"
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-core-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 Process? probe = null;
+Exception? failure = null;
 try
 {
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
@@ -327,11 +328,13 @@ try
     File.WriteAllText(malformed, "{\"kind\":\"windowsDefault\",\"kind\":\"logical\"}");
     Reject(() => OperationFiles.Read<CpuSelection>(malformed), "Duplicate JSON fields are rejected at the saved-operation boundary");
 }
+catch (Exception error) { failure = error; throw; }
 finally
 {
-    if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ").");
- probe.Dispose(); }
-    Directory.Delete(root, true);
+    var leftovers = new List<Exception>();
+    try { if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ")."); probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+    try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+    if (leftovers.Count != 0) throw new AggregateException("Core validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
 }
 Check(!Directory.Exists(root), "Core validation removes its process and operation files");
 if (processOnly) return;

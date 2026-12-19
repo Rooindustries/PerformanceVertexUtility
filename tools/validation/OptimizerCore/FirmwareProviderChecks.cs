@@ -18,13 +18,15 @@ static class FirmwareProviderChecks
             var provider = new ScewinProvider(directory);
             using (var held = Process.Start(new ProcessStartInfo(Path.Combine(directory, "SCEWIN64.exe"), "--hold") { UseShellExecute = false, CreateNoWindow = true })!)
             {
+                Exception? failure = null;
                 try
                 {
                     var blocked = false;
                     try { provider.Export(directory); } catch (InvalidOperationException error) { blocked = error.Message.Contains("Another SCEWIN operation"); }
                     check(blocked && !File.Exists(Path.Combine(directory, "calls.log")), "An existing helper process prevents a second adapter command, including after an interrupted app session");
                 }
-                finally { if (!held.HasExited) held.Kill(); if (!held.WaitForExit(10000)) throw new TimeoutException("The held firmware helper did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(held) + ")."); }
+                catch (Exception error) { failure = error; throw; }
+                finally { try { if (!held.HasExited) held.Kill(); if (!held.WaitForExit(10000)) throw new TimeoutException("The held firmware helper did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(held) + ")."); } catch (Exception error) when (failure is not null) { throw new AggregateException("The held firmware helper check failed and its cleanup was not complete.", failure, error); } }
 
             }
             var identity = provider.ReadIdentity();
