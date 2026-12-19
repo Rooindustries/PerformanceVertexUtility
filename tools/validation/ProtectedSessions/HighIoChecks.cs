@@ -15,10 +15,10 @@ static class HighIoChecks
     static readonly string LauncherPath = Path.Combine(Bin, "RooIndustriesHighIoLauncher.exe");
     static readonly string StubPath = Path.Combine(Bin, "RooIndustriesHighIoStub.exe");
     const string ImageKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe";
-    static void Until(Func<bool> condition, string message, int seconds = 30)
+    static void Until(Func<bool> condition, string message, int seconds = 30, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!condition()) { if (clock.Elapsed.TotalSeconds > seconds) throw new TimeoutException(message); Thread.Sleep(50); }
+        while (!condition()) { if (child is { HasExited: true }) throw new InvalidOperationException(message + " (exit " + child.ExitCode + ")"); if (clock.ElapsedMilliseconds > (child is null ? seconds * 1000 : RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException(message + (child is null ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)")); Thread.Sleep(50); }
     }
     static Process Start(string executable, params string[] args)
     {
@@ -39,6 +39,8 @@ static class HighIoChecks
         var engine = new ProtectedSessions(_ => false);
         var states = new List<string>(); var workers = new List<Process>(); var proof = new List<object>(); var passed = 0; var games = 0;
         void Check(bool result, string message) { if (!result) throw new InvalidOperationException(message); Console.WriteLine("PASS " + message); passed++; }
+        void Exits(Process child, string message, int milliseconds = RooIndustriesJobChild.ChildDeadline) => Check(child.WaitForExit(milliseconds), message + (child.HasExited ? "" : " (still running after " + milliseconds / 1000 + " s)"));
+        void ExitsCleanly(Process game, string message) => Check(game.WaitForExit(RooIndustriesJobChild.ChildDeadline) && game.ExitCode == 0, message + (!game.HasExited ? " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)" : game.ExitCode == 0 ? "" : " (exit " + game.ExitCode + ")"));
         ProtectedSessionState State(string path) => engine.Status(path).State ?? throw new InvalidDataException("Missing state.");
         ProtectedFieldState Io(string path, Process game) => State(path).Games.Single(item => item.Identity.ProcessId == game.Id).Fields.Single(field => field.Name == "ioPriority");
         void Snapshot(string phase, string session, Process process) => proof.Add(new { phase, process.Id, io = Oracle.Io(process), affinity = "0x" + Oracle.Affinity(process).ToString("X"), state = State(session) });
@@ -60,7 +62,7 @@ static class HighIoChecks
                 "A probe game from an earlier suite is still running, so a session can't be reviewed for it.", 60);
             fixture.Secure(); launcherCopy.Create(); stubCopy.Create();
             launcher = Start(LauncherPath, "--high-io-launcher", root); identities.Add(launcher, FixtureProcess.Started(launcher, evidence));
-            Until(() => File.Exists(Path.Combine(root, "launcher-ready")), "Fixture launcher not ready.");
+            Until(() => File.Exists(Path.Combine(root, "launcher-ready")), "Fixture launcher not ready.", child: launcher);
             var original = Oracle.Affinity(launcher); var launcherIo = Oracle.Io(launcher);
             List<LogicalCpu> topology;
             using (var target = new ProcessTarget(launcher.Id)) topology = target.Topology().ToList();
@@ -94,7 +96,7 @@ static class HighIoChecks
                 var nextRoot = Path.Combine(root, "game-" + ++games); Directory.CreateDirectory(nextRoot);
                 var previousRoot = gameRoots[predecessor];
                 OperationFiles.Write(Path.Combine(previousRoot, "restart.json"), new { root = nextRoot, helper });
-                if (helper) Check(predecessor.WaitForExit(15000) && predecessor.ExitCode == 0, "The original game starts a helper program and exits before its new copy starts");
+                if (helper) ExitsCleanly(predecessor, "The original game starts a helper program and exits before its new copy starts");
                 var successor = ReadGame(nextRoot, sessionRoot);
                 Until(() => File.Exists(Path.Combine(previousRoot, "restart-started.json")), "The original game did not record its replacement.");
                 var receipt = OperationFiles.Read<JsonElement>(Path.Combine(previousRoot, "restart-started.json"));
@@ -103,14 +105,14 @@ static class HighIoChecks
                     receipt.GetProperty("creation").GetString() == identities[successor].Creation.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     helper ? "The game's helper program starts the new copy after the game exits" : "The running game itself starts its replacement before exiting");
                 File.WriteAllText(Path.Combine(previousRoot, "restart-ack"), "");
-                if (!helper) Check(predecessor.WaitForExit(15000) && predecessor.ExitCode == 0, "The original game exits after its replacement is tracked");
+                if (!helper) ExitsCleanly(predecessor, "The original game exits after its replacement is tracked");
                 Until(() => State(sessionRoot).Games.Single(item => item.Identity.ProcessId == predecessor.Id).Exited, "The session did not observe the original game's exit.");
                 return successor;
             }
             void Close(Process game)
             {
                 File.WriteAllText(Path.Combine(gameRoots[game], "stop"), "");
-                Check(game.WaitForExit(15000) && game.ExitCode == 0, "The owned game fixture exits successfully");
+                ExitsCleanly(game, "The owned game fixture exits successfully");
             }
             string Arm(string name, bool withoutPrivilege = false)
             {
@@ -123,7 +125,7 @@ static class HighIoChecks
                 var host = Path.Combine(repo, "backend", "bin", "optimizer", "session", "RooIndustries.SessionHost.exe");
                 var worker = withoutPrivilege ? RestrictedProcess.StartWithout("SeIncreaseBasePriorityPrivilege", host, "run", request) : Start(host, "run", request);
                 workers.Add(worker); identities.Add(worker, FixtureProcess.Started(worker, evidence));
-                Until(() => File.Exists(Path.Combine(folder, "session.json")) && State(folder).Status == "armed", "The High I/O session did not arm.");
+                Until(() => File.Exists(Path.Combine(folder, "session.json")) && State(folder).Status == "armed", "The High I/O session did not arm.", child: worker);
                 return folder;
             }
             int JournalOriginal(string session, Process game) => OperationFiles.Read<ProcessControlJournal>(Io(session, game).JournalPath!).Changes.Single().Original.GetInt32();
@@ -183,7 +185,7 @@ static class HighIoChecks
             Inspect(again, "relaunch", 3, first);
             Lock(again);
             engine.Command(session, "stop");
-            Check(workers.Last().WaitForExit(20000), "The session stops when asked");
+            Exits(workers.Last(), "The session stops when asked");
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The recovery watcher did not finish.");
             Check(State(session).Status == "stopped" && Io(session, again).Status == "restored", "Stop reports the game's I/O priority as restored");
             Check(Oracle.Io(again) == baselineIo && Oracle.Affinity(again) == original, "Stop puts the game's exact original I/O priority and all the launcher's CPUs back");
@@ -209,7 +211,7 @@ static class HighIoChecks
             Until(() => Oracle.Io(replacement) == 3 && Io(session, replacement).Reapplications > 0, "A reset on the restarted copy was not put back.");
             Check(Io(session, replacement).Status == "applied", "When the restarted copy is reset to the original I/O priority, the session puts High back");
             engine.Command(session, "stop");
-            Check(workers.Last().WaitForExit(20000), "The self-restart session stops");
+            Exits(workers.Last(), "The self-restart session stops");
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The self-restart recovery watcher did not finish.");
             Check(State(session).Status == "stopped" && Io(session, replacement).Status == "restored" && Oracle.Io(replacement) == baselineIo && Oracle.Affinity(replacement) == original,
                 "Stop puts the restarted copy back to the first copy's original I/O priority and clears the session CPU limit");
@@ -222,7 +224,7 @@ static class HighIoChecks
             Check(Oracle.Io(replacement) == 3 && Oracle.Affinity(replacement) == first && JournalOriginal(session, replacement) == baselineIo,
                 "A game that restarts through a helper program gets High I/O and the selected CPUs on its new copy, saved with the first copy's original I/O priority");
             engine.Command(session, "stop");
-            Check(workers.Last().WaitForExit(20000), "The helper-restart session stops");
+            Exits(workers.Last(), "The helper-restart session stops");
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The helper-restart recovery watcher did not finish.");
             Check(State(session).Status == "stopped" && Io(session, replacement).Status == "restored" && Oracle.Io(replacement) == baselineIo && Oracle.Affinity(replacement) == original,
                 "Stop puts a copy restarted through a helper program back to the first copy's original I/O priority and clears the session CPU limit");
@@ -236,7 +238,7 @@ static class HighIoChecks
                 game = Launch(session);
                 Check(Oracle.Io(game) == 3 && JournalOriginal(session, game) == 3, "A game whose launcher already runs at High I/O starts at High, and the session records High as its original");
                 engine.Command(session, "stop");
-                Check(workers.Last().WaitForExit(20000), "The session for a launcher at High stops");
+                Exits(workers.Last(), "The session for a launcher at High stops");
                 Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The launcher-High recovery watcher did not finish.");
                 Check(State(session).Status == "stopped" && Io(session, game).Status == "leftAsIs" && Oracle.Io(game) == 3 && Oracle.Affinity(game) == original,
                     "Stop leaves High that came from the launcher, reports it as left as is and clears the CPU limit");
@@ -250,7 +252,7 @@ static class HighIoChecks
             Check(Oracle.Io(game) == 3, "A new session sets High I/O priority");
             Lock(game);
             identities[workers.Last()].Stop();
-            Check(workers.Last().WaitForExit(10000), "Only the disposable session worker is ended for the crash case");
+            Exits(workers.Last(), "Only the disposable session worker is ended for the crash case", 10000);
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The recovery watcher did not finish after the worker ended.");
             Check(State(session).Status == "stopped" && Oracle.Io(game) == baselineIo && Oracle.Affinity(game) == original, "When the session worker is killed, the recovery watcher puts the original I/O priority and CPUs back");
             Snapshot("worker death restored", session, game);
@@ -263,7 +265,7 @@ static class HighIoChecks
             Until(() => Io(session, game).Status == "conflict", "Another program's I/O priority was not reported.");
             Check(Oracle.Io(game) == foreign, "The session leaves a different I/O priority another program set");
             engine.Command(session, "stop");
-            Check(workers.Last().WaitForExit(20000), "The session stops without overwriting another program's value");
+            Exits(workers.Last(), "The session stops without overwriting another program's value");
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The recovery watcher did not finish after the conflict.");
             Check(State(session).Status == "recoveryRequired" && Oracle.Io(game) == foreign && Oracle.Affinity(game) == original, "Stop keeps the other program's I/O priority, says it needs attention and still releases the CPU limit");
             Snapshot("foreign value preserved", session, game);
@@ -298,11 +300,11 @@ static class HighIoChecks
             Check(State(session).Status == "partial", "The session keeps running and the game keeps only the chosen CPUs");
             proof.Add(new { phase = "game refused handles", refusingId, io = Oracle.Io(refusingId), affinity = "0x" + Oracle.Affinity(refusingId).ToString("X"), state = State(session) });
             engine.Command(session, "stop");
-            Check(workers.Last().WaitForExit(20000), "The session with the refusing game stops");
+            Exits(workers.Last(), "The session with the refusing game stops");
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The refusing-game recovery watcher did not finish.");
             Check(State(session).Status == "stopped" && Oracle.Affinity(refusingId) == original && Oracle.Io(refusingId) == baselineIo, "Stop clears the CPU limit and leaves the refused I/O priority untouched");
             File.WriteAllText(Path.Combine(refusingRoot, "stop"), "");
-            Check(refusing.Wait(15000), "The refusing game fixture exits");
+            Check(refusing.Wait(RooIndustriesJobChild.ChildDeadline), "The refusing game fixture exits" + (refusing.Wait(0) ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
 
             session = Arm("session-hidden");
             var hiddenRoot = Path.Combine(root, "game-" + ++games); Directory.CreateDirectory(hiddenRoot);
@@ -329,11 +331,11 @@ static class HighIoChecks
                     "A game that won't let the app read it is listed, keeps only the chosen CPUs through the launcher's job, and nothing is written to it");
                 proof.Add(new { phase = "game refused read access", hiddenId, io = Oracle.Io(hiddenId), affinity = "0x" + Oracle.Affinity(hiddenId).ToString("X"), state = State(session) });
                 engine.Command(session, "stop");
-                Check(workers.Last().WaitForExit(20000), "The session with the unreadable game stops");
+                Exits(workers.Last(), "The session with the unreadable game stops");
                 Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The unreadable-game recovery watcher did not finish.");
                 Check(State(session).Status == "stopped" && Oracle.Affinity(hiddenId) == original, "Stop clears the CPU limit on the unreadable game");
                 File.WriteAllText(Path.Combine(hiddenRoot, "stop"), "");
-                Check(hidden.Wait(15000), "The unreadable game fixture exits");
+                Check(hidden.Wait(RooIndustriesJobChild.ChildDeadline), "The unreadable game fixture exits" + (hidden.Wait(0) ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
             }
             finally { Oracle.Debug(debugWas); }
 
@@ -344,7 +346,7 @@ static class HighIoChecks
             Check(Plain("ioPriority").Status == "unavailable" && Plain("ioPriority").Error?.Contains("SeIncreaseBasePriorityPrivilege") == true && Plain("ioPriority").JournalPath is null && Oracle.Io(game) == baselineIo && Oracle.Affinity(game) == first,
                 "A session that can't get the privilege for High I/O shows I/O priority as Unavailable with the reason, not as changed elsewhere, and keeps the CPU limit" + " | " + Plain("ioPriority").Status + " " + Plain("ioPriority").Error);
             engine.Command(session, "stop");
-            Check(workers.Last().WaitForExit(20000), "The session without the privilege stops");
+            Exits(workers.Last(), "The session without the privilege stops");
             Until(() => File.Exists(Path.Combine(session, "recovery-result.json")), "The no-privilege recovery watcher did not finish.");
             Check(State(session).Status == "stopped" && Oracle.Io(game) == baselineIo && Oracle.Affinity(game) == original, "Stop clears the CPU limit and leaves I/O priority as it was");
             Close(game);
