@@ -62,6 +62,8 @@ static class CpuContention
             host = OperationFiles.HashFile(hostPath), core = OperationFiles.HashFile(Path.Combine(Path.GetDirectoryName(hostPath)!, "Optimizer.Core.dll")) };
         var externalBefore = Controllers();
         OperationFiles.Write(output, new { status = "running", startedAtUtc = DateTime.UtcNow, binaries, blocks, seconds, trials });
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -91,6 +93,7 @@ static class CpuContention
                     Process? worker = null, reference = null, foreground = null, background = null;
                     Task<string>? workerOutput = null, workerErrors = null;
                     var failures = new List<Exception>();
+                    Exception? trialFailure = null;
                     try
                     {
                         foreground = Start(foregroundExe, "--cpu-foreground", path);
@@ -193,6 +196,7 @@ static class CpuContention
                         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, trials });
                         Console.WriteLine($"CPU block {block + 1}/{blocks}: {controller}, background operations {back.Operations}, foreground samples {front.Samples.Length}");
                     }
+                    catch (Exception error) { trialFailure = error; throw; }
                     finally
                     {
                         try { ReferenceGovernor.Stop(reference); } catch (Exception error) { failures.Add(error); }
@@ -206,6 +210,7 @@ static class CpuContention
                         try { End(worker, workerErrors); } catch (Exception error) { failures.Add(error); }
                         foreach (var process in new[] { foreground, background })
                             try { End(process); } catch (Exception error) { failures.Add(error); }
+                        if (trialFailure is not null && failures.Count != 0) throw new AggregateException("The trial failed and its fixture shutdown was not clean.", failures.Prepend(trialFailure));
                     }
                     if (failures.Count != 0) throw new AggregateException("Fixture shutdown was not clean.", failures);
                 }
@@ -229,12 +234,19 @@ static class CpuContention
                         : "The installed governor was absent. The normal, Roo Industries and verified reference conditions run separately; the existing GUI remains open. Reference fixture priority is restored by the harness after its governor exits." },
             });
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (foregroundCreated) File.Delete(foregroundExe);
-            if (backgroundCreated) File.Delete(backgroundExe);
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            try
+            {
+                if (foregroundCreated) File.Delete(foregroundExe);
+                if (backgroundCreated) File.Delete(backgroundExe);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+            catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The CPU measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("CPU measurement cleanup was not complete.", leftovers);
     }
 
     static void Work(Request request, bool foreground)

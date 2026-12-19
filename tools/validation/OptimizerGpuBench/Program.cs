@@ -40,6 +40,7 @@ static class GpuMeasurement
         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, vendorId, deviceId, trials });
         Directory.CreateDirectory(root);
         var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             var bin = Path.Combine(root, "bin"); Directory.CreateDirectory(bin);
@@ -62,6 +63,7 @@ static class GpuMeasurement
                     Process? foreground = null, background = null, worker = null;
                     Task<string>? workerOutput = null, workerErrors = null;
                     var errors = new List<Exception>();
+                    Exception? trialFailure = null;
                     try
                     {
                         foreground = Start(foregroundExe, "--foreground", path);
@@ -139,6 +141,7 @@ static class GpuMeasurement
                         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, vendorId, deviceId, trials });
                         Console.WriteLine($"GPU block {block + 1}/{blocks}: {(enabled ? "Roo Industries rule" : "normal priority")}, foreground samples {front.Samples.Length}, background dispatches {back.Dispatches}");
                     }
+                    catch (Exception error) { trialFailure = error; throw; }
                     finally
                     {
                         if (worker is not null && !worker.HasExited)
@@ -147,14 +150,17 @@ static class GpuMeasurement
                         try { End(worker, workerErrors); } catch (Exception error) { errors.Add(error); }
                         foreach (var process in new[] { foreground, background })
                             try { End(process); } catch (Exception error) { errors.Add(error); }
+                        if (trialFailure is not null && errors.Count != 0) throw new AggregateException("The GPU trial failed and its fixture shutdown was not clean.", errors.Prepend(trialFailure));
                     }
                     if (errors.Count != 0) throw new AggregateException("GPU fixture shutdown was not clean.", errors);
                 }
             }
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The GPU measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("GPU measurement cleanup was not complete.", leftovers);
         OperationFiles.Write(output, new

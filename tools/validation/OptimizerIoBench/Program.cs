@@ -40,6 +40,7 @@ static class StorageMeasurement
         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, priority, trials });
         Directory.CreateDirectory(root); Directory.CreateDirectory(evidence);
         var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             var foregroundExe = Path.Combine(root, "RooIndustriesIoForeground.exe");
@@ -67,6 +68,7 @@ static class StorageMeasurement
                     var foregroundXml = Path.Combine(evidence, label + "-foreground.xml");
                     var backgroundXml = Path.Combine(evidence, label + "-background.xml");
                     var failures = new List<Exception>();
+                    Exception? trialFailure = null;
                     try
                     {
                         foreground = new CapturedProcess(foregroundExe, foregroundArgs);
@@ -136,6 +138,7 @@ static class StorageMeasurement
                         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, priority, trials });
                         Console.WriteLine($"Storage block {block + 1}/{blocks}: {(enabled ? "Roo Industries rule" : "normal priority")}, foreground p99 {front.P99Milliseconds:F3} ms, background {back.BytesPerSecond / 1048576:F1} MiB/s");
                     }
+                    catch (Exception error) { trialFailure = error; throw; }
                     finally
                     {
                         stop.Set(); start.Set();
@@ -151,6 +154,7 @@ static class StorageMeasurement
                             catch (Exception error) { failures.Add(error); }
                             try { fixture.Dispose(); } catch (Exception error) { failures.Add(error); }
                         }
+                        if (trialFailure is not null && failures.Count != 0) throw new AggregateException("The trial failed and its fixture shutdown was not clean.", failures.Prepend(trialFailure));
                     }
                     if (failures.Count != 0) throw new AggregateException("Fixture shutdown was not clean.", failures);
                 }
@@ -158,9 +162,11 @@ static class StorageMeasurement
             if (OperationFiles.HashFile(foregroundFile) != hashes[0] || OperationFiles.HashFile(backgroundFile) != hashes[1])
                 throw new InvalidDataException("A read-only workload changed its disposable file contents.");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("Measurement cleanup was not complete.", leftovers);
         OperationFiles.Write(output, new

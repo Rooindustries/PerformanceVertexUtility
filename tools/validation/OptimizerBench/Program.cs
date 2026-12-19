@@ -31,6 +31,7 @@ var detections = new List<double>();
 var comparison = new List<object>();
 string workerOutput = "", workerErrors = "";
 var leftovers = new List<Exception>();
+Exception? failure = null;
 try
 {
     Directory.CreateDirectory(root);
@@ -148,6 +149,7 @@ try
     });
     Console.WriteLine("Measurement written to " + outputPath);
 }
+catch (Exception error) { failure = error; throw; }
 finally
 {
     foreach (var process in probes)
@@ -175,6 +177,7 @@ finally
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
     catch (Exception error) { leftovers.Add(error); }
+    if (failure is not null && leftovers.Count != 0) throw new AggregateException("The measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
 }
 if (leftovers.Count != 0) throw new AggregateException("Measurement cleanup was not complete.", leftovers);
 
