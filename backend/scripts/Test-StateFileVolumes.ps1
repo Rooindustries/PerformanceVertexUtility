@@ -19,6 +19,11 @@ $mapped = $null
 function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
 }
+$sectionClock = [Diagnostics.Stopwatch]::StartNew()
+function Write-SectionTime([string]$Name) {
+    Write-Output ('TIME ' + $Name + ' ' + [Math]::Round($script:sectionClock.Elapsed.TotalSeconds, 1) + ' s')
+    $script:sectionClock.Restart()
+}
 function Write-TemporaryPaths([string]$Directory, [object[]]$Files) {
     $base = [IO.Path]::GetFullPath($Directory)
     if (-not $base.EndsWith([IO.Path]::DirectorySeparatorChar.ToString())) {
@@ -325,6 +330,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     try { Write-RooIndustriesOperationJson @{ number = 3 } $path } finally { $reader.Dispose() }
     $latest = (Read-RooIndustriesOperationJson $path).data.number -eq 3
     Check $latest "${Label}: a PowerShell rewrite succeeds while a reader holds the file"
+    Write-SectionTime "$Label PowerShell writer"
     $permissions = if ($KeepsPermissions) { 'keeps-permissions' } else { 'any-permissions' }
     if ($Label -in 'NTFS','ReFS') {
         $arguments = @('-p:GovernorTestHooks=true', '--', '--publication', $Directory, $Label)
@@ -333,6 +339,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
             $script:failures++
             Write-Output ('FAIL ' + $Label + ' publication run exited ' + $LASTEXITCODE)
         }
+        Write-SectionTime "$Label publication"
     }
     $stateVolumeBuild = Join-Path $root 'state-volume-build'
     & $DotNetPath build $project --configuration Release --nologo -v:q -clp:NoSummary --artifacts-path $stateVolumeBuild -o (Join-Path $stateVolumeBuild 'bin')
@@ -341,6 +348,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' state-volume run exited ' + $LASTEXITCODE)
     }
+    Write-SectionTime "$Label state-volume"
     if ($Label -eq 'Network share') {
         $previousPublicationContinue = [Environment]::GetEnvironmentVariable(
             'ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
@@ -359,6 +367,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
             [Environment]::SetEnvironmentVariable(
                 'ROO_INDUSTRIES_SCENARIO_CONTINUE', $previousPublicationContinue, 'Process')
         }
+        Write-SectionTime "$Label refused-save retry"
     }
     $cutDirectory = Join-Path (Split-Path $Directory -Parent) 'cut'
     $arguments = @('-p:GovernorTestHooks=true', '--', '--cut-writers', $cutDirectory, $Label, $PSScriptRoot, $governor, $setups)
@@ -368,6 +377,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' cut-writer run exited ' + $LASTEXITCODE)
     }
+    Write-SectionTime "$Label cut writers"
     $leftFiles = @(Get-ChildItem -LiteralPath $Directory -Recurse -Filter '*.tmp')
     Check ($leftFiles.Count -eq 0) "${Label}: no temporary file is left behind"
     if ($leftFiles.Count -gt 0) { Write-TemporaryPaths $Directory $leftFiles }
@@ -447,9 +457,13 @@ try {
         $tasks += @($listed | Where-Object { $_ -match 'OptimizationSuite\.ProcessRules\.' }).Count
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
+    Write-SectionTime 'governor build'
     Test-SharedPublication
+    Write-SectionTime 'shared baseline accounts'
     Test-UnrecordedDataRoot 'ReadAndExecute'
+    Write-SectionTime 'unrecorded data root'
     Test-UnrecordedDataRoot 'ListDirectory, ReadAttributes, ReadExtendedAttributes, Traverse, Synchronize' ', even when it cannot read the root''s permissions'
+    Write-SectionTime 'unrecorded data root, list only'
     $recordTarget = Join-Path $root 'record-target'
     $recordData = Join-Path $recordTarget 'data'
     $recordLink = Join-Path $root ('record-link-' + [Guid]::NewGuid().ToString('N'))
@@ -479,6 +493,7 @@ try {
         Check ($atFolder -like ('*The link ' + $folderLink + ' is at or inside the folder it protects*') -and $folderLeft -eq '') ('A lock record saved into a folder that is itself a link Administrators own is refused naming the link and leaves nothing there: ' + (Format-Saved $atFolder) + ' ' + $folderLeft)
         Check ($adminOwned -eq 'recorded' -and $adminLeft -eq 'lock-boundary.sid') ('A lock record saved through a link above its folder that Administrators own lands in the linked folder and nowhere else: ' + (Format-Saved $adminOwned) + ' ' + $adminLeft)
     } finally { [IO.Directory]::Delete($recordLink, $false); [IO.Directory]::Delete($folderLink, $false) }
+    Write-SectionTime 'link-owned lock records'
     $continueChecks = [Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', 'Process')
     [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', '1', 'Process')
     try {
@@ -493,11 +508,14 @@ try {
     } finally {
         [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_SCENARIO_CONTINUE', $continueChecks, 'Process')
     }
+    Write-SectionTime 'publication access'
     Test-Writers 'NTFS' (Join-Path $root 'ntfs') $true
     if ($setups -eq 'setups') {
         Test-SetupRecord 'NTFS' (Join-Path $root 'ntfs') 'Administrators'
+        Write-SectionTime 'NTFS setup record'
     }
     $refs = Mount-Volume 'refs'
+    Write-SectionTime 'ReFS volume'
     Test-Writers 'ReFS' $refs $true
     $drive = [IO.Path]::GetPathRoot($refs)
     $ast = [Management.Automation.Language.Parser]::ParseFile(
@@ -551,6 +569,7 @@ try {
     $driveSaved = Save-Record $driveRecord
     $driveLeft = @(Get-ChildItem -LiteralPath $driveRecord -Force | ForEach-Object { $_.Name }) -join ','
     Check ($driveSaved -eq 'recorded' -and $driveLeft -eq 'lock-boundary.sid') ('A lock record saved by its drive-letter path lands there: ' + (Format-Saved $driveSaved) + ' ' + $driveLeft)
+    Write-SectionTime 'drive-root saves'
     $mountFolder = Join-Path $root 'mounted'
     New-Item -ItemType Directory -Path $mountFolder | Out-Null
     $mountedData = Join-Path ([IO.Path]::GetPathRoot((Mount-Volume 'ntfs' $mountFolder))) 'data'
@@ -567,6 +586,7 @@ try {
     }
     Check ($userMount -like ('*The link ' + $mountFolder + ' is owned by an account other than SYSTEM, Administrators or TrustedInstaller*') -and $userMountLeft -eq '') ('A lock record saved through a folder-mounted volume this user owns is refused naming the mount folder and leaves nothing on the volume: ' + (Format-Saved $userMount) + ' ' + $userMountLeft)
     Check ($adminMount -eq 'recorded' -and $adminMountLeft -eq 'lock-boundary.sid') ('A lock record saved through a folder-mounted volume Administrators own lands on that volume: ' + (Format-Saved $adminMount) + ' ' + $adminMountLeft)
+    Write-SectionTime 'folder-mounted volume'
     $substData = Join-Path $root 'subst-target\data'
     New-Item -ItemType Directory -Path $substData | Out-Null
     $substDrive = [string]([char[]](70..90) | Where-Object { -not (Test-Path ([string]$_ + ':\')) } | Select-Object -First 1) + ':'
@@ -578,8 +598,10 @@ try {
         if ($LASTEXITCODE) { Check $false ('Fixture cleanup removes the substituted drive ' + $substDrive + ': exit code ' + $LASTEXITCODE) }
     }
     Check ($substed -like ('*The drive ' + $substDrive + '\ is substituted or mapped and has no owner*') -and $substLeft -eq 0) ('A lock record saved on a substituted drive is refused naming the drive and leaves nothing in its folder: ' + (Format-Saved $substed))
+    Write-SectionTime 'substituted drive'
     foreach ($format in @(@('FAT32', 'fat32'), @('exFAT', 'exfat'))) {
         $volume = Mount-Volume $format[1]
+        Write-SectionTime ($format[0] + ' volume')
         Test-Writers $format[0] $volume $false
         if ($setups -eq 'setups') { Test-SetupRecord $format[0] $volume 'Users' }
         $folder = Join-Path $volume 'classify'
@@ -593,12 +615,14 @@ try {
             }
         } catch { $kind = $_.Exception.GetType().Name + ': ' + $_.Exception.Message }
         Check ($kind -eq "$users, recorded $users") ("$($format[0]): a folder on a volume with no permissions is recorded as shared by Users, never as one account's lock: " + ($kind -split ':')[0])
+        Write-SectionTime ($format[0] + ' setup record and classify')
     }
     $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $shared = Join-Path $root 'share'
     New-Item -ItemType Directory -Path $shared | Out-Null
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     New-SmbShare -Name $share -Path $shared -FullAccess $user | Out-Null
+    Write-SectionTime 'network share'
     Test-Writers 'Network share' ("\\localhost\$share\state") $false
     $mappedData = Join-Path $shared 'mapped-data'
     New-Item -ItemType Directory -Path $mappedData | Out-Null
@@ -615,6 +639,7 @@ try {
         Check ($mappedNames -eq 'harness.json' -and (Get-Content -LiteralPath ($DataRoot + '\harness.json') -Raw | ConvertFrom-Json).number -eq 5 -and
             -not [RooIndustries.Storage.Publication]::SupportsLinks($DataRoot + '\harness.json')) ('A harness save under a data folder on a mapped drive is published by rename and records nothing on the share: ' + $mappedNames)
     } else { Write-Output ('SKIP mapped drive: net use could not map the fixture share (exit code ' + $LASTEXITCODE + '); the redirector prefix test in Publication.Device covers it') }
+    Write-SectionTime 'mapped drive'
 } finally {
     if ($mapped) {
         $out = @(& net.exe use $mapped /delete /y 2>&1)
@@ -629,6 +654,7 @@ try {
     }
     try { if (-not $keepRoot -and (Test-Path -LiteralPath $root)) { Remove-Item -LiteralPath $root -Recurse -Force } }
     catch { Check $false ('Fixture cleanup removes ' + (Split-Path -Leaf $root) + ': ' + $_.Exception.GetType().FullName) }
+    Write-SectionTime 'cleanup'
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixtures are removed'
 if ($failures) { $suiteExitCode = 1 }
