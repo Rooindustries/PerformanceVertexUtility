@@ -31,15 +31,10 @@ public sealed partial class OptimizerService
         });
     private readonly SharedReads _tweakReads = new();
     private static readonly TimeSpan TweakStateAge = TimeSpan.FromSeconds(60);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BackgroundPriority> _backgroundTweakReads = new(StringComparer.Ordinal);
-    private async Task<T?> TweakReadAsync<T>(string key, TimeSpan maxAge, bool background, Func<Task<T>> read, Func<T, bool>? good = null) where T : class
-    {
-        if (!background && _backgroundTweakReads.TryGetValue(key, out var running)) running.Raise();
-        var priority = background ? new BackgroundPriority() : null;
-        if (priority is not null) _backgroundTweakReads[key] = priority;
-        try { return await _tweakReads.GetAsync(key, maxAge, () => { HostPriority.Value = priority; return read(); }, good).ConfigureAwait(false); }
-        finally { if (priority is not null) _backgroundTweakReads.TryRemove(new(key, priority)); }
-    }
+    private readonly PreloadPriorities _backgroundTweakReads = new();
+    private Task<T?> TweakReadAsync<T>(string key, TimeSpan maxAge, bool background, Func<Task<T>> read, Func<T, bool>? good = null) where T : class
+        => _backgroundTweakReads.ReadAsync(key, background, priority =>
+            _tweakReads.GetAsync(key, maxAge, () => { HostPriority.Value = priority; return read(); }, good));
     public async Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false, bool background = false)
         => (await TweakReadAsync("catalog", fresh ? TimeSpan.Zero : TimeSpan.FromMinutes(30), background, () => RunCoreAsync<TweakCatalogResult>("tweak-catalog", new(), timeout: TimeSpan.FromMinutes(2))))!;
     public async Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false, bool background = false)
@@ -59,7 +54,10 @@ public sealed partial class OptimizerService
         if (!BackendLocator.Installed || !File.Exists(Path.Combine(OperationsFolder.DefaultRoot, OperationsFolder.TimerFolder, "startup.json"))) return;
         try
         {
-            var result = await RunCoreAsync<JsonElement>("timer-refresh-installed", new() { ["confirm"] = true }, timeout: TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+            HostPriority.Value = BackgroundPriority.Foreground();
+            var result = await RunCoreAsync<JsonElement>("timer-refresh-status", new(), timeout: TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+            if (result.GetProperty("message").ValueKind == JsonValueKind.Null)
+                result = await RunCoreAsync<JsonElement>("timer-refresh-installed", new() { ["confirm"] = true }, timeout: TimeSpan.FromMinutes(1)).ConfigureAwait(false);
             AppLog.Write("timer", "Sign-in start: " + result.GetProperty("message").GetString());
         }
         catch (Exception error) { AppLog.Write("timer", "Sign-in start refresh failed: " + error.Message); }

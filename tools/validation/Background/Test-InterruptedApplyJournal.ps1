@@ -8,6 +8,7 @@ if (-not $Source) { $Source = Join-Path $PSScriptRoot '../../..' }
 $checks = New-Object System.Collections.Generic.List[object]
 $engine = Join-Path $Out 'engine'
 New-Item -ItemType Directory -Path $engine -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $engine
 Copy-Item -Path (Join-Path $Source 'backend/scripts/*.ps1') -Destination $engine
 @'
 if ($env:ROO_INDUSTRIES_APPLY_FIXTURE) { $global:RooIndustriesApplyFixture = Get-Content -LiteralPath $env:ROO_INDUSTRIES_APPLY_FIXTURE -Raw | ConvertFrom-Json }
@@ -50,7 +51,7 @@ function Invoke-CutApply {
     $original = @{ priorityClass = 'Normal'; memoryPriority = 5 }
     $planned = @{ priorityClass = 'BelowNormal'; memoryPriority = 2 }
     $processes = @(4101, 4102) | ForEach-Object {
-        [pscustomobject]@{ processId = $_; processName = "CutFixture$_.exe"; path = "C:\Fixtures\CutFixture$_.exe"; state = [pscustomobject]@{ priorityClass = $original.priorityClass; memoryPriority = $original.memoryPriority; memoryPriorityAvailable = $true; startTimeUtc = '2026-10-23 10:00:00Z' } }
+        [pscustomobject]@{ processId = $_; processName = "CutFixture$_.exe"; path = "C:\Fixtures\CutFixture$_.exe"; state = [pscustomobject]@{ priorityClass = $original.priorityClass; memoryPriority = $original.memoryPriority; memoryPriorityAvailable = $true; startTimeUtc = '2026-10-23T10:00:00Z' } }
     }
     $preview = [pscustomobject]@{ preview = @($processes | ForEach-Object {
         [pscustomobject]@{

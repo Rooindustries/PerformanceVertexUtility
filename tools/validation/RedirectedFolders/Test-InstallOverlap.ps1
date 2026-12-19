@@ -1,8 +1,16 @@
 param([string]$Repo,[string]$Scratch,[string]$Phase='overlap')
 $ErrorActionPreference='Stop'
+. (Join-Path $Repo 'backend\scripts\Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+$suiteExitCode=0
+try {
 [Reflection.Assembly]::LoadFrom((Join-Path $Scratch 'FolderFixture.dll'))|Out-Null
 [FolderFixture]::Begin($Scratch,'install-root','core');$folders=[FolderFixture]::Folders;[FolderFixture]::End()
 $scripts=Join-Path $folders 'custom-install\backend\scripts';[IO.Directory]::CreateDirectory($scripts)|Out-Null
+$publication=Join-Path $Repo 'backend\native\Storage\RooIndustriesPublication.cs'
+Copy-Item -LiteralPath $publication -Destination $scripts -Force
 Copy-Item -LiteralPath (Join-Path $Repo 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $scripts -Force
 $dotnet=$env:ROO_INDUSTRIES_DOTNET_EXE;if(-not $dotnet){$candidate=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe';$dotnet=if(Test-Path -LiteralPath $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 $rows=@()
@@ -18,4 +26,10 @@ $rows+=($out|ConvertFrom-Json)
 }
 $rows|ForEach-Object {$_|ConvertTo-Json -Compress}|Set-Content -LiteralPath (Join-Path $Scratch ($Phase+'.jsonl')) -Encoding UTF8
 'RESULT '+$Phase+' passed='+@($rows|Where-Object passed).Count+'/'+$rows.Count
-exit [int](@($rows|Where-Object {-not $_.passed}).Count -gt 0)
+$suiteExitCode=[int](@($rows|Where-Object {-not $_.passed}).Count -gt 0)
+} catch {$governorRootsFailure=$_;$suiteExitCode=1} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if($suiteExitCode -eq 0){$suiteExitCode=1}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}
+exit $suiteExitCode

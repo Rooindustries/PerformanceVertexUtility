@@ -10,6 +10,7 @@
   "snapshots": [
     {
       "processId": 18344,
+      "processStartTimeUtc": "2026-06-28T09:58:00Z",
       "processName": "Overwatch.exe",
       "executablePath": "C:\\Program Files (x86)\\Overwatch\\_retail_\\Overwatch.exe",
       "originalPriorityClass": "Normal",
@@ -21,6 +22,7 @@
     },
     {
       "processId": 6480,
+      "processStartTimeUtc": "2026-06-28T09:55:00Z",
       "processName": "Battle.net.exe",
       "executablePath": "C:\\Program Files (x86)\\Battle.net\\Battle.net.exe",
       "originalPriorityClass": "Normal",

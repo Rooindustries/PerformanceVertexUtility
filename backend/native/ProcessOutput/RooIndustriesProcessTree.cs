@@ -107,12 +107,16 @@ namespace RooIndustries.Optimization.ProcessOutput
         }
 
         public static int NeverRanGraceSeconds = 60;
+        static partial void NeverRanTimeHook(ref long now, long created);
+        static partial void NeverRanTraceHook(string step, long value);
         static partial void NeverRanCheckHook();
         static partial void NeverRanStopHook();
 
         private static bool TerminateIfNeverRan(int processId, long created)
         {
-            if (DateTime.UtcNow.ToFileTimeUtc() - created < (long)NeverRanGraceSeconds * 10000000L) return false;
+            long now = DateTime.UtcNow.ToFileTimeUtc();
+            NeverRanTimeHook(ref now, created);
+            if (NeverRanGraceSeconds > 0 && now - created < NeverRanGraceSeconds * TimeSpan.TicksPerSecond) return false;
             NeverRanCheckHook();
             IntPtr snapshot = CreateToolhelp32Snapshot(4, 0);
             if (snapshot == new IntPtr(-1)) return false;
@@ -132,7 +136,9 @@ namespace RooIndustries.Optimization.ProcessOutput
                     {
                         ulong cycles;
                         uint suspended;
-                        if (!QueryThreadCycleTime(thread, out cycles) || cycles >= 200000) return false;
+                        if (!QueryThreadCycleTime(thread, out cycles)) return false;
+                        NeverRanTraceHook("cycles", (long)cycles);
+                        if (cycles >= 200000) return false;
                         if (NtQueryInformationThread(thread, 35, out suspended, 4, IntPtr.Zero) != 0 || suspended == 0) return false;
                     }
                     finally { CloseHandle(thread); }

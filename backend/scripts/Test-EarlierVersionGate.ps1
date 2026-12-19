@@ -5,6 +5,7 @@ if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentit
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot '..\..\tools\validation\Shared\RegistryRedirect.ps1')
 $machineKeys=Get-RooIndustriesMachineKeySnapshot
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 if(-not $DotNetPath){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
 $repoRoot=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -15,6 +16,8 @@ $operations=Join-Path $data 'operations'
 $hostDirectory=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-gate-host-'+$id)
 $markerKey='Software\RooIndustriesEarlierGateFixture-'+[Guid]::NewGuid().ToString('N')
 $savedRegistryRoot=$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT
+$createdGovernorRoots=@()
+$cleanupProblems=New-Object System.Collections.Generic.List[string]
 function Invoke-Host([string]$Action,[hashtable]$Fields){
     $request=@{schemaVersion=1;repoRoot=$repoRoot}
     foreach($key in $Fields.Keys){$request[$key]=$Fields[$key]}
@@ -24,6 +27,7 @@ function Invoke-Host([string]$Action,[hashtable]$Fields){
 }
 try {
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$markerKey
+    $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
     & $DotNetPath publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -p:GovernorTestHooks=true -o $hostDirectory|Out-Null
     if($LASTEXITCODE -ne 0){throw 'Optimizer host publish failed'}
     foreach($file in @('process-1\journal.json','game-session-1\session\session.json','cleanup-batch-1\journal.json')){
@@ -54,7 +58,16 @@ try {
     Check ($fresh.message -notlike ('*'+$earlier+'*')) ('A journal written after protection needs no confirmation: '+$fresh.message)
 } finally {
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$savedRegistryRoot
-    try {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)} catch {Write-Output ('Cleanup: '+$_.Exception.Message)}
+    try {
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey,$true)
+        if($key){
+            foreach($path in @($data,$operations)){$name=Get-RooIndustriesDataRootMarkerName $path;$key.DeleteValue($name,$false);$key.DeleteValue($name+'|protected-at',$false)}
+            $key.Dispose()
+        }
+    } catch {$cleanupProblems.Add('Marker value cleanup failed: '+$_.Exception.Message)}
+    try {[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)} catch {$cleanupProblems.Add('Marker key cleanup failed: '+$_.Exception.Message)}
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){$cleanupProblems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems)}
     foreach($path in @($data,$hostDirectory)){if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Recurse -Force}}
     foreach($leftover in @(Get-ChildItem -LiteralPath $local -Directory -Filter ('RooIndustriesDataFix-gate-'+$id+'*') -ErrorAction SilentlyContinue)){Remove-Item -LiteralPath $leftover.FullName -Recurse -Force}
 }
@@ -62,3 +75,4 @@ $keyLeft=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($markerKey);if($key
 Check (-not $keyLeft -and -not(Test-Path -LiteralPath $data) -and -not(Test-Path -LiteralPath $hostDirectory)) 'The scenario removes its folders and its own marker key'
 $keyRows=@(Compare-RooIndustriesMachineKeySnapshot $machineKeys (Get-RooIndustriesMachineKeySnapshot))
 Check ($keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before the run'+$(if($keyRows.Count){': '+($keyRows -join '; ')}))
+if($cleanupProblems.Count){throw ('Cleanup failed: '+($cleanupProblems -join '; '))}

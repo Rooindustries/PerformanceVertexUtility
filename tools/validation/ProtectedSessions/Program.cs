@@ -64,11 +64,16 @@ Process Launch(int number,string? launcherRoot=null,string? executable=null,stri
 void CheckGame(Process game,int number){Check(game.WaitForExit(20000)&&game.ExitCode==0,"Owned game fixture exits successfully");if(hardwareGpu){var result=OperationFiles.Read<JsonElement>(Path.Combine(root,"game-"+number,"gpu-result.json"));Check(result.GetProperty("Adapter").GetProperty("VendorId").GetInt32()==0x1002&&result.GetProperty("Adapter").GetProperty("DeviceId").GetInt32()==0x7550&&result.GetProperty("Dispatches").GetInt64()>0&&result.GetProperty("verified").GetArrayLength()==4,"Actual RX9070XT GPU work and independent output checks completed");}}
 double Captured(string target,Process game){var created=FixtureProcess.Created(game);var path=Path.Combine(target,"gpu-handles",game.Id+"-"+created+".transfer.json");Until(()=>File.Exists(path),"The game's GPU launch handle was not captured");var latency=(File.GetCreationTimeUtc(path)-DateTime.FromFileTimeUtc(created)).TotalMilliseconds;Console.WriteLine("MEASURE game "+game.Id+" captured "+latency.ToString("F1")+" ms after launch");return latency;}
 bool captureAvailable=false;
+int captureStatus=0;
 void Skip(string text)=>Console.WriteLine("SKIP "+text+" (this Windows build has no native launch capture)");
 void CaughtWithin(string target,Process game,string text){if(captureAvailable)Check(Captured(target,game)<=50,text);else Skip(text);}
 void Restored(string target){Until(()=>File.Exists(Path.Combine(target,"recovery-result.json")),"Recovery watcher did not finish");var state=State(target);Check(state.Status=="stopped"&&state.RegistryStatus=="restored"&&state.JobStatus=="cleared","Recovery reports cleared job and restored launch state");using var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe");Check(key is null,"Approved fixture IFEO image key is absent after restoration");Check(Oracle.Affinity(launcher!)==originalMask&&Oracle.Io(launcher!)==1&&Oracle.Memory(launcher!)==2,"Independent launcher oracle returns original controls");}
 try{
- fixture.Secure();launcherCopy.Create();
+ fixture.Secure();
+ using(var owner=System.Security.Principal.WindowsIdentity.GetCurrent())
+  Check(RooIndustries.Storage.Publication.Recorded(PolicyRootSecurity.MarkerName(fixture.Root))==owner.User,
+   "Securing the fixture folder through the app's own path records this account as its lock owner");
+ launcherCopy.Create();
  var stopFailures=new List<string>();
  foreach(var stopStep in new[]{-1,0,1}){
   var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
@@ -81,6 +86,12 @@ try{
   if(stopError is null&&actor.HasExited)Console.WriteLine("PASS "+stopText);else{Console.WriteLine("FAIL "+stopText+": "+stopError);stopFailures.Add(stopStep.ToString());}
  }
  Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
+ foreach(var readStep in new[]{0,1}){
+  FixtureProcess.CommandStepForTests=(at,pid)=>{if(at==readStep){using var ended=Process.GetProcessById(pid);ended.Kill();ended.WaitForExit();}};
+  string? exitedError=null;
+  try{using var early=FixtureProcess.Create(Path.Combine(Environment.SystemDirectory,"PING.EXE"),["-n","300","127.0.0.1"],null,evidence);}catch(FixtureExitedException error){exitedError=error.Message+" ("+error.InnerException?.Message+")";}finally{FixtureProcess.CommandStepForTests=null;}
+  Check(exitedError?.Contains("exited with code 0xFFFFFFFF")==true,"A started fixture that ends at command read step "+readStep+" is reported as exited with its exit code"+(exitedError is null?"":": "+exitedError));
+ }
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
  launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start");
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;
@@ -96,13 +107,15 @@ try{
  Check(File.Exists(Path.Combine(root,BrandCompatibility.LauncherLeasePrefix+plan.Launcher.ProcessId+"-"+plan.Launcher.CreationTimeFileTimeUtc+".lock")),"The session keeps its launcher lock inside the protected recovery folder");
  Check(!worker.HasExited&&State(target).JobStatus=="applied"&&worker.MainWindowHandle==IntPtr.Zero,"Worker is armed without an automatic expiry or visible window");
  File.Delete(preview);Check(State(target).Status=="armed","The session retains reviewed bytes independently of the caller preview file");
- captureAvailable=Oracle.BasicProcessesAvailable();Console.WriteLine("MEASURE native launch capture available: "+captureAvailable);
+ captureAvailable=Oracle.BasicProcessesAvailable(out captureStatus);
+ Console.WriteLine("MEASURE native launch capture available: "+captureAvailable);
+ if(!captureAvailable)Console.WriteLine(Oracle.CaptureEnvironment(captureStatus));
  using var capture=captureAvailable?new CaptureThread(worker):null;var waiting=capture?.Measure(()=>Thread.Sleep(5000));if(waiting is not null)Console.WriteLine("MEASURE armed, no game: "+waiting);
  Check(Directory.Exists(Path.Combine(target,"gpu-handles"))==captureAvailable,captureAvailable?"GPU launch capture watches for the game":"Without Windows' basic process list the session keeps the fresh-handle route");
  var otherBin=Directory.CreateDirectory(Path.Combine(root,"same-name")).FullName;var otherGame=Path.Combine(otherBin,Path.GetFileName(gamePath));
  foreach(var file in Directory.GetFiles(bin,"*.dll").Concat(Directory.GetFiles(bin,"*.json")))File.Copy(file,Path.Combine(otherBin,Path.GetFileName(file)));File.Copy(gamePath,otherGame);
  Environment.SetEnvironmentVariable("DOTNET_ROOT_X64",Path.GetDirectoryName(dotnet));var sid=System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
- foreach(var refusing in new[]{true,false}){var folder=Directory.CreateDirectory(Path.Combine(root,refusing?"same-name-refusing":"same-name-plain")).FullName;sameName.Add((FixtureProcess.Create(otherGame,["--game",folder,"none"],refusing?"D:(D;;0x200;;;"+sid+")(A;;0x1FFFFF;;;"+sid+")(A;;0x1FFFFF;;;BA)(A;;0x1FFFFF;;;SY)":null,evidence),folder));Until(()=>File.Exists(Path.Combine(folder,"ready.json")),"Same-name program did not start");}
+ foreach(var refusing in new[]{true,false}){var folder=Directory.CreateDirectory(Path.Combine(root,refusing?"same-name-refusing":"same-name-plain")).FullName;sameName.Add((FixtureProcess.Create(otherGame,["--game",folder,"none"],refusing?"D:(D;;0x200;;;"+sid+")(A;;0x1FFFFF;;;"+sid+")(A;;0x1FFFFF;;;BA)(A;;0x1FFFFF;;;SY)":null,evidence,Path.Combine(folder,"ready.json")),folder));}
  var refusingPid=OperationFiles.Read<JsonElement>(Path.Combine(root,"same-name-refusing","ready.json")).GetProperty("pid").GetInt32();bool refused=false;try{using var fresh=new ProcessTarget(refusingPid,readControls:["gpuPriority"]);}catch(RooIndustries.Optimization.CpuSets.NativeFailure failure)when(failure.Api=="OpenProcess"&&failure.NativeErrorCode==5){refused=true;}
  Check(refused,"One copy refuses a GPU-control handle, like a Windows service or protected program with that name");
  string? ended=null;var watch=Stopwatch.StartNew();while(ended is null&&watch.Elapsed.TotalSeconds<6){var live=State(target);if(worker.HasExited||live.Status!="armed"||live.Errors.Count!=0)ended=live.Status+": "+string.Join("; ",live.Errors);Thread.Sleep(250);}
@@ -156,6 +169,52 @@ try{
   File.WriteAllText(Path.Combine(root,"game-2","stop"),"");CheckGame(game,2);
  }
  worker.Dispose();worker=null;
+ var refusedPreview=Review("refused");var refusedRoot=Path.Combine(root,"session-refused");Directory.CreateDirectory(refusedRoot);activeRoots.Add(refusedRoot);var refusedRequest=Path.Combine(refusedRoot,"request.json");OperationFiles.Write(refusedRequest,new{schemaVersion=1,repoRoot=repo,sessionRoot=refusedRoot,previewPath=refusedPreview,reviewHash=OperationFiles.HashFile(refusedPreview),confirm=true});
+ var refusedTask=ProtectedSessions.StartTaskName(refusedRoot);
+ try{
+  Check(Shell("schtasks.exe",null,"/Create","/TN",refusedTask,"/TR","cmd.exe /d /c exit","/SC","ONCE","/ST","00:00","/F").Exit==0,"The refused session's start task exists before its worker runs");
+  var refusedBefore=(Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher));string refusedError;int refusedExit;
+  using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
+   var markerName=PolicyRootSecurity.MarkerName(fixture.Root);var savedMarker=markers.GetValue(markerName,null,RegistryValueOptions.DoNotExpandEnvironmentNames)!;
+   try{
+    markers.SetValue(markerName,"S-1-5-32-544",RegistryValueKind.String);
+    var info=new ProcessStartInfo(workerExe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};info.ArgumentList.Add("run");info.ArgumentList.Add(refusedRequest);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);
+    using var refusedWorker=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(refusedWorker,FixtureProcess.Started(refusedWorker,evidence));var stderr=refusedWorker.StandardError.ReadToEndAsync();
+    if(!refusedWorker.WaitForExit(60000))throw new TimeoutException("The refused session worker did not exit");refusedExit=refusedWorker.ExitCode;refusedError=stderr.Result;
+   }finally{markers.SetValue(markerName,savedMarker,RegistryValueKind.String);}
+  }
+  Check(refusedExit==2&&refusedError.Contains("must identify a Windows user",StringComparison.Ordinal),"A session worker whose folder's lock record names no Windows user exits with code 2 and names the reason on stderr");
+  Check(Directory.GetFileSystemEntries(refusedRoot).Select(Path.GetFileName).SequenceEqual(["request.json"]),"A refused session worker writes nothing into the refused folder");
+  Check(Shell("schtasks.exe",null,"/Query","/TN",refusedTask).Exit!=0,"A refused session worker still removes its start task");
+  Check((Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher))==refusedBefore,"A refused session worker applies nothing to the launcher");
+ }finally{Shell("schtasks.exe",null,"/Delete","/TN",refusedTask,"/F");}
+ var scheduledRoot=Directory.CreateDirectory(Path.Combine(root,"scheduled-refusal")).FullName;
+ var scheduledTask=ProtectedSessions.StartTaskName(scheduledRoot);
+ var scheduledMarker=PolicyRootSecurity.MarkerName(scheduledRoot);
+ using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
+  if(markers.GetValue(scheduledMarker)!=null)throw new IOException("The fixture marker already exists.");
+  var script=Path.Combine(repo,"backend","scripts","Invoke-ProtectedGameSession.ps1");
+  var hash=OperationFiles.HashFile(refusedPreview);
+  markers.SetValue(scheduledMarker,"S-1-5-32-544",RegistryValueKind.String);
+  try{
+   string Quote(string value)=>"'"+value.Replace("'","''")+"'";
+   var command="try { & "+Quote(script)+" -Action Start -ConfirmApply -SessionRoot "+Quote(scheduledRoot)
+    +" -PreviewPath "+Quote(refusedPreview)+" -ReviewHash "+Quote(hash)+" -DotNetPath "+Quote(dotnet)
+    +" } catch { [Console]::WriteLine($_.Exception.Message); exit 1 }";
+   var encoded=Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(command));
+   var started=Shell(@"WindowsPowerShell\v1.0\powershell.exe",null,"-NoProfile","-NonInteractive",
+    "-ExecutionPolicy","Bypass","-EncodedCommand",encoded);
+   const string reason="Session startup failed: The protected folder marker must identify a Windows user.";
+   Check(started.Exit==1&&started.Output.Trim()==reason,
+    "Scheduled startup reports the refused record after cleanup, exit "+started.Exit+", output matched "+(started.Output.Trim()==reason));
+   Check(!Directory.EnumerateFileSystemEntries(scheduledRoot).Any()
+    &&Shell("schtasks.exe",null,"/Query","/TN",scheduledTask).Exit!=0,
+    "A refused scheduled start leaves no task, request, error file or state");
+  }finally{
+   try{markers.DeleteValue(scheduledMarker,false);}
+   finally{Shell("schtasks.exe",null,"/Delete","/TN",scheduledTask,"/F");}
+  }
+ }
  var crashPreview=Review("crash");var crashRoot=Path.Combine(root,"session2");worker=Run(crashPreview,crashRoot);Until(()=>File.Exists(Path.Combine(crashRoot,"session.json"))&&State(crashRoot).Status=="armed","Crash-test session did not arm");
  using(var game=Launch(3)){
   Until(()=>State(crashRoot).Status=="active","Crash-test controls were not applied");CaughtWithin(crashRoot,game,"A new session catches its game within 50 ms");
@@ -277,7 +336,39 @@ static class Fixtures{
  public static void Game(string root,string mode){using var self=Process.GetCurrentProcess();using var gpu=mode=="gpu"?new GpuWorkload(0x1002,0x7550,16384,256):null;DateTime? reset=mode=="reset-priority"?DateTime.UtcNow.AddSeconds(3):null;OperationFiles.Write(Path.Combine(root,"ready.json"),new{pid=self.Id,creationTimeFileTimeUtc=FixtureProcess.Created(self).ToString(),administrator=true,adapter=gpu?.Adapter});var until=DateTime.UtcNow.AddMinutes(8);while(!File.Exists(Path.Combine(root,"stop"))&&DateTime.UtcNow<until){gpu?.Run(1);if(reset is {} at&&DateTime.UtcNow>=at){var before=self.PriorityClass.ToString();self.PriorityClass=ProcessPriorityClass.Normal;File.WriteAllText(Path.Combine(root,"priority-reset.json"),JsonSerializer.Serialize(new{before,after="Normal"}));reset=null;}Thread.Sleep(10);}if(gpu is not null)File.WriteAllText(Path.Combine(root,"gpu-result.json"),JsonSerializer.Serialize(new{gpu.Adapter,gpu.Dispatches,verified=gpu.VerifyOutput()}));}
 }
 static class Oracle{
- public static bool BasicProcessesAvailable(){const int size=8*1024*1024;var buffer=Marshal.AllocHGlobal(size);try{int status=NtQuerySystemInformation(252,buffer,size,out var needed);if(status==unchecked((int)0xC0000002)||status==unchecked((int)0xC0000003))return false;if(status!=0||needed>size)throw new Exception("Basic process list "+status.ToString("X8"));for(var offset=0;;){if(Marshal.ReadIntPtr(buffer,offset+8).ToInt64()==Environment.ProcessId)return true;var next=Marshal.ReadInt32(buffer,offset);if(next==0)throw new Exception("Basic process list did not include this process");offset=checked(offset+next);}}finally{Marshal.FreeHGlobal(buffer);}}
+ public static bool BasicProcessesAvailable()=>BasicProcessesAvailable(out _);
+ public static bool BasicProcessesAvailable(out int status){
+  const int size=8*1024*1024;var buffer=Marshal.AllocHGlobal(size);
+  try{
+   status=NtQuerySystemInformation(252,buffer,size,out var needed);
+   if(status==unchecked((int)0xC0000002)||status==unchecked((int)0xC0000003))return false;
+   if(status!=0||needed>size)throw new Exception("Basic process list "+status.ToString("X8"));
+   for(var offset=0;;){
+    if(Marshal.ReadIntPtr(buffer,offset+8).ToInt64()==Environment.ProcessId)return true;
+    var next=Marshal.ReadInt32(buffer,offset);
+    if(next==0)throw new Exception("Basic process list did not include this process");
+    offset=checked(offset+next);
+   }
+  }finally{Marshal.FreeHGlobal(buffer);}
+ }
+ public static string CaptureEnvironment(int status){
+  var name=status switch{
+   unchecked((int)0xC0000003)=>"STATUS_INVALID_INFO_CLASS",
+   unchecked((int)0xC0000002)=>"STATUS_NOT_IMPLEMENTED",
+   _=>throw new ArgumentOutOfRangeException(nameof(status))
+  };
+  using var version=Registry.LocalMachine.OpenSubKey(
+   @"SOFTWARE\Microsoft\Windows NT\CurrentVersion",false)
+   ??throw new InvalidOperationException("Windows version data is unavailable");
+  var culture=System.Globalization.CultureInfo.InvariantCulture;
+  var build=Convert.ToString(version.GetValue("CurrentBuildNumber"),culture)
+   ??throw new InvalidOperationException("Windows build data is unavailable");
+  var ubr=Convert.ToString(version.GetValue("UBR"),culture)
+   ??throw new InvalidOperationException("Windows update build data is unavailable");
+  var hex=status.ToString("X8",culture);
+  return $"ENVIRONMENT native launch capture unavailable: class 252 returned {name} "
+   +$"(0x{hex}) on Windows 10.0.{build}.{ubr}";
+ }
  public static int Io(int pid){using var p=Limited(pid);int value=0;var status=NtQueryInformationProcess(p.DangerousGetHandle(),33,ref value,4,IntPtr.Zero);if(status<0)throw new Exception("IO query "+status.ToString("X8"));return value;}
  public static ulong Affinity(int pid){using var p=Limited(pid);if(!GetProcessAffinityMask(p.DangerousGetHandle(),out var value,out _))throw new System.ComponentModel.Win32Exception();return value.ToUInt64();}
  static Microsoft.Win32.SafeHandles.SafeProcessHandle Limited(int pid){var p=OpenProcess(0x1000,false,pid);if(p.IsInvalid)throw new System.ComponentModel.Win32Exception();return p;}

@@ -58,7 +58,7 @@ public sealed record PolicyIssue(string RuleId, int? ProcessId, string? Executab
 
 public sealed record PolicyDiagnostics(int Instances, int Watched, int Retries, int Gates, int RuleChecks, int Hashes, long ProcessOpens, long HashAttempts, long OwnerLookups);
 public sealed record PolicyHeartbeat(RunningProcess Host, long Tick, long ProgressTick, string? BootId, DateTime AtUtc, PolicyDiagnostics? Diagnostics);
-public sealed record PolicyWorkerStatus(PolicyHostState? State, bool? HostRunning, string? Error);
+public sealed record PolicyWorkerStatus(PolicyHostState? State, bool? HostRunning, string? Error, string? Refused = null);
 public sealed record PolicyStopRequest(OperationOwner Owner, RunningProcess Host);
 public sealed record GovernorSettings([property: JsonRequired] int SchemaVersion, [property: JsonRequired] bool Paused);
 public sealed record PolicySummary(bool Secured, string? SecurityProblem, bool Paused, int Rules, int EnabledRules, string? RulesError, string[]? UnreadableRules = null);
@@ -98,8 +98,8 @@ public sealed class ProcessPolicyStore
 
     public bool Paused()
     {
-        if (!File.Exists(SettingsPath)) return false;
-        var settings = OperationFiles.Read<GovernorSettings>(SettingsPath);
+        var settings = OperationFiles.ReadIfPresent<GovernorSettings>(SettingsPath);
+        if (settings is null) return false;
         if (settings.SchemaVersion != 1) throw new InvalidDataException("Unsupported governor settings version.");
         return settings.Paused;
     }
@@ -172,8 +172,8 @@ public sealed class ProcessPolicyStore
     {
         if (!Directory.Exists(Root)) return [];
         var owned = new SortedSet<string>(OwnedControls(identity.ExecutablePath), StringComparer.Ordinal);
-        if (File.Exists(StatePath))
-            foreach (var instance in OperationFiles.Read<PolicyHostState>(StatePath).Instances.Where(instance => instance.Status is "applying" or "active" or "conflict" &&
+        if (OperationFiles.ReadIfPresent<PolicyHostState>(StatePath) is { } state)
+            foreach (var instance in state.Instances.Where(instance => instance.Status is "applying" or "active" or "conflict" &&
                 instance.Process.ProcessId == identity.ProcessId && instance.Process.CreationTimeFileTimeUtc == identity.CreationTimeFileTimeUtc))
                 owned.UnionWith(instance.Field is { } field ? new[] { field } : OperationFiles.Read<ProcessControlPreview>(OperationPath(instance.PreviewPath, "preview.json")).Desired.Keys.ToArray());
         return owned.ToArray();
@@ -302,7 +302,7 @@ public sealed class ProcessPolicyStore
         foreach (var directory in Directory.EnumerateDirectories(operations, "game-session-*"))
         {
             var session = Path.Combine(directory, "session");
-            if (!File.Exists(Path.Combine(session, "session.json"))) continue;
+            if (!OperationFiles.HasInput(Path.Combine(session, "session.json"))) continue;
             ProtectedSessionPreview preview;
             try
             {
@@ -314,7 +314,8 @@ public sealed class ProcessPolicyStore
             {
                 ProtectedSessionPreview? reviewed = null;
                 try { reviewed = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(session, "reviewed-preview.json")); }
-                catch (Exception) { }
+                catch (Exception failure) when (failure is not OperationStillFinishingException) { }
+                if (reviewed is null && error is OperationStillFinishingException) throw;
                 if (reviewed is null || Shared(rule, fields, reviewed) is not { Length: > 0 } held)
                 {
                     GovernorLog.Write(Root, new GovernorSkippedSession(rule.RuleId, GovernorFailure.Of(error)));
@@ -344,7 +345,7 @@ public sealed class ProcessPolicyStore
         using var lease = LockRules();
         if (!IsRuleId(ruleId)) throw new InvalidDataException("Invalid process rule ID.");
         if (rootLease.Moved) throw new UnauthorizedAccessException("The saved rules folder moved while it was changed.");
-        File.Delete(Path.Combine(RulesDirectory, ruleId + ".json"));
+        OperationFiles.Retire(Path.Combine(RulesDirectory, ruleId + ".json"));
     }
 
     public (SavedProcessRule Rule, string Hash)[] ReadRules(string? exceptRuleId = null, List<string>? unreadable = null, Dictionary<string, (byte[] Bytes, SavedProcessRule Rule, string Hash)>? seen = null, List<(string Rule, GovernorFailure Failure)>? failures = null)
@@ -413,8 +414,21 @@ public sealed class ProcessPolicyStore
 
     public PolicyWorkerStatus Status()
     {
-        if (!File.Exists(StatePath)) return new(null, false, null);
-        var state = OperationFiles.Read<PolicyHostState>(StatePath);
+        var status = Worker();
+        if (status.HostRunning != false) return status;
+        try
+        {
+            if (status.State is null && !OperationFiles.Published(Root)) return status;
+            PolicyRootSecurity.RequireRecord(Root);
+        }
+        catch (Exception error) { return RooIndustries.Storage.Publication.Refusal(error) is null ? status with { HostRunning = null, Error = error.Message } : status with { Refused = error.Message }; }
+        return status;
+    }
+
+    private PolicyWorkerStatus Worker()
+    {
+        var state = OperationFiles.ReadIfPresent<PolicyHostState>(StatePath);
+        if (state is null) return new(null, false, null);
         state.Owner.Verify();
         if (state.SchemaVersion != 1) throw new InvalidDataException("Unsupported policy-host state version.");
         if (state.Host is null) return new(state, false, null);
@@ -434,9 +448,9 @@ public sealed class ProcessPolicyStore
 
     private string? Stale(PolicyHostState state)
     {
-        PolicyHeartbeat? beat = null;
-        try { if (File.Exists(HeartbeatPath)) beat = OperationFiles.Read<PolicyHeartbeat>(HeartbeatPath); }
-        catch (Exception) { }
+        PolicyHeartbeat? beat;
+        try { beat = OperationFiles.ReadIfPresent<PolicyHeartbeat>(HeartbeatPath); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException) { return error.Message; }
         if (beat is not null && beat.Host == state.Host && beat.BootId == ProcessPolicyHost.BootId())
         {
             var now = ProcessPolicyHost.Monotonic();
@@ -475,7 +489,7 @@ public sealed class ProcessPolicyStore
         var status = Status();
         if (status.HostRunning is null) throw new InvalidOperationException(status.Error);
         if (status.HostRunning == false) return false;
-        OperationFiles.Write(StopPath, new PolicyStopRequest(OperationOwner.Current(), status.State!.Host!));
+        OperationFiles.Write(StopPath, new PolicyStopRequest(OperationOwner.Current(), status.State!.Host!), within: Root);
         return true;
     }
 
@@ -591,13 +605,15 @@ public sealed partial class ProcessPolicyHost
     private static string Key(RunningProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
     private static string Key(SnapshotProcess process) => process.ProcessId + "|" + process.CreationTimeFileTimeUtc;
 
+    private readonly string _stopName = OperationOwner.Current().UserSid;
+    private readonly HashSet<GovernorFailure> _stopsIgnored = [];
     public ProcessPolicyHost(ProcessPolicyStore store, Func<RunningProcess, bool> excluded)
     {
         _store = store;
         _excluded = excluded;
         _engine = new(identity => identity.ProcessId == Environment.ProcessId || excluded(identity));
         try { _state = Load(); }
-        catch (Exception error)
+        catch (Exception error) when (RooIndustries.Storage.Publication.Refusal(error) is null)
         {
             GovernorLog.Write(store.Root, new GovernorStartFailed(GovernorFailure.Of(error)));
             throw;
@@ -645,7 +661,7 @@ public sealed partial class ProcessPolicyHost
 
     private PolicyHostState Load()
     {
-        var state = File.Exists(_store.StatePath) ? OperationFiles.Read<PolicyHostState>(_store.StatePath) : new()
+        var state = OperationFiles.ReadIfPresent<PolicyHostState>(_store.StatePath) ?? new()
         {
             SchemaVersion = 1, Owner = OperationOwner.Current(), Host = null, Status = "stopped", Instances = [], Errors = [], UpdatedAtUtc = DateTime.UtcNow,
         };
@@ -674,7 +690,7 @@ public sealed partial class ProcessPolicyHost
         if (duration is not null && int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_RUN_DELAY_MS"), out var delay) && delay > 0) Thread.Sleep(Math.Min(delay, 10000));
 #endif
         using var lease = OperationFiles.Lock(Path.Combine(_store.Root, "worker"));
-        if (duration is null) SweepHeartbeatTemporaries();
+        if (duration is null) OperationFiles.RetireTemporaries(_store.HeartbeatPath, TimeSpan.FromMinutes(1));
 #if GOVERNOR_TEST_HOOKS
         var reloadPause = Path.Combine(_store.Root, "state-reload-pause.request");
         if (File.Exists(reloadPause) && int.TryParse(File.ReadAllText(reloadPause), out var reloadHeld) && reloadHeld > 0)
@@ -684,24 +700,53 @@ public sealed partial class ProcessPolicyHost
         }
 #endif
         try { _state = Load(); }
-        catch (Exception error)
+        catch (Exception error) when (RooIndustries.Storage.Publication.Refusal(error) is null)
         {
             GovernorLog.Write(_store.Root, new GovernorReloadFailed(GovernorFailure.Of(error)));
             throw;
         }
-        using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
-        _state.Status = "running";
-        var clock = Stopwatch.StartNew();
-        var swept = TimeSpan.MinValue;
+        Exception? primary = null;
         var moved = false;
-        var failures = 0;
-        var host = _state.Host;
-        var bootId = BootId();
-        using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
-            new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow, _diagnostics))) : null;
         try
         {
-            try { Save(); } catch (IOException) { }
+            using (var self = new ProcessTarget(Environment.ProcessId)) _state.Host = self.Identity();
+            _state.Status = "running";
+            var clock = Stopwatch.StartNew();
+            var swept = TimeSpan.MinValue;
+            var failures = 0;
+            var host = _state.Host;
+            var bootId = BootId();
+#if GOVERNOR_TEST_HOOKS
+            var faults = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_STARTUP_SAVE_FAILURES")?.Split(',');
+            var attempt = 0;
+#endif
+            void SaveStartup()
+            {
+#if GOVERNOR_TEST_HOOKS
+                if (faults is not null && attempt < faults.Length)
+                    throw faults[attempt++] switch
+                    {
+                        nameof(IOException) => new IOException(),
+                        nameof(UnauthorizedAccessException) => new UnauthorizedAccessException(),
+                        _ => new InvalidOperationException()
+                    };
+#endif
+                Save();
+            }
+            try { SaveStartup(); }
+            catch (IOException error)
+            {
+                var failed = new GovernorFirstSaveFailed(GovernorFailure.Of(error));
+                GovernorLog.Write(_store.Root, failed, unlessLast: true);
+                try { SaveStartup(); }
+                catch (Exception retryError) when (retryError is IOException or UnauthorizedAccessException)
+                {
+                    GovernorLog.Write(_store.Root, new GovernorFirstSaveFailed(GovernorFailure.Of(retryError)));
+                }
+            }
+            using var heartbeat = duration is null ? new Heartbeat(() => WriteHeartbeat(
+                new PolicyHeartbeat(host, Now, Interlocked.Read(ref _progress), bootId, DateTime.UtcNow,
+                    _diagnostics))) : null;
             while (!cancellationToken.IsCancellationRequested && (duration is null || clock.Elapsed < duration))
             {
                 Progress();
@@ -726,12 +771,25 @@ public sealed partial class ProcessPolicyHost
                 cancellationToken.WaitHandle.WaitOne(wait);
             }
         }
+        catch (Exception error)
+        {
+            primary = error;
+            throw;
+        }
         finally
         {
-            if (!moved && !rootLease.Moved)
+            if (!moved && !rootLease.Moved && (primary is null ||
+                RooIndustries.Storage.Publication.Refusal(primary) is null && !OperationFiles.PathRejected(primary)))
             {
-                Stop();
-                File.Delete(_store.StopPath);
+                try
+                {
+                    Stop();
+                    OperationFiles.Retire(_store.StopPath);
+                }
+                catch (Exception cleanup) when (primary is not null)
+                {
+                    primary.Data["GovernorStopFailure"] = cleanup;
+                }
             }
         }
         return _state;
@@ -745,7 +803,9 @@ public sealed partial class ProcessPolicyHost
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(_store.HeartbeatPath);
 #endif
-        using var file = new FileStream(_store.HeartbeatPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 0);
+        var expected = RooIndustries.Storage.Publication.Resolve(_store.HeartbeatPath, _store.Root);
+        using var file = NativeFiles.OpenOrCreate(_store.HeartbeatPath, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, out var created);
+        if (!NativeFiles.OpenedAt(file, created, expected)) throw RooIndustries.Storage.Publication.Redirected(_store.HeartbeatPath);
         var length = (int)Math.Max(json.Length, Math.Min(file.Length, 4096));
         var bytes = new byte[length];
         Array.Fill(bytes, (byte)' ');
@@ -754,40 +814,37 @@ public sealed partial class ProcessPolicyHost
         if (file.Length > length) file.SetLength(length);
     }
 
-    private void SweepHeartbeatTemporaries()
-    {
-        const string prefix = "heartbeat.json.", suffix = ".tmp";
-        try
-        {
-            foreach (var path in Directory.EnumerateFiles(_store.Root, prefix + "*" + suffix).ToArray())
-            {
-                var name = Path.GetFileName(path);
-                if (name.Length <= prefix.Length + suffix.Length || !Guid.TryParseExact(name[prefix.Length..^suffix.Length], "N", out _)) continue;
-                try
-                {
-                    var file = new FileInfo(path);
-                    if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint) && DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(1)) file.Delete();
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-
     private bool PausedOrUnreadable()
     {
         try { return _store.Paused(); }
         catch (Exception error) { _state.Errors = ["Governor settings could not be read: " + error.Message]; return true; }
     }
 
-    private bool StopRequested()
+    private bool StopRequested() => Names(() => File.Exists(_store.StopPath) ? OperationFiles.Read<PolicyStopRequest>(_store.StopPath) : null) || Names(MachineStopRequest);
+
+    private PolicyStopRequest? MachineStopRequest()
     {
-        if (!File.Exists(_store.StopPath)) return false;
-        var request = OperationFiles.Read<PolicyStopRequest>(_store.StopPath);
-        request.Owner.Verify();
-        return request.Host == _state.Host;
+        using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey);
+        return key?.GetValue(_stopName) is { } value ? JsonSerializer.Deserialize<PolicyStopRequest>((string)value, OperationFiles.Json)
+            ?? throw new InvalidDataException("The governor stop request is empty.") : null;
+    }
+
+    private bool Names(Func<PolicyStopRequest?> read)
+    {
+        try
+        {
+            if (read() is not { } request) return false;
+            request.Owner.Verify();
+            request.Host.Verify(_state.Host!);
+            return true;
+        }
+        catch (Exception error)
+        {
+            var failure = GovernorFailure.Of(error);
+            if (_stopsIgnored.Add(failure)) GovernorLog.Write(_store.Root, new GovernorStopIgnored(failure));
+            return false;
+        }
     }
 
     private void LogRules(GovernorFailure? folder, (string Rule, GovernorFailure Failure)[] failed)
@@ -1344,11 +1401,11 @@ public sealed partial class ProcessPolicyHost
     {
         try
         {
-            if (instance.Status == "applying" && !Recorded(instance)) { Finish(instance, "restored"); return; }
             ProcessControlJournal? saved = null;
             Exception? unread = null;
-            try { saved = File.Exists(instance.JournalPath) ? OperationFiles.Read<ProcessControlJournal>(instance.JournalPath) : null; }
+            try { if (Recorded(instance)) saved = ProcessControlEngine.ReadJournal(instance.JournalPath); }
             catch (Exception error) { unread = error; }
+            if (instance.Status == "applying" && saved is null && unread is null) { Finish(instance, "restored"); return; }
             if (saved is { Status: "restored" or "expired" })
             {
                 Finish(instance, saved.Status, saved);
@@ -1369,8 +1426,8 @@ public sealed partial class ProcessPolicyHost
                 instance.Error = ForeignRecord;
                 return;
             }
-            if (!Recorded(instance)) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
             if (unread is not null) throw unread;
+            if (saved is null) throw new InvalidDataException("The recovery journal is missing; restoration cannot be confirmed.");
             ProcessControlJournal restored;
             if (instance.ErrorKind == "keepsChanging" && !instance.Relinquished)
             {
@@ -1437,7 +1494,7 @@ public sealed partial class ProcessPolicyHost
         var bytes = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         if (_lastSavedState is not null && bytes.AsSpan().SequenceEqual(_lastSavedState)) return;
         _state.UpdatedAtUtc = DateTime.UtcNow;
-        OperationFiles.Write(_store.StatePath, _state);
+        OperationFiles.Write(_store.StatePath, _state, within: _store.Root);
         _lastSavedState = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         foreach (var directory in _pruned) DeleteOperation(directory);
         _pruned.Clear();
@@ -1454,8 +1511,15 @@ public sealed partial class ProcessPolicyHost
             {
                 do
                 {
+#if GOVERNOR_TEST_HOOKS
+                    var outcome = "written";
+                    try { beat(); }
+                    catch (Exception) { outcome = "failed"; }
+                    if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_HEARTBEAT_ACK") is { Length: > 0 } ack) File.AppendAllText(ack, outcome + Environment.NewLine);
+#else
                     try { beat(); }
                     catch (Exception) { }
+#endif
                 }
                 while (!_stop.Wait(3000));
             }) { IsBackground = true, Name = "Governor heartbeat" };

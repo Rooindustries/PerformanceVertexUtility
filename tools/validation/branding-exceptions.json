@@ -594,6 +594,13 @@
       "reason": "Fixture executable path and process image recorded or queried by the harness; preserve the host-visible name."
     },
     {
+      "text": "RooValAdmin",
+      "files": [
+        "tools/validation/OptimizerCore/PerRunAdmin.cs"
+      ],
+      "reason": "Per-run local test account and record prefix; Windows limits local account names to 20 characters, and sweeps on test PCs match records left under this exact prefix."
+    },
+    {
       "text": "Software\\RooHistoricalBlackwellPrepared-",
       "files": [
         "tools/validation/Release/Test-HistoricalBlackwell.ps1"

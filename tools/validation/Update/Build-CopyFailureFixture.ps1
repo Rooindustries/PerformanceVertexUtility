@@ -36,7 +36,12 @@ $version=(Get-HarnessItem (Join-Path $Stage 'app\RooIndustries.OptimizationSuite
 if($version -notmatch '^(\d+\.\d+\.\d+)(?:-|\+|$)'){throw 'Copy-failure stage ProductVersion is invalid'}
 $numericVersion=$Matches[1]+'.0'
 $name='RooIndustries-OptimizationSuite-'+$version+'-setup'
-$arguments=@('/Q',('/DAppVersion='+$version),('/DAppNumericVersion='+$numericVersion),('/DGovernorSetupHash='+$hash),('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DSourceDir='+$Stage),('/DOutputDir='+$OutRoot),('/DOutputName='+$name),$script)|ForEach-Object {'"'+$_+'"'}
+$publicationHash=Get-HarnessFileSha256 (Join-Path $Stage 'backend\native\Storage\RooIndustriesPublication.cs')
+$arguments=@(
+    '/Q',('/DAppVersion='+$version),('/DAppNumericVersion='+$numericVersion),('/DGovernorSetupHash='+$hash)
+    ('/DGovernorSetupCommonHash='+$commonHash),('/DProcessStopHash='+$stopHash),('/DPublicationHash='+$publicationHash)
+    ('/DSourceDir='+$Stage),('/DOutputDir='+$OutRoot),('/DOutputName='+$name),$script
+)|ForEach-Object {'"'+$_+'"'}
 Invoke-HarnessProcess $iscc ($arguments -join ' ') 'copy-failure-build'|Out-Null
 $exe=Join-Path $OutRoot ($name+'.exe')
 Complete-HarnessInvocation 'pass' -Cleanup|Out-Null

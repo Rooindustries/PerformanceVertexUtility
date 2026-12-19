@@ -25,7 +25,7 @@ concurrency:
 jobs:
   linux:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.windows_only }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
+    runs-on: ${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
@@ -38,6 +38,8 @@ jobs:
       - id: dotnet
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: '8.0.x'
       - if: ${{ !cancelled() && steps.dotnet.outcome == 'success' }}
@@ -71,9 +73,13 @@ jobs:
           python -I tools/validation/Update/check_windows_transport.py --expected-machine VALIDATION-VM --out-dir "$RUNNER_TEMP/windows-transport"
           npm pack vercel@59.3.0 --ignore-scripts --pack-destination "$RUNNER_TEMP"
           python -I tools/validation/Update/check_publish_args.py --vercel-tarball "$RUNNER_TEMP/vercel-59.3.0.tgz" --out "$RUNNER_TEMP/publish-args.json"
+      - id: pwsh
+        name: Ensure PowerShell
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: bash .github/ensure-pwsh.sh
       - id: pssa
         name: Install PSScriptAnalyzer
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.pwsh.outcome == 'success' }}
         shell: pwsh
         run: |
           $import = {
@@ -170,7 +176,7 @@ jobs:
         shell: powershell
         run: .\tools\scripts\Initialize-CiDataFolder.ps1
       - name: Backend regression suite
-        shell: pwsh
+        shell: powershell
         env:
           SHARD_NAME: ${{ inputs.shard }}
           TEST_NAME: ${{ inputs.test_name }}
@@ -215,7 +221,7 @@ jobs:
   verify-shards:
     needs: windows
     if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}
+    runs-on: ${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}
     steps:
       - id: checkout
         uses: actions/checkout@v4
@@ -234,8 +240,12 @@ jobs:
         with:
           pattern: windows-validation-*
           path: shards
+      - id: pwsh
+        name: Ensure PowerShell
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.download.outcome == 'success' }}
+        run: bash .github/ensure-pwsh.sh
       - name: Every governor scenario ran in exactly one shard
-        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.download.outcome == 'success' && steps.pwsh.outcome == 'success' }}
         shell: bash
         run: |
           shopt -s globstar

@@ -21,6 +21,28 @@ root = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('windows_ssh', root / 'tools/validation/windows_ssh.py')
 w = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(w)
+
+def check_interactive_ledger_probe():
+    frame_id = '0123456789abcdef0123456789abcdef'
+    frame = r'C:\Staging\roo-industries-inline-probe-' + frame_id
+    receipt = {'machine': 'PROBE', 'sid': 'S-1-5-21-0', 'frameId': frame_id, 'runRoot': frame,
+               'stagingPath': frame + r'\source', 'manifestSha256': '0' * 64}
+    sent = []
+    def offline(host, machine, script, **unused):
+        sent.append(script)
+        return subprocess.CompletedProcess([], 0, 'NO_FRAME_LEDGER', '')
+    real, w.invoke = w.invoke, offline
+    try:
+        w.interactive('must-not-connect.invalid', 'PROBE', receipt, 'probe.ps1', {}, 1)
+    finally:
+        w.invoke = real
+    probe, setup = sent
+    assert 'function Get-CanonicalFramePath(' in probe
+    assert 'public static class Native' in probe
+    assert receipt['stagingPath'] not in probe
+    assert setup.index('$m=Assert-SourceSnapshot') < setup.index(". '" + receipt['stagingPath'])
+
+check_interactive_ledger_probe()
 machine = args.expected_machine
 host = 'must-not-connect.invalid' if args.refusal_only else args.host
 guard = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n" + f"if ($env:COMPUTERNAME -ine {w.ps_literal(machine)}) {{throw 'Unexpected Windows computer'}}\n"

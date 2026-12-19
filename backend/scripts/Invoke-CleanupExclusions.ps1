@@ -3,6 +3,7 @@ param(
     [string]$InputPath='',
     [string]$ExpectedRevision,
     [string[]]$FileTarget=@(),
+    [string]$FixtureDataRoot='',
     [string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,
     [switch]$ConfirmApply
 )
@@ -28,12 +29,22 @@ if($Action -eq 'Save'){
 }
 if($Action -eq 'Check'){$request.fileTargets=@($FileTarget)}
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
+$previousDataRoot=[Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_TEST_DATA_ROOT','Process')
 $previousRoot=[Environment]::GetEnvironmentVariable('DOTNET_ROOT','Process')
 try {
+    if (
+        $Action -eq 'Check' -and -not [string]::IsNullOrWhiteSpace($FixtureDataRoot)
+    ) {
+        [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_TEST_DATA_ROOT',$FixtureDataRoot,'Process')
+        $request.fixtureDataRoot=$FixtureDataRoot
+    }
     if($hostArgs.Count -gt 0){$env:DOTNET_ROOT=Split-Path $DotNetPath -Parent}
     $output=@(($request|ConvertTo-Json -Depth 32)|& $DotNetPath @hostArgs $coreAction '-') -join "`n"
     $code=$LASTEXITCODE
-} finally {if($hostArgs.Count -gt 0){[Environment]::SetEnvironmentVariable('DOTNET_ROOT',$previousRoot,'Process')}}
+} finally {
+    if($hostArgs.Count -gt 0){[Environment]::SetEnvironmentVariable('DOTNET_ROOT',$previousRoot,'Process')}
+    [Environment]::SetEnvironmentVariable('ROO_INDUSTRIES_TEST_DATA_ROOT',$previousDataRoot,'Process')
+}
 $result=$output|ConvertFrom-Json
 if($code -ne 0 -or $result.status -ne 'completed'){if($result.error.message){throw [string]$result.error.message};throw ('Cleanup exclusions failed (exit '+$code+').')}
 $output

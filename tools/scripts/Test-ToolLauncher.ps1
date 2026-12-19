@@ -1,5 +1,10 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('All','Fallback')][string]$Scenario='All',[string]$EvidencePath)
 $ErrorActionPreference='Stop'
+. (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'backend\scripts\Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $root 'tools\validation\Shared\RegistryRedirect.ps1')
@@ -28,3 +33,8 @@ try {
     try {Remove-RooIndustriesRegistryRedirect $redirect} finally {Remove-Item -LiteralPath $fixture -Recurse -Force}
 }
 if($elevated -and (Get-RooIndustriesMachineKeySnapshot) -cne $machineKeys){throw 'Tool launcher checks changed the real GovernorRoots or SuspendedForMove keys'}
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

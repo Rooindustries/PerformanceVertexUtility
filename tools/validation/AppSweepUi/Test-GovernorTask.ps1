@@ -1,6 +1,12 @@
 param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
 $root = if ($PSScriptRoot) { Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent } else { Join-Path ([IO.Path]::GetTempPath()) 'roo-industries-governor-ui2' }
+. (Join-Path $root 'backend\scripts\Validation.Common.ps1')
+$createdGovernorRoots = @()
+$governorRootsFailure = $null
+$governorRootsCleanupProblems = 0
+try {
+$createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
 $dotnet = if ($DotNetPath) { $DotNetPath } else { Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -8,7 +14,7 @@ if (-not [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Securit
     return
 }
 $project = Join-Path $root 'tools\validation\AppSweepUi\AppSweepUi.csproj'
-& $dotnet build $project --configuration Release -nologo -v q
+& $dotnet build $project -p:GovernorTestHooks=true --configuration Release -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'AppSweepUi build failed' }
 
 $scripts = Join-Path $root 'backend\scripts'
@@ -70,6 +76,10 @@ function Remove-Task([string]$Name) {
 
 $failure = $null
 try {
+    $core = Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj'
+    $ui = Join-Path (Split-Path $project -Parent) 'bin\Release\net8.0-windows\AppSweepUi.exe'
+    & $dotnet run --project $core -c Release -p:GovernorTestHooks=true -- --governor-records $ui
+    if ($LASTEXITCODE -ne 0) { throw 'The protected governor records check failed' }
     Read-Task $currentName False False False
     Register-As $currentName $currentDescription
     Read-Task $currentName True True True
@@ -131,3 +141,8 @@ foreach ($cleanup in { Remove-Task $currentName }, { Remove-Task $legacyName }, 
 if ($late) { throw ($failure.Exception.Message + ' Later errors: ' + ($late -join '; ')) }
 if ($failure) { throw $failure }
 'Governor task checks passed for ' + $currentName
+} catch { $governorRootsFailure = $_ } finally {
+    $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if ($governorRootsCleanupProblems -gt 0) { Write-Output ('FAIL GovernorRoots cleanup count=' + $governorRootsCleanupProblems); if (-not $governorRootsFailure) { throw 'GovernorRoots created-level cleanup failed.' } }
+}
+if ($governorRootsFailure) { throw $governorRootsFailure }

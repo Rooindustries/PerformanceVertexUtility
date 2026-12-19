@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
 using H = DataRootHarness;
+using RooIndustries.Storage;
 
 static partial class DataFolderChecks
 {
@@ -78,6 +80,470 @@ static partial class DataFolderChecks
         }
     }
 
+#if GOVERNOR_TEST_HOOKS
+    internal static void EveryOrderPublication(Action<bool, string> check, SecurityIdentifier owner,
+        SafeAccessTokenHandle otherToken)
+    {
+        var other = WindowsIdentity.RunImpersonated(otherToken, () =>
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User ?? throw new InvalidOperationException("The other test account has no identity.");
+        });
+        foreach (var phase in new[] { "no-record", "moving", "copied", "migrated", "protected-at", "marked", "tidied" })
+        {
+            EveryOrderPhase(check, owner, otherToken, other, phase, crash: false);
+            EveryOrderPhase(check, owner, otherToken, other, phase, crash: true);
+        }
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C1 root file (owner)", "settings.json", false);
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C1 root file (other account)", "settings.json", true);
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C2 child file (owner)", Path.Combine("sub", "settings.json"), false);
+        EveryOrderUnrecordedSave(check, owner, other, otherToken,
+            "C2 child file (other account)", Path.Combine("sub", "settings.json"), true);
+    }
+
+    private static void EveryOrderUnrecordedSave(Action<bool, string> check, SecurityIdentifier owner,
+        SecurityIdentifier other, SafeAccessTokenHandle otherToken, string label, string relativePath,
+        bool otherAccount)
+    {
+        var id = H.Name("orders");
+        var root = Path.Combine(H.Local, id);
+        var path = Path.Combine(root, relativePath);
+        var marker = PolicyRootSecurity.MarkerName(root);
+        var signal = "Local\\RooIndustries.Order." + Guid.NewGuid().ToString("N");
+        var value = label + "-" + Guid.NewGuid().ToString("N");
+        EventWaitHandle? saveLocked = null;
+        ManualResetEventSlim? saveRelease = null;
+        EventWaitHandle? movingReady = null;
+        EventWaitHandle? movingRelease = null;
+        Task<Exception?>? save = null;
+        RooIndustriesJobChild? move = null;
+
+        string Failure(string message)
+        {
+            var details = "";
+            try
+            {
+                if (move is not null && move.HasExited)
+                {
+                    var drain = "";
+                    try
+                    {
+                        if (!move.TryFinish(1000)) drain = "; output drain timed out";
+                    }
+                    catch (Exception error) { drain = "; output drain failed: " + error.GetType().FullName; }
+                    details = " Mover exit code " + move.ExitCode + drain;
+                }
+            }
+            catch (Exception error) { details = " Mover diagnostics failed: " + error.GetType().FullName; }
+            return label + ": " + message + details;
+        }
+
+        void Clean(string message, Action cleanup)
+        {
+            try { cleanup(); }
+            catch (Exception error) { check(false, Failure(message + ": " + error.GetType().Name)); }
+        }
+
+        try
+        {
+            var saveReady = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".save");
+            saveLocked = saveReady;
+            var releaseSave = new ManualResetEventSlim();
+            saveRelease = releaseSave;
+            var moveReady = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".moving");
+            movingReady = moveReady;
+            var releaseMove = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".moving-continue");
+            movingRelease = releaseMove;
+            H.Forget(root);
+            H.WritableRoot(root, owner, other);
+            check(!PolicyRootSecurity.Marked(marker), Failure("the data root starts without a record."));
+            check(!File.Exists(path), Failure("the setting is absent before its first save."));
+            Publication.Step = step =>
+            {
+                if (step != "locked") return;
+                saveReady.Set();
+                if (!releaseSave.Wait(60000))
+                    throw new TimeoutException(label + ": the held save was not released.");
+            };
+            var pendingSave = Task.Run<Exception?>(() =>
+            {
+                try
+                {
+                    void Write() => OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(value));
+                    if (otherAccount) WindowsIdentity.RunImpersonated(otherToken, Write);
+                    else Write();
+                    return null;
+                }
+                catch (Exception error) { return error; }
+            });
+            save = pendingSave;
+            if (!saveReady.WaitOne(10000))
+            {
+                check(false, Failure("the save did not reach Publication Step locked."));
+                return;
+            }
+
+            var env = new Dictionary<string, string>
+            {
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "moving",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal + ".moving",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".moving-continue"
+            };
+            var mover = H.Job(["--child-secure-data", root], env);
+            move = mover;
+            var movingClock = System.Diagnostics.Stopwatch.StartNew();
+            var movingSeen = false;
+            while (movingClock.ElapsedMilliseconds < 40000)
+            {
+                movingSeen = PolicyRootSecurity.Moving(marker);
+                if (movingSeen || mover.HasExited) break;
+                Thread.Sleep(50);
+            }
+            if (!movingSeen)
+            {
+                check(false, Failure(mover.HasExited
+                    ? "the mover exited before MOVING became visible."
+                    : "MOVING did not become visible before the timeout."));
+                return;
+            }
+
+            releaseSave.Set();
+            var saveFinished = pendingSave.Wait(15000);
+            if (!saveFinished) check(false, Failure("the save did not finish after MOVING."));
+
+            var readyClock = System.Diagnostics.Stopwatch.StartNew();
+            var ready = false;
+            while (readyClock.ElapsedMilliseconds < 40000)
+            {
+                ready = moveReady.WaitOne(0);
+                if (ready || mover.HasExited) break;
+                Thread.Sleep(50);
+            }
+            if (!ready)
+                check(false, Failure(mover.HasExited
+                    ? "the mover exited before READY at moving."
+                    : "the mover did not reach READY at moving before the timeout."));
+            releaseMove.Set();
+
+            var moveFinished = false;
+            try { moveFinished = mover.TryFinish(40000); }
+            catch (Exception error) { check(false, Failure("the mover failed while exiting: " + error.GetType().FullName)); }
+            if (!moveFinished) check(false, Failure("the mover did not exit after CONTINUE."));
+            else if (mover.ExitCode != 0) check(false, Failure("the mover exited unsuccessfully."));
+            if (!saveFinished || !moveFinished) return;
+
+            var saveError = pendingSave.Result;
+            var finalValue = File.Exists(path) ? OperationFiles.ReadAllText(path) : null;
+            var namedRefusal = saveError is InvalidDataException &&
+                Publication.Refusal(saveError) == LockRecordProblem.Moving &&
+                saveError.Message.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
+                saveError.Message.Contains("Nothing was saved");
+            var saved = saveError is null && finalValue == value;
+            var saveDetails = saveError is null || namedRefusal ? "" :
+                " Save exception: " + saveError.GetType().Name;
+            if (otherAccount)
+            {
+                check(saveError is null || namedRefusal,
+                    Failure("the other-account save completed or returned the named D43 refusal." + saveDetails));
+                var expected = System.Text.Encoding.UTF8.GetBytes(value);
+                var untrustedCopies = H.Aside(root).Count(folder =>
+                {
+                    var oldPath = Path.Combine(folder, relativePath);
+                    return File.Exists(oldPath) && File.ReadAllBytes(oldPath).SequenceEqual(expected);
+                });
+                if (saveError is null)
+                {
+                    check(finalValue is null,
+                        Failure("the other-account save is absent from the protected folder." + saveDetails));
+                    check(untrustedCopies == 1,
+                        Failure("the other-account bytes are retained in exactly one untrusted folder." + saveDetails));
+                    var logPath = Path.Combine(root, "logs", "data-folder-migration.log");
+                    var loggedPath = relativePath.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+                    const string prefix = "Not carried over: ";
+                    var logged = File.Exists(logPath) && File.ReadAllLines(logPath).Any(line =>
+                    {
+                        if (!line.StartsWith(prefix, StringComparison.Ordinal)) return false;
+                        var detail = line.Substring(prefix.Length);
+                        var reason = detail.IndexOf(" (", StringComparison.Ordinal);
+                        var excluded = reason < 0 ? detail : detail.Substring(0, reason);
+                        var parent = excluded.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                        return string.Equals(excluded, loggedPath, StringComparison.OrdinalIgnoreCase) ||
+                            excluded == "." || loggedPath.StartsWith(parent, StringComparison.OrdinalIgnoreCase);
+                    });
+                    check(logged, Failure("the move log names the excluded other-account path." + saveDetails));
+                }
+                else if (namedRefusal)
+                {
+                    check(finalValue is null,
+                        Failure("the D43 refusal leaves no file in the protected folder." + saveDetails));
+                    check(untrustedCopies == 0,
+                        Failure("the D43 refusal leaves no matching untrusted copy." + saveDetails));
+                }
+            }
+            else
+            {
+                check(saved || namedRefusal && finalValue is null,
+                    Failure("the final folder has the save or D43 refused without changing it." + saveDetails));
+                var oldOnly = !saved && H.Aside(root, "legacy").Any(folder =>
+                {
+                    var oldPath = Path.Combine(folder, relativePath);
+                    return File.Exists(oldPath) && OperationFiles.ReadAllText(oldPath) == value;
+                });
+                check(!oldOnly, Failure("no post-MOVING value remains only in the old tree."));
+            }
+        }
+        catch (Exception error) { check(false, Failure("the race setup failed: " + error.GetType().Name)); }
+        finally
+        {
+            saveRelease?.Set();
+            movingRelease?.Set();
+            Publication.Step = null;
+            var moverStopped = move is null;
+            if (move is { } moverToClean)
+                Clean("the mover did not stop during cleanup", () =>
+                {
+                    if (!moverToClean.TryFinish(10000)) moverToClean.Kill();
+                    moverStopped = moverToClean.TryFinish(10000);
+                    if (!moverStopped) check(false, Failure("the mover remained active after cleanup."));
+                });
+            var saveStopped = save is null;
+            if (save is { } saveToClean)
+                Clean("the save did not stop during cleanup", () =>
+                {
+                    saveStopped = saveToClean.Wait(70000);
+                    if (!saveStopped) check(false, Failure("the save did not stop during cleanup."));
+                });
+            if (!moverStopped || !saveStopped)
+                check(false, Failure("the fixture is kept because a worker may still write to it: " + id));
+            else
+            {
+                Clean("the mover could not be disposed", () => move?.Dispose());
+                Clean("the save event could not be disposed", () => saveLocked?.Dispose());
+                Clean("the save release could not be disposed", () => saveRelease?.Dispose());
+                Clean("the moving event could not be disposed", () => movingReady?.Dispose());
+                Clean("the moving release could not be disposed", () => movingRelease?.Dispose());
+                Clean("the data root could not be forgotten", () => H.Forget(root));
+                Clean("the data root fixture could not be deleted", () => H.Delete(root));
+                Clean("the fixture sweep failed", () => H.Sweep(id));
+            }
+        }
+    }
+
+    private static void EveryOrderPhase(Action<bool, string> check, SecurityIdentifier owner,
+        SafeAccessTokenHandle otherToken, SecurityIdentifier other, string phase, bool crash)
+    {
+        var id = H.Name("orders");
+        var root = Path.Combine(H.Local, id);
+        var marker = PolicyRootSecurity.MarkerName(root);
+        var paths = new[] { Path.Combine(root, "settings.json"), Path.Combine(root, "sub", "settings.json") };
+        var values = new[] { "root", "child" };
+        var label = phase + (crash ? " (crash)" : " (finish)");
+        var moving = phase is "moving" or "copied" or "migrated" or "protected-at";
+        var recorded = phase != "no-record";
+        var signal = "Local\\RooIndustries.Order." + Guid.NewGuid().ToString("N");
+        using var reached = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+        using var proceed = new EventWaitHandle(false, EventResetMode.ManualReset, signal + ".continue");
+        using var waiting = new CountdownEvent(paths.Length);
+        using var release = new ManualResetEventSlim();
+        Task<Exception?>[] saves = [];
+        RooIndustriesJobChild? child = null;
+        try
+        {
+            H.WritableRoot(root, owner, other);
+            var source = FileLease.IdentityOf(root);
+            Directory.CreateDirectory(Path.Combine(root, "sub"));
+            for (var i = 0; i < paths.Length; i++) File.WriteAllText(paths[i], values[i]);
+            OperationFiles.Writing = (_, _) =>
+            {
+                if (!PolicyRootSecurity.Marked(marker)) return;
+                using var identity = WindowsIdentity.GetCurrent();
+                if (identity.User != owner || FileLease.IdentityOf(root) == source || PolicyRootSecurity.Moving(marker))
+                    throw new InvalidOperationException("A save reached the wrong folder or account at " + label);
+            };
+
+            Exception? Save(int i, string arrival, bool foreign)
+            {
+                var text = arrival + (foreign ? "-other-" : "-owner-") + i;
+                void Write() => OperationFiles.WriteBytes(paths[i], System.Text.Encoding.UTF8.GetBytes(text));
+                try
+                {
+                    if (foreign) WindowsIdentity.RunImpersonated(otherToken, Write);
+                    else Write();
+                    return null;
+                }
+                catch (InvalidDataException error) { return error; }
+            }
+
+            void Verify(int i, string arrival, bool foreign, Exception? error, bool hasRecord, bool pending)
+            {
+                var text = arrival + (foreign ? "-other-" : "-owner-") + i;
+                var reason = error is null ? null : Publication.Refusal(error);
+                var valid = foreign && hasRecord
+                    ? reason == LockRecordProblem.OtherAccount && error!.Message.Contains("another Windows account")
+                    : pending
+                        ? reason == LockRecordProblem.Moving &&
+                            error!.Message.Contains(marker, StringComparison.OrdinalIgnoreCase) &&
+                            error.Message.Contains("Nothing was saved")
+                        : error is null;
+                if (foreign && reason == LockRecordProblem.Untrusted)
+                    valid = (!hasRecord || i == 1) && error!.Message.Contains(Publication.RecordFile) &&
+                        error.Message.Contains("Nothing was saved");
+                if (valid && error is null) values[i] = text;
+                check(valid && File.ReadAllText(paths[i]) == values[i], label + " " + text +
+                    " saves only when allowed and otherwise names the refusal and keeps the settings unchanged.");
+            }
+
+            void Arrive(string arrival, bool hasRecord, bool pending)
+            {
+                for (var i = 0; i < paths.Length; i++)
+                {
+                    Verify(i, arrival, true, Save(i, arrival, true), hasRecord, pending);
+                    Verify(i, arrival, false, Save(i, arrival, false), hasRecord, pending);
+                }
+            }
+
+            Arrive("before", false, false);
+            var env = new Dictionary<string, string>
+            {
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000",
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = phase,
+                ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal,
+                ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".continue"
+            };
+            child = H.Job(["--child-secure-data", root], env);
+            if (!reached.WaitOne(40000)) throw new TimeoutException("The move did not reach " + label);
+            var stamp = PolicyRootSecurity.ProtectedAt(root);
+            check(PolicyRootSecurity.Marked(marker) == recorded && PolicyRootSecurity.Moving(marker) == moving &&
+                stamp.HasValue == (phase is "protected-at" or "marked" or "tidied"),
+                "The expected protection writes are visible at " + label);
+            var attached = phase is "migrated" or "protected-at" or "marked" or "tidied";
+            check((FileLease.IdentityOf(root) != source) == attached && paths.Select(File.ReadAllText)
+                .SequenceEqual(values), "The expected folder still holds both settings at " + label);
+            if (!recorded) Arrive("during", false, false);
+            else
+            {
+                for (var i = 0; i < paths.Length; i++)
+                    Verify(i, "during", true, Save(i, "during", true), true, moving);
+                Publication.Step = step =>
+                {
+                    if (step != "waiting") return;
+                    waiting.Signal();
+                    if (!release.Wait(60000)) throw new TimeoutException("The waiting save stalled at " + label);
+                };
+                saves = Enumerable.Range(0, paths.Length).Select(i => Task.Run(() => Save(i, "during", false)))
+                    .ToArray();
+                if (!waiting.Wait(10000)) throw new TimeoutException("The saves did not wait at " + label);
+            }
+            if (crash)
+            {
+                if (child.Process.HasExited) throw new InvalidOperationException("The move exited before " + label);
+                child.Kill();
+            }
+            else
+            {
+                proceed.Set();
+                child.Finish(40000, "The move at " + label);
+                check(child.ExitCode == 0, "The move finishes at " + label);
+            }
+            check(paths.Select(File.ReadAllText).SequenceEqual(values),
+                "Neither setting changed before the waiting saves were released at " + label);
+            release.Set();
+            if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + label);
+            Publication.Step = null;
+            for (var i = 0; i < saves.Length; i++)
+                Verify(i, "during", false, saves[i].Result, true, moving);
+            Arrive("after", !crash || recorded, crash && moving);
+            if (crash)
+            {
+                var resumed = H.Child(["--child-resume-data", root], timeout: 60000);
+                check(resumed.Exit == 0 && resumed.Output.Contains("RESUMED " + root),
+                    "The next start resumes the named folder at " + label);
+                if (!recorded)
+                {
+                    check(!PolicyRootSecurity.Marked(marker) && FileLease.IdentityOf(root) == source,
+                        "Without a record the original folder stays in place for a fresh move.");
+                    var retry = H.Child(["--child-secure-data", root], timeout: 60000);
+                    check(retry.Exit == 0, "A fresh move succeeds after interruption before the first record.");
+                }
+            }
+            check(!PolicyRootSecurity.Moving(marker) && Publication.Recorded(marker) == owner &&
+                PolicyRootSecurity.Problem(root, DataFolder.Kind) is null && FileLease.IdentityOf(root) != source &&
+                PolicyRootSecurity.ProtectedAt(root) is { } final && (stamp is null || final == stamp),
+                "The named folder is protected with the original protection time after " + label);
+            for (var i = 0; i < paths.Length; i++)
+                check(File.ReadAllText(paths[i]) == values[i], "The last allowed save survives " + label + " " + i);
+        }
+        finally
+        {
+            release.Set();
+            Publication.Step = null;
+            Exception? ended = null;
+            try { child?.Dispose(); } catch (Exception error) { ended = error; }
+            var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
+            OperationFiles.Writing = null;
+            if (!stopped || ended is not null)
+                throw new TimeoutException("A save or the move did not stop at " + label + ", so the fixture is kept: " + id, ended);
+            H.Forget(root);
+            H.Delete(root);
+            H.Sweep(id);
+        }
+    }
+
+    private static void CheckPendingSaves(Action<bool, string> check, string root, Process child, string at, ref bool busy)
+    {
+        using var waiting = new CountdownEvent(2);
+        using var resume = new ManualResetEventSlim(at != "copied");
+        Task<bool>[] saves = [];
+        Publication.Step = phase =>
+        {
+            if (phase != "waiting") return;
+            waiting.Signal();
+            if (!resume.Wait(60000)) throw new TimeoutException("Recovery did not release the waiting save.");
+        };
+        try
+        {
+            Task<bool> Save(string path) => Task.Run(() =>
+            {
+                try { OperationFiles.WriteBytes(path, "unexpected"u8.ToArray()); return false; }
+                catch (InvalidDataException error) when (Publication.Refusal(error) == LockRecordProblem.Moving)
+                {
+                    return error.Message.Contains(root, StringComparison.OrdinalIgnoreCase);
+                }
+            });
+            saves = [Save(Path.Combine(root, "A.txt")), Save(Path.Combine(root, "sub", "C.txt"))];
+            if (!waiting.Wait(4000)) throw new TimeoutException("The saves did not wait for the move at " + at);
+            child.Kill(true);
+            if (!child.WaitForExit(10000)) throw new TimeoutException("The interrupted move did not exit at " + at);
+            if (at == "copied")
+            {
+                var result = H.Child(["--child-resume-data", root], timeout: 50000);
+                var marker = PolicyRootSecurity.MarkerName(root);
+                using var account = WindowsIdentity.GetCurrent();
+                var promoted = !PolicyRootSecurity.Moving(marker) && Publication.Recorded(marker) == account.User;
+                resume.Set();
+                check(result.Exit == 0 && promoted, "Recovery promotes the moving record before the saves continue");
+            }
+            if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + at);
+            check(saves.All(save => save.Result), "Root and child saves name the interrupted move at " + at);
+        }
+        finally
+        {
+            busy = true;
+            resume.Set();
+            Publication.Step = null;
+            if (!child.HasExited) child.Kill(true);
+            var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
+            if (!stopped)
+                throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root));
+            busy = false;
+        }
+    }
+#endif
+
     private static void Exits(Action<bool, string> check)
     {
         var id = H.Name("exits");
@@ -100,33 +566,55 @@ static partial class DataFolderChecks
         }
         finally { H.Forget(root, root + ".secure-other", root + ".secure-prank"); H.Delete(root); H.Sweep(id); }
 
-        var hooks = typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)]) is not null;
-        foreach (var at in hooks ? new[] { "detached", "sealed", "copied" } : new[] { "detached" })
+#if GOVERNOR_TEST_HOOKS
+        foreach (var at in new[] { "moving", "copied", "detached", "sealed", "marked" })
         {
             var window = H.Name("window");
             var windowRoot = Path.Combine(H.Local, window);
+            var busy = false;
             try
             {
                 Legacy(windowRoot, ("A.txt", "A"), ("B.txt", "B"), (@"sub\C.txt", "C"), (@"tools\skipped.bin", "a program from before protection"));
                 File.WriteAllBytes(Path.Combine(windowRoot, "big.bin"), new byte[3 << 20]);
-                var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "20000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at };
-                using var child = H.Start(["--child-secure-data", windowRoot], env);
-                var clock = Stopwatch.StartNew();
-                string[] legacyFolders = [];
-                while (clock.Elapsed < TimeSpan.FromSeconds(40))
+                var signal = "Local\\RooIndustries.Move." + Guid.NewGuid().ToString("N");
+                using var reached = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+                var env = new Dictionary<string, string>
                 {
-                    legacyFolders = Directory.GetDirectories(H.Local, window + ".legacy-*");
-                    var secure = Directory.GetDirectories(H.Local, window + ".secure-*");
-                    var ready = at switch { "copied" => secure.Length == 1 && Directory.Exists(windowRoot) && File.Exists(Path.Combine(secure[0], "big.bin")), "detached" => legacyFolders.Length == 1 && !Directory.Exists(windowRoot), _ => legacyFolders.Length == 1 && !Directory.Exists(windowRoot) && secure.Length == 1 && File.Exists(Path.Combine(secure[0], ".migrated")) };
-                    if (ready) break;
-                    Thread.Sleep(100);
+                    ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000",
+                    ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = at,
+                    ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY"] = signal
+                };
+                using var child = H.Start(["--child-secure-data", windowRoot], env);
+                try
+                {
+                    if (!reached.WaitOne(40000)) throw new TimeoutException("Migration did not reach " + at);
+                    var marker = PolicyRootSecurity.MarkerName(windowRoot);
+                    check(PolicyRootSecurity.Moving(marker) == (at != "marked"),
+                        "The record reflects the interruption at " + at);
+                    if (at == "detached")
+                    {
+                        var legacy = Directory.GetDirectories(H.Local, window + ".legacy-*").Single();
+                        File.WriteAllText(Path.Combine(legacy, "A.txt"), "A changed in the window");
+                    }
+                    if (at == "copied")
+                        File.WriteAllText(Path.Combine(windowRoot, "B.txt"), "B changed before the switch");
+                    if (at != "marked") CheckPendingSaves(check, windowRoot, child, at, ref busy);
                 }
-                check(!child.HasExited, "The migration is paused at " + at + " (" + string.Join(", ", legacyFolders.Select(Path.GetFileName)) + ")");
-                if (at == "detached") File.WriteAllText(Path.Combine(legacyFolders[0], "A.txt"), "A changed in the window");
-                if (at == "copied") File.WriteAllText(Path.Combine(windowRoot, "B.txt"), "B changed before the switch");
-                child.Kill(true); child.WaitForExit();
-                var again = H.Child(["--child-secure-data", windowRoot]);
-                check(again.Exit == 0 && PolicyRootSecurity.Problem(windowRoot, DataFolder.Kind) is null, "The next start finishes after a kill at " + at + ": " + again.Output);
+                finally
+                {
+                    var saving = busy;
+                    busy = true;
+                    if (!child.HasExited) child.Kill(true);
+                    if (!child.WaitForExit(10000))
+                        throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window);
+                    busy = saving;
+                }
+                var again = H.Child(["--child-resume-data", windowRoot]);
+                using var account = WindowsIdentity.GetCurrent();
+                check(again.Exit == 0 && PolicyRootSecurity.Problem(windowRoot, DataFolder.Kind) is null &&
+                    !PolicyRootSecurity.Moving(PolicyRootSecurity.MarkerName(windowRoot)) &&
+                    Publication.Recorded(PolicyRootSecurity.MarkerName(windowRoot)) == account.User,
+                    "The next start finishes after a kill at " + at + ": " + again.Output);
                 var expectA = at == "detached" ? "A changed in the window" : "A";
                 var expectB = at == "copied" ? "B changed before the switch" : "B";
                 check(H.Read(Path.Combine(windowRoot, "A.txt")) == expectA && H.Read(Path.Combine(windowRoot, "B.txt")) == expectB && H.Read(Path.Combine(windowRoot, "sub", "C.txt")) == "C" && H.Length(Path.Combine(windowRoot, "big.bin")) == 3 << 20,
@@ -137,8 +625,26 @@ static partial class DataFolderChecks
                     !File.Exists(Path.Combine(kept[0], "sub", "C.txt")) && !File.Exists(Path.Combine(kept[0], "big.bin")),
                     "After a kill at " + at + " the folder kept aside holds only what was skipped, not a second copy of the data: " + string.Join(", ", kept.SelectMany(H.Names)));
             }
-            finally { H.Forget(windowRoot); H.Delete(windowRoot); H.Sweep(window); }
+            finally { if (!busy) { H.Forget(windowRoot); H.Delete(windowRoot); H.Sweep(window); } }
         }
+#endif
+
+        var lostId = H.Name("lost-record");
+        var lost = Path.Combine(H.Local, lostId);
+        try
+        {
+            PolicyRootSecurity.Secure(lost, DataFolder.Kind);
+            var lostMarker = PolicyRootSecurity.MarkerName(lost);
+            using (var suspended = Registry.LocalMachine.CreateSubKey(DataFolder.SuspendKey, true))
+                suspended.SetValue(lostMarker, "{\"tasks\":[],\"timer\":false,\"operations\":" + System.Text.Json.JsonSerializer.Serialize(Path.Combine(lost, "operations")) + "}");
+            using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)) markers!.DeleteValue(lostMarker);
+            string? refused = null;
+            try { typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])!.Invoke(null, [lost]); }
+            catch (System.Reflection.TargetInvocationException error) when (error.InnerException is InvalidDataException inner && RooIndustries.Storage.Publication.Refusal(inner) == RooIndustries.Storage.LockRecordProblem.Missing) { refused = inner.Message; }
+            using var kept = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey);
+            check(refused is not null && kept?.GetValue(lostMarker) is string, "A move to finish on a data folder whose protection record was lost is refused as missing and kept, not finished as the current account: " + (refused is null ? "not refused" : "refused"));
+        }
+        finally { H.Forget(lost); H.Delete(lost); H.Sweep(lostId); }
 
         var strays = H.Name("strays");
         var strayRoot = Path.Combine(H.Local, strays);

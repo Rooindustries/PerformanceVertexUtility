@@ -290,6 +290,7 @@ $frontendBefore = @(Get-FrontendProcessIds)
 $backendBefore = @(Get-BackendScriptHostProcesses)
 $stateBefore = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-resident-backend-runtime-$([guid]::NewGuid().ToString('N'))"
+$createdGovernorRoots = @()
 $cleanupDone = $false
 $governorStarted = $false
 $governor = $null
@@ -452,6 +453,7 @@ public sealed class RooIndustriesFileHold : IDisposable {
 }
 
 try {
+    $createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     $hostDirectory = Join-Path $tempRoot 'host'
@@ -534,13 +536,33 @@ try {
     try {
         $start = Start-Governor
         $registered = @(Get-FixtureTask).Count -gt 0
-        if ($start.sync.status -ne 'completed' -and $registered) {
+        $pending = 'The last apply is still finishing. Try again in a moment. (host.json)'
+        if ($start.sync.status -eq 'failed' -and $start.sync.errors.message -ccontains $pending -and -not $registered) {
+            Add-Pass 'A busy state file stops Sync before it registers the rules task'
+        } else {
+            Add-Failure "Sync did not report pending state before registration: status=$($start.sync.status) registered=$registered error=$($start.sync.errors.message)"
+        }
+    } finally { $hold.Dispose() }
+
+    $registration = @{ hold = $null }
+    function Register-ScheduledTask {
+        param($TaskName, $Description, $Action, $Principal, $Settings, $Trigger, [switch]$Force)
+        $registration.hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
+        ScheduledTasks\Register-ScheduledTask @PSBoundParameters
+    }
+    try {
+        $start = Start-Governor
+        $registered = @(Get-FixtureTask).Count -gt 0
+        if ($start.sync.status -eq 'failed' -and $registration.hold -and $registered) {
             Add-Pass 'With the state file held open, Sync failed after registering the rules task'
         } else {
             Add-Failure "Sync did not fail after registering the task: status=$($start.sync.status) registered=$registered"
         }
         $cleanup = Remove-Governor
-    } finally { $hold.Dispose() }
+    } finally {
+        if ($registration.hold) { $registration.hold.Dispose() }
+        Remove-Item -LiteralPath Function:\Register-ScheduledTask
+    }
     $tasksLeft = @(Get-FixtureTask).Count
     $after = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
     $strays = @($after.governors)
@@ -812,8 +834,8 @@ try {
     $lockedExe = Join-Path (Join-Path $tempRoot 'locked') 'Optimizer.Host.exe'
     $null = New-Item -ItemType Directory -Path (Split-Path $lockedExe -Parent) -Force
     Copy-Item -LiteralPath $probeExe -Destination $lockedExe
-    $locked = Start-Process -FilePath $lockedExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
-    $decoys.Add($locked)
+    $locked = New-Object RooIndustriesSuspendedProcess -ArgumentList $lockedExe, $fixtureArguments
+    $suspended.Add($locked)
     $strangers = foreach ($start in @(@($lockedExe, ''), @($hostExe, ('policy-run "' + $lockedExe + '"')))) {
         $stranger = New-Object RooIndustriesSuspendedProcess -ArgumentList $start
         $suspended.Add($stranger)
@@ -834,6 +856,7 @@ try {
     try {
         $unreadable = $false
         try { $null = [RooIndustriesGovernorHandle]::FileKey($lockedExe) } catch { $unreadable = $true }
+        if ($locked.Exited) { throw "The locked fixture exited before cleanup (pid $($locked.Id))" }
         $unresolved = Remove-Governor
         $strangerSaid = foreach ($stranger in $strangers) {
             @((Invoke-Footprint $policyRoot $stranger.process.Id 5 $stranger.created).result.errors | ForEach-Object { $_.message }) -join ' '
@@ -846,12 +869,11 @@ try {
         $null = $fileAcl.RemoveAccessRule($fileRule)
         $lockedFile.SetAccessControl($fileAcl)
     }
-    $locked.Refresh()
     $named = @($unresolved.problems | Where-Object { $_ -like "process $($locked.Id):*" }).Count -gt 0
-    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.HasExited) {
+    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.Exited) {
         Add-Pass 'A candidate whose program file cannot be opened is left alone and fails cleanup as unresolved'
     } else {
-        $seen = "unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.HasExited)"
+        $seen = "pid=$($locked.Id) unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.Exited)"
         Add-Failure "A candidate whose program could not be checked was treated as settled: $seen"
     }
     $strangerNamed = @($unresolved.problems | Where-Object { $_ -like "process $($strangers[1].process.Id):*" }).Count -gt 0
@@ -861,7 +883,7 @@ try {
         Add-Failure "A process that is not a governor, whose program or named request file cannot be read, gave an error: named=$strangerNamed $($strangerSaid -join ' | ')"
     }
     foreach ($stranger in $strangers) { $stranger.process.Dispose() }
-    Stop-RooIndustriesValidationProcess $locked
+    $locked.Dispose()
     Assert-Clean (Remove-Governor)
 
     $requestPath = Join-Path $policyRoot 'worker-request.json'
@@ -1234,6 +1256,8 @@ try {
             Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if ($governorRootsCleanupProblems -gt 0) { Add-Failure "GovernorRoots cleanup count=$governorRootsCleanupProblems" }
 }
 
 if ((Get-RooIndustriesMachineKeySnapshot) -ceq $machineKeys) { Add-Pass 'The real GovernorRoots and SuspendedForMove keys are exactly as before the run' } else { Add-Failure 'The run changed the real GovernorRoots or SuspendedForMove keys' }

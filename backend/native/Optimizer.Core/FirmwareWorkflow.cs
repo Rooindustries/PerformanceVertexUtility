@@ -81,7 +81,7 @@ public sealed class FirmwareWorkflow
     {
         using var operation = Lock();
         var (session, script) = ReadSession(directory);
-        if (File.Exists(Path.Combine(directory, "journal.json"))) throw new InvalidDataException("This export already has an import attempt. Load current settings before making another change.");
+        if (OperationFiles.WriteStarted<FirmwareJournal>(Path.Combine(directory, "journal.json"))) throw new InvalidDataException("This export already has an import attempt. Load current settings before making another change.");
         VerifyIdentity(session, requireSameBoot: true);
         var bytes = script.Changes(selections);
         var changes = selections.Select(change =>
@@ -100,9 +100,8 @@ public sealed class FirmwareWorkflow
         using var operation = Lock();
         var (session, original, review) = ReadReview(directory, reviewedHash);
         var path = Path.Combine(directory, "journal.json");
-        if (File.Exists(path))
+        if (OperationFiles.ReadIfPresent<FirmwareJournal>(path) is { } previous)
         {
-            var previous = OperationFiles.Read<FirmwareJournal>(path);
             if (previous.ReviewHash != reviewedHash) throw new InvalidDataException("Another review already used this export.");
             return previous;
         }

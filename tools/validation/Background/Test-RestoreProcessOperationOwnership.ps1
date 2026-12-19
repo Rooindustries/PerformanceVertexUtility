@@ -19,6 +19,12 @@ $ownershipMeter={
   function Get-RooIndustriesProcessOperationControls {param($Process,[switch]$ForPreview) if($script:Held){$script:FreshLoads++}else{$script:PreviewLoads++};& $script:ActualOwnershipReader $Process}
  }
 }
+function New-OwnershipJournal($Identity,$Field,$Original,$Desired,$Status,$ChangeStatus){
+ $preview=[pscustomobject]@{schemaVersion=1;operationId=[guid]::NewGuid().ToString('N');identity=$Identity;owner=@{machine='Fixture';userSid='S-1-5-21-1-2-3-1001'};topologyHash='a'*64;original=@{$Field=@{known=$true;value=$Original}};desired=@{$Field=$Desired}}
+ $change=[pscustomobject]@{name=$Field;status=$ChangeStatus;original=$Original;desired=$Desired;observed=$Desired}
+ if($ChangeStatus -eq 'leftAsSet'){$change|Add-Member errorKind 'leftAsSet';$change|Add-Member error 'Left as another program set it.'}
+ return [pscustomobject]@{schemaVersion=1;status=$Status;preview=$preview;changes=@($change);reviewHash='b'*64;previewPath='C:\Fixture\preview.json';updatedAtUtc=[DateTime]::UtcNow.ToString('o')}
+}
 function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applied',[string]$ChangeStatus='applied'){
  $name=$Kind+'-'+$Mode+$(if($Mode -eq 'table'){'-'+$RootStatus+'-'+$ChangeStatus}else{''})
  $directory=Join-Path $OutRoot $name;[IO.Directory]::CreateDirectory($directory)|Out-Null
@@ -45,15 +51,17 @@ function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applie
   $sessionRoot=Join-Path (Join-Path $operationsRoot 'game-session-0123456789abcdef0123456789abcdef') 'session'
   $journalPath=switch($Mode){'protected-launcher'{Join-Path $sessionRoot 'launcher-journal.json'};'protected-game'{Join-Path (Join-Path (Join-Path (Join-Path $sessionRoot 'games') ($identity.processId.ToString()+'-'+$identity.creationTimeFileTimeUtc)) 'gpuPriority') 'journal.json'};default{Join-Path (Join-Path $operationsRoot 'process-fixture') 'journal.json'}}
   $journalRelative=$journalPath.Substring($operationsRoot.Length+1)
-  $journal=[pscustomobject]@{schemaVersion=1;status=$RootStatus;preview=[pscustomobject]@{identity=$identity};changes=@([pscustomobject]@{name=$native;status=$ChangeStatus;original=$target;desired=$external;observed=$external})}
-  if($gpu){$journal.changes[0].original=1;$journal.changes[0].desired=4;$journal.changes[0].observed=4}
+  $journal=if($gpu){New-OwnershipJournal $identity $native 1 4 $RootStatus $ChangeStatus}
+   elseif($Mode -eq 'cpuSets'){New-OwnershipJournal $identity 'cpuSets' @(1) @(2) $RootStatus $ChangeStatus}
+   else{New-OwnershipJournal $identity $native $target $external $RootStatus $ChangeStatus}
+  $repaired=$journal|ConvertTo-Json -Depth 30|ConvertFrom-Json
+  $repaired.status='restored';$repaired.changes[0].status='restored'
   function Write-Journal {
    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($journalPath))|Out-Null
    [IO.File]::WriteAllText($journalPath,(ConvertTo-Json -InputObject $journal -Depth 30),$utf8)
   }
   switch($Mode){
    'alias'{$journal.changes[0].name='priorityClass'}
-   'cpuSets'{$journal.changes[0].name='cpuSets'}
    'different-pid'{$identity.processId++}
    'different-creation'{$identity.creationTimeFileTimeUtc=[string]([long]$identity.creationTimeFileTimeUtc+1)}
    'different-path'{$identity.executablePath+='.different'}
@@ -106,7 +114,7 @@ function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applie
   function Get-FixtureCandidate {
    $script:CandidateCalls++
    if($script:CandidateCalls -eq 2 -and $Mode -like 'arrival-*' -and -not$script:Retry){Write-Journal;$script:Injected++}
-   if($script:CandidateCalls -eq 2 -and $Mode -in @('cached-positive-release','cached-error-repair') -and -not$script:Retry){$journal=[pscustomobject]@{schemaVersion=1;status='restored'};Write-Journal;$script:Values[$script:TargetControl]=$target;$script:Injected++}
+   if($script:CandidateCalls -eq 2 -and $Mode -in @('cached-positive-release','cached-error-repair') -and -not$script:Retry){$journal=$repaired;Write-Journal;$script:Values[$script:TargetControl]=$target;$script:Injected++}
    $state=Get-FixtureState
    return [pscustomobject]@{exists=$true;matches=$true;instanceEnded=$false;process=$live;currentPriorityClass=$state.priorityClass;currentMemoryPriority=$state.memoryPriority;currentGpuPriority=$state.gpuPriority;currentControlState=$state;blockedReason=$null;reason=$null}
   }
@@ -156,8 +164,8 @@ function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applie
   if(-not$retained){Check (@($first.result.leftAsSetItems|Where-Object {$_.control -eq $control -and $_.currentValue -eq $external -and $_.processName -eq 'NativeTarget'}).Count -eq 1) "$name names the actual unowned external readback"}
   Check (@($script:Writes|Where-Object control -eq $peerControl).Count -eq $(if($uncertain){0}else{1})) "$name independent peer restoration follows per-control evidence"
   if($retained){
-   $damage=switch($Mode){{$_ -in 'unknown-schema','unknown-root','scalar-root','array-root'}{'unknown schema or state).'};{$_ -in 'unknown-change','null-change'}{'unknown change state).'};'unknown-control'{'unknown control).'};{$_ -in 'missing-identity','scalar-changes'}{'no complete identity or change list).'};{$_ -in 'invalid-pid','invalid-creation','relative-path'}{'invalid process identity).'};{$_ -in 'malformed-json','unreadable-journal','cached-error-repair'}{'it could not be read: '}}
-   $reason=if($null -ne $damage){'A saved change file is damaged: '+$journalPath.Substring($dataRoot.Length+1)+' ('+$damage}elseif($Mode -eq 'directory-error'){'The saved operations path is not a directory.'}elseif($uncertain){$script:RooIndustriesLeftAsSetChangedBack}else{$script:RooIndustriesProcessOperationManaged}
+   $damage=switch($Mode){{$_ -in 'scalar-root','array-root'}{'unknown schema or state).'};{$_ -in 'unknown-change','null-change'}{'unknown change state).'};'unknown-control'{'unknown control).'};{$_ -in 'unknown-schema','missing-identity'}{'invalid review, preview or update time).'};{$_ -in 'unknown-root','scalar-changes'}{'invalid change list or preview).'};{$_ -in 'invalid-pid','invalid-creation','relative-path'}{'invalid process identity).'};{$_ -in 'malformed-json','unreadable-journal','cached-error-repair'}{'it could not be read: '}}
+   $reason=if($null -ne $damage){'A saved change file is damaged: '+$journalPath.Substring($dataRoot.Length+1)+' ('+$damage}elseif($Mode -eq 'directory-error'){'A saved change file is damaged: operations (The saved operations path is not a directory.).'}elseif($uncertain){$script:RooIndustriesLeftAsSetChangedBack}else{$script:RooIndustriesProcessOperationManaged}
    $expected=$control+': '+$reason;$readError=$reason.EndsWith('read: ')
    Check (@($first.result.skippedItems|Where-Object {@($_.reason -split '; '|Where-Object {if($readError){$_.StartsWith($expected,[StringComparison]::Ordinal)}else{$_ -ceq $expected}}).Count -eq 1}).Count -eq 1) "$name reports the exact retryable ownership reason"
   }
@@ -171,7 +179,7 @@ function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applie
    if($Mode -eq 'enumeration-error'){if($null -ne $actualDirectoryBody){Set-Item Function:\Get-RooIndustriesProcessOperationDirectories -Value $actualDirectoryBody}else{Remove-Item Function:\Get-ChildItem}}
    if($Mode -eq 'directory-error'){[IO.File]::Delete((Join-Path $dataRoot 'operations'))}
    if($Mode -eq 'unreadable-journal'){[IO.Directory]::Delete($journalPath)}
-   $journal=[pscustomobject]@{schemaVersion=1;status='restored'};Write-Journal
+   $journal=$repaired;Write-Journal
    $script:Retry=$true;$script:Values[$control]=$target;$script:CandidateCalls=0;$script:Writes.Clear();$script:PreviewLoads=0;$script:FreshLoads=0
    $retry=Invoke-Undo;Save $directory 'retry' $retry
    Save $directory 'retry-observation' @{values=$script:Values;writes=@($script:Writes.ToArray());previewLoads=$script:PreviewLoads;freshLoads=$script:FreshLoads;acquired=$script:Acquired;released=$script:Released;disposed=$script:Disposed;held=$script:Held}
@@ -200,7 +208,9 @@ function Invoke-TwoProcessScenario([string]$Kind){
    $script:Held=$false;$script:Acquired=0;$script:Released=0;$script:Disposed=0;$script:OutsideReads=0
    $dataRoot=Join-Path $directory 'data';$operation=Join-Path $dataRoot 'operations/process-second';[IO.Directory]::CreateDirectory($operation)|Out-Null
    $journalPath=Join-Path $operation 'journal.json'
-   [IO.File]::WriteAllText($journalPath,([pscustomobject]@{schemaVersion=1;status='applied';preview=@{identity=@{processId=$probe.Id;creationTimeFileTimeUtc=[string]$probe.StartTime.ToUniversalTime().ToFileTimeUtc();executablePath=$probe.MainModule.FileName}};changes=@(@{name='cpuPriority';status='applied';original='AboveNormal';desired='High';observed='High'})}|ConvertTo-Json -Depth 30),$utf8)
+   $identity=@{processId=$probe.Id;creationTimeFileTimeUtc=[string]$probe.StartTime.ToUniversalTime().ToFileTimeUtc();executablePath=$probe.MainModule.FileName}
+   $journal=New-OwnershipJournal $identity 'cpuPriority' 'AboveNormal' 'High' 'applied' 'applied'
+   [IO.File]::WriteAllText($journalPath,($journal|ConvertTo-Json -Depth 30),$utf8)
    $snapshots=@(foreach($process in @($firstProcess,$probe)){New-FixtureSnapshot $process @{originalPriorityClass='Normal';controlChanges=@([pscustomobject]@{control='priorityClass';proposedValue='AboveNormal';outcome='applied'})}})
    $backupFile=Join-Path $directory 'backup.json';$sessionFile=Join-Path $directory 'session.json'
    Save $directory 'backup' @{actionId='performance.gameTune.startSession';dryRun=$false;sessionId='two-session';profileId='two-profile';backupId='two-backup';snapshots=$snapshots}
@@ -231,7 +241,8 @@ function Invoke-TwoProcessScenario([string]$Kind){
    Check ($firstProcess.Id -ne $probe.Id -and $script:PreviewLoads -eq 1) "$name loads all claims once before projecting two distinct process identities"
    Check ($(if($Kind -eq 'profile'){$first.result.restorePendingCount -eq 1}else{$first.restorable}) -and $first.result.status -eq 'partial') "$name retains only the second process recovery"
    Check ($script:TwoValues[$firstProcess.Id] -eq 'Normal' -and $script:TwoValues[$probe.Id] -eq 'High' -and $script:TwoWrites.Count -eq 1 -and $script:TwoWrites[0].processId -eq $firstProcess.Id -and @($first.result.leftAsSetItems).Count -eq 0) "$name restores the first process once and never certifies or writes the second owned field"
-   [IO.File]::WriteAllText($journalPath,'{"schemaVersion":1,"status":"restored"}',$utf8)
+   $journal.status='restored';$journal.changes[0].status='restored'
+   [IO.File]::WriteAllText($journalPath,($journal|ConvertTo-Json -Depth 30),$utf8)
    $script:TwoValues[$probe.Id]='AboveNormal';$script:TwoWrites.Clear();$script:PreviewLoads=0;$script:FreshLoads=0;$retryGates=$script:Acquired
    $retry=Invoke-TwoUndo;Save $directory 'retry' $retry
    Save $directory 'retry-observation' @{values=@($byId.Keys|ForEach-Object {[pscustomobject]@{processId=$_;value=$script:TwoValues[$_]}});writes=@($script:TwoWrites.ToArray());previewLoads=$script:PreviewLoads;freshLoads=$script:FreshLoads;acquired=$script:Acquired;released=$script:Released;disposed=$script:Disposed;outsideCertificationReads=$script:OutsideReads;held=$script:Held}

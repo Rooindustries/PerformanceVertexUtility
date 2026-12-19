@@ -21,6 +21,7 @@ $outputFile=Join-Path $Scratch ($Phase+'.jsonl')
 $rows=New-Object System.Collections.Generic.List[object]
 foreach($case in $cases){foreach($hostKind in @('core','powershell')){
     if($case -in @('launcher-poison','machine-percent','machine-unknown') -and $hostKind -eq 'powershell'){continue}
+    if($case -like 'other-*' -and $hostKind -eq 'core'){continue}
     $start=New-Object Diagnostics.ProcessStartInfo;$start.WorkingDirectory=$Scratch;$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     if($hostKind -eq 'core'){$start.FileName=$dotnet;$start.Arguments='"'+(Join-Path $Scratch 'harness\RedirectedFolders.dll')+'" "'+$Scratch+'" '+$case}
     else{$start.FileName=Join-Path $PSHOME 'powershell.exe';$start.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+(Join-Path $source 'Invoke-RedirectedFolderChild.ps1')+'" -Scratch "'+$Scratch+'" -Scenario '+$case+' -Common "'+(Join-Path $Repo 'backend\scripts\BrandCompatibility.Common.ps1')+'" -Fixture "'+(Join-Path $Scratch 'FolderFixture.dll')+'"'}

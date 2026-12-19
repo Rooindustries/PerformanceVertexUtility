@@ -24,6 +24,11 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 if($Phase -cne 'summary'){Assert-RooIndustriesDisposableMachine}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not$PSBoundParameters.ContainsKey('Evidence')){$Evidence=Join-Path $env:ROO_INDUSTRIES_HARNESS_ROOT 'integration-evidence'}
+$BackupRoot,$Evidence=@($BackupRoot,$Evidence)|ForEach-Object {if($_ -and $_ -notlike '\\*'){$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_)}else{$_}}
+$separator=[IO.Path]::DirectorySeparatorChar;$backupPath,$evidencePath,$frameRoot=@($BackupRoot,$Evidence,$env:ROO_INDUSTRIES_HARNESS_ROOT)|ForEach-Object {if($_){[IO.Path]::GetFullPath(($_ -replace '^\\\\\?\\UNC\\','\\' -replace '^\\\\\?\\','')).TrimEnd($separator)}else{''}}
+if([string]::Equals($backupPath,$evidencePath,[StringComparison]::OrdinalIgnoreCase) -or $backupPath.StartsWith($evidencePath+$separator,[StringComparison]::OrdinalIgnoreCase) -or ($frameRoot -and $backupPath.StartsWith($frameRoot+$separator,[StringComparison]::OrdinalIgnoreCase) -and -not[string]::Equals([IO.Path]::GetDirectoryName($backupPath),$frameRoot,[StringComparison]::OrdinalIgnoreCase))){throw '-BackupRoot must lie outside the evidence folder and, if it lies inside the frame, directly under the frame root.'}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
 $markerKey='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
@@ -41,6 +46,12 @@ $knownSkips=@{
     'optimizer-core'=@('SKIP Timer startup in ConstrainedLanguage: the check sets a machine-wide app control policy, so it runs only on a GitHub-hosted runner')
     'protected-sessions'=@('SKIP A game picked through a mapped network drive (file sharing, the Server service, is off on this PC; run with -StartFileSharing to include it)')
 }
+$captureSkipSuffix=' (this Windows build has no native launch capture)'
+$captureEnvironmentPattern=@(
+    '^ENVIRONMENT native launch capture unavailable: class 252 returned '
+    '(STATUS_INVALID_INFO_CLASS \(0xC0000003\)|'
+    'STATUS_NOT_IMPLEMENTED \(0xC0000002\)) on Windows 10\.0\.\d+\.\d+$'
+)-join ''
 $requiredChecks=@{
     'validators'=@('optimizer-core exit 0','build-host exit 0','tweaks exit 0','tweak-routes exit 0','appx-scopes exit 0','windows-control-output exit 0','process-policy-worker exit 0','protected-sessions exit 0','tool-launcher exit 0','frontend exit 0','client-cleanup-boundary exit 0','optimizer-host exit 0','data-root-marker-paths exit 0','governor-setup-legacy-pause exit 0','earlier-version-gate exit 0','script-parser exit 0','governor-scenarios exit 0','client-cleanup-boundary left the real data folders and the protection markers as it found them','tool-launcher left the real data folders and the protection markers as it found them')
     'setup-fallbacks'=@('setup-fallbacks exit 0')
@@ -60,14 +71,28 @@ $requiredChecks=@{
 }
 $noSuch='C:\RooIndustriesNoSuchFolder'
 $dotnet=@((Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'))|Where-Object {Test-Path -LiteralPath $_}|Select-Object -First 1
-if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)}
-New-Item -ItemType Directory -Force -Path $Evidence|Out-Null
-$log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
-if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 function Log([string]$Text){$line=[DateTime]::UtcNow.ToString('o')+' '+$Text;Add-Content -LiteralPath $log -Value $line -Encoding UTF8;$line}
 $script:Failures=0
+$script:GovernorRootsCleanupFailures=0
 function Check([bool]$Ok,[string]$Name,[string]$Detail=''){if(-not $Ok){$script:Failures++};Log ($(if($Ok){'PASS '}else{'FAIL '})+$Name+' :: '+$Detail)}
 function Skip([string]$Name,[string]$Detail){Log ('SKIP '+$Name+' :: '+$Detail)}
+function Resolve-SkipRules([string]$Name,[string[]]$Skips,[string[]]$EnvironmentLines){
+    $captureSkips=@($Skips|Where-Object {
+        $_.EndsWith($captureSkipSuffix,[StringComparison]::Ordinal)
+    })
+    $environmentAccepted=$Name -ceq 'protected-sessions' -and
+        $captureSkips.Count -gt 0 -and $EnvironmentLines.Count -eq 1 -and
+        $EnvironmentLines[0] -cmatch $captureEnvironmentPattern
+    $recognized=[Collections.Generic.List[string]]::new()
+    foreach($skip in $Skips){
+        if($knownSkips[$Name] -ccontains $skip){$recognized.Add($skip);continue}
+        if($Name -ceq 'protected-sessions' -and $environmentAccepted -and
+            $skip.EndsWith($captureSkipSuffix,[StringComparison]::Ordinal)){
+            $recognized.Add($skip)
+        }
+    }
+    [pscustomobject]@{Rows=@($recognized);EnvironmentAccepted=$environmentAccepted}
+}
 function Invoke-Native([string]$File,[string[]]$Arguments,[string[]]$Stdin=@()){
     $previous=$ErrorActionPreference;$ErrorActionPreference='Continue'
     try {
@@ -105,6 +130,7 @@ function Get-InstallerHandoff {
 }
 function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $clock=[Diagnostics.Stopwatch]::StartNew()
+    $cleanupFailuresBefore=$script:GovernorRootsCleanupFailures
     if($GuardData){
         $guardId=$Phase+'-'+$Name+'-data-'+[Guid]::NewGuid().ToString('N')
         $beforePath=Join-Path $Evidence ($guardId+'-before.json');$afterPath=Join-Path $Evidence ($guardId+'-after.json')
@@ -117,11 +143,17 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
     $errors=0
     try {& $Body 2>&1|ForEach-Object {if($_ -is [Management.Automation.ErrorRecord]){$errors++};$output.Add([string]$_)};$code=$LASTEXITCODE}
     catch {$output.Add(($_|Out-String));$code=1}
+    $cleanupFailures=$script:GovernorRootsCleanupFailures-$cleanupFailuresBefore
+    if($cleanupFailures -gt 0){$output.Add('FAIL '+$Name+' GovernorRoots created-level cleanup problem count '+$cleanupFailures);if($code -eq 0){$code=1}}
     $output|Set-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$Name+'.txt')) -Encoding UTF8
     $ran=if($Name -eq 'build-host'){@($output|Where-Object {$_ -match 'Optimizer.Host ->'}).Count -gt 0 -and @($output|Where-Object {$_ -match 'Optimizer.SessionHost ->'}).Count -gt 0}elseif($Name -eq 'script-parser'){@($output|Where-Object {$_ -match 'PowerShell parser validation passed for [1-9]\d* files'}).Count -gt 0}else{@($output|Where-Object {$_ -cmatch '^PASS '}).Count -gt 0}
     $passes=@($output|Where-Object {$_ -cmatch '^PASS '}).Count
     $fails=@($output|Where-Object {$_ -cmatch '^FAIL '}).Count
     $skips=@($output|Where-Object {$_ -cmatch '^SKIP'})
+    $environmentLines=@($output|Where-Object {$_ -cmatch '^ENVIRONMENT '})
+    $skipRules=Resolve-SkipRules $Name $skips $environmentLines
+    $unexpectedEnvironment=$environmentLines.Count -gt 0 -and
+        -not $skipRules.EnvironmentAccepted
     $last=@($output|Where-Object {$_.Trim()}|Select-Object -Last 1)
     if($GuardData){
         $dataAfter=Get-DataFolderState
@@ -134,13 +166,31 @@ function Run([string]$Name,[scriptblock]$Body,[switch]$GuardData){
             $diff=@(Compare-Object $beforeRows $afterRows -CaseSensitive|ForEach-Object {[pscustomobject][ordered]@{side=$(if($_.SideIndicator -ceq '<='){'before'}else{'after'});row=($_.InputObject|ConvertFrom-Json)}})
             $diffPath=Join-Path $Evidence ($guardId+'-diff.json');ConvertTo-Json -InputObject $diff -Depth 10|Set-Content -LiteralPath $diffPath -Encoding UTF8
             $guardDetail='before='+$beforePath+'; after='+$afterPath+'; diff='+$diffPath+'; '+(@($diff|ForEach-Object {$_.side+' '+($_.row|ConvertTo-Json -Compress)}) -join ' // ')
+            $fails++
         }
         Check $same ($Name+' left the real data folders and the protection markers as it found them') $guardDetail
     }
     $summary=$Name+' exit '+$code+' in '+[Math]::Round($clock.Elapsed.TotalSeconds)+' s; PASS lines '+$passes+', FAIL lines '+$fails+', SKIP lines '+$skips.Count+'; last line: '+([string]$last).Substring(0,[Math]::Min(120,([string]$last).Length))
-    $unknownSkips=@($skips|Where-Object {$knownSkips[$Name] -cnotcontains $_})
-    if($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -and -not$unknownSkips.Count){foreach($skip in $skips){Skip $summary $skip}}
-    else{Check ($ran -and $code -eq 0 -and $errors -eq 0 -and $fails -eq 0 -and $skips.Count -eq 0) $summary (@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3) -join ' / ')}
+    $unknownSkips=@($skips|Where-Object {$skipRules.Rows -cnotcontains $_})
+    $skipEligible=$ran -and $code -eq 0 -and $errors -eq 0 -and
+        $fails -eq 0 -and $skips.Count -gt 0 -and
+        $unknownSkips.Count -eq 0 -and -not $unexpectedEnvironment
+    if($skipEligible){
+        foreach($skip in $skips){Skip $summary $skip}
+        if($skipRules.EnvironmentAccepted){Skip $Name ('environment: '+$environmentLines[0])}
+    }
+    else{
+        $detail=@($output|Where-Object {$_ -match 'FAIL|error|Exception'}|Select-Object -First 3)
+        $detail+=@($unknownSkips|ForEach-Object {'unrecognized skip: '+$_})
+        if($unexpectedEnvironment){$detail+=@($environmentLines|ForEach-Object {'unrecognized environment: '+$_})}
+        if(-not$detail.Count){
+            $detail=@($output|Where-Object {$_ -match 'FAIL|error|Exception|^SKIP'}|Select-Object -First 3)
+        }
+        $valid=$ran -and $code -eq 0 -and $errors -eq 0 -and
+            $fails -eq 0 -and $skips.Count -eq 0 -and
+            -not $unexpectedEnvironment
+        Check $valid $summary ($detail -join ' / ')
+    }
 }
 function Uninstall-App {
     $uninstaller=Get-ChildItem -LiteralPath $app -Filter 'unins*.exe' -ErrorAction SilentlyContinue|Select-Object -First 1
@@ -336,7 +386,7 @@ function Assert-RecoveryEvidenceParent {
         $parent=[IO.Path]::GetDirectoryName($parent)
     }
 }
-function New-SealedDirectory([string]$Path) {
+function New-SealedDirectory([string]$Path,[string]$Lifetime='run') {
     $nativePath=Assert-PlainRecoveryPath $Path -PassThru
     if(-not('RooIndustriesVerificationDirectoryCreator' -as [type])){
         $assembly=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('RooIndustriesVerificationDirectoryCreator'),[Reflection.Emit.AssemblyBuilderAccess]::Run)
@@ -348,6 +398,7 @@ function New-SealedDirectory([string]$Path) {
     }
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)')
+    if($env:ROO_INDUSTRIES_HARNESS_ROOT -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -ieq $env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Path 'recovery' $Lifetime -Exclusive|Out-Null;Set-Acl -LiteralPath $Path -AclObject $acl;Assert-SealedRecovery $Path;return}
     $bytes=$acl.GetSecurityDescriptorBinaryForm()
     $descriptor=[Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)
     $size=if([IntPtr]::Size -eq 8){24}else{12};$offset=if([IntPtr]::Size -eq 8){8}else{4}
@@ -402,8 +453,102 @@ function Get-RecoveryRows([string]$Path) {
 function Recovery-Lines($Rows,[switch]$DataOnly) {
     @($Rows|ForEach-Object {if($DataOnly){[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256}|ConvertTo-Json -Compress}else{[ordered]@{relative=$_.relative;directory=$_.directory;length=$_.length;creation=$_.creation;write=$_.write;attributes=$_.attributes;sha256=$_.sha256;sddl=$_.sddl;control=$_.control}|ConvertTo-Json -Compress}})
 }
+function Protect-RecoveryText([string]$Text,[string]$DnsHostName=[System.Net.Dns]::GetHostName()) {
+    $identities=@(
+        [pscustomobject]@{Value=$env:USERPROFILE;Mask='<profile>';Order=0},
+        [pscustomobject]@{Value=$env:USERNAME;Mask='<user>';Order=1},
+        [pscustomobject]@{Value=$env:COMPUTERNAME;Mask='<machine>';Order=2},
+        [pscustomobject]@{Value=$DnsHostName;Mask='<machine>';Order=2}
+    )
+    $identities=@($identities|Sort-Object @{Expression={([string]$_.Value).Length};Descending=$true},@{Expression={$_.Order};Ascending=$true})
+    $recoveryMatches=[Collections.Generic.List[object]]::new()
+    foreach($identity in $identities){
+        if([string]::IsNullOrEmpty([string]$identity.Value)){continue}
+        $characters=[Collections.Generic.List[string]]::new()
+        foreach($character in ([string]$identity.Value).ToCharArray()){
+            $forms=[Collections.Generic.List[string]]::new()
+            $forms.Add([regex]::Escape([string]$character))
+            $codes=[Collections.Generic.List[int]]::new()
+            foreach($variant in @([int]$character,[int][char]::ToUpperInvariant($character),[int][char]::ToLowerInvariant($character))){if(-not $codes.Contains($variant)){$codes.Add($variant)}}
+            foreach($code in $codes){$forms.Add([regex]::Escape(('\u'+$code.ToString('x4'))))}
+            switch([int]$character){
+                8 {$forms.Add([regex]::Escape('\b'))}
+                9 {$forms.Add([regex]::Escape('\t'))}
+                10 {$forms.Add([regex]::Escape('\n'))}
+                12 {$forms.Add([regex]::Escape('\f'))}
+                13 {$forms.Add([regex]::Escape('\r'))}
+                34 {$forms.Add([regex]::Escape('\"'))}
+                47 {$forms.Add([regex]::Escape('\/'))}
+                92 {$forms.Add([regex]::Escape('\\'))}
+            }
+            $characters.Add('(?:'+($forms -join '|')+')')
+        }
+        $pattern='(?i)'+($characters -join '')+'(?![\p{L}\p{N}])'
+        foreach($match in [regex]::Matches($Text,$pattern)){
+            $recoveryMatches.Add([pscustomobject][ordered]@{Index=$match.Index;Length=$match.Length;Mask=$identity.Mask;Order=$identity.Order})
+        }
+    }
+    $usersCharacters=[Collections.Generic.List[string]]::new()
+    foreach($character in 'Users'.ToCharArray()){
+        $forms=[Collections.Generic.List[string]]::new()
+        $forms.Add([regex]::Escape([string]$character))
+        $codes=[Collections.Generic.List[int]]::new()
+        foreach($variant in @([int]$character,[int][char]::ToUpperInvariant($character),[int][char]::ToLowerInvariant($character))){if(-not $codes.Contains($variant)){$codes.Add($variant)}}
+        foreach($code in $codes){$forms.Add([regex]::Escape(('\u'+$code.ToString('x4'))))}
+        $usersCharacters.Add('(?:'+($forms -join '|')+')')
+    }
+    $separator='(?:\\u005c|\\u002f|\\/|(?<!\\)\\+(?!u[0-9a-f]{4})|/)'
+    $jsonQuote=[regex]::Escape('\"')
+    $unicodeQuote=[regex]::Escape('\u0022')
+    $segment='(?:(?!'+$separator+'|'+$jsonQuote+'|'+$unicodeQuote+'|")(?:(?:\\u[0-9a-f]{4})|[^\\/"]))+'
+    $usersPattern='(?i)('+ $separator +($usersCharacters -join '')+$separator+')'+$segment
+    foreach($match in [regex]::Matches($Text,$usersPattern)){
+        $recoveryMatches.Add([pscustomobject][ordered]@{Index=$match.Index;Length=$match.Length;Mask=$match.Groups[1].Value+'<user>';Order=3})
+    }
+    foreach($match in [regex]::Matches($Text,'(?i)S-1-\d+(?:-\d+)+')){
+        $recoveryMatches.Add([pscustomobject][ordered]@{Index=$match.Index;Length=$match.Length;Mask='<sid>';Order=4})
+    }
+    $orderedMatches=@($recoveryMatches|Sort-Object @{Expression={$_.Index};Ascending=$true},@{Expression={$_.Length};Descending=$true},@{Expression={$_.Order};Ascending=$true})
+    $mergedMatches=[Collections.Generic.List[object]]::new()
+    foreach($candidate in $orderedMatches){
+        $lastIndex=$mergedMatches.Count-1
+        if($lastIndex -ge 0 -and $candidate.Index -lt $mergedMatches[$lastIndex].End){
+            $current=$mergedMatches[$lastIndex]
+            $candidateEnd=$candidate.Index+$candidate.Length
+            if($candidateEnd -gt $current.End){$current.End=$candidateEnd}
+            if($candidate.Length -gt $current.Length -or ($candidate.Length -eq $current.Length -and $candidate.Order -lt $current.Order)){
+                $current.Length=$candidate.Length
+                $current.Mask=$candidate.Mask
+                $current.Order=$candidate.Order
+            }
+        }else{
+            $mergedMatches.Add([pscustomobject][ordered]@{Index=$candidate.Index;End=$candidate.Index+$candidate.Length;Length=$candidate.Length;Mask=$candidate.Mask;Order=$candidate.Order})
+        }
+    }
+    $result=[Text.StringBuilder]::new()
+    $position=0
+    foreach($merged in $mergedMatches){
+        [void]$result.Append($Text.Substring($position,$merged.Index-$position))
+        [void]$result.Append($merged.Mask)
+        $position=$merged.End
+    }
+    [void]$result.Append($Text.Substring($position))
+    $result.ToString()
+}
 function Assert-RecoveryEqual($Expected,$Actual,[string]$Label) {
-    if(@(Compare-Object @($Expected) @($Actual) -CaseSensitive).Count){throw ('Recovery fingerprint changed: '+$Label)}
+    $label=Protect-RecoveryText $Label
+    $changed=Compare-Object @($Expected) @($Actual) -CaseSensitive|ForEach-Object {
+        $change=$_
+        $row=[regex]::Replace([string]$change.InputObject,'(\\*")kind\1:\1(Binary|None|Unknown)\1,\1value\1:\[((?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:,(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9]))*)?\]',{param($m)$q=$m.Groups[1].Value;$bytes=[byte[]]@(if($m.Groups[3].Success){$m.Groups[3].Value.Split(',')});$q+'kind'+$q+':'+$q+$m.Groups[2].Value+$q+','+$q+'value'+$q+':{'+$q+'length'+$q+':'+$bytes.Length+','+$q+'sha256'+$q+':'+$q+(Get-FileHash -InputStream ([IO.MemoryStream]::new($bytes)) -Algorithm SHA256).Hash+$q+'}'})
+        $parts=[regex]::Split($row,'(?<![0-9A-Za-z])([0-9A-Fa-f]{64})(?![0-9A-Za-z])');for($i=0;$i -lt $parts.Count;$i+=2){$parts[$i]=Protect-RecoveryText $parts[$i]};$row=-join $parts
+        $side=if($change.SideIndicator -ceq '<='){'before'}else{'after'}
+        Log ($side+' ['+$label+'] '+$row)|Out-Null
+        1
+    }|Measure-Object
+    if($changed.Count){
+        throw ('Recovery fingerprint changed: '+$label+[Environment]::NewLine+
+            $changed.Count+' changed rows were written to evidence.')
+    }
 }
 function Get-TreeFingerprint([string]$Path) {
     $Path=ConvertTo-RecoveryNativePath $Path
@@ -437,7 +582,7 @@ function Get-RecoveryRegistry([string]$Root) {
 }
 function New-RecoveryScope($State) {
     Assert-RecoveryEvidenceParent
-    New-SealedDirectory $backup
+    New-SealedDirectory $backup 'retained'
     $folders=foreach($name in Get-RecoveryNames){$p=Join-Path $local $name;$lines=@(Get-TreeFingerprint $p);if($lines[0] -cne '<missing>'){Copy-VerifiedTree $p (Join-Path $backup $name) -SealTarget|Out-Null};[ordered]@{name=$name;expected=$lines}}
     $registry=@(Get-RecoveryRegistry $rooHklm)+@(Get-RecoveryRegistry $stateKey)
     $exports=foreach($pair in @(@($rooHklm,'hklm-roo-industries.reg'),@($stateKey,'tweak-state.reg'))){$p=Join-Path $backup $pair[1];$before=Get-RegistryFingerprint $pair[0];if($before -cne '<absent>'){$r=Invoke-Native reg.exe @('export',$pair[0],$p,'/y');if($r.Exit -ne 0){throw 'Registry export failed'};Assert-RecoveryEqual @($before) @(Get-RegistryFingerprint $pair[0]) 'registry drift during export';[ordered]@{file=$pair[1];hash=(Get-FileHash -LiteralPath $p).Hash}}}
@@ -698,10 +843,10 @@ function Open-RecoveryEpoch([ValidateSet('validators','installed')][string]$Labe
     $d=Join-Path $backup ('epoch-'+$Label)
     if(Test-Path -LiteralPath $d){throw 'Completed recovery epoch cannot be reused'}
     & $AssertIdle
-    foreach($f in $s.folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) 'baseline drift between epochs'}
+    foreach($f in $s.folders){Assert-RecoveryEqual @($f.expected) @(Get-TreeFingerprint (Join-Path $local $f.name)) ('baseline drift between '+$Label+' epoch '+$f.name)}
     $current=@(Get-RecoveryRegistry $rooHklm)+@(Get-RecoveryRegistry $stateKey)
-    Assert-RecoveryEqual @($s.registry|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @($current|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) 'registry baseline drift between epochs'
-    Assert-RecoveryEqual @($s.auxiliary|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @(Get-RecoveryAuxiliaryBaseline|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) 'auxiliary baseline drift between epochs'
+    Assert-RecoveryEqual @($s.registry|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @($current|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) ('registry baseline drift before '+$Label+' epoch')
+    Assert-RecoveryEqual @($s.auxiliary|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) @(Get-RecoveryAuxiliaryBaseline|ForEach-Object {ConvertTo-Json -InputObject $_ -Depth 30 -Compress}) ('auxiliary baseline drift before '+$Label+' epoch')
     New-SealedDirectory $d
     Save-RecoveryJson (Join-Path $d 'lease.json') @{label=$Label;startUtc=[DateTime]::UtcNow.ToString('o');baselineHash=$s.baselineHash;sid=$s.sid;roots=@($s.folders.name);siblings=@(Get-ChildItem -LiteralPath $local -Force|ForEach-Object Name)}
     $script:epochDir=$d
@@ -990,7 +1135,7 @@ function Invoke-RecoveryUninstall {
 
 function Retain-RecoveryRemnants {
     $d=Get-RecoveryWorkspace;$artifact=Join-Path $d 'scenario-migration-before-identity.json'
-    if(Test-Path -LiteralPath $artifact){$r=Read-RecoveryJson $artifact;foreach($field in 'statePath','image'){$path=[string]$r.$field;if(-not(Test-Path -LiteralPath $path)){continue};$expected=if($field -ceq 'statePath'){$r.stateHash}else{$r.imageHash};if($field -ceq 'image'){$file=Open-OwnedProbe $r.probeFileIdentity;$file.Dispose()};Move-RecoveryOwnedFile $path $expected ([IO.Path]::GetFileName($path))}}
+    if(Test-Path -LiteralPath $artifact){$r=Read-RecoveryJson $artifact;foreach($field in 'statePath','image'){$path=[string]$r.$field;if(-not(Test-Path -LiteralPath $path)){continue};$expected=if($field -ceq 'statePath'){$r.stateHash}else{$r.imageHash};if($field -ceq 'image'){$file=Open-OwnedProbeImage $r.probeFileIdentity;$file.Dispose()};Move-RecoveryOwnedFile $path $expected ([IO.Path]::GetFileName($path))}}
     foreach($path in @((Join-Path $env:TEMP 'roo-industries-migration-state.json'),(Join-Path $env:TEMP 'RooIndustriesMigrationProbe.exe'),(Join-Path $env:TEMP 'roo-industries-governor-installed'))){if(Test-Path -LiteralPath $path){throw ('Unproven remnant retained at '+$path+'; exact immutable action evidence is required')}}
 }
 
@@ -1068,7 +1213,7 @@ function Register-RecoveryMigrationArtifacts([DateTime]$StartedUtc) {
     if(-not$identity -or -not$identity.pid -or -not$identity.creationTimeFileTimeUtc -or -not$identity.imagePath -or -not$fileIdentity){throw 'Migration artifact has no native ownership receipt'}
     $created=[DateTime]::FromFileTimeUtc([long]$identity.creationTimeFileTimeUtc);if($created -lt $StartedUtc -or $created -gt [DateTime]::UtcNow){throw 'Migration probe creation is outside its exact action interval'}
     if($fileIdentity.path -ine [IO.Path]::GetFullPath($image) -or $identity.imagePath -ine [RooIndustriesValidationOwnership.Native]::Canonical($image)){throw 'Migration receipt has the wrong probe image'}
-    $opened=Open-OwnedProbe $fileIdentity;try{if($opened.Identity.hash -cne (Get-FileHash -LiteralPath (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE')).Hash){throw 'Migration probe does not match its scenario source image'}}finally{$opened.Dispose()}
+    $opened=Open-OwnedProbeImage $fileIdentity;try{if($opened.Identity.hash -cne (Get-FileHash -LiteralPath (Join-Path ([Environment]::GetFolderPath('System')) 'PING.EXE')).Hash){throw 'Migration probe does not match its scenario source image'}}finally{$opened.Dispose()}
     $process=Get-Process -Id ([int]$identity.pid) -ErrorAction Stop
     try{$actual=New-OwnedProcess $process;if($actual.Identity.creationTimeFileTimeUtc -cne [string]$identity.creationTimeFileTimeUtc -or $actual.Identity.imagePath -ine [string]$identity.imagePath){throw 'Migration artifact does not identify the live native probe'}}finally{$process.Dispose()}
     $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$identity.pid) -ErrorAction Stop;if(-not$row -or (Get-RecoveryProcessOwner $row) -cne $s.sid){throw 'Migration probe owner differs'}
@@ -1122,6 +1267,12 @@ function Invoke-Helper([string]$Path,[string[]]$Arguments,[hashtable]$Environmen
     }
 }
 
+if($Phase -eq 'preflight'){Assert-PlainRecoveryPath $backupPath;Assert-PlainRecoveryPath $evidencePath}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Evidence 'evidence'|Out-Null;if($Phase -eq 'preflight' -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){$previous=Join-Path $Evidence ('previous-'+[DateTime]::UtcNow.Ticks);New-FrameAwareDirectory $previous 'evidence'|Out-Null;Get-ChildItem -LiteralPath $Evidence -Force|Where-Object FullName -ne $previous|Move-Item -Destination $previous}}
+else{if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)};New-FrameAwareDirectory $Evidence 'evidence'|Out-Null}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){Initialize-HarnessBuildFolders $Source}
+$log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
+if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','validators','scenario','static-checks','setup-fallbacks'){
     $baselinePath=Join-Path $backup 'machine-state.json'
     if(-not (Test-Path -LiteralPath $baselinePath)){throw 'No baseline machine-state.json; this phase refuses to alter the PC.'}
@@ -1157,7 +1308,21 @@ switch($Phase){
     'validators' {
         $env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet
         $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        function Invoke-Suite([string]$Relative,[string[]]$Arguments=@()){& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1}
+        . (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
+        function Invoke-Suite([string]$Relative,[string[]]$Arguments=@()){
+            $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+            $suiteExitCode=0
+            $cleanupProblems=0
+            try {
+                & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Source $Relative) @Arguments 2>&1
+                $suiteExitCode=$LASTEXITCODE
+            } finally {
+                $cleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+                $script:GovernorRootsCleanupFailures+=$cleanupProblems
+            }
+            if($cleanupProblems -gt 0 -and $suiteExitCode -eq 0){$suiteExitCode=1}
+            $global:LASTEXITCODE=$suiteExitCode
+        }
         function Protect-RealDataFolder {
             $hostDll=Join-Path $Source 'backend\bin\optimizer\Optimizer.Host.dll'
             if(-not (Test-Path -LiteralPath $hostDll)){Invoke-Suite 'backend\scripts\Build-OptimizerHost.ps1' @('-DotNetPath',$dotnet)|Out-Null}
@@ -1193,7 +1358,7 @@ switch($Phase){
     'release-build' {
         $buildArguments=@{}
         if($TestHooks){$buildArguments.TestHooks=$true}
-        if($BuildOutput){$buildArguments.OutputRoot=$BuildOutput}
+        if($BuildOutput){if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $BuildOutput 'release-build'|Out-Null};$buildArguments.OutputRoot=$BuildOutput}
         $buildName='build-release'+$(if($TestHooks){'-test-hooks'}else{''})
         Run $buildName {& (Join-Path $Source 'tools\scripts\Build-Release.ps1') @buildArguments}
         $buildText=Get-Content -LiteralPath (Join-Path $Evidence ($Phase+'-'+$buildName+'.txt')) -Raw -Encoding UTF8
@@ -1352,9 +1517,37 @@ switch($Phase){
             $failed=@($lines|Where-Object {$_ -cmatch '^\S+ (FAIL|FATAL|ERROR) '}).Count
             $skipped=@($lines|Where-Object {$_ -cmatch '^\S+ (SKIPPED|NOT RUN) '}).Count
             $skipLines=@($lines|Where-Object {$_ -cmatch '^\S+ SKIP '}|ForEach-Object {($_ -creplace '^\S+ SKIP ','')})
-            $known=@($skipLines|Where-Object {$_ -cmatch '^(\S+) exit 0 in .* :: (SKIP .*)$' -and $knownSkips[$Matches[1]] -ccontains $Matches[2]})
+            $rowPattern='^(\S+) exit 0 in .* :: (SKIP .*)$'
+            $environmentPattern='^(\S+) :: environment: (ENVIRONMENT .*)$'
+            $rowRecords=@($skipLines|Where-Object {$_ -cmatch $rowPattern})
+            $suiteNames=@($rowRecords|ForEach-Object {
+                [regex]::Match($_,$rowPattern).Groups[1].Value
+            }|Select-Object -Unique)
+            $known=[Collections.Generic.List[string]]::new()
+            foreach($suiteName in $suiteNames){
+                $suiteRecords=@($rowRecords|Where-Object {
+                    [regex]::Match($_,$rowPattern).Groups[1].Value -ceq $suiteName
+                })
+                $suiteSkips=@($suiteRecords|ForEach-Object {
+                    [regex]::Match($_,$rowPattern).Groups[2].Value
+                })
+                $environmentRecords=@($skipLines|Where-Object {
+                    $match=[regex]::Match($_,$environmentPattern)
+                    $match.Success -and $match.Groups[1].Value -ceq $suiteName
+                })
+                $environmentLines=@($environmentRecords|ForEach-Object {
+                    [regex]::Match($_,$environmentPattern).Groups[2].Value
+                })
+                $skipRules=Resolve-SkipRules $suiteName $suiteSkips $environmentLines
+                for($i=0;$i -lt $suiteRecords.Count;$i++){
+                    if($skipRules.Rows -ccontains $suiteSkips[$i]){$known.Add($suiteRecords[$i])}
+                }
+                if($skipRules.EnvironmentAccepted -and $environmentRecords.Count -eq 1){
+                    $known.Add($environmentRecords[0])
+                }
+            }
             Check ((Test-Path -LiteralPath $file) -and $failed -eq 0 -and $skipped -eq 0 -and $known.Count -eq $skipLines.Count -and ($passLines.Count -gt 0 -or $name -eq 'preflight')) ('phase '+$name+': PASS '+$passLines.Count+' FAIL '+$failed+' SKIPPED '+$skipped+' SKIP '+$skipLines.Count+' of them known '+$known.Count) $(if(Test-Path -LiteralPath $file){$file}else{'no log was written'})
-            foreach($line in $known){Skip ('phase '+$name) $line}
+            foreach($line in $known){if($line -notmatch ' :: environment: ENVIRONMENT '){Skip ('phase '+$name) $line}}
             foreach($needle in @($requiredChecks[$name]|Where-Object {$_})){
                 $found=@($passLines|Where-Object {$_ -like ('*'+$needle+'*')}).Count
                 $skippedFor=@($known|Where-Object {$_ -like ('*'+$needle+'*')})

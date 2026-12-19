@@ -113,8 +113,8 @@ public partial class FirmwareViewModel : ObservableObject
         var config = Path.Combine(Root, "workspace.json");
         var workspace = await Task.Run(() =>
         {
-            if (!File.Exists(config)) return ((string Directory, FirmwarePackage Package)?)null;
-            var saved = OperationFiles.Read<FirmwareWorkspace>(config);
+            var saved = OperationFiles.ReadIfPresent<FirmwareWorkspace>(config);
+            if (saved is null) return ((string Directory, FirmwarePackage Package)?)null;
             _ = new ScewinProvider(saved.PackageDirectory).PackageFingerprint;
             return (saved.PackageDirectory, OperationFiles.Read<FirmwarePackage>(Path.Combine(saved.PackageDirectory, "package.json")));
         });
@@ -335,7 +335,7 @@ public partial class FirmwareViewModel : ObservableObject
         var workflow = Workflow();
         var script = await Task.Run(() => workflow.Read(row.Directory));
         var journal = Path.Combine(_sessionDirectory, "journal.json");
-        if (File.Exists(journal)) ShowResult(OperationFiles.Read<FirmwareJournal>(journal));
+        if (OperationFiles.ReadIfPresent<FirmwareJournal>(journal) is { } saved) ShowResult(saved);
         else { await LoadEditorAsync(script); Message = "Loaded the saved export. Current settings will be checked again before import."; }
     });
     private void ShowResult(FirmwareJournal journal)
@@ -437,10 +437,10 @@ public partial class FirmwareViewModel : ObservableObject
             foreach (var directory in Directory.GetDirectories(sessions).OrderByDescending(Directory.GetCreationTimeUtc))
             {
                 var sessionFile = Path.Combine(directory, "session.json");
-                if (!File.Exists(sessionFile)) continue;
-                var session = OperationFiles.Read<FirmwareSession>(sessionFile);
+                var session = OperationFiles.ReadIfPresent<FirmwareSession>(sessionFile);
+                if (session is null) continue;
                 var journalFile = Path.Combine(directory, "journal.json");
-                var journal = File.Exists(journalFile) ? OperationFiles.Read<FirmwareJournal>(journalFile) : null;
+                var journal = OperationFiles.ReadIfPresent<FirmwareJournal>(journalFile);
                 var state = journal?.Status switch { "restartRequired" => "Restart pending", "applied" => "Verified after restart", "importing" => "Import interrupted", "needsAttention" => "Needs verification", _ => "Original export" };
                 found.Add(new(directory, session.CreatedAt.ToLocalTime().ToString("g") + " · " + state));
             }

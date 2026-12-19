@@ -86,7 +86,19 @@ try {
     [IO.File]::WriteAllText((Join-Path $Work 'setup-migration-fixture.json'),($descriptor|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath (Join-Path $Work 'setup-migration-fixture.json') -Destination $hostDirectory
     Save 'compiled-source-hashes' @(Get-ChildItem -LiteralPath (Join-Path $repo 'backend\native\Optimizer.Core') -Filter '*.cs' -File|ForEach-Object {@{path=$_.FullName;sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}})
-    Save 'entry-source-hashes' @((@('tools\release\SetupProcess.iss','tools\release\SetupProcess.Test.iss','backend\scripts\Invoke-GovernorSetup.ps1','backend\scripts\Invoke-ProcessPolicyWorker.ps1','backend\scripts\BrandCompatibility.Common.ps1','backend\native\Optimizer.Host\Program.cs','docs\internal\frontend\RooIndustries.OptimizationSuite.App\Services\DataFolderGate.cs')|ForEach-Object {@{path=$_;sha256=(Get-FileHash -LiteralPath (Join-Path $repo $_)).Hash}}))
+    $entries=@(
+        'tools\release\SetupProcess.iss'
+        'tools\release\SetupProcess.Test.iss'
+        'backend\scripts\Invoke-GovernorSetup.ps1'
+        'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
+        'backend\scripts\BrandCompatibility.Common.ps1'
+        'backend\native\Optimizer.Host\Program.cs'
+        'docs\internal\frontend\RooIndustries.OptimizationSuite.App\Services\DataFolderGate.cs'
+        'backend\native\Storage\RooIndustriesPublication.cs'
+    )
+    Save 'entry-source-hashes' @($entries|ForEach-Object {
+        @{path=$_;sha256=(Get-FileHash -LiteralPath (Join-Path $repo $_)).Hash}
+    })
     [IO.File]::WriteAllText((Join-Path $Work 'diagnostic.flag'),'compiler')
     $diagnosticProcess=Start-Process -FilePath (Join-Path $Work 'SetupProcessCheck.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/migration=1',('/work="'+$Work+'"')) -PassThru
     Assert ($diagnosticProcess.WaitForExit(20000)) 'Actual RunBounded compiler diagnostic finishes'

@@ -219,6 +219,7 @@ try {
     $script:RooIndustriesProcessOperationPreview = $null
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = (Read-RooIndustriesOperationJson $resolvedBackupPath).data
+    Assert-RooIndustriesClaimBackup $backup 'Background priorities' $resolvedBackupPath
 
     $executionPairs = New-Object System.Collections.Generic.List[object]
     $previewEntries = New-Object System.Collections.Generic.List[object]

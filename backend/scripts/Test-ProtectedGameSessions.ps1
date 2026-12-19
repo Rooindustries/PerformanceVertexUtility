@@ -1,5 +1,10 @@
 param([string]$DotNetPath='', [switch]$HardwareGpu, [switch]$RetainedGpu, [switch]$HighIo, [ValidateRange(0,300)][int]$InspectSeconds=0, [switch]$StartFileSharing)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if(-not $DotNetPath){$candidate=Join-Path $env:USERPROFILE '.dotnet\dotnet.exe';$DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}}
 . (Join-Path $root 'tools\validation\Shared\RegistryRedirect.ps1')
@@ -51,3 +56,8 @@ try{
   if($keyRows.Count){throw ('The protected-session checks changed the real GovernorRoots or SuspendedForMove keys: '+($keyRows -join '; '))}
  }
 }
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

@@ -1,5 +1,6 @@
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot '..\..\..\tools\validation\Shared\RegistryRedirect.ps1')
+. (Join-Path $PSScriptRoot '..\Validation.Common.ps1')
 
 function Assert([bool]$Condition,[string]$Message){
     $script:current.checks.Add([pscustomobject]@{passed=$Condition;check=$Message;atUtc=[DateTime]::UtcNow.ToString('o')})
@@ -192,6 +193,8 @@ function Remove-ScenarioTree([string]$Path){
 }
 
 function Enter-Scenario([string]$Name){
+    $script:createdGovernorRoots=@()
+    $script:createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
     $script:claimsProfile=$null;$script:claimsLocal=$null;$script:claimsData=$null;$script:claimsRules=$null
     $script:machineKeys=Get-RooIndustriesMachineKeySnapshot
     $script:scenarioRoot=Join-Path $work ($Name+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
@@ -232,9 +235,17 @@ function Exit-Scenario {
         finally {if($owned){$owned.Dispose()}}
     }
     Start-Sleep -Milliseconds 500
-    $markers=Get-Item -LiteralPath ('HKLM:\'+$scenarioRedirect.Key) -ErrorAction SilentlyContinue
-    if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
-    if((Get-RooIndustriesMachineKeySnapshot) -cne $script:machineKeys){$problems.Add('The real GovernorRoots or SuspendedForMove key changed during the scenario')}
+    $markers=$null
+    try {
+        $markers=Get-Item -LiteralPath ('HKLM:\'+$scenarioRedirect.Key) -ErrorAction SilentlyContinue
+        if($markers){foreach($name in @($markers.GetValueNames()|Where-Object {$_.StartsWith($markerPrefix,[StringComparison]::Ordinal)})){Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name}}
+        if((Get-RooIndustriesMachineKeySnapshot) -cne $script:machineKeys){$problems.Add('The real GovernorRoots or SuspendedForMove key changed during the scenario')}
+    } catch {$problems.Add('Governor marker cleanup: '+$_.Exception.Message)}
+    finally {
+        try {if($markers){$markers.Dispose()}} catch {$problems.Add('Governor marker handle cleanup: '+$_.Exception.Message)}
+        $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $script:createdGovernorRoots
+        if($governorRootsCleanupProblems -gt 0){$problems.Add('GovernorRoots cleanup count='+$governorRootsCleanupProblems)}
+    }
     for($attempt=0;$attempt -lt 20 -and (Test-Path -LiteralPath $script:scenarioRoot);$attempt++){
         try {Remove-Item -LiteralPath $script:scenarioRoot -Recurse -Force -ErrorAction Stop} catch {Remove-ScenarioTree $script:scenarioRoot;Start-Sleep -Milliseconds 500}
     }

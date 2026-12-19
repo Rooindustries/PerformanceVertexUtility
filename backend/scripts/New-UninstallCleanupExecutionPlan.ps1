@@ -5,6 +5,8 @@ param(
     [string]$InventoryPath = '',
     [string]$ScanPath = '',
     [string]$PolicyPath = '',
+    [string]$FixtureDataRoot = '',
+    [switch]$AllowFixtureExecution,
     [string]$OutputPath = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -41,7 +43,9 @@ function Get-CleanupManifestForPlan {
         [string]$CleanupManifestPath,
         [string]$ScanPath,
         [string]$AppId,
-        [string]$InventoryPath
+        [string]$InventoryPath,
+        [string]$FixtureDataRoot,
+        [switch]$AllowFixtureExecution
     )
 
     if (-not [string]::IsNullOrWhiteSpace($CleanupManifestPath)) {
@@ -51,14 +55,20 @@ function Get-CleanupManifestForPlan {
         throw 'Either -CleanupManifestPath, -ScanPath, or -AppId is required for the execution plan.'
     }
 
-    $args = @{}
+    $manifestArgs = @{}
     if (-not [string]::IsNullOrWhiteSpace($ScanPath)) {
-        $args['ScanPath'] = $ScanPath
+        $manifestArgs['ScanPath'] = $ScanPath
     } else {
-        $args['AppId'] = $AppId
-        if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) { $args['InventoryPath'] = $InventoryPath }
+        $manifestArgs['AppId'] = $AppId
+        if (-not [string]::IsNullOrWhiteSpace($InventoryPath)) { $manifestArgs['InventoryPath'] = $InventoryPath }
     }
-    return ConvertFrom-RooIndustriesJsonOutput (& (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') @args)
+    if (-not [string]::IsNullOrWhiteSpace($FixtureDataRoot)) {
+        $manifestArgs['FixtureDataRoot'] = $FixtureDataRoot
+        if ($AllowFixtureExecution) { $manifestArgs['AllowFixtureExecution'] = $true }
+    }
+    return ConvertFrom-RooIndustriesJsonOutput (
+        & (Join-Path $PSScriptRoot 'New-CleanupDeletionManifest.ps1') @manifestArgs
+    )
 }
 
 function New-RooIndustriesExecutionGate {
@@ -102,7 +112,13 @@ function Test-ControlledUninstallRunnerImplemented {
 try {
     $policy = Read-RooIndustriesUninstallPolicy $PolicyPath
     $officialPreview = Get-OfficialPreviewForPlan $OfficialPreviewPath $AppId $InventoryPath
-    $cleanupManifest = Get-CleanupManifestForPlan $CleanupManifestPath $ScanPath $AppId $InventoryPath
+    $cleanupManifest = Get-CleanupManifestForPlan `
+        -CleanupManifestPath $CleanupManifestPath `
+        -ScanPath $ScanPath `
+        -AppId $AppId `
+        -InventoryPath $InventoryPath `
+        -FixtureDataRoot $FixtureDataRoot `
+        -AllowFixtureExecution:$AllowFixtureExecution
 
     $commands = @(Get-RooIndustriesUninstallPropertyArray $officialPreview 'commands')
     $command = if ($commands.Count -gt 0) { $commands[0] } else { $null }

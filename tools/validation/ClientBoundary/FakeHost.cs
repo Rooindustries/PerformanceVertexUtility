@@ -53,9 +53,9 @@ static class FakeHost
                     data = JsonSerializer.Serialize(CleanupBatch.Cancel(document.RootElement.GetProperty("journalPath").GetString()!), OperationFiles.Json);
                 break;
             case "tweak-custom-import":
-                var local = (Lazy<string>)typeof(BrandCompatibility).GetField("Local", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-                if (local.IsValueCreated) throw new InvalidOperationException("The fixture data root was already selected.");
-                typeof(Lazy<string>).GetField("_factory", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(local, (Func<string>)(() => Path.Combine(state, "custom-data")));
+                var local = typeof(BrandCompatibility).GetField("_local", BindingFlags.Static | BindingFlags.NonPublic)!;
+                if (local.GetValue(null) is not null) throw new InvalidOperationException("The fixture data root was already selected.");
+                local.SetValue(null, Path.Combine(state, "custom-data"));
                 if (BrandCompatibility.LocalDataRoot != Path.Combine(state, "custom-data")) throw new InvalidOperationException("Custom settings are outside the fixture.");
                 using (var document = JsonDocument.Parse(request))
                 {

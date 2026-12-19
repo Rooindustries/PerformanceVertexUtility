@@ -1,5 +1,10 @@
 param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Validation.Common.ps1')
+$createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
+$governorRootsFailure=$null
+$governorRootsCleanupProblems=0
+try {
 if([string]::IsNullOrWhiteSpace($DotNetPath)){$DotNetPath=(Get-Command dotnet.exe -ErrorAction Stop).Source}
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $fixture=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-firmware-cli-'+[guid]::NewGuid().ToString('N'))
@@ -21,3 +26,8 @@ try {
     & $DotNetPath run --project (Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj') --configuration Release -p:GovernorTestHooks=true -- --firmware-setup $fixture
     if($LASTEXITCODE -ne 0){throw 'Firmware automatic setup checks failed'}
 } finally {Remove-Item -LiteralPath $fixture -Recurse -Force}
+} catch {$governorRootsFailure=$_} finally {
+    $governorRootsCleanupProblems=Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if($governorRootsCleanupProblems -gt 0){Write-Output ('FAIL GovernorRoots cleanup count='+$governorRootsCleanupProblems);if(-not $governorRootsFailure){throw 'GovernorRoots created-level cleanup failed.'}}
+}
+if($governorRootsFailure){throw $governorRootsFailure}

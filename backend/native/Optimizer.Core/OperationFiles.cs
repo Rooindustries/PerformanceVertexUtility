@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -27,8 +28,73 @@ public sealed record OperationOwner([property: JsonRequired] string Machine, [pr
     }
 }
 
-public static class OperationFiles
+public sealed class OperationStillFinishingException : IOException
 {
+    internal OperationStillFinishingException(string? path = null, Exception? cause = null)
+        : base(path is null ? OperationFiles.Finishing : $"{OperationFiles.Finishing} ({Path.GetFileName(path)})", cause)
+    {
+        if (cause is not null) HResult = cause.HResult;
+        this.WithReason(GovernorReason.StillFinishing);
+    }
+}
+
+public static partial class OperationFiles
+{
+    public static bool ReadOnlyHost { get; set; }
+    private static readonly TimeSpan RecoveryAge = TimeSpan.FromSeconds(5);
+    static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
+#if GOVERNOR_TEST_HOOKS
+    static partial void BeforeFileReplace(string temporary, string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        if (!String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        string backup = target + ".displaced";
+        File.Replace(temporary, target, backup);
+        File.Move(target, temporary);
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        if (mode == "target-present") File.Move(backup, target);
+        else Directory.CreateDirectory(target);
+        throw new IOException("The replacement failed after displacing its target.",
+            unchecked((int)(mode == "target-present" ? 0x80070498 : 0x80070499)));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
+    }
+#endif
+    internal static bool Published(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path, error); }
+    }
+
+    public static bool HasInput(string path) => Published(path) || Temporaries(path).Any() || Published(path);
+
+    internal static string[] SavedPaths(string path)
+    {
+        var candidates = Temporaries(path).Where(Published).ToArray();
+        return Published(path) ? [path] : candidates;
+    }
+
+    internal static bool OnlyCopy(FileSystemInfo entry)
+    {
+        var folder = Path.GetDirectoryName(entry.FullName)!;
+        var match = Regex.Match(entry.Name, @"^(?<target>.+)\.[0-9a-fA-F]{32}\.tmp$");
+        if (match.Success) return !Path.Exists(Path.Combine(folder, match.Groups["target"].Value));
+        if (!Regex.IsMatch(entry.Name, @"^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$")) return false;
+        return !Directory.EnumerateFileSystemEntries(folder).Any(sibling => entry.Name.StartsWith(TemporaryPrefix(sibling), StringComparison.Ordinal));
+    }
+
     public const string Finishing = "The last apply is still finishing. Try again in a moment.";
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -38,9 +104,20 @@ public static class OperationFiles
         WriteIndented = true,
     };
 
-    public static T Read<T>(string path, string? expectedHash = null)
+    public static T Read<T>(string path, string? expectedHash = null) => Read<T>(path, expectedHash, null);
+
+    public static T? ReadIfPresent<T>(string path, Action<long>? checkLength = null) where T : class
     {
-        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash));
+        if (!HasInput(path)) return null;
+        try { return Read<T>(path, null, checkLength); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    private static T Read<T>(string path, string? expectedHash, Action<long>? checkLength)
+    {
+        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash), checkLength);
+        checkLength?.Invoke(file.Length);
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (expectedHash is not null && !string.Equals(Hash(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
@@ -72,32 +149,111 @@ public static class OperationFiles
         return bytes;
     }
 
-    public static string ReadAllText(string path)
+    public static string ReadAllText(string path) => ReadText(OpenShared(path));
+
+    public static T ReadText<T>(string path, Func<string, T> parse)
     {
-        using var reader = new StreamReader(OpenShared(path), Encoding.UTF8);
+        bool Complete(byte[] bytes)
+        {
+            _ = parse(ReadText(new MemoryStream(bytes, writable: false)));
+            return true;
+        }
+        return parse(ReadText(OpenShared(path, Complete)));
+    }
+
+    private static string ReadText(Stream stream)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }
 
     public static T Deserialize<T>(byte[] bytes)
     {
         using var document = JsonDocument.Parse(bytes);
-        CheckProperties(document.RootElement);
-        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
+        return Deserialize<T>(document.RootElement);
     }
 
-    public static void Write<T>(string path, T value) => WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+    internal static T Deserialize<T>(JsonElement element)
+    {
+        CheckProperties(element);
+        return element.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
+    }
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true)
+    public static void Write<T>(string path, T value, string? within = null) =>
+        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), within);
+
+    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, null);
+
+    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, string? within)
     {
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
 #endif
+        using var publication = OperatingSystem.IsWindows() ? new Publication(path) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        using var file = new TemporaryFile(path);
-        file.Stream.Write(bytes);
-        file.Stream.Flush(flushToDisk: true);
-        file.Publish(replace);
+        void Publish()
+        {
+            using var file = new TemporaryFile(path, replace && Publication.SupportsLinks(path), within);
+            file.Stream.Write(bytes);
+            file.Stream.Flush(flushToDisk: true);
+#if GOVERNOR_TEST_HOOKS
+            Writing?.Invoke(path, bytes);
+#endif
+            file.Publish(replace);
+        }
+        if (replace) RetireTemporaries(path, Publish, accept);
+        else Publish();
+    }
+
+    public static void Retire(string path, string? archive = null)
+    {
+        RetireTemporaries(path);
+        if (archive is not null) File.Move(path, archive);
+        else if (Published(path)) File.Delete(path);
+    }
+
+    internal static void RetireTemporaries(string path, TimeSpan minimumAge)
+    {
+        IEnumerable<string> candidates;
+        try { candidates = Temporaries(path); }
+        catch (OperationStillFinishingException) { return; }
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                using var stream = OpenTemporary(candidate, path, true);
+                if (stream is null || File.GetAttributes(stream.SafeFileHandle).HasFlag(FileAttributes.ReparsePoint)) continue;
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(stream.SafeFileHandle) > minimumAge)
+                    DeleteOnClose(stream);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
+        }
+    }
+
+    private static void DeleteOnClose(FileStream stream)
+    {
+        if (!SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, [1], 1)) Fail();
+    }
+
+    private static void RetireTemporaries(string path, Action? publish = null, Func<byte[], bool>? accept = null)
+    {
+        var held = new List<FileStream>();
+        try
+        {
+            foreach (var candidate in Temporaries(path))
+            {
+                var stream = OpenTemporary(candidate, path, true);
+                if (stream is null) continue;
+                held.Add(stream);
+                if (accept is null || AcceptedBytes(stream, accept) is not null) continue;
+                held.RemoveAt(held.Count - 1);
+                stream.Dispose();
+            }
+            publish?.Invoke();
+            foreach (var stream in held) DeleteOnClose(stream);
+        }
+        finally { foreach (var stream in held) stream.Dispose(); }
     }
 
     public static string TemporaryPrefix(string path) =>
@@ -108,6 +264,7 @@ public static class OperationFiles
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
+    internal static Action<string, byte[]>? Writing { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)
@@ -118,16 +275,19 @@ public static class OperationFiles
         TestStorage.Data(full);
 #endif
         var directory = Path.GetDirectoryName(full)!;
-        if (!Directory.Exists(directory)) return [];
         var (prefix, name) = (TemporaryPrefix(full), Path.GetFileName(full));
         var shape = new Regex("^(?:" + Regex.Escape(prefix) + "[0-9a-f]{8}|(?i:" + Regex.Escape(name) + @")\.[0-9a-f]{32})\.tmp$");
+        try
+        {
+            var files = Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
+                .Where(file => shape.IsMatch(Path.GetFileName(file)));
 #if GOVERNOR_TEST_HOOKS
-        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
-            .Where(file => shape.IsMatch(Path.GetFileName(file))).Select(TestStorage.Data);
-#else
-        return Directory.EnumerateFiles(directory, prefix + "*.tmp").Concat(Directory.EnumerateFiles(directory, name + ".*.tmp"))
-            .Where(file => shape.IsMatch(Path.GetFileName(file)));
+            files = files.Select(TestStorage.Data);
 #endif
+            return files.ToArray();
+        }
+        catch (DirectoryNotFoundException) { return []; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path, error); }
     }
 
     public static bool Recover(string path, TimeSpan age, Func<byte[], bool> accept)
@@ -136,38 +296,58 @@ public static class OperationFiles
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(full);
 #endif
-        if (File.Exists(full)) return false;
-        foreach (var candidate in Temporaries(full).Where(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) >= age).OrderByDescending(File.GetLastWriteTimeUtc))
-        {
-            using var file = CreateFile(candidate, ReadAndDelete, FileShare.Read, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
-            if (file.IsInvalid) continue;
-            using var stream = new FileStream(file, FileAccess.Read, 1);
-            bool complete;
-            try
-            {
-                var bytes = new byte[checked((int)stream.Length)];
-                stream.ReadExactly(bytes);
-                complete = accept(bytes);
-            }
-            catch { complete = false; }
-            if (complete && Rename(file, full, RenameInfo, 0)) return true;
-        }
-        return false;
+        return HasRecord(full, age, accept, publish: !ReadOnlyHost);
     }
 
-    public static bool WriteStarted<T>(string path) => WriteStarted(path, bytes => Accepts<T>(bytes, null));
+    private static bool HasRecord(string path, TimeSpan age, Func<byte[], bool> accept, bool publish) =>
+        Published(path) || ReadTemporary(path, age, accept, publish) is not null || Published(path);
 
-    public static bool WriteStarted(string path, Func<byte[], bool> accept) => File.Exists(path) || Temporaries(path).Any(candidate =>
+    private static byte[]? ReadTemporary(string path, TimeSpan? age, Func<byte[], bool> accept, bool publish, Action<long>? checkLength = null)
     {
         try
         {
-            using var file = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var bytes = new byte[checked((int)file.Length)];
-            file.ReadExactly(bytes);
-            return accept(bytes);
+            foreach (var candidate in Temporaries(path).OrderByDescending(File.GetLastWriteTimeUtc))
+            {
+                using var stream = OpenTemporary(candidate, path, publish);
+                if (stream is null) continue;
+                if (age is { } minimum && DateTime.UtcNow - File.GetLastWriteTimeUtc(stream.SafeFileHandle) < minimum) throw new OperationStillFinishingException();
+                checkLength?.Invoke(stream.Length);
+                if (AcceptedBytes(stream, accept) is not { } bytes) continue;
+                if (publish && !Rename(stream.SafeFileHandle, path, RenameInfo, 0)) throw new OperationStillFinishingException();
+                return bytes;
+            }
+            return null;
         }
-        catch { return false; }
-    }) || File.Exists(path);
+        catch (OperationStillFinishingException) { throw; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OverflowException) { throw new OperationStillFinishingException(path, error); }
+    }
+
+    private static FileStream? OpenTemporary(string candidate, string path, bool writable)
+    {
+        var file = CreateFile(candidate, writable ? ReadAndDelete : GenericRead, FileShare.None, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
+        if (!file.IsInvalid) return new FileStream(file, FileAccess.Read, 1);
+        var error = Marshal.GetLastWin32Error();
+        file.Dispose();
+        if (error is 2 or 3) return null;
+        throw new OperationStillFinishingException(path);
+    }
+
+    private static byte[]? AcceptedBytes(FileStream stream, Func<byte[], bool> accept)
+    {
+        var bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        try { return accept(bytes) ? bytes : null; }
+        catch (Exception error) when (error is JsonException or InvalidDataException) { return null; }
+    }
+
+    public static bool WriteStarted<T>(string path)
+    {
+        try { return HasRecord(path, RecoveryAge, bytes => Accepts<T>(bytes, null), publish: false); }
+        catch (OperationStillFinishingException) { return true; }
+    }
+
+    public static bool HasMatchingTemporary(string path, Func<byte[], bool> accept) =>
+        !Published(path) && ReadTemporary(path, null, accept, publish: false) is not null && !Published(path);
 
     private static bool Accepts<T>(byte[] bytes, string? expectedHash)
     {
@@ -177,11 +357,13 @@ public static class OperationFiles
     }
 
     private const uint WriteAndDelete = 0x40010000;
-    private const uint ReadAndDelete = 0x80010000;
+    private const uint GenericRead = 0x80000000;
+    private const uint ReadAndDelete = GenericRead | 0x10000;
     private const uint ReadAttributes = 0x80;
     private const uint OpenLink = 0x200000;
     private const int RenameInfo = 3;
     private const int DispositionInfo = 4;
+    private const int DispositionInfoEx = 21;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
     private const byte Posix = 2;
@@ -189,30 +371,77 @@ public static class OperationFiles
     private const int FileExists = 80;
     private static readonly int[] RenameExUnsupported = [1, 50, 87];
 
+    internal static bool PathRejected(Exception error) => error.Data.Contains(nameof(PathRejected));
+
     private sealed class TemporaryFile : IDisposable
     {
         public readonly FileStream Stream;
         private readonly string name, target;
         private string? identity;
-        private bool held = true, finished, published;
+        private bool held = true, replacementStarted, published, deleteOnClose;
 
-        public TemporaryFile(string path)
+        private readonly bool link;
+
+        public TemporaryFile(string path, bool link, string? within)
         {
             target = path;
+            this.link = link;
+            deleteOnClose = link;
             for (var attempt = 0; ; attempt++)
             {
                 name = TemporaryPath(path);
-                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
-                if (!file.IsInvalid) { Stream = new FileStream(file, FileAccess.Write, 1); return; }
+                string? expected;
+                try { expected = within is null ? null : Publication.Resolve(name, within); }
+                catch (UnauthorizedAccessException error)
+                {
+                    error.Data[nameof(PathRejected)] = true;
+                    throw;
+                }
+                var file = CreateFile(name, WriteAndDelete, FileShare.Read, IntPtr.Zero,
+                    FileMode.CreateNew, link ? (uint)Publication.DeleteOnClose : 0, IntPtr.Zero);
+                if (!file.IsInvalid)
+                {
+                    Stream = new FileStream(file, FileAccess.Write, 1);
+                    try
+                    {
+                        if (expected is not null && !Publication.OpenedAt(file, expected))
+                        {
+                            var error = Publication.Redirected(path);
+                            error.Data[nameof(PathRejected)] = true;
+                            throw error;
+                        }
+                    }
+                    catch
+                    {
+                        Dispose();
+                        throw;
+                    }
+                    return;
+                }
                 if (Marshal.GetLastWin32Error() != FileExists || attempt == 15) Fail();
             }
         }
 
         public void Publish(bool replace)
         {
-            finished = true;
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
+            if (link)
+            {
+                Publication.Link(Stream, target, () => PublishByRename(replace));
+                published = true;
+                return;
+            }
+            PublishByRename(replace);
+        }
+
+        private void PublishByRename(bool replace)
+        {
+            if (link)
+            {
+                if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx, [8, 0, 0, 0], 4)) Fail();
+                deleteOnClose = false;
+            }
             if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
             if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
             if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
@@ -223,11 +452,21 @@ public static class OperationFiles
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
-                if (File.Exists(target)) File.Replace(name, target, null, ignoreMetadataErrors: true);
-                else File.Move(name, target);
+                if (File.Exists(target))
+                {
+                    replacementStarted = true;
+                    BeforeFileReplace(name, target);
+                    File.Replace(name, target, null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    BeforeFileMove(target);
+                    File.Move(name, target);
+                }
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
+                BeforeFileMove(target);
                 File.Move(name, target);
             }
             published = true;
@@ -237,7 +476,7 @@ public static class OperationFiles
         {
             try
             {
-                if (published || finished && !File.Exists(target)) return;
+                if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }
@@ -250,6 +489,8 @@ public static class OperationFiles
             return !file.IsInvalid && Identity(file) == identity;
         }
     }
+
+    internal static bool Rename(SafeFileHandle file, string target) => Rename(file, target, RenameInfo, ReplaceExisting);
 
     private static bool Rename(SafeFileHandle file, string target, int kind, byte flags)
     {
@@ -290,7 +531,8 @@ public static class OperationFiles
         if (path.IndexOf(':', 2) >= 0) return "it names an alternate data stream";
         var full = Path.GetFullPath(path);
         if (!string.Equals(full.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return "it is not written as a plain full path";
-        if (!File.Exists(full) && !Directory.Exists(full)) return "it does not exist";
+        try { if (!Published(full)) return "it does not exist"; }
+        catch (OperationStillFinishingException error) { return error.Message; }
         try { if (new DriveInfo(full[..1]).DriveType is not (DriveType.Fixed or DriveType.Removable)) return "it is not on a local drive"; }
         catch (Exception error) when (error is ArgumentException or IOException) { return "its drive could not be checked"; }
         return null;
@@ -315,7 +557,7 @@ public static class OperationFiles
         return Convert.ToHexString(sha.Hash!);
     }
 
-    private static FileStream OpenShared(string path, Func<byte[], bool>? accept = null)
+    private static Stream OpenShared(string path, Func<byte[], bool>? accept = null, Action<long>? checkLength = null)
     {
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Read(path);
@@ -323,18 +565,32 @@ public static class OperationFiles
         for (var attempt = 0; ; attempt++)
         {
             try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-            catch (FileNotFoundException) when (attempt < 40 && (attempt < 2 || WriteInProgress(path) || File.Exists(path))) { Thread.Sleep(5); }
-            catch (FileNotFoundException) when (attempt < 41 && accept is not null && (Recover(path, TimeSpan.FromSeconds(5), accept) || File.Exists(path))) { }
-            catch (FileNotFoundException error) when (WriteInProgress(path))
+            catch (FileNotFoundException)
             {
-                throw new FileNotFoundException(Finishing, path, error).WithReason(GovernorReason.StillFinishing);
+                if (attempt >= 41) throw new OperationStillFinishingException();
+                if (attempt < 2 || Published(path) || attempt < 40 && WriteInProgress(path)) { Thread.Sleep(5); continue; }
+                var pending = accept is null && Temporaries(path).Any();
+                if (accept is not null && ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength) is { } bytes)
+                {
+                    if (ReadOnlyHost) return new MemoryStream(bytes, writable: false);
+                    continue;
+                }
+                if (Published(path)) continue;
+                if (pending) throw new OperationStillFinishingException();
+                throw;
             }
             catch (IOException error) when (error.HResult == unchecked((int)0x80070020) && attempt < 40) { Thread.Sleep(25); }
+            catch (Exception error) when (error is IOException and not DirectoryNotFoundException or UnauthorizedAccessException)
+            { throw new OperationStillFinishingException(path, error); }
         }
     }
 
     private static bool WriteInProgress(string path)
-        => Temporaries(path).Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(5));
+    {
+        var files = Temporaries(path);
+        try { return files.Any(file => DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < RecoveryAge); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new OperationStillFinishingException(path, error); }
+    }
 
     private static void CheckProperties(JsonElement element)
     {

@@ -70,7 +70,7 @@ public partial class CpuSetsViewModel : ObservableObject
             if (_journal is null) return;
             CpuSetJournal? saved;
             try { saved = await Services.OptimizerService.ReadJournalAsync<CpuSetJournal>(_journal); }
-            catch (System.IO.FileNotFoundException) when (RooIndustries.Optimizer.OperationFiles.WriteStarted<System.Text.Json.JsonElement>(_journal))
+            catch (RooIndustries.Optimizer.OperationStillFinishingException)
             {
                 RestoreAvailable = true;
                 Status = "A previous CPU selection can be restored.";

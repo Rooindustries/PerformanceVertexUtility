@@ -14,9 +14,10 @@ static class KilledWriterChecks
         }
     }
 
-    public static void Run(Action<bool, string> check)
+    public static void Run(Action<bool, string> check, string? folder = null)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-killed-writer-" + Guid.NewGuid().ToString("N"));
+        var name = "roo-industries-killed-writer-" + Guid.NewGuid().ToString("N");
+        var root = Path.Combine(folder ?? Path.GetTempPath(), name);
         var path = Path.Combine(root, "state.json");
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("No writer executable.");
         var random = new Random();

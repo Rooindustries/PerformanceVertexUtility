@@ -27,11 +27,12 @@ public sealed class ThemeService
     public event Action? ThemeChanged;
     public event Action? EffectsChanged;
     public event Action? SimpleModeChanged;
-    public bool SimpleMode { get; private set; } = true;
+    public bool SimpleMode { get; private set; }
 
     public ThemeService(SettingsStore settings)
     {
         _settings = settings;
+        SimpleMode = settings.IsReady;
     }
 
     public void ApplyPersistedTheme()
@@ -50,52 +51,58 @@ public sealed class ThemeService
 #if ROO_INDUSTRIES_TEST_HOOKS
         RecordThemeKeys("start");
 #endif
-    }
-
-    public void SetSimpleMode(bool simple)
-    {
-        if (simple == SimpleMode)
-        {
-            return;
-        }
-
-        SimpleMode = simple;
-        _settings.Set(SimpleModeKey, simple ? "1" : "0");
+        ThemeChanged?.Invoke();
+        EffectsChanged?.Invoke();
         SimpleModeChanged?.Invoke();
     }
 
-    public void SetReducedEffects(bool reduced)
+    public string? SetSimpleMode(bool simple)
+    {
+        if (simple == SimpleMode)
+        {
+            return null;
+        }
+
+        if (_settings.Set(SimpleModeKey, simple ? "1" : "0") is { } error) return error;
+        SimpleMode = simple;
+        SimpleModeChanged?.Invoke();
+        return null;
+    }
+
+    public string? SetReducedEffects(bool reduced)
     {
         if (reduced == ReducedEffects)
         {
-            return;
+            return null;
         }
 
+        if (_settings.Set(EffectsKey, reduced ? "1" : "0") is { } error) return error;
         ReducedEffects = reduced;
-        _settings.Set(EffectsKey, reduced ? "1" : "0");
         EffectsChanged?.Invoke();
+        return null;
     }
 
-    public void SetTheme(string themeId)
+    public string? SetTheme(string themeId)
     {
         if (themeId == CurrentThemeId)
         {
-            return;
+            return null;
         }
 
         var option = Options.FirstOrDefault(o => o.Id == themeId);
         if (option is null)
         {
-            return;
+            return null;
         }
 
+        if (_settings.Set(ThemeKey, option.Id) is { } error) return error;
         Repaint(LiveTheme(), option);
         CurrentThemeId = option.Id;
 #if ROO_INDUSTRIES_TEST_HOOKS
         RecordThemeKeys("switch");
 #endif
-        _settings.Set(ThemeKey, option.Id);
         ThemeChanged?.Invoke();
+        return null;
     }
 
     private static ResourceDictionary LiveTheme()

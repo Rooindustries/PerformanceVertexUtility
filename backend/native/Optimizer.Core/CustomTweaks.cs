@@ -20,9 +20,12 @@ public static class CustomTweaks
 #endif
     private static CustomTweakFile Read()
     {
-        if (!File.Exists(Store)) return new(1, OperationOwner.Current(), []);
-        if (new FileInfo(Store).Length > 2097152) throw new InvalidDataException("Custom settings exceed 2 MiB.");
-        var file = OperationFiles.Read<CustomTweakFile>(Store); file.Owner.Verify();
+        var file = OperationFiles.ReadIfPresent<CustomTweakFile>(Store, length =>
+        {
+            if (length > 2097152) throw new InvalidDataException("Custom settings exceed 2 MiB.");
+        });
+        if (file is null) return new(1, OperationOwner.Current(), []);
+        file.Owner.Verify();
         if (file.SchemaVersion != 1 || file.Entries.Length > 200) throw new InvalidDataException("Custom settings format or count is invalid.");
         return file;
     }
@@ -104,7 +107,7 @@ public static class CustomTweaks
     }
     public static void PruneOwnership(TweakState state)
     {
-        if (!File.Exists(Store)) return;
+        if (!OperationFiles.HasInput(Store)) return;
         using var guard = OperationFiles.Lock(Store); var current = Read();
         var held = state.Profiles.SelectMany(profile => profile.Controls ?? []).Select(claim => "ownership." + claim.Target.Id[..16].ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
         var entries = current.Entries.Where(entry => !entry.Id.StartsWith("ownership.", StringComparison.Ordinal) || held.Contains(entry.Id)).ToArray();

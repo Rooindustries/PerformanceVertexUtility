@@ -40,7 +40,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
         ValidatePreview(preview);
         currentAuthority().Verify(preview.AppId, preview.ProviderIdentityHash);
         using var lease = OperationFiles.Lock(journalPath);
-        if (File.Exists(journalPath))
+        if (OperationFiles.WriteStarted<RegistryCleanupJournal>(journalPath))
         {
             var saved = ReadJournal(journalPath);
             if (saved.Preview.OperationId != preview.OperationId || saved.ReviewHash != reviewHash)
@@ -48,7 +48,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
             return ReconcileReceipt(saved, journalPath);
         }
         var backupPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "registry-backup-" + preview.OperationId + ".json");
-        if (File.Exists(backupPath)) throw new IOException("Registry backup path already exists.");
+        if (OperationFiles.WriteStarted<RegistrySnapshot[]>(backupPath)) throw new IOException("Registry backup path already exists.");
         OperationFiles.Write(backupPath, preview.Targets);
         var backupHash = OperationFiles.HashFile(backupPath);
         _ = OperationFiles.Read<RegistrySnapshot[]>(backupPath, backupHash);

@@ -10,44 +10,11 @@ function Check([bool]$Condition,[string]$Message,[string]$Detail=''){$results.Ad
 function Stop-FixtureRow($Row){
     if((Stop-RooIndustriesProcess $Row.ProcessId $Row.CreationDate 10 $Row.ExecutablePath 10000) -eq 'Unverified'){throw 'A live process without its creation time was left running'}
 }
-$fileUsersSource=@'
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-public static class RooIndustriesFixtureFileUsers
-{
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-    [DllImport("ntdll.dll")] private static extern int NtQueryInformationFile(SafeFileHandle file, long[] status, IntPtr buffer, int length, int kind);
-    [DllImport("ntdll.dll")] private static extern int RtlNtStatusToDosError(int status);
-    public static long[] Of(string path)
-    {
-        using (SafeFileHandle file = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
-        {
-            if (file.IsInvalid) throw new Win32Exception();
-            for (int size = 4096; ; size *= 2)
-            {
-                IntPtr buffer = Marshal.AllocHGlobal(size);
-                try
-                {
-                    int status = NtQueryInformationFile(file, new long[2], buffer, size, 47);
-                    if (status == unchecked((int)0xC0000004) && size < 1 << 20) continue;
-                    if (status != 0) throw new Win32Exception(RtlNtStatusToDosError(status));
-                    long[] ids = new long[Marshal.ReadInt32(buffer)];
-                    for (int i = 0; i < ids.Length; i++) ids[i] = Marshal.ReadIntPtr(buffer, IntPtr.Size * (i + 1)).ToInt64();
-                    return ids;
-                }
-                finally { Marshal.FreeHGlobal(buffer); }
-            }
-        }
-    }
-}
-'@
 function Get-LeftTreeDetail([string]$Tree,$RemoveErrors){
     $lines=@($RemoveErrors|ForEach-Object {'remove error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
     $processes=@{}
     try {foreach($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)){$processes[[long]$row.ProcessId]=$row}} catch {$lines+='process list error: '+$_.Exception.Message}
-    try {if(-not ('RooIndustriesFixtureFileUsers' -as [type])){Add-Type -TypeDefinition $fileUsersSource}} catch {$lines+='open handle query error: '+$_.Exception.Message}
+    try {if(-not ('RooIndustriesFixtureFileUsers' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot '..\Shared\FixtureFileUsers.cs')}} catch {$lines+='open handle query error: '+$_.Exception.Message}
     $items=@(Get-Item -LiteralPath $Tree -Force -ErrorAction SilentlyContinue -ErrorVariable listErrors)+@(Get-ChildItem -LiteralPath $Tree -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable +listErrors)
     $lines+=@($listErrors|ForEach-Object {'list error: '+[string]$_.TargetObject+': '+$_.Exception.Message})
     foreach($item in $items){
@@ -92,6 +59,10 @@ Set-Content -LiteralPath (Join-Path $policyParent 'fixture-owner.txt') -Value $i
 New-Item -ItemType Directory -Force -Path (Join-Path $appRoot 'backend\scripts'),$hostDirectory,$policyRoot|Out-Null
 $copy=Join-Path $work 'Invoke-GovernorSetup.ps1'
 Copy-Item -LiteralPath $Script -Destination $copy
+$publication=Join-Path (Split-Path $Script -Parent) '..\native\Storage\RooIndustriesPublication.cs'
+Copy-Item -LiteralPath $publication -Destination $work
+Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) '..\native\Storage\RooIndustriesPublication.cs') `
+    -Destination (Join-Path $appRoot 'backend\scripts')
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination $work
 Copy-Item -LiteralPath (Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs') -Destination $work
 Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1') -Destination (Join-Path $appRoot 'backend\scripts')
@@ -219,10 +190,15 @@ try {
         $stopSource=Join-Path (Split-Path (Split-Path $Script -Parent) -Parent) 'native\ProcessOutput\RooIndustriesProcessStop.cs'
         Copy-Item -LiteralPath $stopSource -Destination $stopPayload
         $stopHash=(Get-FileHash -LiteralPath $stopSource -Algorithm SHA256).Hash
+        $storage=Join-Path $work 'payload\backend\native\Storage'
+        New-Item -ItemType Directory -Path $storage|Out-Null
+        Copy-Item -LiteralPath $publication -Destination $storage
+        $publicationHash=(Get-FileHash -LiteralPath $publication -Algorithm SHA256).Hash
         $fixture=@"
 #define SourceDir "$($work)\payload"
 #define GovernorSetupHash "$setupHash"
 #define GovernorSetupCommonHash "$commonHash"
+#define PublicationHash "$publicationHash"
 #define ProcessStopHash "$stopHash"
 [Setup]
 AppId=RooIndustriesSetupPayloadCheck$id
@@ -261,6 +237,8 @@ end;
                 Check ($run.exit -eq 0) ('The current setup '+$action+' completes with the exact 0.9.0-beta Common installed') ('exit='+$run.exit+' '+$run.log)
                 if($action -eq 'Remove'){Check ($run.log.Contains('kept: older-version timer task')) 'Uninstall logs that an older-version timer task was kept when its helper cannot prove ownership' $run.log}
             }
+            $installed=Join-Path $appRoot 'setup\RooIndustriesPublication.cs'
+            Check ((Get-FileHash -LiteralPath $installed).Hash -eq $publicationHash) 'Setup staged the publication code'
             Check ((Test-Path -LiteralPath (Join-Path $appRoot 'setup\BrandCompatibility.Common.ps1')) -and (Get-FileHash -LiteralPath (Join-Path $appRoot 'setup\BrandCompatibility.Common.ps1')).Hash -ceq $commonHash) 'The compiled installer supplies the exact current Common beside its setup helper'
         } finally {
             $copy=$originalCopy
@@ -271,6 +249,7 @@ end;
         $copy=Join-Path $appRoot 'setup\Invoke-GovernorSetup.ps1'
         New-Item -ItemType Directory -Force -Path (Split-Path $copy)|Out-Null
         Copy-Item -LiteralPath $Script -Destination $copy
+        Copy-Item -LiteralPath $publication -Destination (Split-Path $copy)
         Copy-Item -LiteralPath (Join-Path $payload 'BrandCompatibility.Common.ps1') -Destination (Split-Path $copy)
         try {
             foreach($case in @(@{name='inside-install';local=(Join-Path $appRoot 'AppData');accepted=$false},@{name='beside-install';local=(Join-Path (Split-Path $appRoot) 'Local AppData');accepted=$true})){

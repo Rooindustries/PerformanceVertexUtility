@@ -38,7 +38,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $scratch 'fixture-machine.txt'),$machine)
     foreach($name in 'Local','Roaming'){[IO.Directory]::CreateDirectory((Join-Path $folders ('redir\'+$name)))|Out-Null}
     & (Join-Path $harness 'Capture-LiveState.ps1') -Out $before
-    Invoke-Harness 'Test-RedirectedFolders' 'after' 89 @('host','scenario') @('-ExpectedMachine',$env:COMPUTERNAME)
+    Invoke-Harness 'Test-RedirectedFolders' 'after' 82 @('host','scenario') @('-ExpectedMachine',$env:COMPUTERNAME)
     Invoke-Harness 'Test-RedirectedSetup' 'after-setup' 30 @('host','scenario') @('-ExpectedMachine',$env:COMPUTERNAME,'-IsccPath',$iscc)
     Invoke-Harness 'Test-InstallOverlap' 'overlap' 8 @('host','scenario','layout') @()
 } finally {

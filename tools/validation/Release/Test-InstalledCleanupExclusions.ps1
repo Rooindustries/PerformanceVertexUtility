@@ -88,6 +88,7 @@ try{
     Assert-Epoch
     $command=Join-Path $InstallRoot 'backend\scripts\Invoke-CleanupExclusions.ps1'
     $relative=@('backend\scripts\Invoke-CleanupExclusions.ps1','backend\scripts\OperationState.Common.ps1','backend\scripts\BrandCompatibility.Common.ps1','backend\bin\optimizer\Optimizer.Host.exe','backend\bin\optimizer\Optimizer.Host.dll','backend\bin\optimizer\hostpolicy.dll','backend\bin\optimizer\Optimizer.Host.runtimeconfig.json')
+    $relative+='backend\native\Storage\RooIndustriesPublication.cs'
     foreach($name in $relative){
         $path=Join-Path $InstallRoot $name
         Assert-Installed $path

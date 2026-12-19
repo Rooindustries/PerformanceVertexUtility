@@ -25,8 +25,9 @@ public static class PowerPlanControl
     }
     private static PowerPlanReceipt? Receipt(string path, Guid id)
     {
-        if (!File.Exists(path)) return null;
-        var receipt = OperationFiles.Read<PowerPlanReceipt>(path); receipt.Owner.Verify();
+        var receipt = OperationFiles.ReadIfPresent<PowerPlanReceipt>(path);
+        if (receipt is null) return null;
+        receipt.Owner.Verify();
         if (receipt.Plan != id || receipt.Phase is not ("creating" or "created") || receipt.Fingerprint.Length != 64) throw new InvalidDataException("Power plan ownership evidence is incomplete.");
         return receipt;
     }
@@ -62,7 +63,7 @@ public static class PowerPlanControl
             var intent = new PowerPlanReceipt(OperationOwner.Current(), target.Id, "creating", wanted, Guid.Parse(before.Value.GetProperty("original").GetString()!));
             OperationFiles.Write(target.Receipt, intent);
             try { PowerSchemes.Duplicate(Template, target.Id); }
-            catch { if (!PowerSchemes.Schemes().Contains(target.Id)) File.Delete(target.Receipt); throw; }
+            catch { if (!PowerSchemes.Schemes().Contains(target.Id)) OperationFiles.Retire(target.Receipt); throw; }
             var actual = PowerSchemes.Fingerprint(target.Id);
             OperationFiles.Write(target.Receipt, intent with { Phase = "created", Fingerprint = actual });
             if (actual != wanted) throw new IOException("The duplicate power scheme differs from the reviewed template; its ownership receipt was retained.");
@@ -74,7 +75,7 @@ public static class PowerPlanControl
         {
             var receipt = Receipt(target.Receipt, target.Id);
             if (receipt?.Phase != "created" || PowerSchemes.Fingerprint(target.Id) != receipt.Fingerprint) throw new InvalidDataException("The owned power scheme has outside changes and was retained.");
-            PowerSchemes.Delete(target.Id); File.Delete(target.Receipt);
+            PowerSchemes.Delete(target.Id); OperationFiles.Retire(target.Receipt);
         }
     }
 }
