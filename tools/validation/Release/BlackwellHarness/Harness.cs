@@ -27,12 +27,12 @@ else if(mode=="temp") {
     start.Environment["TEMP"]=start.Environment["TMP"]=RuntimeEnvironment.ExpandUserVariables("%TEMP%");
     assignedTemp=start.Environment["TEMP"];
     using var child=Process.Start(start)??throw new InvalidOperationException("TEMP probe did not start");
-    if(!child.WaitForExit(15000))throw new TimeoutException("TEMP probe did not finish");
+    if(!child.WaitForExit(RooIndustriesJobChild.ChildDeadline))throw new TimeoutException("TEMP probe did not finish ("+RooIndustriesJobChild.Ended(child)+")");
     if(child.ExitCode!=0)throw new InvalidOperationException("TEMP probe failed");
 } else throw new ArgumentException("Unknown mode");
-var deadline=DateTime.UtcNow.AddSeconds(25);
+var deadline=DateTime.UtcNow.AddMilliseconds(RooIndustriesJobChild.ChildDeadline);
 while(!File.Exists(report)&&DateTime.UtcNow<deadline)await Task.Delay(50);
-if(!File.Exists(report))throw new TimeoutException("Native probe did not produce evidence");
+if(!File.Exists(report))throw new TimeoutException("Native probe did not produce evidence within "+RooIndustriesJobChild.ChildDeadline/1000+" s");
 var text=File.ReadAllText(report);using var json=JsonDocument.Parse(text);var data=json.RootElement;
 if(data.GetProperty("session").GetInt32()!=parent.SessionId)throw new InvalidOperationException("Probe session differs from elevated parent");
 var integrity=data.GetProperty("integrity").GetString();
