@@ -17,6 +17,7 @@ static class FixtureCleanupChecks
         var checks = new List<string>();
         void Check(bool ok, string text) { if (!ok) throw new Exception(text); checks.Add(text); Console.WriteLine("PASS " + text); }
         string NewRoot() => Path.Combine(frame, "case-" + Guid.NewGuid().ToString("N"));
+        string Probed(string holder) { var exit = Path.Combine(holder, "holder-source-read.exit"); var clock = Stopwatch.StartNew(); while (!File.Exists(exit) && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(100); if (!File.Exists(exit)) throw new TimeoutException("The standard-token read probe wrote no " + exit + " within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s; found: " + string.Join(", ", Directory.EnumerateFileSystemEntries(holder).Select(Path.GetFileName))); return File.ReadAllText(Path.Combine(holder, "holder-source-read.txt")); }
         void Mark(string root) => typeof(PolicyRootSecurity).GetMethod("Mark", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, [PolicyRootSecurity.MarkerName(root), new SecurityIdentifier(sid)]);
         void Reject(Action action, string text) { try { action(); } catch (Exception error) when (error is InvalidDataException or InvalidOperationException or AggregateException or TimeoutException) { Check(true, text); return; } throw new Exception("Expected refusal: " + text); }
         var dotnet = Environment.ProcessPath!; var dll = typeof(FixtureCleanupChecks).Assembly.Location;
@@ -32,7 +33,7 @@ static class FixtureCleanupChecks
         {
             try { StandardFixtureHolder.Start(dotnet, unreadableDll, Path.Combine(legacy, "lock"), Path.Combine(frame, "legacy-holder"), evidence, 30, true); throw new Exception("Unreadable holder unexpectedly ran"); }
             catch (TimeoutException error) { File.WriteAllText(Path.Combine(frame, "baseline-timeout.txt"), error.ToString()); }
-            Check(File.ReadAllText(Path.Combine(frame,"legacy-holder","holder-source-read.txt")).Contains("System.UnauthorizedAccessException") && File.ReadAllText(Path.Combine(frame,"legacy-holder","holder-user.csv")).Contains(sid),"Native selected standard-token script reaches exact DLL and cannot read it");
+            Check(Probed(Path.Combine(frame,"legacy-holder")).Contains("System.UnauthorizedAccessException") && File.ReadAllText(Path.Combine(frame,"legacy-holder","holder-user.csv")).Contains(sid),"Native selected standard-token script reaches exact DLL and cannot read it");
             Directory.Delete(legacy, true);
             Check(key.GetValue(PolicyRootSecurity.MarkerName(legacy)) is string && key.GetValue(PolicyRootSecurity.MarkerName(legacy) + PolicyRootSecurity.ProtectedAtSuffix) is long, "Baseline exact unreadable-source timeout leaves two typed marker fields");
             File.WriteAllText(Path.Combine(frame, "registry-baseline.json"), Snapshot());
@@ -50,7 +51,7 @@ static class FixtureCleanupChecks
             }
             catch (Exception error) when (error is IOException or TimeoutException) { File.WriteAllText(Path.Combine(evidence, failure + ".txt"), error.ToString()); }
             finally { scope.Cleanup(true); }
-            if(failure=="timeout")Check(File.ReadAllText(Path.Combine(frame,"fixed-holder","holder-source-read.txt")).Contains("System.UnauthorizedAccessException"),"Fixed exact timeout reaches the same unreadable DLL");
+            if(failure=="timeout")Check(Probed(Path.Combine(frame,"fixed-holder")).Contains("System.UnauthorizedAccessException"),"Fixed exact timeout reaches the same unreadable DLL");
             Check(!Directory.Exists(root) && key.GetValue(PolicyRootSecurity.MarkerName(root)) is null && key.GetValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix) is null && Snapshot() == before, failure + " restores exact owned fields and preserves all siblings");
         }
         var copied=Path.Combine(Path.GetDirectoryName(dll)!,"owned-copy.exe");var copy=new FixtureCopy(Path.ChangeExtension(dll,".exe"),copied);copy.Create();try{var copiedStart=new ProcessStartInfo(copied){UseShellExecute=false,CreateNoWindow=true};copiedStart.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);copiedStart.ArgumentList.Add("--cleanup-sentinel");copiedStart.ArgumentList.Add(frame);using(var copyProcess=Process.Start(copiedStart)!){using var copyOwned=FixtureProcess.Started(copyProcess,evidence);try{Check(!copyProcess.HasExited,"Held native copy remains executable");}finally{copyOwned.Stop();}}Reject(()=>{try{File.WriteAllText(copied,"foreign");}catch(IOException error){throw new InvalidDataException("Held file excludes foreign writer",error);}},"Held native fixture copy refuses foreign replacement");}finally{copy.Remove();}Check(!File.Exists(copied),"Owned copied executable is removed through its held native file handle");
