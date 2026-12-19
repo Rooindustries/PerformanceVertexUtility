@@ -163,11 +163,22 @@ static class DataRootHarness
         return start;
     }
 
-    public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = 180000)
+    public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = RooIndustriesJobChild.ChildDeadline)
     {
         using var child = Job(args, env);
         child.Finish(timeout, "The child process " + string.Join(" ", args));
         return (child.ExitCode, (child.Output + child.Error).Trim());
+    }
+
+    public static void Ready(RooIndustriesJobChild probe)
+    {
+        var line = probe.ReadLine(RooIndustriesJobChild.ChildDeadline, "The ready probe");
+        if (line == "ready") return;
+        if (!probe.HasExited)
+            try { probe.Stop("The ready probe printed " + (line ?? "nothing") + " instead of ready"); }
+            catch (TimeoutException wrong) { throw new InvalidOperationException(wrong.Message); }
+        probe.Finish(10000, "The ready probe");
+        throw new InvalidOperationException("The ready probe exited before it was ready (exit " + probe.ExitCode + ": " + (probe.Output + " " + probe.Error).Trim() + ")");
     }
 
     public static string Standard(params string[] args)
@@ -179,11 +190,14 @@ static class DataRootHarness
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var system = Environment.SystemDirectory;
         var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
-        for (var index = 0; index < 150 && !File.Exists(result); index++) Thread.Sleep(200);
-        Thread.Sleep(400);
-        if (!File.Exists(result)) throw new InvalidOperationException("The standard-token helper did not report (runas exit " + exit + "): " + output);
-        var text = File.ReadAllText(result).Trim();
+        var clock = Stopwatch.StartNew();
+        string? text = null;
+        while (text is null && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
+            try { using var reader = new StreamReader(new FileStream(result, FileMode.Open, FileAccess.Read, FileShare.None)); text = reader.ReadToEnd().Trim(); }
+            catch (IOException) { Thread.Sleep(200); }
+        if (text is null) throw new InvalidOperationException("The standard-token helper did not report within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (runas exit " + exit + "): " + output);
         File.Delete(result);
+
         return text;
     }
 

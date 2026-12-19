@@ -166,7 +166,8 @@ static class PrunedOperationChecks
         var start = new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
         using (var mklink = RooIndustriesJobChild.Start(start))
         {
-            mklink.Finish(60000, "mklink");
+            mklink.Finish(RooIndustriesJobChild.ChildDeadline, "mklink");
+
             if (mklink.ExitCode != 0) throw new InvalidOperationException("mklink /J failed: " + mklink.Output + mklink.Error);
         }
         try { return PolicyRootSecurity.Problem(root) ?? "passed"; }

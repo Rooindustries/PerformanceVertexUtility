@@ -466,7 +466,7 @@ static class PublicationAccessChecks
             governorSaveChild = StartGovernorSave(governor, path, governorBytes,
                 governorReadyPath, governorGoPath);
             WaitForGovernorReady(governorSaveChild, governorReadyPath, governorStarted);
-            var appFacts = appLaunch.WaitForReady(TimeSpan.FromSeconds(120));
+            var appFacts = appLaunch.WaitForReady(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ChildDeadline));
             check(appFacts.UserSid == ownerSid.Value, "The app save child reports the runner SID");
             check(!appFacts.IsElevated, "The app save child token is not elevated");
             check(appFacts.IntegrityRid == 0x2000, "The app save child has medium integrity");
@@ -578,13 +578,11 @@ static class PublicationAccessChecks
         {
             if (process.WaitForExit(0))
             {
-                process.WaitForExit(1000);
-                var detail = (process.Error + Environment.NewLine + process.Output).Trim();
-                throw new InvalidOperationException(detail.Length == 0
-                    ? "The governor save child exited before becoming ready." : detail);
+                process.Finish(10000, "The governor save child");
+                throw new InvalidOperationException("The governor save child exited " + process.ExitCode + " before becoming ready: " + (process.Error + Environment.NewLine + process.Output).Trim());
             }
-            if (clock.Elapsed > TimeSpan.FromSeconds(120))
-                throw new TimeoutException("The governor save child did not become ready within 120 seconds.");
+            if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline)
+                process.Stop("The governor save child did not become ready within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s");
             Thread.Sleep(50);
         }
     }
@@ -592,7 +590,7 @@ static class PublicationAccessChecks
     private static void SaveGovernor(RooIndustriesJobChild process, string goPath)
     {
         File.WriteAllText(goPath, "go");
-        process.Finish(5000, "Governor save");
+        process.Finish(RooIndustriesJobChild.ChildDeadline, "Governor save");
         var error = process.Error.Trim();
         if (process.ExitCode != 0 || error.Length != 0)
         {
@@ -1465,8 +1463,9 @@ static class PublicationAccessChecks
                         "The disposable account's process exited with 0x" + code.ToString("X") +
                         " before the squat.");
                 }
-                if (clock.Elapsed > TimeSpan.FromSeconds(60))
-                    throw new InvalidOperationException("The disposable account did not establish the mutex squat.");
+                if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline)
+                    throw new TimeoutException("The disposable account's process was still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s without the mutex squat (ready file missing: " + readyPath + ").");
+
             }
         }
 

@@ -141,7 +141,7 @@ static class ReplaceRaceChecks
             if (!process.WaitForExit(10000))
             {
                 process.Kill();
-                if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
+                if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit (" + RooIndustriesJobChild.Ended(process) + ").");
             }
             process.Dispose();
         }
@@ -158,9 +158,8 @@ static class ReplaceRaceChecks
         var process = Process.Start(start)!;
         try
         {
-            var reading = process.StandardOutput.ReadLineAsync();
-            var line = reading.Wait(15000) ? reading.Result : "timed out waiting for the image holder";
-            var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
+            RooIndustriesJobChild.Line(process, "The image holder", "mapped");
+            var fault = Replaces(path);
             if (fault is not null) throw new InvalidOperationException("Image mapping failed: " + fault);
             var holder = new Holder(process);
             if (!hold) holder.Release();
@@ -169,7 +168,7 @@ static class ReplaceRaceChecks
         catch
         {
             process.Kill();
-            if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
+            if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit (" + RooIndustriesJobChild.Ended(process) + ").");
             process.Dispose();
             throw;
         }
