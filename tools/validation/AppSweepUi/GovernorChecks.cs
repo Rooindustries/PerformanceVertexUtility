@@ -905,6 +905,8 @@ static partial class GovernorChecks
         var store = new ProcessPolicyStore(root);
         using var alive = System.Diagnostics.Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 >nul") { CreateNoWindow = true, UseShellExecute = false })!;
         using var gone = System.Diagnostics.Process.Start(new ProcessStartInfo("cmd.exe", "/c exit 0") { CreateNoWindow = true, UseShellExecute = false })!;
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             string Created(System.Diagnostics.Process process) => process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -968,11 +970,18 @@ static partial class GovernorChecks
                     && snapshot.Rules.Length == 1 && view.Contains("State: notResponding"),
                 "Real snapshot: a damaged rule file is named as unreadable while the readable rule is still listed, and the unprotected folder still needs attention");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            try { if (!alive.HasExited) alive.Kill(entireProcessTree: true); } catch (Exception) { }
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var stuck = false;
+            try { if (!alive.HasExited) { alive.Kill(entireProcessTree: true); stuck = !alive.WaitForExit(10000); } }
+            catch (Exception error) { leftovers.Add(error); }
+            if (stuck) leftovers.Add(new TimeoutException("The snapshot fixture " + alive.Id + " was still running 10 s after it was ended, so " + root + " was left"));
+            else
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The real snapshot checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Real snapshot cleanup was not complete.", leftovers);
     }
 
     private static void RealPathRules(Action<bool, string> check)

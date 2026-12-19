@@ -21,6 +21,8 @@ static class ToolLauncherChecks
         var tool = new ToolDefinition(id, "File fixture", "File-only CLI", "Diagnostics", "https://example.invalid/", relative, [], "open", null);
         var authority = Path.Combine(fixture, "fixture-authority.txt");
         if (!File.Exists(authority) || File.ReadAllText(authority) != "roo-industries-firmware-cli-fixture/v1") throw new InvalidDataException("Tool launch requires the disposable CLI fixture.");
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "vendor"));
@@ -65,15 +67,22 @@ static class ToolLauncherChecks
                 using (launched)
                     if (launched.Id == launchedPid && !launched.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(launched) + ")");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
-            if (Directory.Exists(cacheRoot)) Directory.Delete(cacheRoot, recursive: true);
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-            using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
-            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
-            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+            foreach (var folder in new[] { cacheRoot, root })
+                try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); } catch (Exception error) { leftovers.Add(error); }
+            try
+            {
+                using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
+                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
+                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
+            catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The tool launcher checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Tool launcher cleanup was not complete.", leftovers);
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "Tool launcher verification removes its executable, cache and package fixture");
         PlainErrors(check);
         UtilitiesFallback(check, fixture);
@@ -99,6 +108,8 @@ static class ToolLauncherChecks
                 && !shown.Contains(tool.Id, StringComparison.Ordinal) && !shown.Contains("Utilities.zip", StringComparison.Ordinal),
                 label + " (" + error.GetType().Name + ") shows \"" + shown + "\" instead of the raw error");
         }
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "vendor"));
@@ -150,14 +161,21 @@ static class ToolLauncherChecks
             var unknown = new NotSupportedException("Fixture raw failure text");
             Plain(ToolLauncherService.Explain(tool, unknown), unknown, "Couldn't open Fixture Tool. Details are in the app log (Settings, Open logs folder).", "Any other tool failure");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-            using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
-            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
-            markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch (Exception error) { leftovers.Add(error); }
+            try
+            {
+                using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
+                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
+                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
+            catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The plain error checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Plain error check cleanup was not complete.", leftovers);
         check(!Directory.Exists(root), "The plain error check removes its tool pack, cache and package fixture");
     }
 
