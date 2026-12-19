@@ -101,7 +101,7 @@ static class BoundChecks
     {
         var ids = Pids(file);
         if (ids.Length != 2) return false;
-        for (var attempt = 0; attempt < 50 && ids.Any(Alive); attempt++) await Task.Delay(100);
+        for (var clock = Stopwatch.StartNew(); ids.Any(Alive) && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline;) await Task.Delay(100);
         return !ids.Any(Alive);
     }
 
@@ -248,7 +248,7 @@ static class BoundChecks
                 if (File.Exists(journal)) engine.Restore(journal);
             }
         }
-        finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); await target.WaitForExitAsync(); } }
+        finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } }
     }
 
     static async Task<bool> EngineIntents()
@@ -330,7 +330,7 @@ static class BoundChecks
                 }
             }
         }
-        finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); await target.WaitForExitAsync(); } }
+        finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } }
     }
 
     public static async Task Run(string repo, string? filter)
@@ -397,9 +397,9 @@ static class BoundChecks
                     File.WriteAllText(file + ".identity", target.Id + ":" + started + " " + target.Id + ":" + started);
                     KillTree(file);
                     var exited = target.WaitForExitAsync();
-                    return await Task.WhenAny(exited, Task.Delay(5000)) == exited && target.HasExited;
+                    return await Task.WhenAny(exited, Task.Delay(RooIndustriesJobChild.ChildDeadline)) == exited && target.HasExited;
                 }
-                finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); await target.WaitForExitAsync(); } }
+                finally { if (!target.HasExited) { target.Kill(entireProcessTree: true); if (!target.WaitForExit(10000)) throw new TimeoutException("The PING target did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(target) + ")"); } }
             });
             await Scenario("ordinary-exceptional-cleanup stops an unbounded fixture helper at the safety cutoff", async () =>
             {
@@ -478,7 +478,7 @@ static class BoundChecks
                 var service = Service(state);
                 var pids = Path.Combine(state, "worker-pids.txt");
                 var first = Call(() => service.PolicyWorkerAsync("Sync"));
-                for (var attempt = 0; attempt < 150 && !File.Exists(pids); attempt++) await Task.Delay(100);
+                for (var clock = Stopwatch.StartNew(); !File.Exists(pids) && !first.IsCompleted && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline;) await Task.Delay(100);
                 if (!File.Exists(pids)) return false;
                 File.Delete(hang);
                 var (secondError, registration, secondDone) = await Call(() => service.PolicyWorkerAsync("Status"));

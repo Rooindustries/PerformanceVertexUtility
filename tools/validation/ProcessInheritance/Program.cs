@@ -27,6 +27,7 @@ static class Fixture
         using var exit = new EventWaitHandle(false, EventResetMode.ManualReset, eventName);
         Directory.CreateDirectory(root);
         using var launcher = Start("--launcher", root, eventName);
+        var released = false;
         try
         {
             WaitFor(Path.Combine(root, "launcher-ready.json"), launcher);
@@ -69,10 +70,11 @@ static class Fixture
         finally
         {
             exit.Set();
-            if (!launcher.WaitForExit(10000)) launcher.Kill();
+            released = launcher.WaitForExit(10000);
+            if (!released) launcher.Kill();
             Directory.Delete(root, true);
         }
-        Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + launcher.Output + launcher.Error));
+        Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + (released ? "" : "did not exit within 10 s and was ended, ") + "exit " + launcher.ExitCode + ": " + launcher.Output + launcher.Error));
     }
 
     public static void Launcher(string root, string eventName)
@@ -82,7 +84,7 @@ static class Fixture
         try
         {
             OperationFiles.Write(Path.Combine(root, "launcher-ready.json"), Environment.ProcessId);
-            for (var index = 0; !exit.WaitOne(0);)
+            for (var index = 0; !exit.WaitOne(0) && !children.Exists(child => child.HasExited);)
             {
                 var path = Path.Combine(root, "request-" + index + ".json");
                 if (!File.Exists(path)) { Thread.Sleep(20); continue; }
@@ -100,8 +102,9 @@ static class Fixture
                 {
                     using (child)
                     {
-                        if (!child.WaitForExit(5000)) child.Kill();
-                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed: " + Said(child, "The inheritance child"));
+                        var released = child.WaitForExit(5000);
+                        if (!released) child.Kill();
+                        if (child.ExitCode != 0) throw new InvalidOperationException("Inheritance child failed" + (released ? "" : ", did not exit within 5 s and was ended") + ", exit " + child.ExitCode + ": " + Said(child, "The inheritance child"));
                     }
                 }
                 catch (Exception error) { failures.Add(error); }
@@ -135,8 +138,8 @@ static class Fixture
         var clock = Stopwatch.StartNew();
         while (!File.Exists(path))
         {
-            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early: " + Said(launcher, "The launcher"));
-            if (clock.Elapsed > TimeSpan.FromSeconds(10)) launcher.Stop("The inheritance fixture did not report readiness");
+            if (launcher.HasExited) throw new InvalidOperationException("Launcher exited early, exit " + launcher.ExitCode + ": " + Said(launcher, "The launcher"));
+            if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) launcher.Stop("The inheritance fixture did not report readiness within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s");
             Thread.Sleep(20);
         }
     }
