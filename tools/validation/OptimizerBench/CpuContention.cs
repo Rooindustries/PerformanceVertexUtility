@@ -90,6 +90,7 @@ static class CpuContention
                     var store = new ProcessPolicyStore(Path.Combine(trial, "policies"));
                     Process? worker = null, reference = null, foreground = null, background = null;
                     Task<string>? workerOutput = null, workerErrors = null;
+                    var failures = new List<Exception>();
                     try
                     {
                         foreground = Start(foregroundExe, "--cpu-foreground", path);
@@ -117,7 +118,7 @@ static class CpuContention
                         if (enabled)
                         {
                             var deadline = Stopwatch.StartNew();
-                            while (Priority(background) != ProcessPriorityClass.BelowNormal && deadline.Elapsed < TimeSpan.FromSeconds(15))
+                            while (Priority(background) != ProcessPriorityClass.BelowNormal && deadline.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
                             {
                                 if ((worker ?? reference)!.HasExited) throw new InvalidOperationException("The controller exited before applying the fixture rule.");
                                 RefreshGuard();
@@ -139,7 +140,7 @@ static class CpuContention
                         var timer = Stopwatch.StartNew();
                         var foregroundPath = Path.Combine(trial, "foreground-result.json");
                         var backgroundPath = Path.Combine(trial, "background-result.json");
-                        while ((!File.Exists(foregroundPath) || !File.Exists(backgroundPath)) && timer.Elapsed < TimeSpan.FromSeconds(seconds + 30))
+                        while ((!File.Exists(foregroundPath) || !File.Exists(backgroundPath)) && timer.ElapsedMilliseconds < seconds * 1000L + RooIndustriesJobChild.ChildDeadline)
                         {
                             if (foreground.HasExited || background.HasExited) throw new InvalidOperationException("A fixture exited before reporting its workload result.");
                             if (Priority(background) != backgroundPriority || Priority(foreground) != foregroundPriority)
@@ -170,7 +171,11 @@ static class CpuContention
                         {
                             worker.Refresh(); workerCpuSeconds = worker.TotalProcessorTime.TotalSeconds;
                             store.RequestStop();
-                            if (!worker.WaitForExit(15000)) throw new InvalidOperationException("The worker did not stop and restore its fixture.");
+                            if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+                            {
+                                worker.Kill(true);
+                                throw new TimeoutException("The worker did not stop and restore its fixture in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
+                            }
                             if (worker.ExitCode != 0 || store.Status().State?.Status != "stopped")
                                 throw new InvalidOperationException("Worker recovery was incomplete: " + workerOutput!.GetAwaiter().GetResult() + workerErrors!.GetAwaiter().GetResult());
                         }
@@ -190,7 +195,6 @@ static class CpuContention
                     }
                     finally
                     {
-                        var failures = new List<Exception>();
                         try { ReferenceGovernor.Stop(reference); } catch (Exception error) { failures.Add(error); }
                         if (worker is not null && !worker.HasExited)
                         {
@@ -199,10 +203,11 @@ static class CpuContention
                         }
                         exitEvent.Set();
                         startEvent.Set();
-                        foreach (var process in new[] { worker, foreground, background })
+                        try { End(worker, workerErrors); } catch (Exception error) { failures.Add(error); }
+                        foreach (var process in new[] { foreground, background })
                             try { End(process); } catch (Exception error) { failures.Add(error); }
-                        if (failures.Count != 0) throw new AggregateException("Fixture shutdown was not clean.", failures);
                     }
+                    if (failures.Count != 0) throw new AggregateException("Fixture shutdown was not clean.", failures);
                 }
             }
             OperationFiles.Write(output, new
@@ -309,12 +314,12 @@ static class CpuContention
     static void WaitReady(string directory, Process foreground, Process background)
     {
         var clock = Stopwatch.StartNew();
-        while ((!File.Exists(Path.Combine(directory, "foreground-ready")) || !File.Exists(Path.Combine(directory, "background-ready"))) && clock.Elapsed < TimeSpan.FromSeconds(15))
+        while ((!File.Exists(Path.Combine(directory, "foreground-ready")) || !File.Exists(Path.Combine(directory, "background-ready"))) && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
         {
             if (foreground.HasExited || background.HasExited) throw new InvalidOperationException("A CPU fixture exited during startup: " + (foreground.HasExited ? foreground.StandardError.ReadToEnd() : background.StandardError.ReadToEnd()));
             Thread.Sleep(20);
         }
-        if (clock.Elapsed >= TimeSpan.FromSeconds(15)) throw new TimeoutException("CPU fixtures did not become ready.");
+        if (clock.ElapsedMilliseconds >= RooIndustriesJobChild.ChildDeadline) throw new TimeoutException("CPU fixtures did not become ready.");
     }
     static ProcessPriorityClass Priority(Process process) { process.Refresh(); return process.PriorityClass; }
     static void VerifyPlacement(Process process, ulong affinity)
@@ -327,13 +332,18 @@ static class CpuContention
     {
         if (result.ProcessId != process.Id || result.CreationTime != process.StartTime.ToUniversalTime().ToString("o")) throw new InvalidDataException("A result belongs to another fixture instance.");
     }
-    static void End(Process? process)
+    static void End(Process? process, Task<string>? errors = null)
     {
         if (process is null) return;
         using (process)
         {
-            if (!process.WaitForExit(3000)) { process.Kill(); process.WaitForExit(); }
-            if (process.ExitCode != 0) throw new InvalidOperationException("Fixture exit " + process.ExitCode + ": " + process.StandardError.ReadToEnd());
+            var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+            if (running) process.Kill(true);
+            if (!running && process.ExitCode == 0) return;
+            var state = !process.WaitForExit(10000) ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
+            errors ??= process.StandardError.ReadToEndAsync();
+            var message = "Fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s");
+            throw running ? new TimeoutException(message) : new InvalidOperationException(message);
         }
     }
     static object[] Controllers() => Process.GetProcessesByName("ProcessGovernor").Concat(Process.GetProcessesByName("ProcessLasso")).Select(process =>

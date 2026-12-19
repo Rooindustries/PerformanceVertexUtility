@@ -30,6 +30,7 @@ var samples = new List<object>();
 var detections = new List<double>();
 var comparison = new List<object>();
 string workerOutput = "", workerErrors = "";
+var leftovers = new List<Exception>();
 try
 {
     Directory.CreateDirectory(root);
@@ -71,7 +72,7 @@ try
     worker = Process.Start(startWorker) ?? throw new InvalidOperationException("Policy worker did not start.");
     var stdout = worker.StandardOutput.ReadToEndAsync();
     var stderr = worker.StandardError.ReadToEndAsync();
-    while (store.Status().HostRunning != true && startup.Elapsed < TimeSpan.FromSeconds(15))
+    while (store.Status().HostRunning != true && startup.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
     {
         if (worker.HasExited) throw new InvalidOperationException("Worker exited during startup.");
         Thread.Sleep(20);
@@ -107,7 +108,7 @@ try
     {
         var elapsed = Stopwatch.StartNew();
         var probe = StartProbe();
-        while (MemoryOracle.Read(probe.Handle) != desired && elapsed.Elapsed < TimeSpan.FromSeconds(5)) Thread.Sleep(5);
+        while (MemoryOracle.Read(probe.Handle) != desired && elapsed.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline && !worker.HasExited) Thread.Sleep(5);
         if (MemoryOracle.Read(probe.Handle) != desired) throw new InvalidOperationException("The rule did not reach a newly launched probe.");
         detections.Add(elapsed.Elapsed.TotalMilliseconds);
         EndProbe(probe);
@@ -128,7 +129,11 @@ try
     if (state.State?.Errors.Count > 0 || state.State?.Instances.Any(instance => instance.Status == "conflict") == true)
         throw new InvalidOperationException("A policy conflict invalidated the measurement.");
     store.RequestStop();
-    if (!worker.WaitForExit(15000)) throw new InvalidOperationException("The measured worker did not stop.");
+    if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+    {
+        worker.Kill(true);
+        throw new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([stdout, stderr], 10000) ? stdout.Result + " " + stderr.Result : "its output stayed open for 10 s"));
+    }
     workerOutput = stdout.GetAwaiter().GetResult();
     workerErrors = stderr.GetAwaiter().GetResult();
     if (worker.ExitCode != 0 || store.Status().HostRunning != false) throw new InvalidOperationException("Worker shutdown was not confirmed. " + workerOutput + workerErrors);
@@ -145,15 +150,33 @@ try
 }
 finally
 {
-    foreach (var process in probes) { if (!process.HasExited) process.Kill(); process.WaitForExit(); process.Dispose(); }
+    foreach (var process in probes)
+    {
+        if (!process.HasExited) process.Kill();
+        if (!process.WaitForExit(10000)) leftovers.Add(new TimeoutException("A measurement probe was still running 10 s after it was ended."));
+        process.Dispose();
+    }
     if (worker is not null)
     {
-        if (!worker.HasExited) { store.RequestStop(); if (!worker.WaitForExit(15000)) { worker.Kill(); worker.WaitForExit(); } }
+        if (!worker.HasExited)
+        {
+            try { store.RequestStop(); } catch (Exception error) { leftovers.Add(error); }
+            if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            {
+                worker.Kill(true);
+                leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended." : "was still running 10 s after it was ended.")));
+            }
+        }
         worker.Dispose();
     }
-    if (File.Exists(probePath)) File.Delete(probePath);
-    if (Directory.Exists(root)) Directory.Delete(root, true);
+    try
+    {
+        if (File.Exists(probePath)) File.Delete(probePath);
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+    }
+    catch (Exception error) { leftovers.Add(error); }
 }
+if (leftovers.Count != 0) throw new AggregateException("Measurement cleanup was not complete.", leftovers);
 
 static class MemoryOracle
 {
