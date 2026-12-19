@@ -163,50 +163,22 @@ static class DataRootHarness
         return start;
     }
 
-    public const int ChildDeadline = 180000;
-
-    public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = ChildDeadline)
+    public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = RooIndustriesJobChild.ChildDeadline)
     {
         using var child = Job(args, env);
         child.Finish(timeout, "The child process " + string.Join(" ", args));
         return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
-    public static bool Reached(WaitHandle ready, Process child)
-    {
-        var clock = Stopwatch.StartNew();
-        while (!ready.WaitOne(50))
-            if (child.HasExited || clock.ElapsedMilliseconds > ChildDeadline) return false;
-        return !child.HasExited;
-    }
-
-    public static string Line(Process child, string label, string expected)
-    {
-        var line = child.StandardOutput.ReadLineAsync();
-        var reported = line.Wait(ChildDeadline);
-        if (reported && line.Result is { } said && (expected.EndsWith(' ') ? said.StartsWith(expected, StringComparison.Ordinal) : said == expected)) return said;
-        var missed = label + (!reported ? " did not print " + expected.Trim() + " within " + ChildDeadline / 1000 + " s" : line.Result is null ? " closed its output before it printed " + expected.Trim() : " printed something other than " + expected.Trim()) + " (" + Ended(child, line) + ").";
-        throw reported ? new InvalidOperationException(missed) : new TimeoutException(missed);
-    }
-
     public static void Ready(RooIndustriesJobChild probe)
     {
-        var line = probe.ReadLine(ChildDeadline, "The ready probe");
+        var line = probe.ReadLine(RooIndustriesJobChild.ChildDeadline, "The ready probe");
         if (line == "ready") return;
-        if (!probe.HasExited) probe.Stop("The ready probe printed " + (line ?? "nothing") + " instead of ready");
+        if (!probe.HasExited)
+            try { probe.Stop("The ready probe printed " + (line ?? "nothing") + " instead of ready"); }
+            catch (TimeoutException wrong) { throw new InvalidOperationException(wrong.Message); }
         probe.Finish(10000, "The ready probe");
         throw new InvalidOperationException("The ready probe exited before it was ready (exit " + probe.ExitCode + ": " + (probe.Output + " " + probe.Error).Trim() + ")");
-    }
-
-    public static string Ended(Process child, Task<string?>? line = null)
-    {
-        var running = !child.HasExited;
-        if (running) child.Kill(true);
-        var exited = child.WaitForExit(10000);
-        var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + child.StandardOutput.ReadToEnd(), TaskScheduler.Default);
-        var error = child.StartInfo.RedirectStandardError ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
-        var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
-        return (!exited ? "still running 10 s after it was ended" : (running ? "ended while still running, exit " : "exit ") + child.ExitCode) + ": " + said;
     }
 
     public static string Standard(params string[] args)

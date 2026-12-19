@@ -287,14 +287,14 @@ static class WriterCutChecks
                     string Read(string phase)
                     {
                         var reading = writer.StandardOutput.ReadLineAsync();
-                        if (reading.Wait(DataRootHarness.ChildDeadline) && reading.Result is { } line) return line;
+                        if (reading.Wait(RooIndustriesJobChild.ChildDeadline) && reading.Result is { } line) return line;
                         var exited = reading.IsCompleted;
-                        var missed = "Governor writer " + (exited ? "exited" : "did not report") + " before " + phase + " (" + DataRootHarness.Ended(writer, reading) + ")";
+                        var missed = "Governor writer " + (exited ? "exited" : "did not report") + " before " + phase + " (" + RooIndustriesJobChild.Ended(writer, reading) + ")";
                         throw exited ? new IOException(missed) : new TimeoutException(missed);
                     }
                     var ready = Read("ready");
                     if (!ready.StartsWith("ready ", StringComparison.Ordinal))
-                        throw new InvalidOperationException("Governor writer printed " + ready + " instead of ready (" + DataRootHarness.Ended(writer) + ").");
+                        throw new InvalidOperationException("Governor writer printed " + ready + " instead of ready (" + RooIndustriesJobChild.Ended(writer) + ").");
                     string? outcome;
                     var threadId = int.Parse(ready[6..]);
                     using (var image = ReplaceRaceChecks.Image(path, duration, hold: true))
@@ -607,7 +607,7 @@ static class WriterCutChecks
         var attached = false;
         try
         {
-            var ready = DataRootHarness.Line(child, "The writer", "ready ");
+            var ready = RooIndustriesJobChild.Line(child, "The writer", "ready ");
             var writer = int.Parse(ready[6..]);
             var done = new ManualResetEventSlim();
             string? ended = null;

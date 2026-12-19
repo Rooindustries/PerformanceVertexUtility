@@ -183,7 +183,7 @@ static partial class DataFolderChecks
             try
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                while (!Directory.Exists(root) && !child.HasExited && clock.ElapsedMilliseconds < H.ChildDeadline) Thread.Sleep(10);
+                while (!Directory.Exists(root) && !child.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(10);
                 var paused = Directory.Exists(root) && !child.HasExited;
                 var moved = false;
                 if (paused)
@@ -227,7 +227,7 @@ static partial class DataFolderChecks
             using var child = H.Start(["--marked-root-start", parent, hive], new() { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "repair-" + phase, ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000" });
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var paused = false;
-            while (clock.ElapsedMilliseconds < H.ChildDeadline && !child.HasExited)
+            while (clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline && !child.HasExited)
             {
                 paused = H.Aside(root).Length == 1 && (phase == "moved" ? !Directory.Exists(root) : Directory.Exists(root) && !File.Exists(Path.Combine(root, "data-root-recovery.json")));
                 if (paused)
@@ -238,7 +238,7 @@ static partial class DataFolderChecks
                 }
                 Thread.Sleep(25);
             }
-            check(paused && !child.HasExited, "The actual repair pauses after " + phase + " with its pending receipt durable" + (paused && !child.HasExited ? "" : " (" + H.Ended(child) + ")"));
+            check(paused && !child.HasExited, "The actual repair pauses after " + phase + " with its pending receipt durable" + (paused && !child.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(child) + ")"));
             if (!child.HasExited) { child.Kill(true); child.WaitForExit(10000); }
             var kept = H.Aside(root).Single();
             var restarted = H.Child(["--marked-root-start", parent, hive]);

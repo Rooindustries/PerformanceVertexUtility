@@ -15,7 +15,7 @@ static class PolicyChecks
             var process = Process.Start(start)!;
             try
             {
-                DataRootHarness.Line(process, "The policy fixture", "ready");
+                RooIndustriesJobChild.Line(process, "The policy fixture", "ready");
                 return process;
             }
             catch

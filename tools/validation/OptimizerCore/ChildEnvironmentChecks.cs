@@ -508,7 +508,7 @@ static class ChildEnvironmentChecks
                     runner = RooIndustriesJobChild.Start(start);
                     var watchPath = Path.Combine(session, "watch.json");
                     ProtectedWatchReady? ready = null;
-                    for (var waited = Stopwatch.StartNew(); ready is null && waited.ElapsedMilliseconds < DataRootHarness.ChildDeadline && !runner.HasExited; Thread.Sleep(100))
+                    for (var waited = Stopwatch.StartNew(); ready is null && waited.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline && !runner.HasExited; Thread.Sleep(100))
                         try { if (File.Exists(watchPath)) ready = OperationFiles.Read<ProtectedWatchReady>(watchPath); }
                         catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
                     check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json: " + runner.Output + runner.Error) + ")" : ""));

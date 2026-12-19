@@ -295,10 +295,10 @@ static partial class DataFolderChecks
             OperationFiles.Write(launchPath, new TimerLaunch(OperationOwner.Current(), Guid.NewGuid().ToString("N"), control, assembly, OperationFiles.HashFile(assembly)));
             legacy = H.Start(["--timer-worker", launchPath], new() { ["ROO_INDUSTRIES_TEST_TIMER_CONTROL"] = control, ["ROO_INDUSTRIES_TEST_TIMER_STATE"] = control, ["ROO_INDUSTRIES_TEST_ALLOW_ELEVATED_TIMER_WORKER"] = "1" });
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (!File.Exists(Path.Combine(control, "session.json")) && !legacy.HasExited && clock.ElapsedMilliseconds < H.ChildDeadline) Thread.Sleep(100);
+            while (!File.Exists(Path.Combine(control, "session.json")) && !legacy.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(100);
             Thread.Sleep(1500);
             var started = !legacy.HasExited && File.Exists(Path.Combine(control, "session.json"));
-            check(started, "A timer worker of the earlier layout is running with its state in the old timer folder" + (started ? "" : " (" + H.Ended(legacy) + ")"));
+            check(started, "A timer worker of the earlier layout is running with its state in the old timer folder" + (started ? "" : " (" + RooIndustriesJobChild.Ended(legacy) + ")"));
             Exception? failure = null; var migrated = false;
             try { migrated = PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
             check(failure is null && migrated && PolicyRootSecurity.Problem(root, DataFolder.Kind) is null, "The first migration completes with the earlier timer worker running: " + failure?.Message);

@@ -415,7 +415,7 @@ static partial class DataFolderChecks
                 ["ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE"] = signal + ".continue"
             };
             child = H.Job(["--child-secure-data", root], env);
-            if (!H.Reached(reached, child.Process))
+            if (!RooIndustriesJobChild.Reached(reached, child.Process))
             {
                 if (!child.HasExited) child.Stop("The move did not reach " + label);
                 child.Finish(10000, "The move at " + label);
@@ -592,10 +592,10 @@ static partial class DataFolderChecks
                 using var child = H.Start(["--child-secure-data", windowRoot], env);
                 try
                 {
-                    if (!H.Reached(reached, child))
+                    if (!RooIndustriesJobChild.Reached(reached, child))
                     {
                         var running = !child.HasExited;
-                        var missed = "Migration " + (!running && reached.WaitOne(0) ? "exited after reaching " : "did not reach ") + at + " (" + H.Ended(child) + ")";
+                        var missed = "Migration " + (!running && reached.WaitOne(0) ? "exited after reaching " : "did not reach ") + at + " (" + RooIndustriesJobChild.Ended(child) + ")";
                         throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
                     }
                     var marker = PolicyRootSecurity.MarkerName(windowRoot);
