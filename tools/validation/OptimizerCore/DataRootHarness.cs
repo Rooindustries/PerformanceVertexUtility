@@ -172,28 +172,38 @@ static class DataRootHarness
         return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
-    public static bool Reached(WaitHandle ready, Process child, int timeout = ChildDeadline)
+    public static bool Reached(WaitHandle ready, Process child)
     {
         var clock = Stopwatch.StartNew();
         while (!ready.WaitOne(50))
-            if (child.HasExited || clock.ElapsedMilliseconds > timeout) return false;
+            if (child.HasExited || clock.ElapsedMilliseconds > ChildDeadline) return false;
         return !child.HasExited;
     }
 
-    public static string? Line(Process child, string label)
+    public static string Line(Process child, string label, string expected)
     {
         var line = child.StandardOutput.ReadLineAsync();
-        if (line.Wait(ChildDeadline)) return line.Result;
-        child.Kill(true);
-        throw new TimeoutException(label + " did not report within " + ChildDeadline / 1000 + " s, so it was ended.");
+        var reported = line.Wait(ChildDeadline);
+        if (reported && line.Result?.StartsWith(expected, StringComparison.Ordinal) == true) return line.Result;
+        var missed = label + (!reported ? " did not print " + expected.Trim() + " within " + ChildDeadline / 1000 + " s" : line.Result is null ? " closed its output before it printed " + expected.Trim() : " printed something other than " + expected.Trim()) + " (" + Ended(child, line) + ").";
+        throw reported ? new InvalidOperationException(missed) : new TimeoutException(missed);
     }
 
-    public static string Ended(Process child)
+    public static void Ready(RooIndustriesJobChild probe)
+    {
+        var line = probe.ReadLine(ChildDeadline, "The ready probe");
+        if (line == "ready") return;
+        if (!probe.HasExited) probe.Stop("The ready probe printed " + line + " instead of ready");
+        probe.Finish(10000, "The ready probe");
+        throw new InvalidOperationException("The ready probe exited before it was ready (exit " + probe.ExitCode + ": " + (probe.Output + " " + probe.Error).Trim() + ")");
+    }
+
+    public static string Ended(Process child, Task<string?>? line = null)
     {
         var running = !child.HasExited;
         if (running) child.Kill(true);
         var exited = child.WaitForExit(10000);
-        var output = child.StandardOutput.ReadToEndAsync();
+        var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + child.StandardOutput.ReadToEnd(), TaskScheduler.Default);
         var error = child.StartInfo.RedirectStandardError ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
         var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
         return (!exited ? "still running 10 s after it was ended" : running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + said;

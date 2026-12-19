@@ -131,7 +131,7 @@ static class GovernorRestoreChecks
             => " (got " + Priority() + ": " + string.Join(", ", Mine(state).Select(Shown)) + ")";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var state = Governor().Tick();
@@ -228,7 +228,7 @@ static class GovernorRestoreChecks
             + (way is null ? "" : ", its PID given to a process the governor cannot open") + ", its record " + held.Name + ": " + Gone;
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var state = Host(store).Tick();
@@ -281,7 +281,7 @@ static class GovernorRestoreChecks
         var name = "A watched process found ended expires every record it has, the one the app kept changing too";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var host = Host(store);
@@ -319,7 +319,7 @@ static class GovernorRestoreChecks
             + (reused ? " and its PID goes to a process the governor cannot open" : "") + ": the record expires, not a conflict";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var host = Host(store);
@@ -358,7 +358,7 @@ static class GovernorRestoreChecks
             : "The app closes while the governor applies its rule") + ", with the snapshot failing and its PID given to a process the governor cannot open: the record expires, not a conflict";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             if (recheck)
@@ -404,7 +404,7 @@ static class GovernorRestoreChecks
             + " and its PID given to a process the governor cannot open: both records expire";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var mine = Host(store).Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
@@ -444,7 +444,7 @@ static class GovernorRestoreChecks
             + ": the record expires, with no issue and no record for the other control, and stopping reports stopped";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             ProcessControlEngine.Reached = stage =>
@@ -492,7 +492,7 @@ static class GovernorRestoreChecks
                 : "the snapshot still listing the app: nothing is applied and the rule shows an error");
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var entry = ProcessSnapshot.Take()[probe.Id];
@@ -534,7 +534,7 @@ static class GovernorRestoreChecks
             + ", the snapshot listing that PID with another start time: nothing is applied, with no issue and no record left, and stopping reports stopped";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var entry = ProcessSnapshot.Take()[probe.Id];
@@ -582,7 +582,7 @@ static class GovernorRestoreChecks
         FileStream? hold = null;
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var instance = Host(store).Tick().Instances.Single(item => item.Process.ProcessId == probe.Id);
@@ -673,7 +673,7 @@ static class GovernorRestoreChecks
         try
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", fixture);
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             using var stop = Registry.LocalMachine.CreateSubKey(PolicyRootSecurity.StopKey);

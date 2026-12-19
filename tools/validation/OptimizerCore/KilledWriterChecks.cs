@@ -42,7 +42,7 @@ static class KilledWriterChecks
                 using var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started.");
                 try
                 {
-                    if (DataRootHarness.Line(child, "The writer") != "ready") throw new InvalidOperationException("The writer never started (" + DataRootHarness.Ended(child) + ").");
+                    DataRootHarness.Line(child, "The writer", "ready");
                     Thread.Sleep(random.Next(1, 60));
                 }
                 finally { child.Kill(); child.WaitForExit(); }

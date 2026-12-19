@@ -29,7 +29,7 @@ static partial class DataFolderChecks
     {
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
-        probeJob.ReadLine(60000, "The ready probe");
+        H.Ready(probeJob);
         using var lookalike = H.Start(["--timer-worker-fake"]);
         using var fake = H.Start(["--timer-worker-fake", "--timer-worker"]);
         var csrss = Process.GetProcessesByName("csrss").FirstOrDefault()?.Id ?? 4;
@@ -595,7 +595,7 @@ static partial class DataFolderChecks
                     if (!H.Reached(reached, child))
                     {
                         var running = !child.HasExited;
-                        var missed = "Migration " + (reached.WaitOne(0) ? "exited after reaching " : "did not reach ") + at + " (" + H.Ended(child) + ")";
+                        var missed = "Migration " + (!running && reached.WaitOne(0) ? "exited after reaching " : "did not reach ") + at + " (" + H.Ended(child) + ")";
                         throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
                     }
                     var marker = PolicyRootSecurity.MarkerName(windowRoot);

@@ -158,8 +158,8 @@ static class ReplaceRaceChecks
         var process = Process.Start(start)!;
         try
         {
-            var line = DataRootHarness.Line(process, "The image holder");
-            var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing (" + DataRootHarness.Ended(process) + ")";
+            DataRootHarness.Line(process, "The image holder", "mapped");
+            var fault = Replaces(path);
             if (fault is not null) throw new InvalidOperationException("Image mapping failed: " + fault);
             var holder = new Holder(process);
             if (!hold) holder.Release();

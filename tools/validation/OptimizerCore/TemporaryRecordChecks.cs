@@ -15,7 +15,7 @@ static class TemporaryRecordChecks
         var probe = probeJob.Process;
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             var engine = new ProcessControlEngine(_ => false);
             (string Preview, string Hash, string Journal) Review(string folder, string priority)
             {

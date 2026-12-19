@@ -77,7 +77,7 @@ static class SealSwapChecks
         }
         finally
         {
-            if (child is { HasExited: false }) { child.Kill(true); child.WaitForExit(); }
+            if (child is { HasExited: false }) { child.Kill(true); if (!child.WaitForExit(10000)) throw new TimeoutException("The migration at " + at + " did not exit, so the fixture is kept."); }
             child?.Dispose();
             H.Forget(root);
             H.Delete(root);
