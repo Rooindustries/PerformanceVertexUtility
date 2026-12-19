@@ -160,7 +160,8 @@ static class TemporaryRecordChecks
         finally
         {
             if (!probe.HasExited) probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The probe did not exit 10 s after it was ended");
+
             if (Directory.Exists(parent)) Directory.Delete(parent, true);
             using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             var marker = PolicyRootSecurity.MarkerName(store.Root);

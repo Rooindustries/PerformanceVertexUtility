@@ -169,7 +169,8 @@ function Invoke-CimMethod {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command }) start.ArgumentList.Add(argument);
         using var process = RooIndustriesJobChild.Start(start);
-        process.Finish(120000, "Windows PowerShell running " + command);
+        process.Finish(RooIndustriesJobChild.ChildDeadline, "Windows PowerShell running " + command);
+
         if (process.ExitCode != 0) throw new IOException("Windows PowerShell failed: " + command + ": " + process.Error.Trim());
         return process.Output.Trim();
     }

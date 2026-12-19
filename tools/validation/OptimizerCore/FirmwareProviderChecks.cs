@@ -24,7 +24,8 @@ static class FirmwareProviderChecks
                     try { provider.Export(directory); } catch (InvalidOperationException error) { blocked = error.Message.Contains("Another SCEWIN operation"); }
                     check(blocked && !File.Exists(Path.Combine(directory, "calls.log")), "An existing helper process prevents a second adapter command, including after an interrupted app session");
                 }
-                finally { if (!held.HasExited) held.Kill(); held.WaitForExit(); }
+                finally { if (!held.HasExited) held.Kill(); if (!held.WaitForExit(10000)) throw new TimeoutException("The held firmware helper did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(held) + ")."); }
+
             }
             var identity = provider.ReadIdentity();
             check(!string.IsNullOrWhiteSpace(identity.Board) && !string.IsNullOrWhiteSpace(identity.Bios), "The Windows adapter reads actual motherboard and BIOS identity");
