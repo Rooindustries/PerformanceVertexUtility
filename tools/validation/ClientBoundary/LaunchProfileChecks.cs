@@ -501,7 +501,8 @@ static class LaunchProfileChecks
                 }
                 finally
                 {
-                    watching.Cancel();
+                    try { watching.Cancel(); }
+                    catch (Exception error) when (folderFailure is not null) { throw new AggregateException("The background check failed and its watcher was not cancelled.", folderFailure, error); }
                     try
                     {
                         var reset = folder.GetAccessControl(AccessControlSections.Access);

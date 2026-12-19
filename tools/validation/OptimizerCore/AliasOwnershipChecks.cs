@@ -84,16 +84,16 @@ static class AliasOwnershipChecks
         }
         finally
         {
+            var cleanupFailures = new List<Exception>();
             try
             {
                 if (linked) Directory.Delete(parent);
                 else if (!renamed) Directory.Delete(parent, true);
-                if (renamed) Directory.Delete(moved, true);
             }
-            catch (Exception error) when (parentRenameProbeFailure is not null)
-            {
-                throw new AggregateException("The alias ownership checks failed and their cleanup was not complete.", parentRenameProbeFailure, error);
-            }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            try { if (renamed) Directory.Delete(moved, true); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            if (cleanupFailures.Count != 0) throw new AggregateException("The alias ownership checks" + (parentRenameProbeFailure is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), parentRenameProbeFailure is null ? cleanupFailures : cleanupFailures.Prepend(parentRenameProbeFailure));
         }
     }
 

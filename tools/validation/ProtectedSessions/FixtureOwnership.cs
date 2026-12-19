@@ -314,14 +314,29 @@ static class StandardFixtureHolder
         File.WriteAllText(script, probe+"@\"" + dotnet + "\" \"" + dll + "\" --hold-lock \"" + path + "\" \"" + ready + "\" \"" + stop + "\"\r\n");
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, Arguments = "/trustlevel:0x20000 \"cmd.exe /d /c \"" + script + "\"\"" };
         using var starter = Process.Start(info) ?? throw new InvalidOperationException("runas did not start"); using var owned = Owned(); var output = starter.StandardOutput.ReadToEndAsync(); var errors = starter.StandardError.ReadToEndAsync();
-        var watch = Stopwatch.StartNew(); FixtureProcess held; try { while (!File.Exists(ready) && !(starter.HasExited && starter.ExitCode != 0) && watch.Elapsed.TotalSeconds < seconds) Thread.Sleep(100); if (!File.Exists(ready)) throw new TimeoutException("The standard-token lock holder did not start within " + seconds + " s; runas " + (starter.HasExited ? "exit " + starter.ExitCode + " " + (Task.WaitAll([output, errors], 10000) ? output.Result + errors.Result : "its output stayed open for 10 s") : "is still running")); held = FixtureProcess.Ready(ready, dotnet, [dll, "--hold-lock", path, ready, stop], false, evidence); owned?.Stop(); }
-        catch (Exception error)
+        var watch = Stopwatch.StartNew(); FixtureProcess? held = null; Exception? startFailure = null;
+        try
         {
-            try { FixtureScope.Finish(() => owned?.Stop(), () => SignalStop(directory)); }
-            catch (Exception cleanup) { throw new AggregateException("The standard-token lock holder did not start and its cleanup was not complete.", error, cleanup); }
-            throw;
+            while (!File.Exists(ready) && !(starter.HasExited && starter.ExitCode != 0) && watch.Elapsed.TotalSeconds < seconds) Thread.Sleep(100);
+            if (!File.Exists(ready))
+            {
+                var runas = starter.HasExited ? "exit " + starter.ExitCode + " " + (Task.WaitAll([output, errors], 10000) ? output.Result + errors.Result : "its output stayed open for 10 s") : "is still running";
+                if (starter.HasExited && starter.ExitCode != 0) throw new InvalidOperationException("The standard-token lock holder did not start: runas " + runas);
+                throw new TimeoutException("The standard-token lock holder did not start within " + seconds + " s; runas " + runas);
+            }
+            held = FixtureProcess.Ready(ready, dotnet, [dll, "--hold-lock", path, ready, stop], false, evidence);
+            owned?.Stop();
+            return held;
         }
-        return held;
+        catch (Exception error) { startFailure = error; throw; }
+        finally
+        {
+            if (startFailure is not null)
+            {
+                try { FixtureScope.Finish(() => owned?.Stop(), () => SignalStop(directory), () => { if (held is not null && !held.Wait(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The standard-token lock holder is still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s; evidence retained."); }, () => held?.Dispose()); }
+                catch (Exception cleanup) { throw new AggregateException("The standard-token lock holder did not start and its cleanup was not complete.", startFailure, cleanup); }
+            }
+        }
         FixtureProcess? Owned() { try { return FixtureProcess.Started(starter, evidence); } catch (FixtureExitedException) { return null; } }
     }
 }

@@ -132,7 +132,7 @@ static class PublicationAccessChecks
         acl.AddAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
         var root = new DirectoryInfo(Path.Combine(folder, "custom"));
         root.Create(acl);
-        Exception? customRootFailure2 = null;
+        Exception? customRootTestFailure = null;
         try
         {
             Publication.Record(root.FullName, Publication.Classify(root.FullName));
@@ -179,7 +179,7 @@ static class PublicationAccessChecks
         }
         catch (Exception error)
         {
-            customRootFailure2 = error;
+            customRootTestFailure = error;
             throw;
         }
         finally
@@ -188,9 +188,9 @@ static class PublicationAccessChecks
             {
                 Directory.Delete(root.FullName, true);
             }
-            catch (Exception error) when (customRootFailure2 is not null)
+            catch (Exception error) when (customRootTestFailure is not null)
             {
-                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", customRootFailure2, error);
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", customRootTestFailure, error);
             }
         }
     }

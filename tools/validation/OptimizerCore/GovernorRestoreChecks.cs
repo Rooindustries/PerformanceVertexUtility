@@ -240,7 +240,7 @@ static class GovernorRestoreChecks
         var probe = probeJob.Process;
         var name = (way is null ? Closed : way + " on a fresh worker, the app closed") + (listed ? ", still listed" : ", already gone")
             + (way is null ? "" : ", its PID given to a process the governor cannot open") + ", its record " + held.Name + ": " + Gone;
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -277,7 +277,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -288,9 +288,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -302,7 +302,7 @@ static class GovernorRestoreChecks
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
         var name = "A watched process found ended expires every record it has, the one the app kept changing too";
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -324,7 +324,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -334,9 +334,9 @@ static class GovernorRestoreChecks
                 ProcessSnapshot.Taken = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -349,7 +349,7 @@ static class GovernorRestoreChecks
         var name = (removal ? "Rule removal" : "Stopping the governor")
             + (opened ? ", the process exits right after its restore opens it" : ", the process exits while its restore reads it")
             + (reused ? " and its PID goes to a process the governor cannot open" : "") + ": the record expires, not a conflict";
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -372,7 +372,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -383,9 +383,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -397,7 +397,7 @@ static class GovernorRestoreChecks
         var probe = probeJob.Process;
         var name = (recheck ? "A fresh worker checks a record whose restore stopped after its intent, and the app closes during the check"
             : "The app closes while the governor applies its rule") + ", with the snapshot failing and its PID given to a process the governor cannot open: the record expires, not a conflict";
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -425,7 +425,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -437,9 +437,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -452,7 +452,7 @@ static class GovernorRestoreChecks
         var probe = probeJob.Process;
         var name = "Stopping the governor on a fresh worker, one of the app's two records saved expired, the app closed, the snapshot failing"
             + " and its PID given to a process the governor cannot open: both records expire";
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -475,7 +475,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -486,9 +486,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -501,7 +501,7 @@ static class GovernorRestoreChecks
         var probe = probeJob.Process;
         var name = "The app closes while the governor " + (reconcile ? "restores the first of its rule's two controls after another program changed it during the apply, with the snapshot failing" : "applies the first of its rule's two controls")
             + ": the record expires, with no issue and no record for the other control, and stopping reports stopped";
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -532,7 +532,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -543,9 +543,9 @@ static class GovernorRestoreChecks
                 ProcessSnapshot.Taken = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -558,7 +558,7 @@ static class GovernorRestoreChecks
         var name = "The governor previews the app's rule and its PID reads as another process, "
             + (closed ? "the snapshot listing that PID with another start time: nothing is applied, with no issue, and stopping reports stopped"
                 : "the snapshot still listing the app: nothing is applied and the rule shows an error");
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -581,7 +581,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -592,9 +592,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -609,7 +609,7 @@ static class GovernorRestoreChecks
             + (applying ? "both of its rule's controls and its PID goes to a process the governor cannot open before the first is applied"
                 : "the first of its rule's two controls and its PID reads as another process for the second")
             + ", the snapshot listing that PID with another start time: nothing is applied, with no issue and no record left, and stopping reports stopped";
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -638,7 +638,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -650,9 +650,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -666,7 +666,7 @@ static class GovernorRestoreChecks
             + (live ? ", the app still running and the snapshot listing its PID with the same start time: the record stays in conflict, never expired"
                 : ", the app closed and the snapshot listing its PID with another start time, a process the governor cannot open: the record expires, not a conflict");
         FileStream? hold = null;
-        Exception? cleanupFailure = null;
+        Exception? scenarioFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -693,7 +693,7 @@ static class GovernorRestoreChecks
         }
         catch (Exception error)
         {
-            cleanupFailure = error;
+            scenarioFailure = error;
             check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
         }
         finally
@@ -705,9 +705,9 @@ static class GovernorRestoreChecks
                 ProcessPolicyStore.ReusedPid = null;
                 Clean(store, probe, rule);
             }
-            catch (Exception error) when (cleanupFailure is not null)
+            catch (Exception error) when (scenarioFailure is not null)
             {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", cleanupFailure, error);
+                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", scenarioFailure, error);
             }
         }
     }
@@ -910,15 +910,12 @@ static class GovernorRestoreChecks
         }
         finally
         {
-            try
-            {
-                Clean(store, probe, rule);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previous);
-            }
-            catch (Exception error) when (stoppingFailure2 is not null)
-            {
-                throw new AggregateException("The governor restore checks failed and their cleanup was not complete.", stoppingFailure2, error);
-            }
+            var cleanupFailures = new List<Exception>();
+            try { Clean(store, probe, rule); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            try { Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previous); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            if (cleanupFailures.Count != 0) throw new AggregateException("The governor restore checks" + (stoppingFailure2 is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), stoppingFailure2 is null ? cleanupFailures : cleanupFailures.Prepend(stoppingFailure2));
         }
     }
 #endif

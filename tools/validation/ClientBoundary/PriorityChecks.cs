@@ -85,13 +85,12 @@ static class PriorityChecks
             while (victim is null && DateTime.UtcNow < deadline && attempts < 300)
             {
                 attempts++;
-                var candidate = Sleeper();
+                var candidate = Sleeper(); live.Add(candidate);
                 if (candidate.Id == goneId) victim = candidate; else Stop(candidate);
             }
             if (victim is null) Console.WriteLine("NOTE no process received the registered id after " + attempts + " starts, so the reuse check ran without a reused id");
             else
             {
-                live.Add(victim);
                 victim.PriorityClass = ProcessPriorityClass.Idle;
                 reused.Raise();
                 victim.Refresh();

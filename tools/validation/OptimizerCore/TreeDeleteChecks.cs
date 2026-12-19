@@ -201,6 +201,7 @@ static class TreeDeleteChecks
         }
         finally
         {
+            var cleanupFailures = new List<Exception>();
             try
             {
                 TestStorage.DeleteStep = null;
@@ -210,12 +211,11 @@ static class TreeDeleteChecks
                     security.RemoveAccessRuleSpecific(deny);
                     new DirectoryInfo(denied).SetAccessControl(security);
                 }
-                FileLease.DeleteTree(root);
             }
-            catch (Exception error) when (runFailure is not null)
-            {
-                throw new AggregateException("The tree delete checks failed and their cleanup was not complete.", runFailure, error);
-            }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            try { FileLease.DeleteTree(root); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            if (cleanupFailures.Count != 0) throw new AggregateException("The tree delete checks" + (runFailure is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), runFailure is null ? cleanupFailures : cleanupFailures.Prepend(runFailure));
         }
     }
 

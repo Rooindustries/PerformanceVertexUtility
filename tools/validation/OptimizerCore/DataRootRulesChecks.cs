@@ -141,15 +141,14 @@ static partial class DataFolderChecks
         }
         finally
         {
-            try
-            {
-                H.Forget(legacy, current, linked);
-                H.Delete(selection, junctioned, target); H.Sweep(id);
-            }
-            catch (Exception error) when (legacyPlantedFailure is not null)
-            {
-                throw new AggregateException("The data root rules checks failed and their cleanup was not complete.", legacyPlantedFailure, error);
-            }
+            var cleanupFailures = new List<Exception>();
+            try { H.Forget(legacy, current, linked); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            try { H.Delete(selection, junctioned, target); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            try { H.Sweep(id); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            if (cleanupFailures.Count != 0) throw new AggregateException("The data root rules checks" + (legacyPlantedFailure is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), legacyPlantedFailure is null ? cleanupFailures : cleanupFailures.Prepend(legacyPlantedFailure));
         }
     }
 
@@ -245,15 +244,12 @@ static partial class DataFolderChecks
         }
         finally
         {
-            try
-            {
-                File.Delete(file);
-                if (Directory.Exists(folder)) Directory.Delete(folder, true);
-            }
-            catch (Exception error) when (externalPathFailure is not null)
-            {
-                throw new AggregateException("The data root rules checks failed and their cleanup was not complete.", externalPathFailure, error);
-            }
+            var cleanupFailures = new List<Exception>();
+            try { File.Delete(file); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            if (cleanupFailures.Count != 0) throw new AggregateException("The data root rules checks" + (externalPathFailure is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), externalPathFailure is null ? cleanupFailures : cleanupFailures.Prepend(externalPathFailure));
         }
     }
 

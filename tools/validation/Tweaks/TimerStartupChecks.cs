@@ -244,7 +244,7 @@ static class TimerStartupChecks
                     Finished(registered, 10, requireScriptExit: false);
                 }
                 catch (Exception error) { leftovers.Add(error); }
-                finally { Marshal.FinalReleaseComObject(registered); }
+                finally { try { Marshal.FinalReleaseComObject(registered); } catch (Exception error) { leftovers.Add(error); } }
             }
             try { var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
             try { Marshal.FinalReleaseComObject(scheduler); } catch (Exception error) { leftovers.Add(error); }

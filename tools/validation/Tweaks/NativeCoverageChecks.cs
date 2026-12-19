@@ -75,14 +75,17 @@ static class NativeCoverageChecks
             }
             finally
             {
+                var cleanupFailures = new List<Exception>();
                 try
                 {
                     ControlExecution.Rollback(plan, attempted, store);
                     check(store.Read(address).Same(before), "Native " + address.Kind + "/" + address.Property + " restores its captured configuration");
                     if (address.Kind == "mitigations") check(RtlQueryImageMitigationPolicy(null, 1, 0, new ulong[3], 24) == unchecked((int)0xc0000034), "Windows independently confirms the original ASLR policy absence after restore");
-                    Directory.Delete(directory, true);
                 }
-                catch (Exception error) when (rollbackFailure is not null) { throw new AggregateException("The native checks failed and their cleanup was not complete.", rollbackFailure, error); }
+                catch (Exception error) { cleanupFailures.Add(error); }
+                try { Directory.Delete(directory, true); }
+                catch (Exception error) { cleanupFailures.Add(error); }
+                if (cleanupFailures.Count != 0) throw new AggregateException("The native checks" + (rollbackFailure is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), rollbackFailure is null ? cleanupFailures : cleanupFailures.Prepend(rollbackFailure));
             }
         }
         if (request.StartAt == "")

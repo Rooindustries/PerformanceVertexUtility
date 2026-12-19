@@ -223,7 +223,7 @@ static partial class DataFolderChecks
         Directory.CreateDirectory(parent); Directory.CreateDirectory(victim);
         File.WriteAllText(Path.Combine(victim, "keep.txt"), "unrelated target bytes");
         var security = new DirectoryInfo(victim).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All);
-        Exception? repairPathSwapFailure2 = null;
+        Exception? repairPathTestFailure = null;
         try
         {
             using (var isolated = new DataRootPrivateHive(hive)) PolicyRootSecurity.Secure(root, DataFolder.Kind);
@@ -271,7 +271,7 @@ static partial class DataFolderChecks
         }
         catch (Exception error)
         {
-            repairPathSwapFailure2 = error;
+            repairPathTestFailure = error;
             throw;
         }
         finally
@@ -280,9 +280,9 @@ static partial class DataFolderChecks
             {
                 H.Delete(parent);
             }
-            catch (Exception error) when (repairPathSwapFailure2 is not null)
+            catch (Exception error) when (repairPathTestFailure is not null)
             {
-                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", repairPathSwapFailure2, error);
+                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", repairPathTestFailure, error);
             }
         }
         check(!Directory.Exists(parent), "The repair namespace fixture and private registry hive are removed");

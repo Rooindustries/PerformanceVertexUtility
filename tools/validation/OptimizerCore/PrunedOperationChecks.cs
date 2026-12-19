@@ -50,17 +50,17 @@ static class PrunedOperationChecks
         }
         finally
         {
+            var cleanupFailures = new List<Exception>();
+            try { if (Directory.Exists(parent)) Directory.Delete(parent, true); }
+            catch (Exception error) { cleanupFailures.Add(error); }
             try
             {
-                if (Directory.Exists(parent)) Directory.Delete(parent, true);
                 using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
                 markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
             }
-            catch (Exception error) when (runFailure is not null)
-            {
-                throw new AggregateException("The pruned operation checks failed and their cleanup was not complete.", runFailure, error);
-            }
+            catch (Exception error) { cleanupFailures.Add(error); }
+            if (cleanupFailures.Count != 0) throw new AggregateException("The pruned operation checks" + (runFailure is null ? " cleanup was not complete." : " failed and their cleanup was not complete."), runFailure is null ? cleanupFailures : cleanupFailures.Prepend(runFailure));
         }
         foreach (var failure in failures) Console.WriteLine(failure);
         Console.WriteLine("Pruned operation orders: " + orders);

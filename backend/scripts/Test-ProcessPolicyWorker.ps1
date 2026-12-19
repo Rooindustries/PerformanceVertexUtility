@@ -78,16 +78,16 @@ function Start-Probe([string]$Name='RooIndustriesGovernorProbe.exe') {
 function Invoke-Cleanup($Original,[scriptblock]$Cleanup){
     try {& $Cleanup} catch {
         if($null -eq $Original){throw}
-        Write-Output ('Cleanup: '+$_.Exception.Message)
+        Write-Warning ('Cleanup: '+$_.Exception.Message)
     }
 }
 
 function Wait-Until([scriptblock]$Condition,[double]$Seconds,[int]$PollMilliseconds=50){
-    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $clock=[Diagnostics.Stopwatch]::StartNew();$lastError=$null
     while($true){
-        $met=[bool](& $Condition)
+        $met=$false;try {$met=[bool](& $Condition)} catch {$lastError=$_}
         if($met){break}
-        if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null}
+        if($clock.Elapsed.TotalSeconds -ge $Seconds){if($lastError){throw ('The wait timed out after '+$Seconds+' s; its last condition error: '+$lastError.Exception.Message)};return $null}
         Start-Sleep -Milliseconds $PollMilliseconds
     }
     return $clock.Elapsed.TotalSeconds
@@ -140,15 +140,15 @@ function Format-CpuWindow($Start,[Diagnostics.Process]$Governor){
     return ' Governor threads (id=s): '+($threads -join ', ')+'; governor age '+[Math]::Round(((Get-Date)-$Governor.StartTime).TotalSeconds,1)+' s; host CPU busy '+[Math]::Round(100*($total-($end.Idle-$Start.Idle))/[Math]::Max($total,1),1)+' %; top other processes (name pid s): '+($others -join ', ')+'.'
 }
 function Wait-Governor([string]$Missed,[scriptblock]$Condition,[Diagnostics.Process]$Governor){
-    $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew()
+    $Governor.Refresh();$start=$Governor.TotalProcessorTime;$clock=[Diagnostics.Stopwatch]::StartNew();$lastError=$null
     $sample=try {Get-CpuSample $Governor} catch {$_}
     while($true){
-        $met=[bool](& $Condition)
+        $met=$false;try {$met=[bool](& $Condition)} catch {$lastError=$_}
         $Governor.Refresh();$used=($Governor.TotalProcessorTime-$start).TotalSeconds;$wall=$clock.Elapsed.TotalSeconds
         $limit=if($used -ge 1){'its 1 s governor processor-time budget'}elseif($wall -ge 30){'its 30 s wall-clock cap'}
         if($limit){
             $detail=if($used -ge 1){try {Format-CpuWindow $sample $Governor} catch {' CPU diagnostics failed: '+$_.Exception.Message}}
-            throw ($Missed+' after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($used,2)+' s of governor processor time, past '+$limit+'.'+$detail)
+            throw ($Missed+' after '+[Math]::Round($wall,1)+' s of wall clock and '+[Math]::Round($used,2)+' s of governor processor time, past '+$limit+'.'+$detail+$(if($lastError){' Its last condition error: '+$lastError.Exception.Message}))
         }
         if($met){return $wall}
         Start-Sleep -Milliseconds 50
@@ -487,10 +487,12 @@ try {
                 $linkedRefused=[pscustomobject]@{exit=$LASTEXITCODE;result=$text|ConvertFrom-Json
                     treeUnchanged=(Test-TreeUnchanged $treeBefore (Get-TreeState))
                 }
-            } catch {$linkedRotateFailure=$_;throw} finally {Invoke-Cleanup $linkedRotateFailure {
-                if(Test-Path -LiteralPath $logs){Move-Item -LiteralPath $logs -Destination $elsewhere}
-                Move-Item -LiteralPath $keptLogs -Destination $logs
-            }}
+            } catch {$linkedRotateFailure=$_;throw} finally {
+                $linkedRestoreProblems=@()
+                try {if(Test-Path -LiteralPath $logs){Move-Item -LiteralPath $logs -Destination $elsewhere}} catch {$linkedRestoreProblems+=$_}
+                try {Move-Item -LiteralPath $keptLogs -Destination $logs} catch {$linkedRestoreProblems+=$_}
+                if($linkedRestoreProblems){Invoke-Cleanup $linkedRotateFailure {throw (($linkedRestoreProblems|ForEach-Object {$_.Exception.Message}) -join '; ')}}
+            }
             Note 'refusedStartLinkedParent' ([ordered]@{exit=$linkedRefused.exit;message=$linkedRefused.result.error.type;treeUnchanged=$linkedRefused.treeUnchanged})
             Assert ($linkedRefused.exit -eq 2 -and $linkedRefused.result.error.message -like '*has no protection record*' -and $linkedRefused.treeUnchanged) 'A refused governor reached through a link above its rules folder that this user owns exits with code 2 and neither writes nor rotates its full log'
             $markers.SetValue($linkedMarker,$savedMarker,[Microsoft.Win32.RegistryValueKind]::String)
@@ -1077,7 +1079,12 @@ try {[IO.File]::WriteAllText('LEGACY\rules\note.txt','x');$r='allowed'} catch {$
     if($fixtures){$cleared=Wait-Until {Remove-Item -LiteralPath $fixtures -Force -ErrorAction SilentlyContinue;@($fixtures|Where-Object {Test-Path -LiteralPath $_}).Count -eq 0} 30 500}
     if($fixtures -and $null -eq $cleared){$cleanupProblems.Add('could not remove '+($fixtures -join ', '))}
     foreach($problem in $cleanupProblems){Write-Output ('Cleanup: '+$problem)}
-    if($moved -and (Test-Path -LiteralPath $moved)){Invoke-Cleanup $mainFailure {if(Test-Path -LiteralPath $policyRoot){Remove-Item -LiteralPath $policyRoot -Recurse -Force};[IO.Directory]::Move($moved,$policyRoot)}}
+    if($moved -and (Test-Path -LiteralPath $moved)){
+        $restoreProblems=@()
+        try {if(Test-Path -LiteralPath $policyRoot){Remove-Item -LiteralPath $policyRoot -Recurse -Force}} catch {$restoreProblems+=$_}
+        try {[IO.Directory]::Move($moved,$policyRoot)} catch {$restoreProblems+=$_}
+        if($restoreProblems){Invoke-Cleanup $mainFailure {throw (($restoreProblems|ForEach-Object {$_.Exception.Message}) -join '; ')}}
+    }
     if(Test-Path -LiteralPath (Join-Path $hostDirectory 'Optimizer.Host.dll')){
         if($resilienceRuleId){
             try {Core 'rule-delete' @{ruleId=$resilienceRuleId}|Out-Null}
