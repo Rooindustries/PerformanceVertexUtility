@@ -190,11 +190,14 @@ static class DataRootHarness
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         var system = Environment.SystemDirectory;
         var (exit, output) = Run(Path.Combine(system, "runas.exe"), "/trustlevel:0x20000 \"" + Path.Combine(system, "conhost.exe") + " --headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded + "\"", 30000);
-        for (var index = 0; index < 150 && !File.Exists(result); index++) Thread.Sleep(200);
-        Thread.Sleep(400);
-        if (!File.Exists(result)) throw new InvalidOperationException("The standard-token helper did not report (runas exit " + exit + "): " + output);
-        var text = File.ReadAllText(result).Trim();
+        var clock = Stopwatch.StartNew();
+        string? text = null;
+        while (text is null && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline)
+            try { using var reader = new StreamReader(new FileStream(result, FileMode.Open, FileAccess.Read, FileShare.None)); text = reader.ReadToEnd().Trim(); }
+            catch (IOException) { Thread.Sleep(200); }
+        if (text is null) throw new InvalidOperationException("The standard-token helper did not report within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (runas exit " + exit + "): " + output);
         File.Delete(result);
+
         return text;
     }
 

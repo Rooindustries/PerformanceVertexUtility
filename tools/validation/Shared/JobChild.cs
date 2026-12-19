@@ -268,9 +268,9 @@ public sealed class RooIndustriesJobChild : IDisposable
         }
     }
 
-#if NETCOREAPP
     public const int ChildDeadline = 180000;
 
+#if NETCOREAPP
     public static bool Reached(WaitHandle ready, Process child)
     {
         var clock = Stopwatch.StartNew();
@@ -331,7 +331,8 @@ public sealed class RooIndustriesJobChild : IDisposable
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The console helper could not query the suite job.");
             sender.Input.WriteLine(query.ToInt64());
             sender.Input.Close();
-            if (!sender.TryFinish(10000)) throw new TimeoutException("The console helper did not finish in 10 seconds.");
+            if (!sender.TryFinish(ChildDeadline)) throw new TimeoutException("The console helper did not finish in " + ChildDeadline / 1000 + " seconds: " + (sender.Output + " " + sender.Error).Trim());
+
             if (sender.ExitCode != 0) throw new IOException("The console helper failed: " + sender.Error);
         }
     }
