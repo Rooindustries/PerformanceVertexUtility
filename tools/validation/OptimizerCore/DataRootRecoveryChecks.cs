@@ -239,7 +239,7 @@ static partial class DataFolderChecks
                 Thread.Sleep(25);
             }
             check(paused && !child.HasExited, "The actual repair pauses after " + phase + " with its pending receipt durable" + (paused && !child.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(child) + ")"));
-            if (!child.HasExited) { child.Kill(true); child.WaitForExit(10000); }
+            if (!child.HasExited) { child.Kill(true); if (!child.WaitForExit(10000)) throw new TimeoutException("The paused repair did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(child) + ")"); }
             var kept = H.Aside(root).Single();
             var restarted = H.Child(["--marked-root-start", parent, hive]);
             check(restarted.Exit == 0 && File.ReadAllText(Path.Combine(root, "data-root-recovery.json")).Contains(kept.Replace("\\", "\\\\"), StringComparison.OrdinalIgnoreCase), "After killing the actual repair at " + phase + ", restart reports the exact kept path");

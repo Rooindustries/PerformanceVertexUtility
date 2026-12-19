@@ -45,7 +45,7 @@ static class KilledWriterChecks
                     RooIndustriesJobChild.Line(child, "The writer", "ready");
                     Thread.Sleep(random.Next(1, 60));
                 }
-                finally { child.Kill(); child.WaitForExit(10000); }
+                finally { child.Kill(); if (!child.WaitForExit(10000)) throw new TimeoutException("The killed writer did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(child) + ")"); }
                 kills++;
                 try
                 {

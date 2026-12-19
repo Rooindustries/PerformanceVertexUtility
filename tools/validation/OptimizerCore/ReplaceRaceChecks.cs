@@ -141,7 +141,7 @@ static class ReplaceRaceChecks
             if (!process.WaitForExit(10000))
             {
                 process.Kill();
-                if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
+                if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit (" + RooIndustriesJobChild.Ended(process) + ").");
             }
             process.Dispose();
         }
@@ -168,7 +168,7 @@ static class ReplaceRaceChecks
         catch
         {
             process.Kill();
-            if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit.");
+            if (!process.WaitForExit(5000)) throw new TimeoutException("Image holder did not exit (" + RooIndustriesJobChild.Ended(process) + ").");
             process.Dispose();
             throw;
         }

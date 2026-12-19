@@ -51,7 +51,7 @@ static class PolicyChecks
             host.Tick();
             check(first.Instances.Count(instance => instance.Status == "active") == 3 && first.Instances.Select(instance => instance.Field).Distinct().Count() == 3 && Oracle.Gpu(probe.Handle) == gpu, "Repeated policy polling retains one healthy operation per field with the independently observed GPU priority");
             var oldId = probe.Id;
-            probe.Kill(); probe.WaitForExit(); probe.Dispose();
+            probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose();
             probe = StartProbe();
             var relaunchedOriginal = Oracle.Memory(probe.Handle);
             var relaunchedGpu = Oracle.Gpu(probe.Handle);
@@ -99,7 +99,7 @@ static class PolicyChecks
         }
         finally
         {
-            if (probe is not null) { if (!probe.HasExited) probe.Kill(); probe.WaitForExit(); probe.Dispose(); }
+            if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The policy probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); probe.Dispose(); }
             if (Directory.Exists(root)) Directory.Delete(root, true);
             using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
             markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
