@@ -226,7 +226,8 @@ static class GovernorRestoreChecks
 #if GOVERNOR_TEST_HOOKS
             OperationFiles.Listing = null;
 #endif
-            Clean(store, probe, rule);
+            try { Clean(store, probe, rule); }
+            catch (Exception error) { results.Add((false, "the scenario's cleanup failed: " + error.GetType().Name + ": " + error.Message)); }
         }
         return results;
     }

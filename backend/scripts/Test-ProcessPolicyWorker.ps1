@@ -109,8 +109,9 @@ function Start-WorkerProcess([string]$Arguments,$Request,$StartupFailures=$null,
 }
 function Complete-WorkerProcess($Run,[int]$Seconds){
     if(-not $Run.Process.WaitForExit($Seconds*1000)){
-        Reap-WorkerProcess $Run
-        throw ('The policy worker process did not exit within '+$Seconds+' seconds.')
+        $timeout='The policy worker process did not exit within '+$Seconds+' seconds.'
+        Invoke-Cleanup $timeout {Reap-WorkerProcess $Run}
+        throw $timeout
     }
     if(-not $Run.Output.Wait(5000) -or -not $Run.Stderr.Wait(5000)){
         throw 'The policy worker output pipes did not close after exit.'
@@ -358,7 +359,12 @@ try {
                 $readyEvent=[Threading.EventWaitHandle]::new($false,$manual,$boundary+'.ready')
                 $releaseEvent=[Threading.EventWaitHandle]::new($false,$manual,$boundary+'.release')
                 $held=Start-WorkerProcess $workerArguments $null $null $boundary
-                if(-not $readyEvent.WaitOne(15000)){throw 'The refused start never reached the fault boundary.'}
+                $null=Wait-Until {$readyEvent.WaitOne(0) -or $held.Process.HasExited} 15
+                if(-not $readyEvent.WaitOne(0)){
+                    if(-not $held.Process.HasExited){throw 'The refused start never reached the fault boundary within 15 seconds.'}
+                    $ended=Complete-WorkerProcess $held 5
+                    throw ('The refused start exited with code '+$ended.exit+' before it reached the fault boundary: '+$ended.text+' '+$ended.error)
+                }
                 $treeBefore=Get-TreeState;$logBefore=$latin.GetString([IO.File]::ReadAllBytes($log))
                 $releaseEvent.Set()
                 $heldResult=Complete-WorkerProcess $held 30
@@ -416,11 +422,13 @@ try {
             $finished=Complete-WorkerProcess $redirectedRun 30
             $redirected=[pscustomobject]@{exit=$finished.exit;result=$finished.text|ConvertFrom-Json}
         } catch {$redirectedFailure=$_;throw} finally {Invoke-Cleanup $redirectedFailure {
-            try {if($redirectedRun){Reap-WorkerProcess $redirectedRun}}
-            finally {
+            $reapFailure=$null
+            try {if($redirectedRun){Reap-WorkerProcess $redirectedRun}} catch {$reapFailure=$_}
+            Invoke-Cleanup $reapFailure {
                 if(Test-Path -LiteralPath $logs){[IO.Directory]::Delete($logs,$false)}
                 Move-Item -LiteralPath $keptLogs -Destination $logs
             }
+            if($reapFailure){throw $reapFailure}
         }}
         $elsewhereAfter=@(Get-ChildItem -LiteralPath $elsewhere -Force|Sort-Object Name|ForEach-Object {$_.Name+'|'+(Get-FileHash -LiteralPath $_.FullName).Hash}) -join "`n"
         Note 'refusedStartRedirectedLogs' ([ordered]@{exit=$redirected.exit;message=$redirected.result.error.type;elsewhereUnchanged=($elsewhereAfter -eq $elsewhereBefore)})
@@ -441,8 +449,10 @@ try {
             Note 'refusedStartOutsideLocalAppData' ([ordered]@{exit=$outsideRun.exit;message=$outsideRun.result.error.type;items=$outsideItems})
             Assert ($outsideRun.exit -eq 2 -and $outsideRun.result.error.message -like '*has no protection record*' -and ($outsideItems -join '|') -eq '\process-rules') 'A refused governor on a rules folder outside this account''s local app data exits with code 2 and writes no log there'
         } catch {$outsideFailure=$_;throw} finally {Invoke-Cleanup $outsideFailure {
-            try {if($outsideProcess){Reap-WorkerProcess $outsideProcess}}
-            finally {if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}}
+            $reapFailure=$null
+            try {if($outsideProcess){Reap-WorkerProcess $outsideProcess}} catch {$reapFailure=$_}
+            Invoke-Cleanup $reapFailure {if(Test-Path -LiteralPath $outside){Remove-Item -LiteralPath $outside -Recurse -Force}}
+            if($reapFailure){throw $reapFailure}
         }}
         $linked=Join-Path $root ('linked-'+[Guid]::NewGuid().ToString('N'))
         $linkedRoot=Join-Path $linked (Split-Path $policyRoot -Leaf)
@@ -806,8 +816,10 @@ public static class RooIndustriesGovernorDenied {
             Assert ($failed.exit -eq 1 -and $errorType -eq 'UnauthorizedAccessException' -and
                 (Same (Read-Controls $first) $original)) "Restore on $mode failure, exit $($failed.exit) $errorType"
         } catch {$restoreFailure=$_;throw} finally {Invoke-Cleanup $restoreFailure {
-            try {if($failureRun){Reap-WorkerProcess $failureRun}}
-            finally {[IO.File]::SetAttributes($stateFile,$attributes)}
+            $reapFailure=$null
+            try {if($failureRun){Reap-WorkerProcess $failureRun}} catch {$reapFailure=$_}
+            Invoke-Cleanup $reapFailure {[IO.File]::SetAttributes($stateFile,$attributes)}
+            if($reapFailure){throw $reapFailure}
         }}
     }
     $startupRequest=@{
@@ -827,10 +839,11 @@ public static class RooIndustriesGovernorDenied {
         $run=Start-WorkerProcess $startupArguments $startupRequest $case.failures;$caseFailure=$null
         try {
             $seen=Wait-Until {
-                -not $run.Process.HasExited -and @(Get-StartupFailures).Count -ge 2
+                $exited=$run.Process.HasExited
+                @(Get-StartupFailures).Count -ge 2 -or $exited
             } 10
             $continued=$null -ne $seen -and -not $run.Process.HasExited
-            $enforced=$null -ne (Wait-Until {(Same (Read-Controls $first) $wanted) -and -not $run.Process.HasExited} 10)
+            $enforced=($null -ne (Wait-Until {$exited=$run.Process.HasExited;(Same (Read-Controls $first) $wanted) -or $exited} 10)) -and -not $run.Process.HasExited
             $completed=Complete-WorkerProcess $run 15
             $failures=@($completed.text|ConvertFrom-Json)
             $firstSave=@(Get-StartupFailures)
@@ -840,7 +853,7 @@ public static class RooIndustriesGovernorDenied {
             $restored=(Same (Read-Controls $first) $original) -and
                 $status.hostRunning -eq $false -and $status.state.status -eq 'stopped'
             Note ('startupSaveFailure'+$case.name) ([ordered]@{
-                continued=$continued;enforced=$enforced;exit=$completed.exit
+                continued=$continued;enforced=$enforced;exit=$completed.exit;error=$completed.error
                 saveFailures=$firstSave.Count;order=$ordered;restored=$restored
             })
             Assert ($continued -and $enforced -and $completed.exit -eq 0 -and $failures[0].status -eq 'completed' -and
@@ -1000,7 +1013,8 @@ while($clock.Elapsed.TotalSeconds -lt 90){
 }
 @{elevated=([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);seen=@($seen|Select-Object -Unique);rewritten=@($rewritten);passes=$passes;errors=@($errors|Select-Object -First 5)}|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
 '@ @{PARENT=$policyParent;OUT=$watchOutput;READY=$watchReady})
-    if($null -eq (Wait-Until {Test-Path -LiteralPath $watchReady} 60 100)){throw ('The request watcher did not start its scan: '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
+    $null=Wait-Until {$watchEnded=Test-RooIndustriesLimitedEnded $watchLaunch;(Test-Path -LiteralPath $watchReady) -or $watchEnded} 60 100
+    if(-not (Test-Path -LiteralPath $watchReady)){throw ('The request watcher did not start its scan'+$(if($watchLaunch.target -and $watchLaunch.target.HasExited){' (exit '+$watchLaunch.target.ExitCode+')'})+': '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
     $raceRule=$rule.Clone();$raceRule.ruleId=[Guid]::NewGuid().ToString('N');$raceRule.name='Race rule'
     Core 'rule-save' @{rule=$raceRule}|Out-Null
     Worker 'Sync'|Out-Null
@@ -1010,7 +1024,8 @@ while($clock.Elapsed.TotalSeconds -lt 90){
     Worker 'Sync'|Out-Null
     $decoy=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-governor-decoy-'+[Guid]::NewGuid().ToString('N')+'.json')
     [IO.File]::WriteAllText($decoy,'{"policyRoot":"decoy","paused":false}',[Text.UTF8Encoding]::new($false))
-    if($null -eq (Wait-Until {Test-Closed $watchOutput} 150 500)){throw ('The request watcher did not report: '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
+    $null=Wait-Until {$watchEnded=Test-RooIndustriesLimitedEnded $watchLaunch;(Test-Closed $watchOutput) -or $watchEnded} 150 500
+    if(-not (Test-Closed $watchOutput)){throw ('The request watcher did not report'+$(if($watchLaunch.target -and $watchLaunch.target.HasExited){' (exit '+$watchLaunch.target.ExitCode+')'})+': '+(Get-RooIndustriesLimitedSaid $watchLaunch))}
     $decoyText=[IO.File]::ReadAllText($decoy);Remove-Item -LiteralPath $decoy -Force
     $watch=Get-Content -LiteralPath $watchOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Remove-Item -LiteralPath $watchOutput -Force

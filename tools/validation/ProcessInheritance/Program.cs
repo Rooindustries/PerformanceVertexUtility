@@ -74,7 +74,7 @@ static class Fixture
             exit.Set();
             Exception? cleanup = null;
             try { released = launcher.WaitForExit(10000); if (!released) launcher.Kill(); } catch (Exception error) { cleanup = error; }
-            try { Directory.Delete(root, true); } catch (Exception error) { cleanup ??= error; }
+            try { Directory.Delete(root, true); } catch (Exception error) { cleanup = cleanup is null ? error : new AggregateException("The launcher could not be stopped and the fixture folder could not be removed.", cleanup, error); }
             if (cleanup is not null) throw failure is null ? cleanup : new AggregateException("The inheritance checks failed and their cleanup was not complete.", failure, cleanup);
         }
         Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + (released ? "" : "did not exit within 10 s and was ended, ") + "exit " + launcher.ExitCode + ": " + launcher.Output + launcher.Error));

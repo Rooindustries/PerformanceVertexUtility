@@ -168,7 +168,7 @@ function Invoke-CimMethod {
                 if (!parentExisted)
                 {
                     using var parent = Registry.CurrentUser.OpenSubKey(Parent);
-                    if (parent is { SubKeyCount: 0 }) Registry.CurrentUser.DeleteSubKey(Parent, false);
+                    if (parent is { SubKeyCount: 0, ValueCount: 0 }) Registry.CurrentUser.DeleteSubKey(Parent, false);
                 }
                 folder.Delete(true);
             }
@@ -250,6 +250,7 @@ function Invoke-CimMethod {
             try
             {
                 PowerShellControls.Launcher = original;
+                Exception? restoreFailure = null;
                 try
                 {
                     var last = Consent();
@@ -257,15 +258,27 @@ function Invoke-CimMethod {
                     log.Add(new { first, last, final = Consent() });
                     File.WriteAllText(evidence, JsonSerializer.Serialize(log, new JsonSerializerOptions { WriteIndented = true }));
                 }
+                catch (Exception error)
+                {
+                    restoreFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    Registry.CurrentUser.DeleteSubKeyTree(root, false);
-                    if (!parentExisted)
+                    try
                     {
-                        using var parent = Registry.CurrentUser.OpenSubKey(Parent);
-                        if (parent is { SubKeyCount: 0 }) Registry.CurrentUser.DeleteSubKey(Parent, false);
+                        Registry.CurrentUser.DeleteSubKeyTree(root, false);
+                        if (!parentExisted)
+                        {
+                            using var parent = Registry.CurrentUser.OpenSubKey(Parent);
+                            if (parent is { SubKeyCount: 0, ValueCount: 0 }) Registry.CurrentUser.DeleteSubKey(Parent, false);
+                        }
+                        folder.Delete(true);
                     }
-                    folder.Delete(true);
+                    catch (Exception error) when (restoreFailure is not null)
+                    {
+                        throw new AggregateException("The Defender consent could not be put back and the test folder was not removed.", restoreFailure, error);
+                    }
                 }
             }
             catch (Exception error) when (runRealFailure is not null)

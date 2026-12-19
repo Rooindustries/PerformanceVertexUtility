@@ -235,12 +235,13 @@ static partial class DataFolderChecks
                 if (movingSeen || mover.HasExited) break;
                 Thread.Sleep(50);
             }
+            var movingExited = mover.HasExited;
+            if (!movingSeen && movingExited) movingSeen = PolicyRootSecurity.Moving(marker);
             if (!movingSeen)
             {
-                var movingExited = mover.HasExited;
                 if (!movingExited) mover.Kill();
                 check(false, Failure(movingExited
-                    ? "the mover exited before MOVING became visible."
+                    ? "the mover exited before MOVING became visible (exit " + mover.ExitCode + ": " + (mover.Output + " " + mover.Error).Trim() + ")."
                     : "MOVING did not become visible within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, so the still running mover was ended."));
                 return;
             }
@@ -257,12 +258,13 @@ static partial class DataFolderChecks
                 if (ready || mover.HasExited) break;
                 Thread.Sleep(50);
             }
+            var readyExited = mover.HasExited;
+            if (!ready && readyExited) ready = moveReady.WaitOne(0);
             if (!ready)
             {
-                var readyExited = mover.HasExited;
                 if (!readyExited) mover.Kill();
                 check(false, Failure(readyExited
-                    ? "the mover exited before READY at moving."
+                    ? "the mover exited before READY at moving (exit " + mover.ExitCode + ": " + (mover.Output + " " + mover.Error).Trim() + ")."
                     : "the mover did not reach READY at moving within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, so it was ended while still running."));
                 return;
             }

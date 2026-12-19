@@ -341,16 +341,18 @@ static class WriterCutChecks
                     {
                         clock.Restart();
                         writer.StandardInput.WriteLine();
-                        if (!SpinWait.SpinUntil(() =>
+                        var retried = SpinWait.SpinUntil(() =>
                         {
-                            if (writer.HasExited || !Directory.EnumerateFiles(folder, "*.tmp").Any()) return false;
+                            if (writer.HasExited) return true;
+                            if (!Directory.EnumerateFiles(folder, "*.tmp").Any()) return false;
                             writer.Refresh();
                             using var thread = writer.Threads.Cast<ProcessThread>()
                                 .FirstOrDefault(t => t.Id == threadId);
                             return thread is { ThreadState: System.Diagnostics.ThreadState.Wait,
                                 WaitReason: ThreadWaitReason.ExecutionDelay };
-                        }, 10000))
-                            throw new TimeoutException("Governor writer never reached the mapped-file retry (" + RooIndustriesJobChild.Ended(writer) + ").");
+                        }, 10000);
+                        if (writer.HasExited) throw new IOException("Governor writer exited before it reached the mapped-file retry (" + RooIndustriesJobChild.Ended(writer) + ").");
+                        if (!retried) throw new TimeoutException("Governor writer never reached the mapped-file retry (" + RooIndustriesJobChild.Ended(writer) + ").");
                         image.Release();
                         outcome = Read("the mapped-file result");
                         clock.Stop();

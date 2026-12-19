@@ -183,6 +183,7 @@ static class GameSessionChecks
         {
             try
             {
+                Exception? recoveryFailure = null;
                 try
                 {
                     if (review is not null && Directory.Exists(review.SessionRoot))
@@ -192,6 +193,11 @@ static class GameSessionChecks
                         else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
                     }
                 }
+                catch (Exception error)
+                {
+                    recoveryFailure = error;
+                    throw;
+                }
                 finally
                 {
                     var stuck = "";
@@ -199,8 +205,13 @@ static class GameSessionChecks
                     if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
-                    try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0) { stuck += " Removing the launcher copy failed: " + error.Message; }
-                    if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
+                    try { File.Delete(launcherPath); } catch (Exception error) { stuck += " Removing the launcher copy failed: " + error.Message; }
+                    if (stuck.Length != 0)
+                    {
+                        var stuckFailure = new TimeoutException(stuck.Trim());
+                        if (recoveryFailure is null) throw stuckFailure;
+                        throw new AggregateException("The game session could not be stopped or recovered, and the fixture was still running or its copy was not removed.", recoveryFailure, stuckFailure);
+                    }
                 }
                 if (review is not null && Directory.Exists(review.SessionRoot))
                 {

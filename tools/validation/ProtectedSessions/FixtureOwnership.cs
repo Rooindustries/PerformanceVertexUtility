@@ -34,16 +34,25 @@ sealed class FixtureScope
             using var before = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
             if (before?.GetValueNames().Any(name => name.Equals(marker, StringComparison.OrdinalIgnoreCase) || name.Equals(marker + PolicyRootSecurity.ProtectedAtSuffix, StringComparison.OrdinalIgnoreCase)) == true || Directory.Exists(Root) || File.Exists(Root)) throw new InvalidOperationException("Fixture changed before Secure; retained " + evidence);
             var start = DateTime.UtcNow.ToFileTimeUtc(); Save("securing");
+            Exception? securingFailure = null;
             try { if (action is null) OperationsFolder.Secure(Root); else action(); }
+            catch (Exception error) { securingFailure = error; throw; }
             finally
             {
-                using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
-                foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix })
+                try
                 {
-                    if (key?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) != true) continue;
-                    var kind = key.GetValueKind(name); var value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    if (name == marker ? kind != RegistryValueKind.String || !Equals(value, sid) : kind != RegistryValueKind.QWord || value is not long time || time < start || time > DateTime.UtcNow.ToFileTimeUtc()) { Save("marker-conflict", name); throw new InvalidDataException("Unowned fixture marker retained: " + name + "; receipt " + evidence); }
-                    owned[name] = (kind, value!); Save("secured");
+                    using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
+                    foreach (var name in new[] { marker, marker + PolicyRootSecurity.ProtectedAtSuffix })
+                    {
+                        if (key?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) != true) continue;
+                        var kind = key.GetValueKind(name); var value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                        if (name == marker ? kind != RegistryValueKind.String || !Equals(value, sid) : kind != RegistryValueKind.QWord || value is not long time || time < start || time > DateTime.UtcNow.ToFileTimeUtc()) { Save("marker-conflict", name); throw new InvalidDataException("Unowned fixture marker retained: " + name + "; receipt " + evidence); }
+                        owned[name] = (kind, value!); Save("secured");
+                    }
+                }
+                catch (Exception error) when (securingFailure is not null)
+                {
+                    throw new AggregateException("The fixture could not be secured and its marker could not be recorded.", securingFailure, error);
                 }
             }
         }

@@ -45,9 +45,9 @@ static class PriorityChecks
         Exception? failure = null;
         try
         {
-            using var root = Sleeper(); live.Add(root);
-            using var unrelated = Sleeper(); live.Add(unrelated);
-            using var descendant = Child(root);
+            var root = Sleeper(); live.Add(root);
+            var unrelated = Sleeper(); live.Add(unrelated);
+            var descendant = Child(root); live.Add(descendant);
             unrelated.PriorityClass = ProcessPriorityClass.BelowNormal;
             var priority = new BackgroundPriority();
             priority.Register(root);
@@ -64,6 +64,7 @@ static class PriorityChecks
             var later = new BackgroundPriority();
             later.Register(released);
             released.Dispose();
+            live[live.IndexOf(released)] = Process.GetProcessById(releasedId);
             using (var probe = Process.GetProcessById(releasedId)) Check(probe.PriorityClass == ProcessPriorityClass.BelowNormal, "The registered process is still below normal after its Process object is released");
             later.Raise();
             using (var probe = Process.GetProcessById(releasedId)) Check(probe.PriorityClass == ProcessPriorityClass.Normal, "Raising reaches the registered process even after its Process object was released");
@@ -74,6 +75,7 @@ static class PriorityChecks
             var reused = new BackgroundPriority();
             reused.Register(gone);
             Stop(gone);
+            live.Remove(gone);
             gone.Dispose();
             Process? victim = null;
             var attempts = 0;
@@ -95,22 +97,17 @@ static class PriorityChecks
                 Stop(victim);
             }
             var exited = new BackgroundPriority();
-            using (var quick = Sleeper())
-            {
-                exited.Register(quick);
-                Stop(quick);
-                exited.Raise();
-            }
+            var quick = Sleeper(); live.Add(quick);
+            exited.Register(quick);
+            Stop(quick);
+            exited.Raise();
             Check(true, "Raising after the registered process exited changes nothing and does not fail");
             var after = new BackgroundPriority();
             after.Raise();
-            using (var late = Sleeper())
-            {
-                live.Add(late);
-                after.Register(late);
-                Check(late.PriorityClass == ProcessPriorityClass.Normal, "A process registered after the raise stays at normal priority");
-                Stop(late);
-            }
+            var late = Sleeper(); live.Add(late);
+            after.Register(late);
+            Check(late.PriorityClass == ProcessPriorityClass.Normal, "A process registered after the raise stays at normal priority");
+            Stop(late);
         }
         catch (Exception error) { failure = error; throw; }
         finally

@@ -193,7 +193,7 @@ try{
   Check(Shell("schtasks.exe",null,"/Query","/TN",refusedTask).Exit!=0,"A refused session worker still removes its start task");
   Check((Oracle.Affinity(launcher),Oracle.Io(launcher),Oracle.Memory(launcher))==refusedBefore,"A refused session worker applies nothing to the launcher");
  }catch(Exception error){refusedTaskFailure=error;throw;}
- finally{try{Shell("schtasks.exe",null,"/Delete","/TN",refusedTask,"/F");}catch(Exception error) when(refusedTaskFailure is not null){throw new AggregateException("The refused-session check failed and its start task was not removed.",refusedTaskFailure,error);}}
+ finally{try{var deleted=Shell("schtasks.exe",null,"/Delete","/TN",refusedTask,"/F");if(deleted.Exit!=0&&Shell("schtasks.exe",null,"/Query","/TN",refusedTask).Exit==0)throw new InvalidOperationException("The start task could not be removed (exit "+deleted.Exit+"): "+deleted.Output.Trim());}catch(Exception error) when(refusedTaskFailure is not null){throw new AggregateException("The refused-session check failed and its start task was not removed.",refusedTaskFailure,error);}}
  var scheduledRoot=Directory.CreateDirectory(Path.Combine(root,"scheduled-refusal")).FullName;
  var scheduledTask=ProtectedSessions.StartTaskName(scheduledRoot);
  var scheduledMarker=PolicyRootSecurity.MarkerName(scheduledRoot);
@@ -219,10 +219,11 @@ try{
     "A refused scheduled start leaves no task, request, error file or state");
   }catch(Exception error){scheduledFailure=error;throw;}
   finally{
-   try{
-    try{markers.DeleteValue(scheduledMarker,false);}
-    finally{Shell("schtasks.exe",null,"/Delete","/TN",scheduledTask,"/F");}
-   }catch(Exception error) when(scheduledFailure is not null){throw new AggregateException("The scheduled-refusal check failed and its marker or start task was not removed.",scheduledFailure,error);}
+   Exception? removal=null;
+   try{markers.DeleteValue(scheduledMarker,false);}catch(Exception error){removal=error;}
+   try{var deleted=Shell("schtasks.exe",null,"/Delete","/TN",scheduledTask,"/F");if(deleted.Exit!=0&&Shell("schtasks.exe",null,"/Query","/TN",scheduledTask).Exit==0)throw new InvalidOperationException("The start task could not be removed (exit "+deleted.Exit+"): "+deleted.Output.Trim());}
+   catch(Exception error){removal=removal is null?error:new AggregateException("The scheduled-refusal marker and start task could not both be removed.",removal,error);}
+   if(removal is not null){if(scheduledFailure is null)throw removal;throw new AggregateException("The scheduled-refusal check failed and its marker or start task was not removed.",scheduledFailure,removal);}
   }
  }
  var crashPreview=Review("crash");var crashRoot=Path.Combine(root,"session2");worker=Run(crashPreview,crashRoot);Until(()=>File.Exists(Path.Combine(crashRoot,"session.json"))&&State(crashRoot).Status=="armed","Crash-test session did not arm",child:worker);
