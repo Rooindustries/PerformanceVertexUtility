@@ -42,23 +42,23 @@ public sealed partial class OptimizerService
         Process? child = null;
         try
         {
-            if (!ready.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException(action + " did not reach restore-point enumeration.");
+            if (!RooIndustriesJobChild.Reached(ready, owner)) throw new TimeoutException(action + " did not reach restore-point enumeration (" + RooIndustriesJobChild.Ended(owner) + ")");
             child = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(host, "host.pid"))));
             _ = child.SafeHandle;
             if (child.HasExited) throw new InvalidOperationException(action + " ended before its owner.");
             owner.StandardInput.Close();
-            await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            if (!await Task.Run(() => owner.WaitForExit(RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("The host owner did not exit (" + RooIndustriesJobChild.Ended(owner) + ")");
             if (owner.ExitCode != 0) throw new InvalidOperationException("The host owner failed.");
-            if (action == "restore-point-list") return child.WaitForExit(5000);
+            if (action == "restore-point-list") return child.WaitForExit(RooIndustriesJobChild.ChildDeadline);
             if (child.HasExited) return false;
             release.Set();
-            return child.WaitForExit(10000) && OperationFiles.Read<RestorePointPreview>(output).Before.Length == 0;
+            return child.WaitForExit(RooIndustriesJobChild.ChildDeadline) && OperationFiles.Read<RestorePointPreview>(output).Before.Length == 0;
         }
         finally
         {
             release.Set();
             owner.StandardInput.Close();
-            if (child is not null) { child.WaitForExit(10000); child.Dispose(); }
+            if (child is not null) { child.Kill(true); child.Dispose(); }
         }
     }
 
@@ -87,6 +87,7 @@ public sealed partial class OptimizerService
         Task Foreground() => TweakReadAsync(key, TimeSpan.Zero, false, () => Task.FromResult("foreground"));
         if (raise is "before preload" or "on return") await Foreground();
         var priority = default(ProcessPriorityClass);
+        var stuck = false;
         await TweakReadAsync(key, TimeSpan.Zero, true, async () =>
         {
             if (raise == "before start") await Foreground();
@@ -101,15 +102,16 @@ public sealed partial class OptimizerService
                 helper.Refresh();
                 priority = helper.PriorityClass;
                 helper.StandardInput.WriteLine("ready");
-                var child = await helper.StandardOutput.ReadLineAsync();
-                if (child != "Normal") throw new InvalidOperationException($"{key} raised {raise}: helper {priority}, later child {child}.");
-                return "preloaded";
+                RooIndustriesJobChild.Line(helper, $"{key} raised {raise}: helper {priority}, later child", "Normal");
             }
             finally
             {
                 helper.StandardInput.Close();
-                await helper.WaitForExitAsync();
+                stuck = !helper.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+                if (stuck) helper.Kill(true);
             }
+            if (stuck) throw new TimeoutException("The preload helper was still running " + RooIndustriesJobChild.ChildDeadline / 1000 + " s after its input closed and was ended (" + RooIndustriesJobChild.Ended(helper) + ")");
+            return "preloaded";
         });
         return priority;
     }
