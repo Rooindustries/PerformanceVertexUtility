@@ -334,8 +334,9 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
             Write-Output ('FAIL ' + $Label + ' publication run exited ' + $LASTEXITCODE)
         }
     }
-    $arguments = @('--state-volume', (Join-Path $Directory 'cs'), $Label, $permissions)
-    & $DotNetPath run --project $project --configuration Release -- @arguments
+    $stateVolumeBuild = Join-Path $root 'state-volume-build'
+    & $DotNetPath build $project --configuration Release --nologo -v:q -clp:NoSummary --artifacts-path $stateVolumeBuild -o (Join-Path $stateVolumeBuild 'bin')
+    if (-not $LASTEXITCODE) { & (Join-Path $stateVolumeBuild 'bin\OptimizerCore.exe') '--state-volume' (Join-Path $Directory 'cs') $Label $permissions }
     if ($LASTEXITCODE) {
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' state-volume run exited ' + $LASTEXITCODE)
