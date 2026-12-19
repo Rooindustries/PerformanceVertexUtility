@@ -154,8 +154,12 @@ finally
 {
     foreach (var process in probes)
     {
-        if (!process.HasExited) process.Kill();
-        if (!process.WaitForExit(10000)) leftovers.Add(new TimeoutException("A measurement probe was still running 10 s after it was ended."));
+        try
+        {
+            if (!process.HasExited) process.Kill();
+            if (!process.WaitForExit(10000)) leftovers.Add(new TimeoutException("A measurement probe was still running 10 s after it was ended."));
+        }
+        catch (Exception error) { leftovers.Add(error); }
         process.Dispose();
     }
     if (worker is not null)
@@ -165,7 +169,7 @@ finally
             try { store.RequestStop(); } catch (Exception error) { leftovers.Add(error); }
             if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
             {
-                worker.Kill(true);
+                try { worker.Kill(true); } catch (Exception error) { leftovers.Add(error); }
                 leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended." : "was still running 10 s after it was ended.")));
             }
         }

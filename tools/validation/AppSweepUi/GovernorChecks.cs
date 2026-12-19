@@ -985,6 +985,8 @@ static partial class GovernorChecks
         var pathRunning = typeof(GovernorProbe).GetMethod("PathRunning", BindingFlags.Static | BindingFlags.NonPublic)!;
         bool? Running(string path) => (bool?)pathRunning.Invoke(null, [ProcessSnapshot.Take(), path]);
         var stuck = "";
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         System.Diagnostics.Process Start(string path)
         {
             var process = System.Diagnostics.Process.Start(new ProcessStartInfo(path, "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
@@ -1012,18 +1014,23 @@ static partial class GovernorChecks
             Start(own);
             check(Running(own) == true, "Real path rule: the rule's own copy reads as running while another copy also runs");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             foreach (var process in started)
                 using (process)
-                    if (!process.HasExited) { process.Kill(); if (!process.WaitForExit(10000)) stuck += " " + process.Id; }
-            if (stuck.Length == 0)
+                    try { if (!process.HasExited) { process.Kill(); if (!process.WaitForExit(10000)) stuck += " " + process.Id; } }
+                    catch (Exception error) { leftovers.Add(error); }
+            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The path rule fixtures" + stuck + " were still running 10 s after they were ended, so " + root + " was left"));
+            else
                 for (var attempt = 0; ; attempt++)
                     try { Directory.Delete(root, true); break; }
                     catch (IOException) when (attempt < 20) { Thread.Sleep(250); }
                     catch (UnauthorizedAccessException) when (attempt < 20) { Thread.Sleep(250); }
+                    catch (Exception error) { leftovers.Add(error); break; }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The path rule checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
-        if (stuck.Length != 0) throw new TimeoutException("The path rule fixtures" + stuck + " were still running 10 s after they were ended, so " + root + " was left");
+        if (leftovers.Count != 0) throw new AggregateException("Path rule cleanup was not complete.", leftovers);
     }
 
     private static void Probe(Action<bool, string> check)
