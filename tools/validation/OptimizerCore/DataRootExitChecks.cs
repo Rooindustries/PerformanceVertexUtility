@@ -418,7 +418,7 @@ static partial class DataFolderChecks
             if (!H.Reached(reached, child.Process))
             {
                 if (!child.HasExited) child.Stop("The move did not reach " + label);
-                child.Finish(40000, "The move at " + label);
+                child.Finish(10000, "The move at " + label);
                 throw new InvalidOperationException("The move exited before " + label + " (exit " + child.ExitCode + "): " + (child.Output + " " + child.Error).Trim());
             }
             var stamp = PolicyRootSecurity.ProtectedAt(root);
@@ -592,7 +592,12 @@ static partial class DataFolderChecks
                 using var child = H.Start(["--child-secure-data", windowRoot], env);
                 try
                 {
-                    if (!H.Reached(reached, child)) throw new InvalidOperationException("Migration did not reach " + at + " (" + H.Ended(child) + ")");
+                    if (!H.Reached(reached, child))
+                    {
+                        var running = !child.HasExited;
+                        var missed = "Migration did not reach " + at + " (" + H.Ended(child) + ")";
+                        throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
+                    }
                     var marker = PolicyRootSecurity.MarkerName(windowRoot);
                     check(PolicyRootSecurity.Moving(marker) == (at != "marked"),
                         "The record reflects the interruption at " + at);

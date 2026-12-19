@@ -163,14 +163,16 @@ static class DataRootHarness
         return start;
     }
 
-    public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = 180000)
+    public const int ChildDeadline = 180000;
+
+    public static (int Exit, string Output) Child(string[] args, Dictionary<string, string>? env = null, int timeout = ChildDeadline)
     {
         using var child = Job(args, env);
         child.Finish(timeout, "The child process " + string.Join(" ", args));
         return (child.ExitCode, (child.Output + child.Error).Trim());
     }
 
-    public static bool Reached(WaitHandle ready, Process child, int timeout = 180000)
+    public static bool Reached(WaitHandle ready, Process child, int timeout = ChildDeadline)
     {
         var clock = Stopwatch.StartNew();
         while (!ready.WaitOne(50))
@@ -181,8 +183,12 @@ static class DataRootHarness
     public static string Ended(Process child)
     {
         var running = !child.HasExited;
-        if (running) { child.Kill(true); child.WaitForExit(); }
-        return (running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + (child.StandardOutput.ReadToEnd() + " " + child.StandardError.ReadToEnd()).Trim();
+        if (running) child.Kill(true);
+        if (!child.WaitForExit(10000)) return "still running 10 s after it was ended";
+        var output = child.StandardOutput.ReadToEndAsync();
+        var error = child.StandardError.ReadToEndAsync();
+        var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open 10 s after it exited";
+        return (running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + said;
     }
 
     public static string Standard(params string[] args)
