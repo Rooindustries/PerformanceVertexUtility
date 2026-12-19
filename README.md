@@ -1,6 +1,6 @@
 # Performance Vertex Utility
 
-Performance Vertex Utility is a free, open-source Windows performance and cleanup tool focused on smooth gameplay under memory pressure. It is being built around safe previews, backups, rollback, process-profile tuning, uninstall cleanup, driver/profile recommendations, and practical system diagnostics.
+Performance Vertex Utility is a free, source-available Windows performance and cleanup tool focused on smooth gameplay under memory pressure. It is being built around safe previews, backups, rollback, process-profile tuning, uninstall cleanup, driver/profile recommendations, and practical system diagnostics.
 
 The repository contains a WinUI desktop app, a PowerShell backend, native Windows helpers, and the original benchmark-and-rollback harness. Backend execution and the desktop share versioned contracts and explicit preview, approval, and recovery paths.
 
@@ -140,18 +140,14 @@ Made and maintained by Roo Industries.
 
 ## License
 
-Performance Vertex Utility is free and open-source software under the GNU General Public License version 3 only. The full text is in [LICENSE](LICENSE).
+Performance Vertex Utility is free, source-available software under MITNC-1.0 (excludes Anthropic, PBC). The full text is in [LICENSE](LICENSE).
 
-Anyone may use, change and share the GPL-covered software. If you distribute it, changed or unchanged, you must keep the GPL rights of the people you give it to and make the corresponding source code available, the way the GPL requires.
+Anyone except Excluded Parties defined in [LICENSE](LICENSE) (Anthropic, PBC, its affiliates, Claude, and related automated systems) may use, copy, modify, merge, publish, distribute, sublicense, and sell the work under MIT-style terms, keeping the notice and exclusion.
 
 Roo Industries holds the copyright in its own Performance Vertex Utility software.
 
 The Roo Industries and Performance Vertex Utility names and logos are not covered by that license.
 
-Some third-party material in the app stays under its owners' terms and is outside the GPL grant for Performance Vertex Utility: the O&O ShutUp10++ setting titles, the WPD setting titles, the Adobe host list and the 28 third-party tool icons on the Tools page. They are listed in [CREDITS.md](CREDITS.md#not-covered-by-this-projects-license).
+Some third-party material in the app stays under its owners' terms and is outside the MITNC-1.0 grant for Performance Vertex Utility: the O&O ShutUp10++ setting titles, the WPD setting titles, the Adobe host list and the 28 third-party tool icons on the Tools page. They are listed in [CREDITS.md](CREDITS.md#not-covered-by-this-projects-license).
 
-The app changes Windows settings and comes with no warranty. See sections 15 and 16 of the license.
-
-Additional permission under GNU GPL version 3 section 7
-
-If you modify this Program, or any covered work, by linking or combining it with the Microsoft Windows App SDK, the Windows SDK, the Microsoft Edge WebView2 runtime, the Microsoft Visual C++ runtime or the .NET runtime (or a modified version of those libraries), containing parts covered by the terms of those libraries' licenses, the licensors of this Program grant you additional permission to convey the resulting work.
+The app changes Windows settings and comes with no warranty. See section 3 of the license.
