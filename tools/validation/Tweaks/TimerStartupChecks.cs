@@ -50,7 +50,7 @@ static class TimerStartupChecks
                 using var process = Process.GetProcessById(probe.ProcessId);
                 _ = process.SafeHandle;
                 if (!process.HasExited && process.StartTime.ToUniversalTime().ToFileTimeUtc() == probe.CreationTime)
-                { process.Kill(); process.WaitForExit(5000); }
+                { process.Kill(); if (!process.WaitForExit(10000)) throw new TimeoutException("The timer worker " + probe.ProcessId + " was still running 10 s after it was ended"); }
             }
             catch (ArgumentException) { }
         }
@@ -329,7 +329,7 @@ static class TimerStartupChecks
         finally
         {
             hook.SetValue(null, null);
-            if (!probe.WaitForExit(0)) { probe.Kill(); probe.WaitForExit(); }
+            if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); }
             File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
             File.Delete(Path.Combine(control, "startup-worker-probe.json"));
             Directory.Delete(probeRoot, true);
@@ -409,7 +409,7 @@ static class TimerStartupChecks
             "@($owned | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress";
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) start.ArgumentList.Add(argument);
         using var reader = RooIndustriesJobChild.Start(start);
-        reader.Finish(15000, "The fixture process inventory");
+        reader.Finish(RooIndustriesJobChild.ChildDeadline, "The fixture process inventory");
         if (reader.ExitCode != 0) throw new IOException(reader.Error);
         var json = reader.Output.Trim();
         if (json.Length == 0) return [];
