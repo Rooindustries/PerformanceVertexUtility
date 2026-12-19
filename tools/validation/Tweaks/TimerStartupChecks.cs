@@ -139,6 +139,7 @@ static class TimerStartupChecks
             ReusedWorkerId(control, store, timer, check, evidence);
             var receiptPath = Path.Combine(control, "startup.json");
             var receipt = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
+            Exception? receiptFailure = null;
             try
             {
                 for (var index = 0; index < receipt.Verify!.Length; index++)
@@ -175,7 +176,12 @@ static class TimerStartupChecks
                 }
                 File.Delete(otherFile);
             }
-            finally { OperationFiles.Write(receiptPath, receipt); }
+            catch (Exception error) { receiptFailure = error; throw; }
+            finally
+            {
+                try { OperationFiles.Write(receiptPath, receipt); }
+                catch (Exception error) when (receiptFailure is not null) { throw new AggregateException("The timer startup check failed and its receipt was not put back.", receiptFailure, error); }
+            }
             OperationFiles.Write(receiptPath, receipt with { Phase = "creating", DefinitionHash = "" });
             dynamic untriggered = task.Definition; untriggered.Triggers.Item(1).Enabled = false;
             Marshal.FinalReleaseComObject(scheduler.GetFolder(@"\").RegisterTaskDefinition(TaskName, untriggered, 6, OperationOwner.Current().UserSid, null, 3, null));

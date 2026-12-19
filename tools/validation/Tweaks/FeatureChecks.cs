@@ -201,8 +201,28 @@ static class FeatureChecks
         }
         var before = RegistryTweakStore.CurrentBoot(); var clock = DateTimeOffset.UtcNow; string? after; TimeSpan moved;
         Shift("00:10:00");
-        try { after = RegistryTweakStore.CurrentBoot(); moved = DateTimeOffset.UtcNow - clock; }
-        finally { Shift("-00:10:00"); }
+        Exception? shiftFailure = null;
+        try
+        {
+            after = RegistryTweakStore.CurrentBoot();
+            moved = DateTimeOffset.UtcNow - clock;
+        }
+        catch (Exception error)
+        {
+            shiftFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Shift("-00:10:00");
+            }
+            catch (Exception error) when (shiftFailure is not null)
+            {
+                throw new AggregateException("The feature checks failed and their cleanup was not complete.", shiftFailure, error);
+            }
+        }
         Console.WriteLine("Boot identity before and after moving the clock " + moved + ": " + before + " / " + after);
         check(moved > TimeSpan.FromMinutes(9) && before is not null && RegistryTweakStore.SameBoot(before, after), "Moving the clock 10 minutes without a restart keeps the same boot, so a pending feature change is not closed early");
     }

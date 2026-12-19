@@ -231,11 +231,18 @@ public sealed class RooIndustriesJobChild : IDisposable
             lock (unreported) unreported.Add(child);
             return child;
         }
-        catch
+        catch (Exception error)
         {
             foreach (IntPtr handle in pipes) if (handle != IntPtr.Zero) CloseHandle(handle);
             foreach (Microsoft.Win32.SafeHandles.SafeFileHandle handle in new[] { inputHandle, outputHandle, errorHandle }) if (handle != null) handle.Dispose();
-            child.Dispose();
+            try
+            {
+                child.Dispose();
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException("The child process could not start and its cleanup was not complete.", error, cleanup);
+            }
             throw;
         }
         finally

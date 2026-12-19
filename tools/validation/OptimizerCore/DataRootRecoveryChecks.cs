@@ -58,6 +58,7 @@ static partial class DataFolderChecks
         var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
         var hive = Path.Combine(parent, "machine.hive");
         Directory.CreateDirectory(parent);
+        Exception? markedRootRecoveryFailure = null;
         try
         {
             using (var isolated = new DataRootPrivateHive(hive))
@@ -98,7 +99,22 @@ static partial class DataFolderChecks
             var refused = H.Child(["--marked-root-start", changed, hive]);
             check(refused.Exit != 0 && refused.Output.Contains("AppData folder setting changed", StringComparison.Ordinal), "A changed AppData parent still refuses and keeps the protected folder");
         }
-        finally { H.Delete(parent); }
+        catch (Exception error)
+        {
+            markedRootRecoveryFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                H.Delete(parent);
+            }
+            catch (Exception error) when (markedRootRecoveryFailure is not null)
+            {
+                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", markedRootRecoveryFailure, error);
+            }
+        }
         check(!Directory.Exists(parent), "The isolated registry hive and repaired-root fixtures are removed");
     }
 
@@ -108,6 +124,7 @@ static partial class DataFolderChecks
         var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
         var hive = Path.Combine(parent, "machine.hive");
         Directory.CreateDirectory(parent);
+        Exception? refusedMarkedRootFailure = null;
         try
         {
             using (var isolated = new DataRootPrivateHive(hive))
@@ -131,7 +148,22 @@ static partial class DataFolderChecks
             check(refused.Exit != 0, "A " + scenario + " repair or competing marker refuses before changing data");
             check(File.ReadAllText(Path.Combine(root, "history.json")) == "keep these exact bytes" && new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == before && H.Aside(root).Length == 0, "The " + scenario + " refusal leaves the exact data and security intact");
         }
-        finally { H.Delete(parent); }
+        catch (Exception error)
+        {
+            refusedMarkedRootFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                H.Delete(parent);
+            }
+            catch (Exception error) when (refusedMarkedRootFailure is not null)
+            {
+                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", refusedMarkedRootFailure, error);
+            }
+        }
         check(!Directory.Exists(parent), "The " + scenario + " marker fixture and private hive are removed");
     }
 
@@ -142,6 +174,7 @@ static partial class DataFolderChecks
         var hive = Path.Combine(parent, "machine.hive");
         var kept = root + ".untrusted-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(parent);
+        Exception? interruptedMarkedRootFailure = null;
         try
         {
             using (var isolated = new DataRootPrivateHive(hive))
@@ -161,7 +194,22 @@ static partial class DataFolderChecks
             using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey))
                 check(markers?.GetValue(PolicyRootSecurity.MarkerName(root) + "|repair") is null, "The completed repair clears only its pending receipt");
         }
-        finally { H.Delete(parent); }
+        catch (Exception error)
+        {
+            interruptedMarkedRootFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                H.Delete(parent);
+            }
+            catch (Exception error) when (interruptedMarkedRootFailure is not null)
+            {
+                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", interruptedMarkedRootFailure, error);
+            }
+        }
         check(!Directory.Exists(parent), "The interrupted repair fixture and private registry hive are removed");
     }
 
@@ -175,11 +223,13 @@ static partial class DataFolderChecks
         Directory.CreateDirectory(parent); Directory.CreateDirectory(victim);
         File.WriteAllText(Path.Combine(victim, "keep.txt"), "unrelated target bytes");
         var security = new DirectoryInfo(victim).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All);
+        Exception? repairPathSwapFailure2 = null;
         try
         {
             using (var isolated = new DataRootPrivateHive(hive)) PolicyRootSecurity.Secure(root, DataFolder.Kind);
             H.Delete(root);
             using var child = H.Job(["--marked-root-start", parent, hive], new() { ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "repair-created", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "3000" });
+            Exception? repairPathSwapFailure = null;
             try
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -202,9 +252,39 @@ static partial class DataFolderChecks
                 check(!File.Exists(Path.Combine(victim, "data-root-recovery.json")) && File.ReadAllText(Path.Combine(victim, "keep.txt")) == "unrelated target bytes" && new DirectoryInfo(victim).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.All) == security,
                     "A repair namespace race writes no privileged notice into the unrelated target and preserves its data and security");
             }
-            finally { child.Kill(); }
+            catch (Exception error)
+            {
+                repairPathSwapFailure = error;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    child.Kill();
+                }
+                catch (Exception error) when (repairPathSwapFailure is not null)
+                {
+                    throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", repairPathSwapFailure, error);
+                }
+            }
         }
-        finally { H.Delete(parent); }
+        catch (Exception error)
+        {
+            repairPathSwapFailure2 = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                H.Delete(parent);
+            }
+            catch (Exception error) when (repairPathSwapFailure2 is not null)
+            {
+                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", repairPathSwapFailure2, error);
+            }
+        }
         check(!Directory.Exists(parent), "The repair namespace fixture and private registry hive are removed");
     }
 
@@ -214,6 +294,7 @@ static partial class DataFolderChecks
         var root = Path.Combine(parent, "RooIndustriesOptimizationSuite");
         var hive = Path.Combine(parent, "machine.hive");
         Directory.CreateDirectory(parent);
+        Exception? crashedMarkedRootFailure = null;
         try
         {
             using (var isolated = new DataRootPrivateHive(hive))
@@ -245,7 +326,22 @@ static partial class DataFolderChecks
             check(restarted.Exit == 0 && File.ReadAllText(Path.Combine(root, "data-root-recovery.json")).Contains(kept.Replace("\\", "\\\\"), StringComparison.OrdinalIgnoreCase), "After killing the actual repair at " + phase + ", restart reports the exact kept path");
             check(File.ReadAllText(Path.Combine(kept, "history.json")) == "the exact earlier history" && !File.Exists(Path.Combine(root, "history.json")), "Crash recovery at " + phase + " preserves the earlier data without adopting it");
         }
-        finally { H.Delete(parent); }
+        catch (Exception error)
+        {
+            crashedMarkedRootFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                H.Delete(parent);
+            }
+            catch (Exception error) when (crashedMarkedRootFailure is not null)
+            {
+                throw new AggregateException("The data root recovery checks failed and their cleanup was not complete.", crashedMarkedRootFailure, error);
+            }
+        }
         check(!Directory.Exists(parent), "The killed repair fixture and private hive are removed");
     }
 }

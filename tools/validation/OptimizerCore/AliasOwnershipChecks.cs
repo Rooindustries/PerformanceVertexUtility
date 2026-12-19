@@ -62,6 +62,7 @@ static class AliasOwnershipChecks
         var moved = Path.Combine(root, "moved-parent");
         Directory.CreateDirectory(Path.Combine(parent, "leaf"));
         var renamed = false; var linked = false;
+        Exception? parentRenameProbeFailure = null;
         try
         {
             using var handle = CreateFile(parent, 0x100081, 7, IntPtr.Zero, 3, 0x02300000, IntPtr.Zero);
@@ -76,11 +77,23 @@ static class AliasOwnershipChecks
             var entries = ((ValueTuple<string, FileAttributes>[])enumerate.Invoke(null, [handle])!);
             Console.WriteLine(JsonSerializer.Serialize(new { Preserved = length > 0 && length < name.Capacity && string.Equals(name.ToString(), @"\\?\" + Path.Combine(moved, "leaf"), StringComparison.OrdinalIgnoreCase) && entries.Any(entry => entry.Item1 == "leaf" && entry.Item2.HasFlag(FileAttributes.Directory)) }));
         }
+        catch (Exception error)
+        {
+            parentRenameProbeFailure = error;
+            throw;
+        }
         finally
         {
-            if (linked) Directory.Delete(parent);
-            else if (!renamed) Directory.Delete(parent, true);
-            if (renamed) Directory.Delete(moved, true);
+            try
+            {
+                if (linked) Directory.Delete(parent);
+                else if (!renamed) Directory.Delete(parent, true);
+                if (renamed) Directory.Delete(moved, true);
+            }
+            catch (Exception error) when (parentRenameProbeFailure is not null)
+            {
+                throw new AggregateException("The alias ownership checks failed and their cleanup was not complete.", parentRenameProbeFailure, error);
+            }
         }
     }
 
@@ -129,6 +142,7 @@ static class AliasOwnershipChecks
         File.WriteAllText(Path.Combine(target, "settings.txt"), "fixture");
         var links = new List<string>();
         var mapping = ""; var mappedTarget = "";
+        Exception? runFailure2 = null;
         try
         {
             var elsewhere = Path.Combine(root, "Elsewhere", "Leaf");
@@ -206,6 +220,7 @@ static class AliasOwnershipChecks
             denied.AddAccessRule(rule);
             using var opaqueHandle = CreateFile(opaque.FullName, 0x100080, 7, IntPtr.Zero, 3, 0x02300000, IntPtr.Zero);
             check(!opaqueHandle.IsInvalid, "Permission fixture retains its disposable parent metadata handle");
+            Exception? runFailure = null;
             try
             {
                 unreadable.SetAccessControl(denied);
@@ -220,12 +235,24 @@ static class AliasOwnershipChecks
                     CheckPeer(check, root, hidden, "unreadable-ancestor", false);
                 }, "SeBackupPrivilege", "SeRestorePrivilege");
             }
+            catch (Exception error)
+            {
+                runFailure = error;
+                throw;
+            }
             finally
             {
-                opaqueDenied.RemoveAccessRuleSpecific(opaqueRule);
-                opaque.SetAccessControl(opaqueDenied);
-                denied.RemoveAccessRuleSpecific(rule);
-                unreadable.SetAccessControl(denied);
+                try
+                {
+                    opaqueDenied.RemoveAccessRuleSpecific(opaqueRule);
+                    opaque.SetAccessControl(opaqueDenied);
+                    denied.RemoveAccessRuleSpecific(rule);
+                    unreadable.SetAccessControl(denied);
+                }
+                catch (Exception error) when (runFailure is not null)
+                {
+                    throw new AggregateException("The alias ownership checks failed and their cleanup was not complete.", runFailure, error);
+                }
             }
             static bool Denies(DirectoryInfo folder) => folder.GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier))
                 .Cast<FileSystemAccessRule>().Any(entry => entry.AccessControlType == AccessControlType.Deny);
@@ -246,12 +273,24 @@ static class AliasOwnershipChecks
             check(result.Status == "needsReconciliation" && File.ReadAllText(Path.Combine(target, "settings.txt")) == "fixture" && review.Files is not null && !File.Exists(review.Files.JournalPath),
                 "A peer junction retargeted after preview stops apply before file dispatch even when raw inventory is unchanged");
         }
+        catch (Exception error)
+        {
+            runFailure2 = error;
+            throw;
+        }
         finally
         {
-            if (mapping.Length != 0 && !DefineDosDevice(15, mapping, mappedTarget)) throw new IOException("Could not remove own DOS mapping.");
-            foreach (var link in links.AsEnumerable().Reverse())
-                try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
-            Directory.Delete(root, true);
+            try
+            {
+                if (mapping.Length != 0 && !DefineDosDevice(15, mapping, mappedTarget)) throw new IOException("Could not remove own DOS mapping.");
+                foreach (var link in links.AsEnumerable().Reverse())
+                    try { Directory.Delete(link); } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (runFailure2 is not null)
+            {
+                throw new AggregateException("The alias ownership checks failed and their cleanup was not complete.", runFailure2, error);
+            }
         }
         check(!Directory.Exists(root), "Alias ownership checks remove their mappings, links, ACLs and fixtures");
     }

@@ -57,6 +57,7 @@ static class KillApplyChecks
         var store = new RegistryTweakStore(Recovery);
         Process? child = null;
         var created = false;
+        Exception? runFailure = null;
         try
         {
             var executable = Path.Combine(new DirectoryInfo(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()).Parent!.Parent!.Parent!.FullName, "dotnet.exe");
@@ -103,33 +104,45 @@ static class KillApplyChecks
             check(State().Contains("STOPPED") && qc.Contains("DEMAND_START", StringComparison.Ordinal) && new RegistryTweakStore(Recovery).Recovery().State is null,
                 "Recovery returns the service to stopped with startup Manual and leaves no profile or journal");
         }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
         finally
         {
-            var errors = new List<string>();
-            void Cleanup(string name, Action action)
+            try
             {
-                try { action(); } catch (Exception error) { errors.Add(name + ": " + error.Message); }
-            }
-            Cleanup("child", () => { if (child is { HasExited: false }) child.Kill(entireProcessTree: true); });
-            Cleanup("service", () =>
-            {
-                if (!created) return;
-                Command("sc.exe", "stop", ServiceName);
-                WaitFor(() => State().Contains("STOPPED"), 40);
-                var deletion = Command("sc.exe", "delete", ServiceName);
-                if (deletion.Exit != 0) throw new IOException("Service fixture cleanup failed: " + deletion.Output);
-            });
-            Cleanup("registry", () =>
-            {
-                hive.DeleteSubKeyTree(Root, false);
-                if (!parentExisted)
+                var errors = new List<string>();
+                void Cleanup(string name, Action action)
                 {
-                    using var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests");
-                    if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); hive.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                    try { action(); } catch (Exception error) { errors.Add(name + ": " + error.Message); }
                 }
-            });
-            if (errors.Count > 0) throw new IOException("Kill fixture cleanup needs attention: " + string.Join("; ", errors));
-            check(Command("sc.exe", "query", ServiceName).Exit == 1060, "The disposable service and its recovery key are removed");
+                Cleanup("child", () => { if (child is { HasExited: false }) child.Kill(entireProcessTree: true); });
+                Cleanup("service", () =>
+                {
+                    if (!created) return;
+                    Command("sc.exe", "stop", ServiceName);
+                    WaitFor(() => State().Contains("STOPPED"), 40);
+                    var deletion = Command("sc.exe", "delete", ServiceName);
+                    if (deletion.Exit != 0) throw new IOException("Service fixture cleanup failed: " + deletion.Output);
+                });
+                Cleanup("registry", () =>
+                {
+                    hive.DeleteSubKeyTree(Root, false);
+                    if (!parentExisted)
+                    {
+                        using var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests");
+                        if (parent is { SubKeyCount: 0, ValueCount: 0 }) { parent.Dispose(); hive.DeleteSubKey(@"Software\RooIndustriesTweakTests", false); }
+                    }
+                });
+                if (errors.Count > 0) throw new IOException("Kill fixture cleanup needs attention: " + string.Join("; ", errors));
+                check(Command("sc.exe", "query", ServiceName).Exit == 1060, "The disposable service and its recovery key are removed");
+            }
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The kill apply checks failed and their cleanup was not complete.", runFailure, error);
+            }
         }
     }
 }

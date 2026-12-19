@@ -72,6 +72,7 @@ function Invoke-CimMethod {
         var root = Parent + @"\" + Guid.NewGuid().ToString("N");
         bool parentExisted;
         using (var existing = Registry.CurrentUser.OpenSubKey(Parent)) parentExisted = existing is not null;
+        Exception? runFailure = null;
         try
         {
             void Defender(string? provider, string? service, int consent, int calls = 0, bool empty = false) => File.WriteAllText(state, JsonSerializer.Serialize(new { consent, provider, service, calls, empty }));
@@ -153,14 +154,28 @@ function Invoke-CimMethod {
             check(emptyApply == "no error" && emptyApplied && emptyUndo == "no error" && Saved().GetProperty("consent").GetInt32() == 1 && Saved().GetProperty("calls").GetInt32() == 2 && store.ReadState()?.Profiles.Length == 0 && store.Recovery().Pending is null,
                 "A Defender change whose provider result has an empty return value applies and undoes once Windows reads the new value back: " + emptyApply + " | " + emptyUndo);
         }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
         finally
         {
-            PowerShellControls.Launcher = original;
-            Registry.CurrentUser.DeleteSubKeyTree(root, false);
-            if (!parentExisted)
-                try { Registry.CurrentUser.DeleteSubKey(Parent, false); }
-                catch (InvalidOperationException) { }
-            folder.Delete(true);
+            try
+            {
+                PowerShellControls.Launcher = original;
+                Registry.CurrentUser.DeleteSubKeyTree(root, false);
+                if (!parentExisted)
+                {
+                    using var parent = Registry.CurrentUser.OpenSubKey(Parent);
+                    if (parent is { SubKeyCount: 0 }) Registry.CurrentUser.DeleteSubKey(Parent, false);
+                }
+                folder.Delete(true);
+            }
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The missing command checks failed and their cleanup was not complete.", runFailure, error);
+            }
         }
     }
 
@@ -187,6 +202,7 @@ function Invoke-CimMethod {
         bool parentExisted;
         using (var existing = Registry.CurrentUser.OpenSubKey(Parent)) parentExisted = existing is not null;
         var folder = TestFixtures.ScriptFolder("roo-industries-security-rows-");
+        Exception? runRealFailure = null;
         try
         {
             check(rows.Length > 0, "The catalog has Defender rows to apply and undo");
@@ -224,23 +240,37 @@ function Invoke-CimMethod {
                 log.Add(new { commands, row = row.Id, before, choice = choice.Id, applied, restored });
             }
         }
+        catch (Exception error)
+        {
+            runRealFailure = error;
+            throw;
+        }
         finally
         {
-            PowerShellControls.Launcher = original;
             try
             {
-                var last = Consent();
-                if (last != first) WindowsPowerShell("Set-MpPreference -SubmitSamplesConsent " + first);
-                log.Add(new { first, last, final = Consent() });
-                File.WriteAllText(evidence, JsonSerializer.Serialize(log, new JsonSerializerOptions { WriteIndented = true }));
+                PowerShellControls.Launcher = original;
+                try
+                {
+                    var last = Consent();
+                    if (last != first) WindowsPowerShell("Set-MpPreference -SubmitSamplesConsent " + first);
+                    log.Add(new { first, last, final = Consent() });
+                    File.WriteAllText(evidence, JsonSerializer.Serialize(log, new JsonSerializerOptions { WriteIndented = true }));
+                }
+                finally
+                {
+                    Registry.CurrentUser.DeleteSubKeyTree(root, false);
+                    if (!parentExisted)
+                    {
+                        using var parent = Registry.CurrentUser.OpenSubKey(Parent);
+                        if (parent is { SubKeyCount: 0 }) Registry.CurrentUser.DeleteSubKey(Parent, false);
+                    }
+                    folder.Delete(true);
+                }
             }
-            finally
+            catch (Exception error) when (runRealFailure is not null)
             {
-                Registry.CurrentUser.DeleteSubKeyTree(root, false);
-                if (!parentExisted)
-                    try { Registry.CurrentUser.DeleteSubKey(Parent, false); }
-                    catch (InvalidOperationException) { }
-                folder.Delete(true);
+                throw new AggregateException("The missing command checks failed and their cleanup was not complete.", runRealFailure, error);
             }
         }
         check(log.Count == 2 * rows.Length + 1, "Every Defender row applied and undid with its commands missing and failing to load, and the PC's own value is back: " + evidence);

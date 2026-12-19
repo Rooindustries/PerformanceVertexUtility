@@ -72,9 +72,8 @@ static class Fixture
         finally
         {
             exit.Set();
-            released = launcher.WaitForExit(10000);
             Exception? cleanup = null;
-            try { if (!released) launcher.Kill(); } catch (Exception error) { cleanup = error; }
+            try { released = launcher.WaitForExit(10000); if (!released) launcher.Kill(); } catch (Exception error) { cleanup = error; }
             try { Directory.Delete(root, true); } catch (Exception error) { cleanup ??= error; }
             if (cleanup is not null) throw failure is null ? cleanup : new AggregateException("The inheritance checks failed and their cleanup was not complete.", failure, cleanup);
         }

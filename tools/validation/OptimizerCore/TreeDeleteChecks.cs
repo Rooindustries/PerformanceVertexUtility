@@ -11,6 +11,7 @@ static class TreeDeleteChecks
         var canary = Path.Combine(root, "canary");
         var denied = Path.Combine(root, "denied");
         var deny = new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes, AccessControlType.Deny);
+        Exception? runFailure = null;
         try
         {
             Directory.CreateDirectory(canary);
@@ -89,6 +90,7 @@ static class TreeDeleteChecks
             var folderSecurity = refusingFolder.GetAccessControl();
             List<string>? refusingLeft = null;
             var refusingError = "";
+            Exception? treeFailure = null;
             try
             {
                 fileSecurity.AddAccessRule(noDelete);
@@ -98,12 +100,24 @@ static class TreeDeleteChecks
                 refusingLeft = FileLease.DeleteMatching(refusing, refusingListed);
             }
             catch (System.ComponentModel.Win32Exception error) { refusingError = ": " + error.Message; }
+            catch (Exception error)
+            {
+                treeFailure = error;
+                throw;
+            }
             finally
             {
-                fileSecurity.RemoveAccessRuleSpecific(noDelete);
-                refusingFile.SetAccessControl(fileSecurity);
-                folderSecurity.RemoveAccessRuleSpecific(noChildDelete);
-                refusingFolder.SetAccessControl(folderSecurity);
+                try
+                {
+                    fileSecurity.RemoveAccessRuleSpecific(noDelete);
+                    refusingFile.SetAccessControl(fileSecurity);
+                    folderSecurity.RemoveAccessRuleSpecific(noChildDelete);
+                    refusingFolder.SetAccessControl(folderSecurity);
+                }
+                catch (Exception error) when (treeFailure is not null)
+                {
+                    throw new AggregateException("The tree delete checks failed and their cleanup was not complete.", treeFailure, error);
+                }
             }
             check(refusingLeft is { Count: 2 } && refusingLeft.Contains("") && refusingLeft.Contains("c.txt") && File.Exists(refusingFile.FullName) && !Directory.Exists(Path.Combine(refusing, "a")) && !Directory.Exists(Path.Combine(refusing, "b")),
                 "A file the deleter is refused access to is named as kept while the rest of the tree is removed" + refusingError);
@@ -180,16 +194,28 @@ static class TreeDeleteChecks
                 check(orders >= 6, "The swap reached every step of the walk (" + orders + " orders)");
             }
         }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
         finally
         {
-            TestStorage.DeleteStep = null;
-            if (Directory.Exists(denied))
+            try
             {
-                var security = new DirectoryInfo(denied).GetAccessControl();
-                security.RemoveAccessRuleSpecific(deny);
-                new DirectoryInfo(denied).SetAccessControl(security);
+                TestStorage.DeleteStep = null;
+                if (Directory.Exists(denied))
+                {
+                    var security = new DirectoryInfo(denied).GetAccessControl();
+                    security.RemoveAccessRuleSpecific(deny);
+                    new DirectoryInfo(denied).SetAccessControl(security);
+                }
+                FileLease.DeleteTree(root);
             }
-            FileLease.DeleteTree(root);
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The tree delete checks failed and their cleanup was not complete.", runFailure, error);
+            }
         }
     }
 

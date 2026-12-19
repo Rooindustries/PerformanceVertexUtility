@@ -132,6 +132,7 @@ static class PublicationAccessChecks
         acl.AddAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
         var root = new DirectoryInfo(Path.Combine(folder, "custom"));
         root.Create(acl);
+        Exception? customRootFailure2 = null;
         try
         {
             Publication.Record(root.FullName, Publication.Classify(root.FullName));
@@ -144,6 +145,7 @@ static class PublicationAccessChecks
             var shared = root.GetAccessControl();
             shared.AddAccessRule(new(users, FileSystemRights.CreateFiles, AccessControlType.Allow));
             bool kept;
+            Exception? customRootFailure = null;
             try
             {
                 kept = Contends(Open, () =>
@@ -152,23 +154,51 @@ static class PublicationAccessChecks
                     return Open();
                 }) && Publication.Recorded(marker) == owner && Publication.Classify(root.FullName) == users;
             }
+            catch (Exception error)
+            {
+                customRootFailure = error;
+                throw;
+            }
             finally
             {
-                var restore = root.GetAccessControl();
-                restore.SetAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
-                root.SetAccessControl(restore);
+                try
+                {
+                    var restore = root.GetAccessControl();
+                    restore.SetAccessRule(new(users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+                    root.SetAccessControl(restore);
+                }
+                catch (Exception error) when (customRootFailure is not null)
+                {
+                    throw new AggregateException("The publication access checks failed and their cleanup was not complete.", customRootFailure, error);
+                }
             }
             OperationFiles.WriteBytes(path, "restored"u8.ToArray());
             check(privateRecord && privatePair && File.ReadAllText(path) == "restored",
                 "An owner-only custom folder records its owner as its save boundary");
             check(kept, "A custom folder opened to Users after its record keeps the recorded save lock");
         }
-        finally { Directory.Delete(root.FullName, true); }
+        catch (Exception error)
+        {
+            customRootFailure2 = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root.FullName, true);
+            }
+            catch (Exception error) when (customRootFailure2 is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", customRootFailure2, error);
+            }
+        }
     }
 
     private static void StartupLogRows(Action<bool, string> check, string folder)
     {
         var root = Directory.CreateDirectory(Path.Combine(folder, "startup")).FullName;
+        Exception? startupLogRowsFailure = null;
         try
         {
             var logs = Directory.CreateDirectory(Path.Combine(root, "logs")).FullName;
@@ -209,7 +239,22 @@ static class PublicationAccessChecks
                     $"{record.GetType().Name} preserves malformed content separately and appends once");
             }
         }
-        finally { Directory.Delete(root, true); }
+        catch (Exception error)
+        {
+            startupLogRowsFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (startupLogRowsFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", startupLogRowsFailure, error);
+            }
+        }
     }
 
     private static void RecordRows(Action<bool, string> check, string folder, SafeAccessTokenHandle user)
@@ -217,6 +262,7 @@ static class PublicationAccessChecks
         using var identity = WindowsIdentity.GetCurrent();
         var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
         var oversized = Directory.CreateDirectory(Path.Combine(folder, "oversized")).FullName;
+        Exception? recordRowsFailure = null;
         try
         {
             var child = Directory.CreateDirectory(Path.Combine(oversized, "child")).FullName;
@@ -232,7 +278,22 @@ static class PublicationAccessChecks
                 check(damaged, "An oversized lock record refuses saves as damaged at " + Path.GetFileName(root));
             }
         }
-        finally { Directory.Delete(oversized, true); }
+        catch (Exception error)
+        {
+            recordRowsFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(oversized, true);
+            }
+            catch (Exception error) when (recordRowsFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", recordRowsFailure, error);
+            }
+        }
         var planted = Directory.CreateDirectory(Path.Combine(folder, "planted", "data")).FullName;
         var record = new FileInfo(Path.Combine(folder, "planted", "lock-boundary.sid"));
         File.WriteAllText(record.FullName, identity.User!.Value);
@@ -244,6 +305,7 @@ static class PublicationAccessChecks
 
         var bare = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(folder)!,
             "roo-industries-unrecorded-" + Guid.NewGuid().ToString("N"))).FullName;
+        Exception? recordRowsFailure2 = null;
         try
         {
             var missing = Refusal(() => Publication.Open(Publication.Marker(bare)));
@@ -255,7 +317,22 @@ static class PublicationAccessChecks
                 && !File.Exists(Path.Combine(bare, "lock-boundary.sid")),
                 "A save outside any data folder replaces its file with no lock and writes no record");
         }
-        finally { Directory.Delete(bare, true); }
+        catch (Exception caught)
+        {
+            recordRowsFailure2 = caught;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(bare, true);
+            }
+            catch (Exception caught) when (recordRowsFailure2 is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", recordRowsFailure2, caught);
+            }
+        }
 
         var setup = Directory.CreateDirectory(Path.Combine(folder, "setup")).FullName;
         Publication.Record(setup, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
@@ -386,6 +463,7 @@ static class PublicationAccessChecks
         RooIndustriesJobChild? governorSaveChild = null;
         var accountCreated = false;
         var cleanupFailures = new List<string>();
+        Exception? secondAccountSquatFailure = null;
         try
         {
             CreateAccount(name, password);
@@ -513,33 +591,45 @@ static class PublicationAccessChecks
             File.WriteAllText(readyPath + ".release", "");
             check(child.Exited(TimeSpan.FromSeconds(30)) == 0, "The second local account released its squat when told to");
         }
+        catch (Exception error)
+        {
+            secondAccountSquatFailure = error;
+            throw;
+        }
         finally
         {
-            try { appLaunch?.Dispose(); }
-            catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("launcher", error)); }
-            try { governorSaveChild?.Dispose(); }
-            catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
-            try { child?.Dispose(); }
-            catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
-            if (sid != null)
+            try
             {
-                try { PerRunAdmin.DeleteProfile(sid); }
-                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("profile", error)); }
-            }
-            if (accountCreated)
-            {
-                try
+                try { appLaunch?.Dispose(); }
+                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("launcher", error)); }
+                try { governorSaveChild?.Dispose(); }
+                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
+                try { child?.Dispose(); }
+                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("process", error)); }
+                if (sid != null)
                 {
-                    var status = NetUserDel(null, name);
-                    if (status != 0 && status != 2221 || UserExists(name)) cleanupFailures.Add("account");
+                    try { PerRunAdmin.DeleteProfile(sid); }
+                    catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("profile", error)); }
                 }
-                catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("account", error)); }
+                if (accountCreated)
+                {
+                    try
+                    {
+                        var status = NetUserDel(null, name);
+                        if (status != 0 && status != 2221 || UserExists(name)) cleanupFailures.Add("account");
+                    }
+                    catch (Exception error) { cleanupFailures.Add(FormatCleanupFailure("account", error)); }
+                }
+                if (root != null) RemoveFixture(root, cleanupFailures, "fixture");
+                if (control != null) RemoveFixture(control, cleanupFailures, "control");
+                check(cleanupFailures.Count == 0, cleanupFailures.Count == 0
+                    ? "The disposable local account and its profile are deleted"
+                    : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
             }
-            if (root != null) RemoveFixture(root, cleanupFailures, "fixture");
-            if (control != null) RemoveFixture(control, cleanupFailures, "control");
-            check(cleanupFailures.Count == 0, cleanupFailures.Count == 0
-                ? "The disposable local account and its profile are deleted"
-                : "The disposable account cleanup left: " + string.Join(", ", cleanupFailures.Distinct()));
+            catch (Exception error) when (secondAccountSquatFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", secondAccountSquatFailure, error);
+            }
         }
     }
 
@@ -725,6 +815,7 @@ static class PublicationAccessChecks
     {
         var fixture = Path.Combine(folder, "storage-displaced-missing-" + Guid.NewGuid().ToString("N"));
         var created = false;
+        Exception? fixtureFailure = null;
         try
         {
             Directory.CreateDirectory(fixture);
@@ -758,11 +849,23 @@ static class PublicationAccessChecks
         {
             return false;
         }
+        catch (Exception error)
+        {
+            fixtureFailure = error;
+            throw;
+        }
         finally
         {
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
-            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            try
+            {
+                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+                if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            }
+            catch (Exception error) when (fixtureFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", fixtureFailure, error);
+            }
         }
     }
 
@@ -770,6 +873,7 @@ static class PublicationAccessChecks
     {
         var fixture = Path.Combine(folder, "storage-first-save-" + Guid.NewGuid().ToString("N"));
         var created = false;
+        Exception? ownedFixtureFailure = null;
         try
         {
             Directory.CreateDirectory(fixture);
@@ -793,11 +897,23 @@ static class PublicationAccessChecks
         {
             return false;
         }
+        catch (Exception error)
+        {
+            ownedFixtureFailure = error;
+            throw;
+        }
         finally
         {
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
-            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            try
+            {
+                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+                if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            }
+            catch (Exception error) when (ownedFixtureFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", ownedFixtureFailure, error);
+            }
         }
     }
 
@@ -805,6 +921,7 @@ static class PublicationAccessChecks
     {
         var fixture = Path.Combine(folder, "storage-displaced-present-" + Guid.NewGuid().ToString("N"));
         var created = false;
+        Exception? heldFixtureFailure = null;
         try
         {
             Directory.CreateDirectory(fixture);
@@ -825,11 +942,23 @@ static class PublicationAccessChecks
         {
             return false;
         }
+        catch (Exception error)
+        {
+            heldFixtureFailure = error;
+            throw;
+        }
         finally
         {
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
-            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
-            if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            try
+            {
+                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+                if (created && Directory.Exists(fixture)) Directory.Delete(fixture, true);
+            }
+            catch (Exception error) when (heldFixtureFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", heldFixtureFailure, error);
+            }
         }
     }
 
@@ -1006,6 +1135,7 @@ static class PublicationAccessChecks
             acl.AddAccessRule(new(sid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit |
                 InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
         new DirectoryInfo(selected).Create(acl);
+        Exception? selectedFileReadFailure = null;
         try
         {
             var file = Path.Combine(selected, "game.cfg");
@@ -1020,7 +1150,22 @@ static class PublicationAccessChecks
             check(read == "read" && Publication.Recorded(Publication.Marker(selected)) == null,
                 "A permission snapshot of a file in another account's folder opens no save lock: " + FormatOutcome(read));
         }
-        finally { Directory.Delete(selected, true); }
+        catch (Exception error)
+        {
+            selectedFileReadFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(selected, true);
+            }
+            catch (Exception error) when (selectedFileReadFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", selectedFileReadFailure, error);
+            }
+        }
     }
 
     private static void OtherAccountRoot(Action<bool, string> check, SecurityIdentifier other,
@@ -1032,6 +1177,7 @@ static class PublicationAccessChecks
             "RooIndustriesPublicationTemp-" + Guid.NewGuid().ToString("N"));
         var controls = Path.Combine(sharedTemp,
             "roo-industries-file-controls-" + Guid.NewGuid().ToString("N"));
+        Exception? otherAccountRootFailure = null;
         try
         {
             Environment.SetEnvironmentVariable("TEMP", sharedTemp, EnvironmentVariableTarget.Process);
@@ -1105,13 +1251,25 @@ static class PublicationAccessChecks
                 "A download blocker inside another account's recorded folder is refused as nothing written, names that account and changes nothing: "
                 + FormatOutcome(blocked) + (unwritten ? "" : " (not marked nothing written)"));
         }
+        catch (Exception error)
+        {
+            otherAccountRootFailure = error;
+            throw;
+        }
         finally
         {
-            try { if (Directory.Exists(sharedTemp)) Directory.Delete(sharedTemp, true); }
-            finally
+            try
             {
-                Environment.SetEnvironmentVariable("TEMP", previousTemp, EnvironmentVariableTarget.Process);
-                Environment.SetEnvironmentVariable("TMP", previousTmp, EnvironmentVariableTarget.Process);
+                try { if (Directory.Exists(sharedTemp)) Directory.Delete(sharedTemp, true); }
+                finally
+                {
+                    Environment.SetEnvironmentVariable("TEMP", previousTemp, EnvironmentVariableTarget.Process);
+                    Environment.SetEnvironmentVariable("TMP", previousTmp, EnvironmentVariableTarget.Process);
+                }
+            }
+            catch (Exception error) when (otherAccountRootFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", otherAccountRootFailure, error);
             }
         }
     }
@@ -1359,6 +1517,7 @@ static class PublicationAccessChecks
         owner.GetBinaryForm(sidBytes, 0);
         var boundary = CreateBoundaryDescriptor(alias, 0);
         if (boundary == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        Exception? holdPrivateNamespaceFailure = null;
         try
         {
             if (!AddSIDToBoundaryDescriptor(ref boundary, sidBytes))
@@ -1397,7 +1556,22 @@ static class PublicationAccessChecks
                 throw;
             }
         }
-        finally { DeleteBoundaryDescriptor(boundary); }
+        catch (Exception caught)
+        {
+            holdPrivateNamespaceFailure = caught;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                DeleteBoundaryDescriptor(boundary);
+            }
+            catch (Exception caught) when (holdPrivateNamespaceFailure is not null)
+            {
+                throw new AggregateException("The publication access checks failed and their cleanup was not complete.", holdPrivateNamespaceFailure, caught);
+            }
+        }
     }
 
     private static SquatNamespaceHandle? DisposeAndReturn(SquatNamespaceHandle space)

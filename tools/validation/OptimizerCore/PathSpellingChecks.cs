@@ -19,6 +19,7 @@ static class PathSpellingChecks
         var registryRoot = "Software\\RooIndustriesPathSpellingTests-" + Guid.NewGuid().ToString("N");
         using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         var reviews = new List<ApplicationCleanupPreview>();
+        Exception? runFailure = null;
         try
         {
             var apps = Directory.CreateDirectory(Path.Combine(root, "Long Spelling Apps")).FullName;
@@ -139,12 +140,24 @@ static class PathSpellingChecks
             ChangingAncestors(check, root, hive, registryRoot, reviews);
             RetargetedPeer(check, root, hive, registryRoot, reviews);
         }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
         finally
         {
-            foreach (var review in reviews)
-                if (review.Registry is { } part) hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
-            hive.DeleteSubKeyTree(registryRoot, false);
-            Directory.Delete(root, true);
+            try
+            {
+                foreach (var review in reviews)
+                    if (review.Registry is { } part) hive.DeleteSubKeyTree(OperationFiles.Read<RegistryCleanupPreview>(part.PreviewPath).Receipt.KeyPath, false);
+                hive.DeleteSubKeyTree(registryRoot, false);
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The path spelling checks failed and their cleanup was not complete.", runFailure, error);
+            }
         }
         using (var left = hive.OpenSubKey(registryRoot))
             check(!Directory.Exists(root) && left is null, "Path spelling checks remove their folders, aliases and registry keys");
@@ -185,6 +198,7 @@ static class PathSpellingChecks
             Action<int>? onCall = null;
             var observed = new List<NativeFiles.PathWalk>();
             var expected = mode == "network" ? NativeFiles.PathWalk.OffComputer : NativeFiles.PathWalk.Unknown;
+            Exception? changingAncestorsFailure = null;
             try
             {
                 CleanupPath.AfterResolveForTest = (path, walk) =>
@@ -221,8 +235,28 @@ static class PathSpellingChecks
                 T Unsafe<T>(Func<T> action)
                 {
                     Directory.Delete(parent); Directory.CreateSymbolicLink(parent, link);
-                    try { return action(); }
-                    finally { Directory.Delete(parent); Directory.CreateDirectory(parent); }
+                    Exception? unsafeFailure = null;
+                    try
+                    {
+                        return action();
+                    }
+                    catch (Exception error)
+                    {
+                        unsafeFailure = error;
+                        throw;
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            Directory.Delete(parent);
+                            Directory.CreateDirectory(parent);
+                        }
+                        catch (Exception error) when (unsafeFailure is not null)
+                        {
+                            throw new AggregateException("The path spelling checks failed and their cleanup was not complete.", unsafeFailure, error);
+                        }
+                    }
                 }
                 (string Review, string Hash, ApplicationCleanupPreview Plan) Review(string name, params LeftoverCandidate[] items)
                 {
@@ -333,10 +367,22 @@ static class PathSpellingChecks
                     mode + ": after a crash right after the registry commit, Apply again finishes without removing anything new while the peer's folder can't be checked");
                 check(committed.Restored.Status == "restored" && State() == before, mode + ": Restore then brings the key and value back");
             }
+            catch (Exception caught)
+            {
+                changingAncestorsFailure = caught;
+                throw;
+            }
             finally
             {
-                CleanupPath.AfterResolveForTest = null;
-                if (linked) { Directory.Delete(parent); Directory.CreateDirectory(parent); }
+                try
+                {
+                    CleanupPath.AfterResolveForTest = null;
+                    if (linked) { Directory.Delete(parent); Directory.CreateDirectory(parent); }
+                }
+                catch (Exception caught) when (changingAncestorsFailure is not null)
+                {
+                    throw new AggregateException("The path spelling checks failed and their cleanup was not complete.", changingAncestorsFailure, caught);
+                }
             }
         }
     }
@@ -352,6 +398,7 @@ static class PathSpellingChecks
         using (var created = hive.CreateSubKey(keyPath)) created.SetValue("Plugin", "\"" + Path.Combine(shared, "plugin.dll") + "\"");
         var before = Snapshot(hive, keyPath);
         AliasOwnershipChecks.Junction(link, elsewhere);
+        Exception? retargetedPeerFailure = null;
         try
         {
             var application = new CleanupApplication { AppId = "fixture:retarget-registry", DisplayName = "Retarget App", Publisher = "Fixture", InstallLocation = target, PackageFamilyName = null };
@@ -375,7 +422,22 @@ static class PathSpellingChecks
                 !File.Exists(review.Registry!.JournalPath) && Snapshot(hive, keyPath) == before,
                 "A peer junction retargeted after review to a folder the key's values name stops the registry cleanup before any backup or deletion");
         }
-        finally { if (Directory.Exists(link)) Directory.Delete(link); }
+        catch (Exception error)
+        {
+            retargetedPeerFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(link)) Directory.Delete(link);
+            }
+            catch (Exception error) when (retargetedPeerFailure is not null)
+            {
+                throw new AggregateException("The path spelling checks failed and their cleanup was not complete.", retargetedPeerFailure, error);
+            }
+        }
     }
 
     static void ProtectedRoots(Action<bool, string> check, string root)

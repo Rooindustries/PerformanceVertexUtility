@@ -23,6 +23,7 @@ static class KilledWriterChecks
         var random = new Random();
         int kills = 0, unreadable = 0, samples = 0, absent = 0;
         var failure = "";
+        Exception? runFailure = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -57,7 +58,22 @@ static class KilledWriterChecks
                 catch (Exception error) { unreadable++; failure = error.GetType().Name + ": " + error.Message; }
             }
         }
-        finally { Directory.Delete(root, true); }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The killed writer checks failed and their cleanup was not complete.", runFailure, error);
+            }
+        }
         Console.WriteLine($"Killed writer: samples={samples} absent={absent} kills={kills} unreadable={unreadable} {failure}");
         check(samples > 1000 && absent == 0, "A file being replaced is never missing, even for an instant");
         check(kills == 100 && unreadable == 0, "A writer killed at any point of a replace leaves a whole readable generation");

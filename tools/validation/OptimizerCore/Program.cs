@@ -80,6 +80,7 @@ if (args is ["--governor-records", var uiExecutable])
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", fixtureKey);
     var recordsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "roo-industries-governor-records-" + Guid.NewGuid().ToString("N"));
+    Exception? combineFailure = null;
     try
     {
         PolicyRootSecurity.Secure(recordsRoot);
@@ -92,7 +93,22 @@ if (args is ["--governor-records", var uiExecutable])
             throw new TimeoutException("Governor records check did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(ui) + ").");
         Check(ui.ExitCode == 0, "The protected governor records render correctly");
     }
-    finally { if (Directory.Exists(recordsRoot)) Directory.Delete(recordsRoot, true); }
+    catch (Exception error)
+    {
+        combineFailure = error;
+        throw;
+    }
+    finally
+    {
+        try
+        {
+            if (Directory.Exists(recordsRoot)) Directory.Delete(recordsRoot, true);
+        }
+        catch (Exception error) when (combineFailure is not null)
+        {
+            throw new AggregateException("The optimizer core checks failed and their cleanup was not complete.", combineFailure, error);
+        }
+    }
     return;
 }
 if (args is ["--publication-child", var folder, var role]) { PublicationChecks.Child(folder, role); return; }
@@ -170,13 +186,29 @@ using (var self = Process.GetCurrentProcess())
     GC.Collect();
     uint before, after;
     if (!GC.TryStartNoGCRegion(32 * 1024 * 1024)) throw new InvalidOperationException("Could not isolate ownership handle accounting from finalization.");
+    Exception? noGcFailure = null;
     try
     {
         before = Oracle.Handles(self.Handle);
         for (var index = 0; index < 1000; index++) OperationOwner.Current();
         after = Oracle.Handles(self.Handle);
     }
-    finally { GC.EndNoGCRegion(); }
+    catch (Exception error)
+    {
+        noGcFailure = error;
+        throw;
+    }
+    finally
+    {
+        try
+        {
+            GC.EndNoGCRegion();
+        }
+        catch (Exception error) when (noGcFailure is not null)
+        {
+            throw new AggregateException("The optimizer core checks failed and their cleanup was not complete.", noGcFailure, error);
+        }
+    }
     Check(after <= before + 8, $"Repeated ownership queries release native handles without waiting for GC ({before} to {after})");
 }
 }

@@ -112,12 +112,29 @@ static class ChildEnvironmentChecks
             ChildObservation? seen = null;
             var watcher = Task.Run(() => Capture(stop.Token, "schtasks", observed => seen = observed));
             var completed = 0;
+            Exception? schtasksFailure = null;
             try
             {
                 for (; completed < 300 && seen is null; completed++)
                     run.Invoke(null, [new[] { "/Query", "/TN", "\\RooIndustriesNoSuchTask-" + Guid.NewGuid().ToString("N") }]);
             }
-            finally { stop.Cancel(); watcher.Wait(); }
+            catch (Exception error)
+            {
+                schtasksFailure = error;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    stop.Cancel();
+                    watcher.Wait();
+                }
+                catch (Exception error) when (schtasksFailure is not null)
+                {
+                    throw new AggregateException("The child environment checks failed and their cleanup was not complete.", schtasksFailure, error);
+                }
+            }
             check(completed > 0, "The data folder move's schtasks launch ran to completion while the markers were set (" + completed + " launches)");
             check(seen is not null, "A live schtasks child's environment could be read from outside");
             ChildEnv.Report(check, "Data folder schtasks child", env, seen!, Verify(env, seen!, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "schtasks.exe")));
@@ -130,6 +147,7 @@ static class ChildEnvironmentChecks
         var local = Path.Combine(RuntimeEnvironment.Profile, "AppData", "Local");
         var marker = Temporary("profile");
         Directory.CreateDirectory(Path.Combine(marker, "profile", "AppData", "Local"));
+        Exception? dataRootProfileFailure = null;
         try
         {
             var cases = new (string Label, Dictionary<string, string> Environment)[]
@@ -147,7 +165,22 @@ static class ChildEnvironmentChecks
                     if (order == "pin-first") check(lines.Contains("LOCAL " + local), "After the app pins the profile, the known-folder lookup agrees with the real profile (" + label + ")");
                 }
         }
-        finally { Directory.Delete(marker, true); }
+        catch (Exception error)
+        {
+            dataRootProfileFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(marker, true);
+            }
+            catch (Exception error) when (dataRootProfileFailure is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", dataRootProfileFailure, error);
+            }
+        }
         check(!Directory.Exists(marker), "The data root scenario leaves no folder behind");
     }
 
@@ -158,6 +191,7 @@ static class ChildEnvironmentChecks
         var folder = Path.Combine(realTemp, name);
         var keyPath = "Software\\RooIndustriesLeftoverTemp-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(folder);
+        Exception? leftoverTempFailure2 = null;
         try
         {
             using (var key = Registry.CurrentUser.CreateSubKey(keyPath))
@@ -171,6 +205,7 @@ static class ChildEnvironmentChecks
                 var scope = new RegistryAddress("CurrentUser", "Registry64", keyPath, "key", null);
                 var inventoryName = "Roo Industries Leftover Temp Fixture " + Guid.NewGuid().ToString("N");
                 var uninstallKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RooIndustriesLeftoverTemp-" + Guid.NewGuid().ToString("N");
+                Exception? leftoverTempFailure = null;
                 try
                 {
                     using (var registration = Registry.CurrentUser.CreateSubKey(uninstallKey))
@@ -187,7 +222,22 @@ static class ChildEnvironmentChecks
                     var found = JsonDocument.Parse(listing.Output).RootElement.GetProperty("apps").EnumerateArray().FirstOrDefault(app => app.GetProperty("displayName").GetString() == inventoryName);
                     check(found.ValueKind == JsonValueKind.Object && string.Equals(found.GetProperty("installLocation").GetString(), folder, StringComparison.OrdinalIgnoreCase), "The installed app inventory reports an install location of %TEMP%\\name as the user's real temp folder, not the protected temp of the script (" + (found.ValueKind == JsonValueKind.Object ? found.GetProperty("installLocation").GetString() : "app not found: " + listing.Error) + ")");
                 }
-                finally { Registry.CurrentUser.DeleteSubKeyTree(uninstallKey, false); }
+                catch (Exception error)
+                {
+                    leftoverTempFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    try
+                    {
+                        Registry.CurrentUser.DeleteSubKeyTree(uninstallKey, false);
+                    }
+                    catch (Exception error) when (leftoverTempFailure is not null)
+                    {
+                        throw new AggregateException("The child environment checks failed and their cleanup was not complete.", leftoverTempFailure, error);
+                    }
+                }
                 foreach (var (label, install, wanted) in new[] { ("an absolute install location and a registry value that names %TEMP%", folder, "Referencing"), ("an install location that names %TEMP% and an absolute registry value", "%TEMP%\\" + name, "Absolute") })
                 {
                     var app = new CleanupApplication { AppId = "leftover-temp", DisplayName = "Roo Industries Leftover Temp Fixture", Publisher = null, InstallLocation = install, PackageFamilyName = null };
@@ -212,10 +262,22 @@ static class ChildEnvironmentChecks
                 }
             });
         }
+        catch (Exception error)
+        {
+            leftoverTempFailure2 = error;
+            throw;
+        }
         finally
         {
-            Registry.CurrentUser.DeleteSubKeyTree(keyPath, false);
-            Directory.Delete(folder, true);
+            try
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(keyPath, false);
+                Directory.Delete(folder, true);
+            }
+            catch (Exception error) when (leftoverTempFailure2 is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", leftoverTempFailure2, error);
+            }
         }
         check(!Directory.Exists(folder), "The leftover scenario leaves no folder behind");
     }
@@ -224,6 +286,7 @@ static class ChildEnvironmentChecks
     {
         var root = Temporary("restart");
         Directory.CreateDirectory(root);
+        Exception? restartFailure = null;
         try
         {
             var dump = Path.Combine(root, "restart-env.txt");
@@ -235,7 +298,22 @@ static class ChildEnvironmentChecks
                 ChildEnv.Report(check, "System restart command child", env, seen, Verify(env, seen, null, null, "PROMPT"));
             });
         }
-        finally { Directory.Delete(root, true); }
+        catch (Exception error)
+        {
+            restartFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (restartFailure is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", restartFailure, error);
+            }
+        }
         check(!Directory.Exists(root), "The restart scenario leaves no files behind");
     }
 
@@ -248,6 +326,7 @@ static class ChildEnvironmentChecks
             ChildObservation? seen = null;
             var watcher = Task.Run(() => Capture(stop.Token, "powercfg", observed => seen = observed));
             var completed = 0;
+            Exception? hibernationFailure = null;
             try
             {
                 for (; completed < 60 && seen is null; completed++)
@@ -256,7 +335,23 @@ static class ChildEnvironmentChecks
                     catch (TargetInvocationException error) { throw new InvalidOperationException("powercfg did not run with the markers set: " + error.InnerException?.Message, error); }
                 }
             }
-            finally { stop.Cancel(); watcher.Wait(); }
+            catch (Exception error)
+            {
+                hibernationFailure = error;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    stop.Cancel();
+                    watcher.Wait();
+                }
+                catch (Exception error) when (hibernationFailure is not null)
+                {
+                    throw new AggregateException("The child environment checks failed and their cleanup was not complete.", hibernationFailure, error);
+                }
+            }
             check(completed > 0, "The real powercfg launch ran to completion with exit code 0 while the markers were set (" + completed + " launches)");
             check(seen is not null, "A live powercfg child's environment could be read from outside");
             ChildEnv.Report(check, "Hibernation powercfg child", env, seen!, Verify(env, seen!, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "powercfg.exe")));
@@ -268,6 +363,7 @@ static class ChildEnvironmentChecks
         var flag = Temporary("hang") + ".flag";
         File.WriteAllText(flag, "");
         var overrides = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_FEATURE_HANG"] = flag };
+        Exception? registryHookFailure2 = null;
         try
         {
             ChildEnv.Run(check, mode, overrides, env =>
@@ -276,21 +372,49 @@ static class ChildEnvironmentChecks
                 ChildObservation? seen = null;
                 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 Capture(stop.Token, "PING", observed => seen = observed);
+                Exception? registryHookFailure = null;
                 try
                 {
                     check(!read.IsCompleted, "The test hook held the feature read open (build the validation project with -p:RooIndustriesTestHooks=true)");
                     check(seen is not null, "The hook's long-lived ping child's environment could be read from outside");
                     ChildEnv.Report(check, "Registry test-hook child", env, seen!, Verify(env, seen!, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "PING.EXE")));
                 }
+                catch (Exception error)
+                {
+                    registryHookFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    foreach (var process in Process.GetProcessesByName("PING"))
-                        using (process)
-                            if (ProcessEnvironmentReader.ParentOf(process.Id) == Environment.ProcessId) process.Kill();
+                    try
+                    {
+                        foreach (var process in Process.GetProcessesByName("PING"))
+                            using (process)
+                                if (ProcessEnvironmentReader.ParentOf(process.Id) == Environment.ProcessId) process.Kill();
+                    }
+                    catch (Exception error) when (registryHookFailure is not null)
+                    {
+                        throw new AggregateException("The child environment checks failed and their cleanup was not complete.", registryHookFailure, error);
+                    }
                 }
             });
         }
-        finally { File.Delete(flag); }
+        catch (Exception error)
+        {
+            registryHookFailure2 = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(flag);
+            }
+            catch (Exception error) when (registryHookFailure2 is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", registryHookFailure2, error);
+            }
+        }
     }
 
     static void TestModules(Action<bool, string> check)
@@ -304,6 +428,7 @@ static class ChildEnvironmentChecks
             "Manufacturer='Board';Product='Fixture';Version=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:PSModulePath));" +
             "SMBIOSBIOSVersion='1';ReleaseDate=[datetime]::UtcNow;LastBootUpTime=[datetime]::UtcNow} }\n");
         var saved = new[] { "ROO_INDUSTRIES_TEST_MODULES", "ROO_INDUSTRIES_TEST_MODULE_PATH" }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        Exception? testModulesFailure = null;
         try
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_MODULES", "Microsoft.PowerShell.Management;Microsoft.PowerShell.Utility;" + module);
@@ -313,11 +438,23 @@ static class ChildEnvironmentChecks
             check(identity.Board == "Board Fixture " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(modulePath)),
                 "The prelude imports a module from a folder named with a typographic apostrophe and sets the module path byte for byte (build with -p:RooIndustriesTestHooks=true): " + identity.Board);
         }
+        catch (Exception error)
+        {
+            testModulesFailure = error;
+            throw;
+        }
         finally
         {
-            foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
-            Directory.Delete(root, true);
-            File.Delete(marker);
+            try
+            {
+                foreach (var (name, value) in saved) Environment.SetEnvironmentVariable(name, value);
+                Directory.Delete(root, true);
+                File.Delete(marker);
+            }
+            catch (Exception error) when (testModulesFailure is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", testModulesFailure, error);
+            }
         }
         check(!Directory.Exists(root), "The test module scenario leaves no files behind");
     }
@@ -337,6 +474,7 @@ static class ChildEnvironmentChecks
     static void FirmwareProvider(Action<bool, string> check, string mode, string fixture)
     {
         var root = Temporary("firmware");
+        Exception? firmwareProviderFailure2 = null;
         try
         {
             var selected = Path.Combine(root, "O\u2019Neil caf\u00e9");
@@ -347,6 +485,7 @@ static class ChildEnvironmentChecks
             File.WriteAllText(Path.Combine(selected, crafted), "fixture");
             var components = Enumerable.Range(1, 200).Select(index => "O\u2019Neil caf\u00e9 vendor component " + index.ToString("D3") + ".dll").ToArray();
             foreach (var component in components) File.WriteAllText(Path.Combine(selected, component), "fixture");
+            Exception? firmwareProviderFailure = null;
             try
             {
                 var inspected = ScewinProvider.Inspect(selected);
@@ -354,7 +493,22 @@ static class ChildEnvironmentChecks
                 check(inspected.Files.Select(file => file.Name).Order(StringComparer.Ordinal).SequenceEqual(components.Append("SCEWIN64.exe").Append(crafted).Order(StringComparer.Ordinal)),
                     "The signature check reads all " + (components.Length + 2) + " package files byte for byte from a folder named with a typographic apostrophe: " + string.Join(" | ", inspected.Files.Select(file => file.Name).Take(5)));
             }
-            finally { File.Delete(marker); }
+            catch (Exception error)
+            {
+                firmwareProviderFailure = error;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    File.Delete(marker);
+                }
+                catch (Exception error) when (firmwareProviderFailure is not null)
+                {
+                    throw new AggregateException("The child environment checks failed and their cleanup was not complete.", firmwareProviderFailure, error);
+                }
+            }
             var package = ScewinProvider.Inspect(fixture);
             var directory = ScewinProvider.SetUp(fixture, package, Path.Combine(root, "packages"));
             File.WriteAllText(Path.Combine(directory, "fixture-authority.txt"), "roo-industries-firmware-cli-fixture/v1");
@@ -372,7 +526,22 @@ static class ChildEnvironmentChecks
                 check(marked.Board == identity.Board && marked.Bios == identity.Bios, "The provider's PowerShell identity read returns the same board and BIOS with the markers set");
             });
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        catch (Exception error)
+        {
+            firmwareProviderFailure2 = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+            catch (Exception error) when (firmwareProviderFailure2 is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", firmwareProviderFailure2, error);
+            }
+        }
         check(!Directory.Exists(root), "The firmware provider scenario leaves no files behind");
     }
 
@@ -380,6 +549,7 @@ static class ChildEnvironmentChecks
     {
         var root = Temporary("extractor");
         Directory.CreateDirectory(Path.Combine(root, "tools"));
+        Exception? firmwareExtractorFailure = null;
         try
         {
             var extractor = Path.Combine(root, "tools", "innoextract.exe");
@@ -395,7 +565,22 @@ static class ChildEnvironmentChecks
                 ChildEnv.Report(check, "SCEWIN package extractor child", env, seen, Verify(env, seen, extractor));
             });
         }
-        finally { Directory.Delete(root, true); }
+        catch (Exception error)
+        {
+            firmwareExtractorFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (firmwareExtractorFailure is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", firmwareExtractorFailure, error);
+            }
+        }
         check(!Directory.Exists(root), "The extractor scenario leaves no files behind");
     }
 
@@ -417,6 +602,7 @@ static class ChildEnvironmentChecks
         var values = Path.Combine(fixture, "backend", "scripts", "values.txt");
         Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
         Directory.CreateDirectory(Path.Combine(fixture, "backend", "scripts"));
+        Exception? hostScriptFailure = null;
         try
         {
             File.Copy(Path.Combine(ChildEnv.RepoRoot(), "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
@@ -467,7 +653,23 @@ static class ChildEnvironmentChecks
                 }
             });
         }
-        finally { Directory.Delete(root, true); File.Delete(marker); }
+        catch (Exception error)
+        {
+            hostScriptFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+                File.Delete(marker);
+            }
+            catch (Exception error) when (hostScriptFailure is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", hostScriptFailure, error);
+            }
+        }
         check(!Directory.Exists(root), "The Host script scenario leaves no files behind");
     }
 
@@ -479,6 +681,7 @@ static class ChildEnvironmentChecks
         Process? launcher = null;
         RooIndustriesJobChild? runner = null;
         Directory.CreateDirectory(root);
+        Exception? watcherFailure2 = null;
         try
         {
             OperationsFolder.Secure(operations);
@@ -498,6 +701,7 @@ static class ChildEnvironmentChecks
             OperationFiles.Write(requestPath, common);
             ChildEnv.Run(check, mode, null, env =>
             {
+                Exception? watcherFailure = null;
                 try
                 {
                     var expectedImage = sessionHost ? Path.Combine(binaries, "RooIndustries.SessionHost.exe") : ChildEnv.DotNetMuxer();
@@ -530,18 +734,42 @@ static class ChildEnvironmentChecks
                     check(watcherEnded, "The recovery watcher exited after the " + kind + " session ended" + (watcherEnded ? "" : ": still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: "
  + runner.Output + runner.Error));
                 }
+                catch (Exception error)
+                {
+                    watcherFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    if (launcher is not null && !launcher.HasExited) launcher.Kill(true);
-                    runner?.Kill();
+                    try
+                    {
+                        if (launcher is not null && !launcher.HasExited) launcher.Kill(true);
+                        runner?.Kill();
+                    }
+                    catch (Exception error) when (watcherFailure is not null)
+                    {
+                        throw new AggregateException("The child environment checks failed and their cleanup was not complete.", watcherFailure, error);
+                    }
                 }
             });
         }
+        catch (Exception error)
+        {
+            watcherFailure2 = error;
+            throw;
+        }
         finally
         {
-            if (launcher is not null) { if (!launcher.HasExited) launcher.Kill(true); launcher.Dispose(); }
-            runner?.Dispose();
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            try
+            {
+                if (launcher is not null) { if (!launcher.HasExited) launcher.Kill(true); launcher.Dispose(); }
+                runner?.Dispose();
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+            catch (Exception error) when (watcherFailure2 is not null)
+            {
+                throw new AggregateException("The child environment checks failed and their cleanup was not complete.", watcherFailure2, error);
+            }
         }
         check(!Directory.Exists(root), "The " + kind + " watcher scenario leaves no session files behind");
     }

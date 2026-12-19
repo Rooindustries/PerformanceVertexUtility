@@ -19,8 +19,27 @@ static class ReplaceRaceChecks
     internal static void InFolder(string parent, string name, Action<string> row)
     {
         var root = Directory.CreateDirectory(Path.Combine(parent, name + "-" + Guid.NewGuid().ToString("N"))).FullName;
-        try { row(root); }
-        finally { Directory.Delete(root, true); }
+        Exception? folderFailure = null;
+        try
+        {
+            row(root);
+        }
+        catch (Exception error)
+        {
+            folderFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (folderFailure is not null)
+            {
+                throw new AggregateException("The replace race checks failed and their cleanup was not complete.", folderFailure, error);
+            }
+        }
     }
 
     private static void Mapped(Action<bool, string> check)
@@ -69,11 +88,27 @@ static class ReplaceRaceChecks
             {
                 var thread = 0;
                 var write = Task.Run(() => { Volatile.Write(ref thread, GetCurrentThreadId()); return Replace(path); });
-                try { refused = SpinWait.SpinUntil(() => Retrying(path, Volatile.Read(ref thread)), 10000); }
+                Exception? mappedRunFailure = null;
+                try
+                {
+                    refused = SpinWait.SpinUntil(() => Retrying(path, Volatile.Read(ref thread)), 10000);
+                }
+                catch (Exception error)
+                {
+                    mappedRunFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    image.Release();
-                    outcome = write.Result;
+                    try
+                    {
+                        image.Release();
+                        outcome = write.Result;
+                    }
+                    catch (Exception error) when (mappedRunFailure is not null)
+                    {
+                        throw new AggregateException("The replace race checks failed and their cleanup was not complete.", mappedRunFailure, error);
+                    }
                 }
             }
             check(refused && outcome == "written" && OperationFiles.Read<Dictionary<string, int>>(path)["value"] == 2,
@@ -97,16 +132,29 @@ static class ReplaceRaceChecks
                 {
                     if (target == path) Hide(Path.GetDirectoryName(path)!, path, true);
                 };
+                Exception? hookFailure = null;
                 try
                 {
                     clock.Restart();
                     outcome = Replace(path);
                     clock.Stop();
                 }
+                catch (Exception error)
+                {
+                    hookFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    OperationFiles.Writing = null;
-                    Hide(Path.GetDirectoryName(path)!, path, false);
+                    try
+                    {
+                        OperationFiles.Writing = null;
+                        Hide(Path.GetDirectoryName(path)!, path, false);
+                    }
+                    catch (Exception error) when (hookFailure is not null)
+                    {
+                        throw new AggregateException("The replace race checks failed and their cleanup was not complete.", hookFailure, error);
+                    }
                 }
             }
             check(outcome.StartsWith(Denied) && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, image),
@@ -115,6 +163,7 @@ static class ReplaceRaceChecks
 #endif
         Row(path =>
         {
+            Exception? mappedFailure = null;
             try
             {
                 OperationFiles.Write(path, new Dictionary<string, int> { ["value"] = 1 });
@@ -127,7 +176,22 @@ static class ReplaceRaceChecks
                     && Kept(path, json),
                     $"Read-only file refused immediately: {outcome.Split(':')[0]} after {clock.ElapsedMilliseconds} ms");
             }
-            finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
+            catch (Exception caught)
+            {
+                mappedFailure = caught;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+                }
+                catch (Exception caught) when (mappedFailure is not null)
+                {
+                    throw new AggregateException("The replace race checks failed and their cleanup was not complete.", mappedFailure, caught);
+                }
+            }
         });
     }
 
@@ -187,6 +251,7 @@ static class ReplaceRaceChecks
     private static string? Replaces(string path)
     {
         var probe = path + ".probe";
+        Exception? replacesFailure = null;
         try
         {
             using var file = CreateFile(probe, WriteAndDelete, 0, IntPtr.Zero, CreateNew, 0, IntPtr.Zero);
@@ -201,7 +266,22 @@ static class ReplaceRaceChecks
             var error = Marshal.GetLastWin32Error();
             return error == 5 ? null : "the replace failed with error " + error + ", not access denied";
         }
-        finally { File.Delete(probe); }
+        catch (Exception error)
+        {
+            replacesFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(probe);
+            }
+            catch (Exception error) when (replacesFailure is not null)
+            {
+                throw new AggregateException("The replace race checks failed and their cleanup was not complete.", replacesFailure, error);
+            }
+        }
     }
 
     private const uint WriteAndDelete = 0x40010000, CreateNew = 1;
@@ -224,6 +304,7 @@ static class ReplaceRaceChecks
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-replace-race-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
+        Exception? raceFailure = null;
         try
         {
             Directory.CreateDirectory(root);
@@ -256,6 +337,21 @@ static class ReplaceRaceChecks
             check(writes > 100 && reads > 100 && writeFailures == 0 && readFailures == 0,
                 $"OperationFiles.{name} never fails or makes a concurrent atomic replace fail");
         }
-        finally { Directory.Delete(root, true); }
+        catch (Exception error)
+        {
+            raceFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception error) when (raceFailure is not null)
+            {
+                throw new AggregateException("The replace race checks failed and their cleanup was not complete.", raceFailure, error);
+            }
+        }
     }
 }

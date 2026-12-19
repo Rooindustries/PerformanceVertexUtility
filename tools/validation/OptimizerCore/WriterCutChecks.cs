@@ -60,8 +60,27 @@ static class WriterCutChecks
         Directory.CreateDirectory(directory);
         Publication.Record(directory, Publication.Classify(directory));
         var local = Path.Combine(Path.GetTempPath(), "roo-industries-cut-setup-" + Guid.NewGuid().ToString("N"));
-        try { Run(check, directory, label, scripts, governor, setups, local); }
-        finally { if (Directory.Exists(local)) Directory.Delete(local, true); }
+        Exception? runFolderFailure = null;
+        try
+        {
+            Run(check, directory, label, scripts, governor, setups, local);
+        }
+        catch (Exception error)
+        {
+            runFolderFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(local)) Directory.Delete(local, true);
+            }
+            catch (Exception error) when (runFolderFailure is not null)
+            {
+                throw new AggregateException("The writer cut checks failed and their cleanup was not complete.", runFolderFailure, error);
+            }
+        }
     }
 
     private static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups, string local)
@@ -121,9 +140,29 @@ static class WriterCutChecks
             var shortRoot = Path.Combine(Path.GetPathRoot(Path.GetFullPath(directory))!, "rl" + Guid.NewGuid().ToString("N")[..8]);
             var path = Path.Combine(shortRoot, new string('n', 216) + ".json");
             if (path.Length > 259) { Console.WriteLine($"SKIP Long name {label} {name}: the volume root leaves no room for a 221-character name"); continue; }
-            try { Cut(start(path), 0); named.Add((name, Saved(name, path))); }
+            Exception? shortRootFailure = null;
+            try
+            {
+                Cut(start(path), 0);
+                named.Add((name, Saved(name, path)));
+            }
             catch (InvalidOperationException error) { named.Add((name, error.Message)); }
-            finally { if (Directory.Exists(shortRoot)) Directory.Delete(shortRoot, true); }
+            catch (Exception error)
+            {
+                shortRootFailure = error;
+                throw;
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(shortRoot)) Directory.Delete(shortRoot, true);
+                }
+                catch (Exception error) when (shortRootFailure is not null)
+                {
+                    throw new AggregateException("The writer cut checks failed and their cleanup was not complete.", shortRootFailure, error);
+                }
+            }
             Console.WriteLine($"Long name {label} {name}: {named[^1].Outcome}");
         }
         var collisions = new List<(string Name, bool Kept)>();
@@ -382,6 +421,7 @@ static class WriterCutChecks
         var path = Path.Combine(folder, "state.json");
         var old = Encoding.UTF8.GetBytes("{\"generation\":1,\"check\":1}");
         Seed(path, Encoding.UTF8.GetString(old));
+        Exception? displacedFailure = null;
         try
         {
             var process = start(path);
@@ -404,7 +444,22 @@ static class WriterCutChecks
             if (temporary is not null && File.Exists(temporary)) File.Delete(temporary);
             return clean;
         }
-        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        catch (Exception caught)
+        {
+            displacedFailure = caught;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+            catch (Exception caught) when (displacedFailure is not null)
+            {
+                throw new AggregateException("The writer cut checks failed and their cleanup was not complete.", displacedFailure, caught);
+            }
+        }
     }
 
     private static bool TargetPresent(string directory, string writer, Func<string, ProcessStartInfo> start)
@@ -413,6 +468,7 @@ static class WriterCutChecks
         var path = Path.Combine(folder, "state.json");
         var old = Encoding.UTF8.GetBytes("{\"generation\":1,\"check\":1}");
         Seed(path, Encoding.UTF8.GetString(old));
+        Exception? targetPresentFailure = null;
         try
         {
             var process = start(path);
@@ -424,7 +480,22 @@ static class WriterCutChecks
                 && File.ReadAllBytes(path).SequenceEqual(old)
                 && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
         }
-        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        catch (Exception error)
+        {
+            targetPresentFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+            catch (Exception error) when (targetPresentFailure is not null)
+            {
+                throw new AggregateException("The writer cut checks failed and their cleanup was not complete.", targetPresentFailure, error);
+            }
+        }
     }
 
     private static bool RefusedFirstSave(string directory, string writer,
@@ -432,6 +503,7 @@ static class WriterCutChecks
     {
         var folder = Directory.CreateDirectory(Path.Combine(directory, "first-save-" + writer)).FullName;
         var path = Path.Combine(folder, "state.json");
+        Exception? refusedFirstSaveFailure = null;
         try
         {
             var process = start(path);
@@ -444,7 +516,22 @@ static class WriterCutChecks
             if (!refused) return false;
             return retry(path) && Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();
         }
-        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        catch (Exception error)
+        {
+            refusedFirstSaveFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+            catch (Exception error) when (refusedFirstSaveFailure is not null)
+            {
+                throw new AggregateException("The writer cut checks failed and their cleanup was not complete.", refusedFirstSaveFailure, error);
+            }
+        }
     }
 
     private static bool Threw(string? ended, string expected = "") =>

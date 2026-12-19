@@ -13,6 +13,7 @@ static class TemporaryRecordChecks
         var store = new ProcessPolicyStore(Path.Combine(parent, "process-rules"));
         using var probeJob = H.Job(["--probe-ready"]);
         var probe = probeJob.Process;
+        Exception? probeFailure = null;
         try
         {
             H.Ready(probeJob);
@@ -48,12 +49,28 @@ static class TemporaryRecordChecks
                     if (!string.Equals(full, raced, StringComparison.OrdinalIgnoreCase) || ++seen != listing) return;
                     File.Move(published, raced);
                 };
-                try { return look(); }
+                Exception? recordFailure = null;
+                try
+                {
+                    return look();
+                }
                 catch (FileNotFoundException) { return false; }
+                catch (Exception error)
+                {
+                    recordFailure = error;
+                    throw;
+                }
                 finally
                 {
-                    OperationFiles.Listing = null;
-                    File.Delete(raced);
+                    try
+                    {
+                        OperationFiles.Listing = null;
+                        File.Delete(raced);
+                    }
+                    catch (Exception error) when (recordFailure is not null)
+                    {
+                        throw new AggregateException("The temporary record checks failed and their cleanup was not complete.", recordFailure, error);
+                    }
                 }
             }
             check(Raced(1, () => OperationFiles.WriteStarted<JsonElement>(raced)),
@@ -157,19 +174,47 @@ static class TemporaryRecordChecks
                     + " left under a temporary name | got: " + limited);
             }
         }
+        catch (Exception error)
+        {
+            probeFailure = error;
+            throw;
+        }
         finally
         {
-            if (!probe.HasExited) probe.Kill();
-            var exited = probe.WaitForExit(10000);
             try
             {
-                if (Directory.Exists(parent)) Directory.Delete(parent, true);
-                using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-                var marker = PolicyRootSecurity.MarkerName(store.Root);
-                markers?.DeleteValue(marker, false);
-                markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+                if (!probe.HasExited) probe.Kill();
+                var exited = probe.WaitForExit(10000);
+                Exception? runFailure = null;
+                try
+                {
+                    if (Directory.Exists(parent)) Directory.Delete(parent, true);
+                    using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+                    var marker = PolicyRootSecurity.MarkerName(store.Root);
+                    markers?.DeleteValue(marker, false);
+                    markers?.DeleteValue(marker + PolicyRootSecurity.ProtectedAtSuffix, false);
+                }
+                catch (Exception error)
+                {
+                    runFailure = error;
+                    throw;
+                }
+                finally
+                {
+                    try
+                    {
+                        if (!exited) probeJob.Stop("The probe did not exit 10 s after it was ended");
+                    }
+                    catch (Exception error) when (runFailure is not null)
+                    {
+                        throw new AggregateException("The temporary record checks failed and their cleanup was not complete.", runFailure, error);
+                    }
+                }
             }
-            finally { if (!exited) probeJob.Stop("The probe did not exit 10 s after it was ended"); }
+            catch (Exception error) when (probeFailure is not null)
+            {
+                throw new AggregateException("The temporary record checks failed and their cleanup was not complete.", probeFailure, error);
+            }
         }
 
         check(!Directory.Exists(parent), "Temporary record validation removes its process, rules and records");

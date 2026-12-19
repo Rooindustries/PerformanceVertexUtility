@@ -533,7 +533,13 @@ static class RegistryTweakChecks
             try
             {
                 try { if (child is { HasExited: false }) child.Kill(entireProcessTree: true); }
-                finally { Remove(hive, parentExisted, check); }
+                catch (Exception killError)
+                {
+                    try { Remove(hive, parentExisted, check); }
+                    catch (Exception removeError) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", killError, removeError); }
+                    throw;
+                }
+                Remove(hive, parentExisted, check);
             }
             catch (Exception error) when (sizesFailure is not null) { throw new AggregateException("The registry checks failed and their cleanup was not complete.", sizesFailure, error); }
         }

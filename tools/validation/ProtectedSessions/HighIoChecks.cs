@@ -233,6 +233,7 @@ static class HighIoChecks
             Close(replacement);
 
             Oracle.SetIo(launcher, 3);
+            Exception? launcherFailure = null;
             try
             {
                 session = Arm("session-launcher-high");
@@ -246,7 +247,12 @@ static class HighIoChecks
                 Snapshot("launcher High left as is", session, game);
                 Close(game);
             }
-            finally { Oracle.SetIo(launcher, launcherIo); }
+            catch (Exception error) { launcherFailure = error; throw; }
+            finally
+            {
+                try { Oracle.SetIo(launcher, launcherIo); }
+                catch (Exception error) when (launcherFailure is not null) { throw new AggregateException("The launcher I/O check failed and its I/O priority was not put back.", launcherFailure, error); }
+            }
 
             session = Arm("session2");
             game = Launch(session);
@@ -313,6 +319,7 @@ static class HighIoChecks
             Until(() => File.Exists(Path.Combine(hiddenRoot, "stub-exited")) && File.Exists(Path.Combine(hiddenRoot, "ready.json")), "The game that refuses read access did not start.");
             var hiddenId = OperationFiles.Read<JsonElement>(Path.Combine(hiddenRoot, "ready.json")).GetProperty("pid").GetInt32();
             var debugWas = Oracle.Debug(true);
+            Exception? unreadableFailure = null;
             try
             {
                 var hidden = FixtureProcess.Ready(Path.Combine(hiddenRoot, "ready.json"), GamePath, ["--high-io-game", hiddenRoot], true, evidence);
@@ -338,7 +345,12 @@ static class HighIoChecks
                 File.WriteAllText(Path.Combine(hiddenRoot, "stop"), "");
                 Check(hidden.Wait(RooIndustriesJobChild.ChildDeadline), "The unreadable game fixture exits" + (hidden.Wait(0) ? "" : " (still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s)"));
             }
-            finally { Oracle.Debug(debugWas); }
+            catch (Exception error) { unreadableFailure = error; throw; }
+            finally
+            {
+                try { Oracle.Debug(debugWas); }
+                catch (Exception error) when (unreadableFailure is not null) { throw new AggregateException("The unreadable-game check failed and its debug privilege was not put back.", unreadableFailure, error); }
+            }
 
             session = Arm("session-no-privilege", withoutPrivilege: true);
             game = Launch(session, settled: false);

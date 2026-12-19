@@ -17,6 +17,7 @@ static class PrunedOperationChecks
         var root = Path.Combine(parent, "process-rules");
         var failures = new List<string>();
         var orders = 0;
+        Exception? runFailure = null;
         try
         {
             new ProcessPolicyStore(root).Secure();
@@ -42,12 +43,24 @@ static class PrunedOperationChecks
             Console.WriteLine("Junction inside the saved rules folder: " + junction);
             check(junction == "linked is a link", "A junction inside the saved rules folder is still refused as a link");
         }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
         finally
         {
-            if (Directory.Exists(parent)) Directory.Delete(parent, true);
-            using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-            markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
-            markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            try
+            {
+                if (Directory.Exists(parent)) Directory.Delete(parent, true);
+                using var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(root), false);
+                markers?.DeleteValue(PolicyRootSecurity.MarkerName(root) + PolicyRootSecurity.ProtectedAtSuffix, false);
+            }
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The pruned operation checks failed and their cleanup was not complete.", runFailure, error);
+            }
         }
         foreach (var failure in failures) Console.WriteLine(failure);
         Console.WriteLine("Pruned operation orders: " + orders);
@@ -102,6 +115,7 @@ static class PrunedOperationChecks
         var security = rules.GetAccessControl();
         foreach (var denial in denials) security.AddAccessRule(denial);
         rules.SetAccessControl(security);
+        Exception? unlistedFailure = null;
         try
         {
             foreach (var deep in new[] { false, true })
@@ -113,11 +127,23 @@ static class PrunedOperationChecks
                 check(result == nameof(UnauthorizedAccessException), "A rules folder the " + (deep ? "deep" : "shallow") + " check cannot list is reported, not passed");
             }
         }
+        catch (Exception error)
+        {
+            unlistedFailure = error;
+            throw;
+        }
         finally
         {
-            security = rules.GetAccessControl();
-            foreach (var denial in denials) security.RemoveAccessRuleSpecific(denial);
-            rules.SetAccessControl(security);
+            try
+            {
+                security = rules.GetAccessControl();
+                foreach (var denial in denials) security.RemoveAccessRuleSpecific(denial);
+                rules.SetAccessControl(security);
+            }
+            catch (Exception error) when (unlistedFailure is not null)
+            {
+                throw new AggregateException("The pruned operation checks failed and their cleanup was not complete.", unlistedFailure, error);
+            }
         }
     }
 

@@ -8,6 +8,7 @@ static class FirmwareProviderChecks
         var authority = Path.Combine(fixture, "fixture-authority.txt");
         if (!File.Exists(authority) || File.ReadAllText(authority) != "roo-industries-firmware-cli-fixture/v1") throw new InvalidDataException("A disposable fixture directory is required.");
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-firmware-provider-" + Guid.NewGuid().ToString("N"));
+        Exception? runFailure = null;
         try
         {
             var package = ScewinProvider.Inspect(fixture);
@@ -50,7 +51,22 @@ static class FirmwareProviderChecks
             try { _ = provider.PackageFingerprint; } catch (InvalidDataException) { rejected = true; }
             check(rejected, "Changing the helper binary after setup is detected before another invocation");
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        catch (Exception error)
+        {
+            runFailure = error;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+            catch (Exception error) when (runFailure is not null)
+            {
+                throw new AggregateException("The firmware provider checks failed and their cleanup was not complete.", runFailure, error);
+            }
+        }
         check(!Directory.Exists(root), "CLI adapter verification removes all disposable package and recovery files");
     }
 }
