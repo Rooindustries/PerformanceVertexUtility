@@ -292,7 +292,11 @@ foreach ($test in $testScripts) {
     try { $fired = $signal.WaitOne(0) }
     catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
     $signal.Dispose()
-    try { [IO.File]::WriteAllText($log, $job.get_Output()) }
+    $output = ''
+    try {
+        $output = $job.get_Output()
+        [IO.File]::WriteAllText($log, $output)
+    }
     catch {
         $outputReaderFailure = $true
         $testNotes.Add('The stdout log could not be written: ' + $_.Exception.Message)
@@ -326,6 +330,11 @@ foreach ($test in $testScripts) {
         }
     }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
+    $failing = $false
+    foreach ($line in $output -split '\r?\n') {
+        if ($line -cmatch '^(PASS|FAIL|SKIP)\b') { $failing = $Matches[1] -ceq 'FAIL' }
+        if ($failing -and $line) { Write-Host $line }
+    }
     if ($missedDeadline) {
         Write-Host "DEADLINE $($test.Name) missed a child deadline:"
         foreach ($item in $shown) { Write-Host $item }
