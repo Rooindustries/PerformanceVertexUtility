@@ -310,7 +310,7 @@ static class WriterCutChecks
                             return thread is { ThreadState: System.Diagnostics.ThreadState.Wait,
                                 WaitReason: ThreadWaitReason.ExecutionDelay };
                         }, 10000))
-                            throw new TimeoutException("Governor writer never reached the mapped-file retry.");
+                            throw new TimeoutException("Governor writer never reached the mapped-file retry (" + RooIndustriesJobChild.Ended(writer) + ").");
                         image.Release();
                         outcome = Read("the mapped-file result");
                         clock.Stop();
@@ -331,7 +331,7 @@ static class WriterCutChecks
                     if (!writer.WaitForExit(10000))
                     {
                         writer.Kill();
-                        if (!writer.WaitForExit(5000)) throw new TimeoutException("Governor writer did not exit.");
+                        if (!writer.WaitForExit(5000)) throw new TimeoutException("Governor writer did not exit (" + RooIndustriesJobChild.Ended(writer) + ").");
                     }
                 }
             });
@@ -494,11 +494,8 @@ static class WriterCutChecks
             Path.Combine(root, "backend", "native", "Optimizer.Core", "ClaimSnapshot.cs"), testPublication,
         }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The governor fixture compiler did not start.");
-        if (!process.WaitForExit(120000))
-        {
-            process.Kill();
-            throw new TimeoutException("The governor fixture compiler did not exit.");
-        }
+        if (!process.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            throw new TimeoutException("The governor fixture compiler did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(process) + ").");
         if (process.ExitCode != 0 || !File.Exists(output))
             throw new InvalidOperationException("The governor fixture did not compile with its test hook.");
         return output;
@@ -568,7 +565,7 @@ static class WriterCutChecks
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", state })
             info.ArgumentList.Add(argument);
         using var run = RooIndustriesJobChild.Start(info);
-        run.Finish(120000, "Setup Suspend");
+        run.Finish(RooIndustriesJobChild.ChildDeadline, "Setup Suspend");
         var printed = run.Output;
         return (run.ExitCode, printed.Trim().Split('\n')[^1]);
     }
@@ -633,7 +630,8 @@ static class WriterCutChecks
                 if (attached) DebugActiveProcessStop(child.Id);
                 child.Kill();
             }
-            child.WaitForExit(TimeSpan.FromSeconds(30));
+            if (!child.WaitForExit(TimeSpan.FromSeconds(30))) throw new TimeoutException("The writer was still running 30 s after it was ended (pid " + child.Id + ").");
+
         }
     }
 

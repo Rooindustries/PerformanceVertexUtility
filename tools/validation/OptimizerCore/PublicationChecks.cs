@@ -44,12 +44,7 @@ static class PublicationChecks
             ArgumentList = { "--publication-child", root, role }
         })!;
 
-        public void Expect(string phase)
-        {
-            var output = child.StandardOutput.ReadLineAsync();
-            var line = output.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
-            if (line != phase) throw new IOException($"{role} expected {phase}, got {line ?? "exit"}");
-        }
+        public void Expect(string phase) => RooIndustriesJobChild.Line(child, role, phase);
 
         public void Go() => child.StandardInput.WriteLine("go");
 
@@ -57,8 +52,8 @@ static class PublicationChecks
         {
             if (kill) child.Kill();
             else Go();
-            if (!child.WaitForExit(30000) || (child.ExitCode == 0) == kill)
-                throw new IOException($"Unexpected {role} exit at publication.");
+            if (!child.WaitForExit(kill ? 10000 : RooIndustriesJobChild.ChildDeadline) || (child.ExitCode == 0) == kill)
+                throw new IOException($"Unexpected {role} exit at publication ({RooIndustriesJobChild.Ended(child)}).");
         }
 
         public void Dispose()
@@ -66,7 +61,8 @@ static class PublicationChecks
             if (!child.HasExited)
             {
                 child.Kill();
-                if (!child.WaitForExit(5000)) throw new TimeoutException(role + " did not exit.");
+                if (!child.WaitForExit(5000)) throw new TimeoutException(role + " did not exit (" + RooIndustriesJobChild.Ended(child) + ").");
+
             }
             child.Dispose();
         }

@@ -88,12 +88,8 @@ if (args is ["--governor-records", var uiExecutable])
             UseShellExecute = false, ArgumentList = { "governor-records", recordsRoot }
         };
         using var ui = Process.Start(launch) ?? throw new IOException("Governor records check did not start.");
-        if (!ui.WaitForExit(60000))
-        {
-            ui.Kill(true);
-            if (!ui.WaitForExit(5000)) throw new TimeoutException("Governor records check did not exit.");
-            throw new TimeoutException("Governor records check timed out.");
-        }
+        if (!ui.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            throw new TimeoutException("Governor records check did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(ui) + ").");
         Check(ui.ExitCode == 0, "The protected governor records render correctly");
     }
     finally { if (Directory.Exists(recordsRoot)) Directory.Delete(recordsRoot, true); }
@@ -333,7 +329,8 @@ try
 }
 finally
 {
-    if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit."); probe.Dispose(); }
+    if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ").");
+ probe.Dispose(); }
     Directory.Delete(root, true);
 }
 Check(!Directory.Exists(root), "Core validation removes its process and operation files");
