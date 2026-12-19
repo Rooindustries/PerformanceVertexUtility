@@ -609,9 +609,7 @@ static class WriterCutChecks
         var attached = false;
         try
         {
-            var reading = child.StandardOutput.ReadLineAsync();
-            if (!reading.Wait(TimeSpan.FromSeconds(120))) throw new TimeoutException("The writer did not report ready within 120 seconds.");
-            var ready = reading.Result ?? throw new InvalidOperationException("The writer exited before its first write.");
+            var ready = DataRootHarness.Line(child, "The writer") ?? throw new InvalidOperationException("The writer exited before its first write (" + DataRootHarness.Ended(child) + ").");
             if (!ready.StartsWith("ready ", StringComparison.Ordinal)) throw new InvalidOperationException("The writer printed: " + ready);
             var writer = int.Parse(ready[6..]);
             var done = new ManualResetEventSlim();

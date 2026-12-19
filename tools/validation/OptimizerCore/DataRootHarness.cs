@@ -180,15 +180,23 @@ static class DataRootHarness
         return !child.HasExited;
     }
 
+    public static string? Line(Process child, string label)
+    {
+        var line = child.StandardOutput.ReadLineAsync();
+        if (line.Wait(ChildDeadline)) return line.Result;
+        child.Kill(true);
+        throw new TimeoutException(label + " did not report within " + ChildDeadline / 1000 + " s, so it was ended.");
+    }
+
     public static string Ended(Process child)
     {
         var running = !child.HasExited;
         if (running) child.Kill(true);
-        if (!child.WaitForExit(10000)) return "still running 10 s after it was ended";
+        var exited = child.WaitForExit(10000);
         var output = child.StandardOutput.ReadToEndAsync();
-        var error = child.StandardError.ReadToEndAsync();
-        var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open 10 s after it exited";
-        return (running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + said;
+        var error = child.StartInfo.RedirectStandardError ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
+        var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
+        return (!exited ? "still running 10 s after it was ended" : running ? "still running, so it was ended" : "exit " + child.ExitCode) + ": " + said;
     }
 
     public static string Standard(params string[] args)

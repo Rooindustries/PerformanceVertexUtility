@@ -15,9 +15,8 @@ static class PolicyChecks
             var process = Process.Start(start)!;
             try
             {
-                var ready = process.StandardOutput.ReadLineAsync();
-                if (ready.Wait(5000) && ready.Result == "ready") return process;
-                throw new InvalidOperationException("The policy fixture did not become ready.");
+                if (DataRootHarness.Line(process, "The policy fixture") == "ready") return process;
+                throw new InvalidOperationException("The policy fixture did not become ready (" + DataRootHarness.Ended(process) + ").");
             }
             catch
             {

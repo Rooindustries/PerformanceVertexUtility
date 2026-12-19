@@ -53,7 +53,7 @@ static class SealSwapChecks
             }
             if (!paused) { check(false, "The migration pauses at " + at + " (" + H.Ended(child) + ")"); return; }
             var secure = Directory.GetDirectories(H.Local, name + ".secure-*");
-            if (child.HasExited || secure.Length != 1) { check(false, "The migration is paused at " + at + " with " + secure.Length + " protected copies (" + H.Ended(child) + ")"); return; }
+            if (child.HasExited || secure.Length != 1) { check(false, "The migration pauses at " + at + " with " + secure.Length + " protected copies (" + H.Ended(child) + ")"); return; }
             var swapped = false;
             try { Directory.Move(secure[0], Path.Combine(H.Local, name + "-moved")); swapped = true; }
             catch (IOException) { swapped = false; }

@@ -158,9 +158,8 @@ static class ReplaceRaceChecks
         var process = Process.Start(start)!;
         try
         {
-            var reading = process.StandardOutput.ReadLineAsync();
-            var line = reading.Wait(15000) ? reading.Result : "timed out waiting for the image holder";
-            var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing";
+            var line = DataRootHarness.Line(process, "The image holder");
+            var fault = line == "mapped" ? Replaces(path) : line ?? "it printed nothing (" + DataRootHarness.Ended(process) + ")";
             if (fault is not null) throw new InvalidOperationException("Image mapping failed: " + fault);
             var holder = new Holder(process);
             if (!hold) holder.Release();

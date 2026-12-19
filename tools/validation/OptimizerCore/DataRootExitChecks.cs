@@ -419,7 +419,7 @@ static partial class DataFolderChecks
             {
                 if (!child.HasExited) child.Stop("The move did not reach " + label);
                 child.Finish(10000, "The move at " + label);
-                throw new InvalidOperationException("The move exited before " + label + " (exit " + child.ExitCode + "): " + (child.Output + " " + child.Error).Trim());
+                throw new InvalidOperationException("The move exited " + (reached.WaitOne(0) ? "after reaching " : "before ") + label + " (exit " + child.ExitCode + ": " + (child.Output + " " + child.Error).Trim() + ")");
             }
             var stamp = PolicyRootSecurity.ProtectedAt(root);
             check(PolicyRootSecurity.Marked(marker) == recorded && PolicyRootSecurity.Moving(marker) == moving &&
@@ -595,7 +595,7 @@ static partial class DataFolderChecks
                     if (!H.Reached(reached, child))
                     {
                         var running = !child.HasExited;
-                        var missed = "Migration did not reach " + at + " (" + H.Ended(child) + ")";
+                        var missed = "Migration " + (reached.WaitOne(0) ? "exited after reaching " : "did not reach ") + at + " (" + H.Ended(child) + ")";
                         throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
                     }
                     var marker = PolicyRootSecurity.MarkerName(windowRoot);
