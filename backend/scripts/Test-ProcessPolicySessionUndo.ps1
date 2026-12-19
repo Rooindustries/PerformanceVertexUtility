@@ -377,7 +377,7 @@ try {
         $cimChanged = @($cimStart.changedItems | ForEach-Object { [int]$_.processId })
     } finally {
         $cimSession = @(Get-ChildItem -LiteralPath (Join-Path $liveRoot 'state-Cim') -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue)[0]
-        $cimStop = if ($cimSession) { try { Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', $cimSession.FullName, '-ConfirmApply') } catch { @{ status = $_.Exception.Message } } }
+        $cimStop = if ($cimSession) { try { Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', $cimSession.FullName, '-ConfirmApply') } catch { @{ status = $_.Exception.Message } } } else { @{ status = 'no session.json was written' } }
     }
     Check ($cimReuse.rowMoved -and $cimPriority -eq 'Normal' -and $cimControlPriority -eq 'BelowNormal' -and $cimChanged -contains $cimControl.Id -and @($cimChanged -ne $cimControl.Id).Count -eq 0 -and $cimStop.status -eq 'completed') 'A process that takes over a matched PID after the command line query is not changed by a rule that matched the old command line' @{ hookRan = $cimReuse.done; rowMoved = $cimReuse.rowMoved; matchedPid = $cimReuse.pid; takeoverPid = $(if ($cimReused) { $cimReused.Id }); controlPid = $cimControl.Id; changedPids = $cimChanged; priority = $cimPriority; controlPriority = $cimControlPriority; status = $cimStart.status; stopStatus = $cimStop.status }
 
