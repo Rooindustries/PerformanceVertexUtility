@@ -111,5 +111,5 @@ static class FixtureCleanupChecks
         }
         finally { owned.Stop(); }
     }
-    internal static void Sentinel() { Thread.Sleep(TimeSpan.FromMinutes(3)); }
+    internal static void Sentinel() { Thread.Sleep(RooIndustriesJobChild.ChildDeadline * 2); }
 }

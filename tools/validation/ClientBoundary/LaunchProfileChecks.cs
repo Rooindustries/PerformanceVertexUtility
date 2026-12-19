@@ -21,10 +21,15 @@ static class LaunchProfileChecks
         if (!value) throw new InvalidOperationException(message);
         passed++; Console.WriteLine("PASS " + message);
     }
-    static async Task Until(Func<Task<bool>> ready, string message, int milliseconds = RooIndustriesJobChild.ChildDeadline)
+    static async Task Until(Func<Task<bool>> ready, string message, int milliseconds = RooIndustriesJobChild.ChildDeadline, Process? child = null)
     {
         var clock = Stopwatch.StartNew();
-        while (!await ready()) { if (clock.ElapsedMilliseconds > milliseconds) throw new TimeoutException(message); await Task.Delay(250); }
+        while (!await ready())
+        {
+            if (child is { HasExited: true } && !await ready()) throw new InvalidOperationException(message + " (" + RooIndustriesJobChild.Ended(child) + ")");
+            if (clock.ElapsedMilliseconds > milliseconds) throw new TimeoutException(message);
+            await Task.Delay(250);
+        }
     }
     static JsonElement V<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     static Process Start(string path, params string[] arguments)
@@ -151,7 +156,7 @@ static class LaunchProfileChecks
         {
             var folder = Path.Combine(root, "launcher-" + (launchers.Count + 1)); Directory.CreateDirectory(folder);
             var process = Start(launcherPath, "--launcher", folder); launchers.Add((process, folder, process.StartTime.ToUniversalTime().ToFileTimeUtc()));
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "launcher-ready.json"))), "Launcher fixture did not start.");
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "launcher-ready.json"))), "Launcher fixture did not start.", child: process);
             return process;
         }
         async Task CloseLauncher(Process launcher)
@@ -199,7 +204,7 @@ static class LaunchProfileChecks
                 games.Add((game, folder, game.StartTime.ToUniversalTime().ToFileTimeUtc()));
             }
             else OperationFiles.Write(Path.Combine(launchers.Single(item => item.Process == launcher).Root, "launch.json"), new { root = folder, mode, exe = launchPath ?? Path.GetFileName(gamePath) });
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), failReadiness ? "Deliberate standalone readiness failure" : "The game fixture did not start.", failReadiness ? 2000 : RooIndustriesJobChild.ChildDeadline);
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), failReadiness ? "Deliberate standalone readiness failure" : "The game fixture did not start.", failReadiness ? 2000 : RooIndustriesJobChild.ChildDeadline, game ?? launcher);
             if (game is null) { game = Process.GetProcessById(OperationFiles.Read<JsonElement>(Path.Combine(folder, "ready.json")).GetProperty("pid").GetInt32()); games.Add((game, folder, game.StartTime.ToUniversalTime().ToFileTimeUtc())); }
             return game;
         }
@@ -527,7 +532,7 @@ static class LaunchProfileChecks
                 File.Copy(gamePath, Path.Combine(other, Path.GetFileName(gamePath)));
                 var folder = Path.Combine(root, "game-" + (games.Count + 1)); Directory.CreateDirectory(folder);
                 var copy = Start(Path.Combine(other, Path.GetFileName(gamePath)), "--game", folder, "none"); games.Add((copy, folder, copy.StartTime.ToUniversalTime().ToFileTimeUtc()));
-                await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), "The same-name program did not start.");
+                await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), "The same-name program did not start.", child: copy);
                 string? ended = null; var clock = Stopwatch.StartNew();
                 while (ended is null && clock.Elapsed.TotalSeconds < 6)
                 {
