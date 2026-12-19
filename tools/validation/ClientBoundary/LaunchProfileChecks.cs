@@ -204,7 +204,7 @@ static class LaunchProfileChecks
                 games.Add((game, folder, game.StartTime.ToUniversalTime().ToFileTimeUtc()));
             }
             else OperationFiles.Write(Path.Combine(launchers.Single(item => item.Process == launcher).Root, "launch.json"), new { root = folder, mode, exe = launchPath ?? Path.GetFileName(gamePath) });
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), failReadiness ? "Deliberate standalone readiness failure" : "The game fixture did not start.", failReadiness ? 2000 : RooIndustriesJobChild.ChildDeadline, game);
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "ready.json"))), failReadiness ? "Deliberate standalone readiness failure" : "The game fixture did not start.", failReadiness ? 2000 : RooIndustriesJobChild.ChildDeadline, game ?? launcher);
             if (game is null) { game = Process.GetProcessById(OperationFiles.Read<JsonElement>(Path.Combine(folder, "ready.json")).GetProperty("pid").GetInt32()); games.Add((game, folder, game.StartTime.ToUniversalTime().ToFileTimeUtc())); }
             return game;
         }

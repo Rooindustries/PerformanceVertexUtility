@@ -228,17 +228,21 @@ static class TimerStartupChecks
         {
             var leftovers = new List<Exception>();
             try { StopProbe(); } catch (Exception error) { leftovers.Add(error); }
-            File.WriteAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()), shippedBytes);
-            var runtime = store.Read(timer); if (runtime.Value.GetBoolean() || runtime.LostLease) store.Write(runtime, ControlValues.From(false));
+            try { File.WriteAllBytes(TimerStartupControl.ShippedScript(RuntimeEnvironment.InstallFolder()), shippedBytes); } catch (Exception error) { leftovers.Add(error); }
+            try { var runtime = store.Read(timer); if (runtime.Value.GetBoolean() || runtime.LostLease) store.Write(runtime, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
             if (registered is not null)
             {
-                ((dynamic)registered).Stop(0);
-                Finished(registered, 10, requireScriptExit: false);
-                Marshal.FinalReleaseComObject(registered);
+                try
+                {
+                    ((dynamic)registered).Stop(0);
+                    Finished(registered, 10, requireScriptExit: false);
+                }
+                catch (Exception error) { leftovers.Add(error); }
+                finally { Marshal.FinalReleaseComObject(registered); }
             }
-            var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false));
+            try { var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
             Marshal.FinalReleaseComObject(scheduler);
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (leftovers.Count != 0) throw new AggregateException("Startup validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
         check(!Directory.Exists(root) && Residents(control).Length == 0, "Startup validation leaves no task, helper, script or fixture directory");
@@ -337,9 +341,9 @@ static class TimerStartupChecks
             hook.SetValue(null, null);
             var leftovers = new List<Exception>();
             try { if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } } catch (Exception error) { leftovers.Add(error); }
-            File.Delete(Path.Combine(control, "startup-worker-fixture.txt"));
-            File.Delete(Path.Combine(control, "startup-worker-probe.json"));
-            Directory.Delete(probeRoot, true);
+            try { File.Delete(Path.Combine(control, "startup-worker-fixture.txt")); } catch (Exception error) { leftovers.Add(error); }
+            try { File.Delete(Path.Combine(control, "startup-worker-probe.json")); } catch (Exception error) { leftovers.Add(error); }
+            try { Directory.Delete(probeRoot, true); } catch (Exception error) { leftovers.Add(error); }
             if (leftovers.Count != 0) throw new AggregateException("The PID-reuse check" + (reuseFailure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), reuseFailure is null ? leftovers : leftovers.Prepend(reuseFailure));
         }
     }
