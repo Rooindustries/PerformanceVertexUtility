@@ -195,8 +195,8 @@ static class GameSessionChecks
                     if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
+                    try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0) { stuck += " Removing the launcher copy failed: " + error.Message; }
                     if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
-                    File.Delete(launcherPath);
                 }
                 if (review is not null && Directory.Exists(review.SessionRoot))
                 {
