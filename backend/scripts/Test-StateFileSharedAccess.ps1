@@ -256,6 +256,7 @@ try {
     New-Item -ItemType Directory -Path $root | Out-Null
     $governor = Join-Path $root 'governor\RooIndustriesProcessGovernor.exe'
     $build = & (Join-Path $PSScriptRoot 'Build-NativeProcessGovernor.ps1') -OutputPath $governor -Force | ConvertFrom-Json
+    Check ($build.status -eq 'built') 'The governor builds for the cut checks'
     if ($build.status -ne 'built') { throw 'The governor does not build, so the cut checks cannot run' }
     $setups = 'no-setups'
     try {
