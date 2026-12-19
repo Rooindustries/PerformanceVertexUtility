@@ -16,8 +16,8 @@ static class GameSessionChecks
     }
     static async Task Until(Func<Task<bool>> ready, string message)
     {
-        var until = DateTime.UtcNow.AddSeconds(40);
-        while (!await ready()) { if (DateTime.UtcNow > until) throw new TimeoutException(message); await Task.Delay(150); }
+        var clock = Stopwatch.StartNew();
+        while (!await ready()) { if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException(message); await Task.Delay(150); }
     }
     static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, OperationFiles.Json), OperationFiles.Json)!;
     static JsonElement V<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
@@ -152,7 +152,7 @@ static class GameSessionChecks
             history = await reopened.ReadGameSessionsAsync();
             Check(history.Length == 1 && GameSessionDisplay.Restored(history[0].Worker), "Stopped recovery history survives app recreation");
             File.WriteAllText(Path.Combine(gameRoot, "stop"), "");
-            Check(game.WaitForExit(15000) && game.ExitCode == 0, "Owned GPU workload exits cleanly");
+            Check(game.WaitForExit(RooIndustriesJobChild.ChildDeadline) && game.ExitCode == 0, "Owned GPU workload exits cleanly" + (game.HasExited && game.ExitCode == 0 ? "" : " (" + RooIndustriesJobChild.Ended(game) + ")"));
             var rendered = OperationFiles.Read<JsonElement>(Path.Combine(gameRoot, "gpu-result.json"));
             Check(rendered.GetProperty("adapter").GetProperty("vendorId").GetUInt32() == 0x1002 && rendered.GetProperty("adapter").GetProperty("deviceId").GetUInt32() == 0x7550 && rendered.GetProperty("dispatches").GetInt64() > 0 && rendered.GetProperty("verified").GetArrayLength() == 4, "The integration exercised verified RX9070XT compute output");
             using (var key = Registry.LocalMachine.OpenSubKey(registryPath)) Check(key is null, "Integration finishes without an IFEO policy");
@@ -181,11 +181,13 @@ static class GameSessionChecks
             }
             finally
             {
-                if (game is not null && !game.HasExited) { game.Kill(); game.WaitForExit(10000); }
-                if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); launcher.WaitForExit(10000); } }
+                var stuck = "";
+                if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; }
+                if (launcher is not null && !launcher.HasExited) { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); if (!launcher.WaitForExit(15000)) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } }
                 game?.Dispose(); launcher?.Dispose();
                 Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
                 File.Delete(launcherPath);
+                if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
             }
             if (review is not null && Directory.Exists(review.SessionRoot))
             {
@@ -193,7 +195,7 @@ static class GameSessionChecks
                 if (File.Exists(watchPath))
                 {
                     var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
-                    try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); if (watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() == watch.Watcher.CreationTimeFileTimeUtc && !watcher.WaitForExit(15000)) throw new InvalidOperationException("Recovery watcher remains active."); }
+                    try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); if (watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() == watch.Watcher.CreationTimeFileTimeUtc && !watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new InvalidOperationException("Recovery watcher " + watcher.Id + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s."); }
                     catch (ArgumentException) { }
                 }
             }
