@@ -87,8 +87,14 @@ static class WriterCutChecks
         const string brand = "BrandCompatibility.Common.ps1";
         File.Copy(Path.Combine(scripts, brand), Path.Combine(local, "full", brand));
         var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
-        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
-            "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
+        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path =>
+        {
+            var start = Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
+                "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
+            start.Environment["TEMP"] = local;
+            start.Environment["TMP"] = local;
+            return start;
+        };
         Action<string> record = path => Seed(path, "[{\"generation\":1,\"check\":1}]");
         Action<string> parent = path => Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var writers = new List<(string Name, Func<string, ProcessStartInfo> Start, Action<string>? Seed)>
