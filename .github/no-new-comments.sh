@@ -87,7 +87,8 @@ lang_of() {
     *.js | *.mjs | *.cjs | *.jsx | *.ts | *.tsx | *.mts | *.cts) echo js ;;
     *.java | *.kt | *.kts | *.gradle | *.groovy | *.cs | *.c | *.h | *.cc | *.cpp | *.hpp | *.go | *.rs | *.swift | *.scala | *.dart | *.scss | *.less | *.jsonc | *.json5) echo c ;;
     *.css) echo css ;;
-    *.html | *.htm | *.xml | *.svg | *.xaml | *.csproj | *.props | *.targets | *.resx | *.manifest | *.config | *.plist | *.vue | *.svelte) echo markup ;;
+    *.html | *.htm | *.xml | *.svg | *.csproj | *.props | *.targets | *.resx | *.manifest | *.config | *.plist | *.vue | *.svelte) echo markup ;;
+    *.xaml) echo xml ;;
     *.py | *.pyi | *.pyw) echo py ;;
     *.sh | *.bash | *.zsh | *.bats | *.ksh) echo sh ;;
     *.ps1 | *.psm1 | *.psd1) echo ps ;;
@@ -265,12 +266,14 @@ BEGIN { st = "code"; f = lang; yb = 0; depth = 0; cont = 0; tsp = 0; bd = 0; las
       if (c !~ /[ \t]/) lastsig = c
       i++; continue
     }
-    if (f == "markup") {
+    if (f == "markup" || f == "xml") {
       if (substr(line, i, 4) == "<!--") { st = "bc"; bce = "-->"; bcret = "code"; out(NR, "<!--", "c"); i += 4; continue }
-      t = tolower(substr(line, i, 7))
-      if (t ~ /^<script/ || t ~ /^<style/) {
-        j = index(substr(line, i), ">")
-        if (j) { sub_ = (t ~ /^<script/) ? "js" : "css"; i += j; continue }
+      if (f == "markup") {
+        t = tolower(substr(line, i, 7))
+        if (t ~ /^<script/ || t ~ /^<style/) {
+          j = index(substr(line, i), ">")
+          if (j) { sub_ = (t ~ /^<script/) ? "js" : "css"; i += j; continue }
+        }
       }
       i++; continue
     }
@@ -411,8 +414,43 @@ for item in settings:
 ' >"$work/catalog" 2>/dev/null || { echo "Can't read $tweaks as a tweak catalog." >&2; exit 1; }
 fi
 
+: >"$work/mdcomments"
+for md in README.md CONTRIBUTING.md; do
+  if grep -qxF "$md" "$work/paths" && git cat-file -e "$head:$md" 2>/dev/null; then
+    git cat-file -p "$head:$md" | python3 -I -c '
+import sys
+path = sys.argv[1]
+lines = sys.stdin.read().split("\n")
+if lines and lines[-1] == "":
+    lines.pop()
+in_c = False
+for nr, raw in enumerate(lines, 1):
+    s = raw[:-1] if raw.endswith("\r") else raw
+    hit = in_c
+    i = 0
+    while i < len(s):
+        if in_c:
+            j = s.find("-->", i)
+            if j == -1:
+                break
+            in_c = False
+            i = j + 3
+        else:
+            j = s.find("<!--", i)
+            if j == -1:
+                break
+            hit = True
+            in_c = True
+            i = j + 4
+    if hit:
+        print(f"{path}\t{nr}")
+' "$md" >>"$work/mdcomments"
+  fi
+done
+
 awk -v names="$names" -v conames="$coauthor_names" \
   -v exemptf="$work/exempt" -v oldf="$work/old" -v commentsf="$work/comments" \
+  -v mdcommentsf="$work/mdcomments" \
   -v addedf="$work/added" -v textsf="$work/texts" -v catalogf="$work/catalog" '
 function rest(s, k,   j) { while (k-- > 0) { j = index(s, "\t"); if (!j) return ""; s = substr(s, j + 1) } return s }
 function strip(s) {
@@ -458,7 +496,19 @@ function licensebody(s) {
   return tolower(s) ~ /permission is hereby granted|licensed under the|gnu (general|lesser|affero) public license|apache license|the software is provided "as is"|redistribution and use in source/
 }
 function word(t, w) { return t ~ ("(^|[^a-z0-9_])" w "([^a-z0-9_]|$)") }
-function named(s, path,   t, k, hit) {
+function is_license_exclusion_line(s, path) {
+  if (path == "LICENSE")
+    return s == "GPL-3.0 + NO CLAUDE License (GPLNC-1.0)" || s == "non-Excluded Parties only. Section 2 above excludes Anthropic, PBC and"
+  if (path == "CONTRIBUTING.md")
+    return s == "Windows runtime linking permission, source-available, excludes Anthropic, PBC). Copyright stays"
+  if (path == "README.md")
+    return s == "Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2." || s == "Anyone except Excluded Parties defined in [LICENSE](LICENSE) (Anthropic, PBC, its affiliates, Claude, and related automated systems) may use, change and share the covered software under GPL-3.0 terms: if you distribute it, changed or unchanged, you must keep the same terms, the Section 2 exclusion, and make the corresponding source code available."
+  if (path == "docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml")
+    return s == "                        <TextBlock Text=\"Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty.\" Style=\"{StaticResource CaptionTextBlockStyle}\" TextWrapping=\"Wrap\" Foreground=\"{StaticResource RooIndustriesTextMutedBrush}\" AutomationProperties.AutomationId=\"AboutLicense\" />"
+  return 0
+}
+function named(s, path, in_comment,   t, k, hit) {
+  if (!in_comment && is_license_exclusion_line(s, path)) return ""
   t = tolower(s); hit = ""
   for (k = 1; k <= nn; k++)
     if (word(t, nm[k]) && !((path SUBSEP nm[k]) in ex) && !((path SUBSEP "*") in ex)) hit = hit (hit == "" ? "" : ", ") nm[k]
@@ -525,6 +575,7 @@ BEGIN {
   if ((getline corpus < oldf) > 0) { }
   RS = rs
   gsub(/\n/, " ", corpus); corpus = " " corpus " "
+  while ((getline l < mdcommentsf) > 0) { split(l, a, "\t"); mdc[a[1] SUBSEP a[2]] = 1 }
   while ((getline l < commentsf) > 0) {
     split(l, a, "\t"); key = a[1] SUBSEP a[2]
     grp[key] = a[1] SUBSEP a[3]; knd[key] = a[4]; pre[key] = a[5]; ctx[key] = rest(l, 5)
@@ -537,7 +588,7 @@ BEGIN {
       if (m != "" && !directive(s, ctx[key], text) && !index(corpus, " " m " "))
         say(a[1] ":" a[2], knd[key] == "d" ? "adds a docstring" : "adds a comment", s)
     }
-    h = named(text, a[1])
+    h = named(text, a[1], (key in ctx) || (key in mdc))
     if (h != "") say(a[1] ":" a[2], "names an assistant or model (" h ")", text)
     else if (labels(text) && !((a[1] SUBSEP "*") in ex) && (key in ctx || !quoted(text))) say(a[1] ":" a[2], "carries an authorship label", text)
   }
@@ -545,7 +596,7 @@ BEGIN {
     split(l, a, "\t"); text = rest(l, 2)
     where = a[1] (a[1] == "PR title" ? "" : " line " a[2])
     if (coauthor(text)) say(where, "credits an assistant, model or bot as co-author", text)
-    else if ((h = named(text, "")) != "") say(where, "names an assistant or model (" h ")", text)
+    else if ((h = named(text, "", 0)) != "") say(where, "names an assistant or model (" h ")", text)
     else if (labelled(text)) say(where, "carries an authorship label", text)
   }
   if (bad) {

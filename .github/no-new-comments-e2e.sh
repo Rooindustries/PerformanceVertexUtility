@@ -569,4 +569,213 @@ EOF
 commit "feat: add allowed"
 expect pass "license headers, shebangs, directives, strings and docs pass"
 
+case_branch license-exclusion-ok
+put LICENSE <<'EOF'
+GPL-3.0 + NO CLAUDE License (GPLNC-1.0)
+non-Excluded Parties only. Section 2 above excludes Anthropic, PBC and
+EOF
+put CONTRIBUTING.md <<'EOF'
+Windows runtime linking permission, source-available, excludes Anthropic, PBC). Copyright stays
+EOF
+put README.md <<'EOF'
+Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2.
+Anyone except Excluded Parties defined in [LICENSE](LICENSE) (Anthropic, PBC, its affiliates, Claude, and related automated systems) may use, change and share the covered software under GPL-3.0 terms: if you distribute it, changed or unchanged, you must keep the same terms, the Section 2 exclusion, and make the corresponding source code available.
+EOF
+put docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml <<'EOF'
+                        <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
+EOF
+commit "feat: update license notices"
+expect pass "exact license exclusion phrases pass in the four license files"
+
+case_branch license-exclusion-spoof-license
+put LICENSE <<'EOF'
+GPL-3.0 + NO CLAUDE License (GPLNC-1.0) written by Claude
+EOF
+commit "feat: spoof license"
+expect "LICENSE:1: names an assistant or model (claude)" "authorship credit on the LICENSE heading still fails"
+
+case_branch license-exclusion-unrelated-license
+put LICENSE <<'EOF'
+We have no Claude licenses.
+EOF
+commit "feat: unrelated license line"
+expect "LICENSE:1: names an assistant or model (claude)" "unrelated lowercase no Claude phrase in LICENSE still fails"
+
+case_branch license-exclusion-token-join
+put README.md <<'EOF'
+Written by OpenAI(Anthropic, PBC, its affiliates, Claude, and related automated systems)2026.
+EOF
+commit "feat: token join"
+expect "README.md:1: names an assistant or model (claude, openai, anthropic)" "parenthetical exclusion without context or with joined words still fails"
+
+case_branch license-exclusion-coauthor-spoof
+put README.md <<'EOF'
+Co-authored-by: The Anthropic Exclusion Team <credits@example.com>
+EOF
+commit "feat: coauthor spoof"
+expect "README.md:1: names an assistant or model (anthropic)" "co-author credit mentioning Anthropic Exclusion still fails"
+
+case_branch license-exclusion-other-doc
+put docs/other.md <<'EOF'
+GPL-3.0 + NO CLAUDE License (GPLNC-1.0)
+EOF
+commit "feat: other doc"
+expect "docs/other.md:1: names an assistant or model (claude)" "license exclusion heading does not exempt other files"
+
+case_branch license-exclusion-commit-msg
+put a.txt <<'EOF'
+ok
+EOF
+commit "feat: switch to No Claude license"
+expect "names an assistant or model (claude)" "PR commit message naming an assistant still fails"
+
+case_branch license-exclusion-join-context
+put CONTRIBUTING.md <<'EOF'
+OpenAIsource-available, excludes Anthropic, PBC).Gemini
+EOF
+commit "feat: join boundary"
+expect "CONTRIBUTING.md:1: names an assistant or model (anthropic, gemini)" "partial-line exclusion text with surrounding words still fails"
+
+case_branch license-exclusion-nested-phrase
+put README.md <<'EOF'
+defined in [LICENSE](LICENSE) (Anthropic, PBC, its affiliates,because of the Anthropic exclusion in Section 2.Claude, and related automated systems) may use,
+EOF
+commit "feat: nested phrase"
+expect "README.md:1: names an assistant or model (claude, anthropic)" "nested exclusion phrase cannot manufacture the README parenthetical"
+
+case_branch license-exclusion-coauthor-exact-phrase
+put README.md <<'EOF'
+Co-authored-by: Team "because of the Anthropic exclusion in Section 2." <credits@example.com>
+Co-authored-by : Team "because of the Anthropic exclusion in Section 2." <credits@example.com>
+Co-authored-by	: Team "because of the Anthropic exclusion in Section 2." <credits@example.com>
+- Co-authored-by: Team "because of the Anthropic exclusion in Section 2." <credits@example.com>
+**Co-authored-by**: Team "because of the Anthropic exclusion in Section 2." <credits@example.com>
+Co-authored-by: Team
+  "because of the Anthropic exclusion in Section 2." <credits@example.com>
+EOF
+printf '\357\273\277Co-authored-by: Team "because of the Anthropic exclusion in Section 2." <credits@example.com>\n' >>README.md
+commit "feat: coauthor exact phrase"
+expect "README.md:1: names an assistant or model (anthropic)" "co-author trailer with exact exclusion phrase still fails"
+expect "README.md:2: names an assistant or model (anthropic)" "co-author trailer with space before colon still fails"
+expect "README.md:3: names an assistant or model (anthropic)" "co-author trailer with tab before colon still fails"
+expect "README.md:4: names an assistant or model (anthropic)" "bulleted co-author trailer still fails"
+expect "README.md:5: names an assistant or model (anthropic)" "bold co-author trailer still fails"
+expect "README.md:7: names an assistant or model (anthropic)" "wrapped co-author continuation line still fails"
+expect "README.md:8: names an assistant or model (anthropic)" "BOM-prefixed co-author trailer still fails"
+
+case_branch license-exclusion-generated-by-xaml
+put docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml <<'EOF'
+Generated by Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC).
+EOF
+commit "feat: generated by xaml"
+expect "SettingsPage.xaml:1: names an assistant or model (anthropic)" "generated-by line reusing the XAML phrase still fails"
+
+case_branch license-exclusion-comment-readme
+put README.md <<'EOF'
+<!--
+Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2.
+-->
+EOF
+commit "feat: readme comment"
+expect "README.md:2: names an assistant or model (anthropic)" "legal line wrapped in a README HTML comment still fails"
+
+case_branch license-exclusion-comment-xaml
+put docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml <<'EOF'
+<!--
+Licensed under the terms below
+                        <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
+-->
+EOF
+commit "feat: xaml comment"
+expect "SettingsPage.xaml:3: names an assistant or model (anthropic)" "legal line inside a leading XAML comment still fails"
+
+case_branch license-exclusion-comment-contributing
+put CONTRIBUTING.md <<'EOF'
+<!--
+Windows runtime linking permission, source-available, excludes Anthropic, PBC). Copyright stays
+-->
+EOF
+commit "feat: contributing comment"
+expect "CONTRIBUTING.md:2: names an assistant or model (anthropic)" "legal line wrapped in a CONTRIBUTING HTML comment still fails"
+
+case_branch license-exclusion-comment-xaml-after-style
+put docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml <<'EOF'
+<Style x:Key="Hidden" TargetType="TextBlock" />
+<!--
+                        <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
+-->
+EOF
+commit "feat: xaml comment after self-closing Style"
+expect "SettingsPage.xaml:3: names an assistant or model (anthropic)" "commented XAML legal line after self-closing Style still fails"
+
+case_branch license-exclusion-md-fail-closed-unclosed-comment
+put README.md <<'EOF'
+```html
+<!-- unclosed example
+```
+Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2.
+EOF
+commit "feat: fail closed on unclosed comment opener"
+expect "README.md:4: names an assistant or model (anthropic)" "unclosed comment opener earlier in README fails closed"
+
+case_branch license-exclusion-md-inline-backtick-not-fence
+put README.md <<'EOF'
+```example```
+<!--
+Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2.
+-->
+EOF
+commit "feat: inline backtick triple not a fence"
+expect "README.md:3: names an assistant or model (anthropic)" "triple-backtick inline span does not swallow following HTML comment"
+
+case_branch license-exclusion-xaml-paired-style
+put docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml <<'EOF'
+<Style x:Key="Hidden" TargetType="TextBlock">
+<!--
+                        <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
+-->
+</Style>
+EOF
+commit "feat: xaml paired style"
+expect "SettingsPage.xaml:3: names an assistant or model (anthropic)" "commented XAML legal line inside paired Style still fails"
+
+case_branch license-exclusion-xaml-gt-attr
+put docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml <<'EOF'
+<Style x:Key="Gt" Tag="a>b" TargetType="TextBlock" />
+<!--
+                        <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
+-->
+EOF
+commit "feat: xaml gt attr"
+expect "SettingsPage.xaml:3: names an assistant or model (anthropic)" "commented XAML legal line after tag with gt in quoted attr still fails"
+
+case_branch license-exclusion-svg-script-comment
+put docs/icon.svg <<'EOF'
+<svg><script>// hidden js comment</script></svg>
+EOF
+commit "feat: svg script comment"
+expect "docs/icon.svg:1: adds a comment" "SVG embedded script comment still fails"
+
+case_branch license-exclusion-html-unquoted-slash-attr
+put docs/page.html <<'EOF'
+<script data-base=/assets/>// hidden js comment</script>
+EOF
+commit "feat: html unquoted slash attr"
+expect "docs/page.html:1: adds a comment" "HTML script with unquoted trailing slash attribute still checks JS comments"
+
+case_branch license-exclusion-md-list-fence-comment
+put README.md <<'EOF'
+- item
+
+  ```
+  code
+  ```
+
+<!--
+Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2.
+-->
+EOF
+commit "feat: md list fence then comment"
+expect "README.md:8: names an assistant or model (anthropic)" "HTML comment after fenced block in a list still fails"
+
 [[ $failed -eq 0 ]] && echo "All cases behaved." || exit 1
