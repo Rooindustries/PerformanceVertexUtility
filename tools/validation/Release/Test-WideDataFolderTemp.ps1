@@ -44,6 +44,7 @@ function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scrip
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function Remove-Unfollowed([string]$Path){
     $attributes=[IO.File]::GetAttributes($Path)
+    if(($attributes -band [IO.FileAttributes]'ReadOnly,ReparsePoint') -eq [IO.FileAttributes]::ReadOnly){[IO.File]::SetAttributes($Path,$attributes -bxor [IO.FileAttributes]::ReadOnly)}
     if(-not($attributes -band [IO.FileAttributes]::Directory)){[IO.File]::Delete($Path);return}
     if(-not($attributes -band [IO.FileAttributes]::ReparsePoint)){foreach($child in [IO.Directory]::GetFileSystemEntries($Path)){Remove-Unfollowed $child}}
     [IO.Directory]::Delete($Path)
@@ -65,8 +66,8 @@ function Clear-Shared{
 function Remove-Owned([string]$Name,[string]$Path,[string]$Label){
     $entry=@(Read-Entry $Name)
     $now=Get-RooIndustriesItemIdentity $Path
-    if(-not $now){return}
-    if($entry[0] -cne $Path -or -not $entry[1] -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name));return}
+    if(-not $now -or ($entry[0] -ceq $Path -and -not $entry[1])){return}
+    if($entry[0] -cne $Path -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name));return}
     Remove-Unfollowed $Path
 }
 function Get-AccountProcesses([string]$Sid){

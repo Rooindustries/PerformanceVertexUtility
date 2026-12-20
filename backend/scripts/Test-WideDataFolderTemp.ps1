@@ -17,7 +17,7 @@ $adminOnly='O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
 $security=[Security.AccessControl.DirectorySecurity]::new()
 $security.SetSecurityDescriptorSddlForm($adminOnly)
 $outIdentity=$null
-$plantedIdentity=$null
+$planted=$null;$plantedIdentity=$null
 $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $inner=Join-Path $root 'tools\validation\Release\Test-WideDataFolderTemp.ps1'
 $journaled=$false
@@ -53,8 +53,8 @@ function Assert-Aside{
 function Remove-RunOut([string]$Run,[string]$Saved,[string]$Proof){
     $runOut=Join-Path $drive ('roo-industries-wide-temp-check-'+$Run)
     $now=Get-RooIndustriesItemIdentity $runOut
-    if(-not $now){return}
-    if(-not $Saved -or $now -cne $Saved){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'.')}
+    if(-not $now -or -not $Saved){return}
+    if($now -cne $Saved){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'.')}
     [IO.Directory]::Delete($runOut,$true)
 }
 function Read-JournalRun{
@@ -92,7 +92,7 @@ function Complete-Journal{
                 }
             }
             $marker=Join-Path $suite $asideMarker
-            if((Test-Path -LiteralPath $marker -PathType Leaf) -and [IO.File]::ReadAllText($marker) -ceq $run){[IO.File]::Delete($marker)}
+            if((Test-Path -LiteralPath $marker -PathType Leaf) -and $run.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker)}
         }
     }
     [IO.Directory]::Delete($journal,$true)
@@ -106,7 +106,7 @@ function Complete-Runs{
         Remove-RunOut $file.Name $lines[0] $file.FullName
         $runMarker=Join-Path $suite ('wide-temp-check-'+$file.Name+'.marker')
         if(Test-Path -LiteralPath $runMarker){
-            if(-not(Test-Path -LiteralPath $runMarker -PathType Leaf) -or [IO.File]::ReadAllText($runMarker) -cne $file.Name){throw ($runMarker+' is not the marker run '+$file.Name+' wrote, so the check kept it and '+$file.FullName+'.')}
+            if(-not(Test-Path -LiteralPath $runMarker -PathType Leaf) -or -not $file.Name.StartsWith([IO.File]::ReadAllText($runMarker),[StringComparison]::Ordinal)){throw ($runMarker+' is not the marker run '+$file.Name+' wrote, so the check kept it and '+$file.FullName+'.')}
             [IO.File]::Delete($runMarker)
         }
         $now=Get-RooIndustriesItemIdentity $suite
@@ -179,7 +179,7 @@ try{
                 if($stepOwned){
                     try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
                     try{
-                        if((Test-Path -LiteralPath $marker -PathType Leaf) -and [IO.File]::ReadAllText($marker) -ceq $id){[IO.File]::Delete($marker)}
+                        if((Test-Path -LiteralPath $marker -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker)}
                         if($planted -and (Get-RooIndustriesItemIdentity $suite)){
                             if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
                             else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}
@@ -214,7 +214,7 @@ catch{$problems.Add($_.Exception.Message)}
 finally{
     if($journaled -and -not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
     try{if($outIdentity -and (Get-RooIndustriesItemIdentity $out) -ceq $outIdentity){[IO.Directory]::Delete($out,$true)}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
-    if($recorded -and $stepOwned -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out)){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
+    if($recorded -and $stepOwned -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out) -and -not($planted -and (Get-RooIndustriesItemIdentity $suite))){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
     if($stepOwned){$step.ReleaseMutex()}
     if($owned){$lock.ReleaseMutex()}
     if($problems.Count){throw ($problems -join ' ')}
