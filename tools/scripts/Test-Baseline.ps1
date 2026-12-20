@@ -318,7 +318,7 @@ foreach ($test in $testScripts) {
     $shown = $report.shown
     foreach ($problem in $report.problems) {
         $outputReaderFailure = $true
-        Write-Host "The deadline records for $($test.Name) could not be read: $problem"
+        Write-Host "The deadline records for $($test.Name) could not be read: $($problem -replace '\r?\n', ' ')"
     }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
@@ -343,8 +343,8 @@ foreach ($test in $testScripts) {
     if ($echoed.Count) {
         $resume = [Guid]::NewGuid().ToString('N')
         Write-Host "::stop-commands::$resume"
-        foreach ($line in $echoed) { Write-Host $line }
-        Write-Host "::$resume::"
+        try { foreach ($line in $echoed) { Write-Host $line } }
+        finally { Write-Host "::$resume::" }
     }
     $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
