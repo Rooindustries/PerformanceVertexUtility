@@ -42,6 +42,8 @@ function Clear-Shared{
 function Verdict($Run){if($Run.refused -ceq $refusal){'refused'}elseif($Run.exit -eq 0 -and $Run.temp -eq $shared){'accepted'}else{'neither'}}
 function Remove-Run{
     try{Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}catch{Check $false 'The check removed its scheduled task' $_.Exception.Message}
+    $taskOwned={@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($task)})}
+    try{& $taskOwned|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}catch{Check $false 'The check ended its scheduled task''s processes' $_.Exception.Message}
     if($password){$password.Dispose()}
     if($account){
         $filter="SID='"+$account.SID.Value+"'"
@@ -61,7 +63,7 @@ function Remove-Run{
     try{if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
     try{if(Test-Path -LiteralPath $task){Remove-Item -LiteralPath $task -Recurse -Force}}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
     try{
-        $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){'scheduled task'}),$(if($account -and (& $owned).Count){'processes of '+$account.Name}),$(if($account -and @(Get-LocalUser|Where-Object {$_.SID -eq $account.SID}).Count){'standard account '+$account.Name}),$(if($account -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$account.SID.Value}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}))|Where-Object {$_}
+        $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){'scheduled task'}),$(if($account -and (& $owned).Count){'processes of '+$account.Name}),$(if($account -and @(Get-LocalUser|Where-Object {$_.SID -eq $account.SID}).Count){'standard account '+$account.Name}),$(if($account -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$account.SID.Value}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}),$(if((& $taskOwned).Count){'processes of its scheduled task'}))|Where-Object {$_}
         Check (-not $left.Count) 'The check removed its data folder, registry key, scheduled task, shared folder and any standard account, its processes and its profile' ($left -join ', ')
         if($account){
             'Local accounts after cleanup: '+(@(Get-LocalUser|ForEach-Object Name) -join ', ')
