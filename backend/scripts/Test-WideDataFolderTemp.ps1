@@ -29,7 +29,7 @@ function Get-Reasons{
     }
     catch{' and its result.json could not be read: '+$_.Exception.Message}
 }
-function Assert-Journal([string]$Path=$Path){
+function Assert-Journal([string]$Path=$journal){
     $item=Get-Item -LiteralPath $Path -Force
     $acl=Get-Acl -LiteralPath $Path
     if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544','S-1-5-18' -or @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'}).Count){throw ($Path+' is not owned by and open only to administrators and SYSTEM, so the check did not trust it and changed nothing. Delete it, then try again.')}
@@ -62,8 +62,9 @@ function Complete-Runs{
         $runOut=Join-Path $drive ('roo-industries-wide-temp-check-'+$file.Name)
         if(Test-Path -LiteralPath $runOut){Remove-Item -LiteralPath $runOut -Recurse -Force}
         $runMarker=Join-Path $suite ('wide-temp-check-'+$file.Name+'.marker')
-        if(Test-Path -LiteralPath $runMarker){Remove-Item -LiteralPath $runMarker -Force}
-        if([IO.File]::ReadAllText($file.FullName) -ceq 'planted' -and (Test-Path -LiteralPath $suite) -and -not @(Get-ChildItem -LiteralPath $suite -Force).Count){[IO.Directory]::Delete($suite)}
+        $marked=Test-Path -LiteralPath $runMarker
+        if($marked){Remove-Item -LiteralPath $runMarker -Force}
+        if($marked -and [IO.File]::ReadAllText($file.FullName) -ceq 'planted' -and (Test-Path -LiteralPath $suite) -and -not @(Get-ChildItem -LiteralPath $suite -Force).Count){[IO.Directory]::Delete($suite)}
         $file.Delete()
     }
 }
@@ -106,7 +107,7 @@ try{
                 $profiles=if($user){"SID='"+$user.SID.Value+"'"}
                 $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
                 Complete-Journal
-                $wrong+=@(@($(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))|Where-Object {$_})
+                $wrong+=@(@($(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if($planted -and (Test-Path -LiteralPath (Join-Path $suite 'temp'))){'the claimed shared temp folder'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))|Where-Object {$_})
                 if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
                 'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){' and created the standard account '+$user.Name})
             }finally{
