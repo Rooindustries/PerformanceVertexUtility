@@ -19,7 +19,7 @@ public sealed class FileLease : IDisposable
     private readonly bool _writable;
     public string Path { get; }
 
-    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false, bool attributes = false, bool protect = false)
+    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false, bool attributes = false, bool protect = false, FileIdentity? expectedParent = null)
     {
         Path = NormalizePath(path);
         _writable = writable;
@@ -34,6 +34,8 @@ public sealed class FileLease : IDisposable
             for (var index = 0; index < parts.Length; index++)
             {
                 var final = index == parts.Length - 1;
+                if (final && expectedParent is not null && Identity(parent) != expectedParent)
+                    throw new InvalidDataException(FileCleanupEngine.KeptAtRestore + System.IO.Path.GetDirectoryName(Path) + " was kept, and its backup stays for recovery.");
                 var access = ReadData | ReadAttributes | Synchronize;
                 if (final) access |= ReadControl | (writable ? Delete : 0);
                 if (final && restore) access |= (create ? 2u : 0u) | WriteAttributes | WriteDacl | WriteOwner;
@@ -55,10 +57,10 @@ public sealed class FileLease : IDisposable
     }
 
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
-    public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
+    public static FileLease Create(string path, bool directory, FileIdentity? expectedParent = null) => new(path, true, true, directory, true, expectedParent: expectedParent);
     public static FileLease CreateProtected(string path, bool directory) => new(path, true, true, directory, true, protect: true);
     public void Protect() { if (!SetKernelObjectSecurity(_handle, 5, (byte[])AdminsOnly.Target!)) Fail("SetKernelObjectSecurity(protect)"); }
-    public static FileLease OpenForRestore(string path) => WithBackupRights(() => new FileLease(path, true, false, false, true));
+    public static FileLease OpenForRestore(string path, FileIdentity? expectedParent = null) => WithBackupRights(() => new FileLease(path, true, false, false, true, expectedParent: expectedParent));
     public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, policy: true, attributes: true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
     public void SetOwner(byte[] sid)

@@ -250,11 +250,16 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         journal.Errors = [];
         Save(journalPath, journal);
         CleanupAuthority Authority() => VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash).Authority;
+        IEnumerable<string> kept = [];
         if (preview.Files is { } files && OperationFiles.WriteStarted<FileCleanupJournal>(files.JournalPath))
         {
             try
             {
-                RecordFiles(journal, files, new FileCleanupEngine(Authority).Restore(files.JournalPath));
+                var result = new FileCleanupEngine(Authority).Restore(files.JournalPath);
+                RecordFiles(journal, files, result);
+                if (result.Status == "restored")
+                    kept = result.Entries.Where(entry => entry.Status == "backedUp").Select(entry => entry.Error)
+                        .OfType<string>().Where(message => message.StartsWith(FileCleanupEngine.KeptAtRestore, StringComparison.Ordinal));
             }
             catch (Exception error) { journal.Errors.Add(error.Message); }
             Save(journalPath, journal);
@@ -274,6 +279,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         else if (journal.RegistryStatus is not (null or "applying"))
             journal.Errors.Add("The registry recovery journal is missing.");
         journal.Status = journal.Errors.Count == 0 ? "restored" : "needsReconciliation";
+        journal.Errors.AddRange(kept);
         Save(journalPath, journal);
         return journal;
     }

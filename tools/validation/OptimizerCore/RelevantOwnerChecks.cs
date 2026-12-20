@@ -58,6 +58,9 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
         ManyApps(check, 3, failAt: "child-intent");
+        ManyApps(check, 1, failAt: "child-intent-undo");
+        ManyApps(check, 1, failAt: "folder-backed-up");
+        ManyApps(check, 1, failAt: "folder-swapped");
         ManyApps(check, 1, failAt: "folder-intent");
         ManyApps(check, 3, failAt: "changed");
         ManyApps(check, 3, failAt: "replaced");
@@ -419,6 +422,7 @@ static class RelevantOwnerChecks
             var inner = check;
             check = (passed, text) => inner(passed, text + "; with an unrelated path exclusion saved");
         }
+        var directUndo = failAt is "child-intent-undo" or "folder-backed-up" or "folder-swapped" or "folder-intent";
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
         var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
@@ -432,7 +436,7 @@ static class RelevantOwnerChecks
                 var name = "Roo Industries Batch " + index;
                 var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
                 File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
-                if (failAt == "folder-intent") Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-1));
+                if (directUndo) Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-1));
                 if (failAt is "changed" or "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
                 if (failAt is "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
                 if (failAt == "gained")
@@ -484,7 +488,7 @@ static class RelevantOwnerChecks
             }
             CleanupBatchJournal applied;
             var failed = false;
-            var refusals = failAt is "pending" or "released" or "undo" or "child-intent" ? 2 : 1;
+            var refusals = failAt is "pending" or "released" or "undo" or "child-intent" or "child-intent-undo" ? 2 : 1;
             holder = failAt switch
             {
                 "pending" or "released" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
@@ -505,7 +509,7 @@ static class RelevantOwnerChecks
                 var status = (string?)saved["status"];
                 if (failAt == "recreated" ? status == "applied" && saved["fileStatus"] is not null : saved["entries"]?[0]?["backupPath"] is not null && saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray() is var states &&
                     (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") :
-                    failAt == "child-intent" ? states.Contains("deleted") :
+                    failAt == "child-intent" || directUndo && failAt != "folder-intent" ? states.Contains("deleted") :
                     failAt is "pending" or "released" ? states.Skip(1).All(state => state == "deleted") && (states[0] == "deleted" || status == "needsReconciliation" && states[0] == "deleteIntent") :
                     states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
                 {
@@ -558,15 +562,25 @@ static class RelevantOwnerChecks
 #endif
                 if (denied is not null) DenyCopy(denied, false);
             }
-            if (failAt == "folder-intent")
+            if (directUndo)
             {
-                var folder = FileEntries().Single(entry => entry.Original.Directory && entry.Status == "deleteIntent").Original;
-                var child = FileEntries().Single(entry => entry.Status == "deleted").Original;
+                var folder = FileEntries().Single(entry => entry.Original.Directory && entry.Status == (failAt == "folder-intent" ? "deleteIntent" : "backedUp")).Original;
+                var child = FileEntries().Single(entry => !entry.Original.Directory && entry.Status == (failAt == "child-intent-undo" ? "deleteIntent" : "deleted")).Original;
                 var touched = Directory.GetLastWriteTimeUtc(folder.Path).ToFileTimeUtc() != folder.LastWriteTime;
+                if (failAt == "folder-swapped")
+                {
+                    Directory.Move(folder.Path, folder.Path + ".original");
+                    Directory.CreateDirectory(folder.Path);
+                    var refused = batch.Restore(journal);
+                    check(refused.Status == "needsReconciliation" && (refused.Entries[0].Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + folder.Path)
+                        && !Directory.EnumerateFileSystemEntries(folder.Path).Any(), "Undo names a replacement folder and leaves it empty");
+                    Directory.Delete(folder.Path);
+                    Directory.Move(folder.Path + ".original", folder.Path);
+                }
                 var direct = batch.Restore(journal);
                 using var recovered = FileLease.Open(folder.Path);
                 check(failed && touched && direct.Status == "restored" && folder.SameObjectAndContent(recovered.Capture()) && File.ReadAllText(child.Path) == "fixture 0",
-                    "Direct Undo after child deletion restores the original folder metadata and child: " + direct.Status + ", " + direct.Entries[0].Error);
+                    $"Direct Undo after child deletion ({failAt}) restores the original folder metadata and child: " + direct.Status + ", " + direct.Entries[0].Error);
                 return;
             }
             var copyKept = File.Exists(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"));
@@ -733,7 +747,7 @@ static class RelevantOwnerChecks
                 var kept = gained is not null && File.ReadAllText(Path.Combine(gained, "new.txt")) == "new data";
                 var whole = gained is not null && File.ReadAllText(Path.Combine(gained, "a.txt")) == "a 0" && File.ReadAllText(Path.Combine(gained, "b.txt")) == "b 0";
                 check(failed && resumed.Status == "needsReconciliation" && gained is not null && reason.Split(Environment.NewLine).Contains(FileCleanupEngine.ChangedAfterReview + gained) &&
-                    kept && restored.Status == "restored" && whole && back,
+                    kept && restored.Status == "restored" && (restored.Entries[0].Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + gained) && whole && back,
                     "R-gained: a batch stopped after its first delete, whose half-emptied folder then gains a new file, keeps that folder and the new file when resumed, stops naming the folder, and Undo puts the deleted files back: failed " +
                     failed + ", resumed " + resumed.Status + ", new file kept " + kept + ", undo " + restored.Status + ", files back " + whole + ", reason " + reason);
                 return;
@@ -829,7 +843,8 @@ static class RelevantOwnerChecks
             {
                 var reason = resumed.Entries[0].Error ?? "";
                 var kept = opened is not null && Directory.Exists(opened);
-                check(failed && resumed.Status == "needsReconciliation" && opened is not null && reason.Split(Environment.NewLine).Contains(FileCleanupEngine.ChangedAfterReview + opened) && kept && restored.Status == "restored" && back,
+                check(failed && resumed.Status == "needsReconciliation" && opened is not null && reason.Split(Environment.NewLine).Contains(FileCleanupEngine.ChangedAfterReview + opened) && kept &&
+                    restored.Status == "restored" && (restored.Entries[0].Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + opened) && back,
                     "R-acl: a batch stopped after its first delete, whose folder's permissions then change, keeps that folder when resumed, stops naming it, and Undo puts the deleted file back: failed " +
                     failed + ", resumed " + resumed.Status + ", folder kept " + kept + ", undo " + restored.Status + ", reason " + reason);
                 return;

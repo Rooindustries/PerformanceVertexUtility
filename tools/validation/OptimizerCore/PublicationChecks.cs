@@ -80,16 +80,17 @@ static class PublicationChecks
     private static void Orders(Action<bool, string> check, string folder, string label)
     {
         var failures = 0;
+        string[] save = Publication.SupportsLinks(Path.Combine(folder, "state.json"))
+            ? ["locked", "linked", "closed", "saved"] : ["ready", "saved"];
         foreach (var nested in new[] { false, true })
         foreach (var first in new[] { "save", "copy" })
         {
-            string[] steps = first == "save"
-                ? ["locked", "linked", "closed", "saved"] : ["acquired", "copied", "released"];
+            string[] steps = first == "save" ? save : ["acquired", "copied", "released"];
             foreach (var cut in steps.Append("none"))
             {
                 try
                 {
-                    ReplaceRaceChecks.InFolder(folder, "publication", root => Order(root, first, steps, cut, nested));
+                    ReplaceRaceChecks.InFolder(folder, "publication", root => Order(root, first, steps, save, cut, nested));
                     Console.WriteLine($"{label} child={nested} {first} first, kill at {cut}: whole file, one link");
                 }
                 catch (Exception error)
@@ -102,7 +103,7 @@ static class PublicationChecks
         check(failures == 0, $"{label} publication and data folder copy failures: {failures}");
     }
 
-    private static void Order(string root, string first, string[] steps, string cut, bool nested)
+    private static void Order(string root, string first, string[] steps, string[] save, string cut, bool nested)
     {
         var source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
         var copy = Directory.CreateDirectory(Path.Combine(root, "copy")).FullName;
@@ -113,7 +114,7 @@ static class PublicationChecks
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "old");
         using var leader = new ChildProcess(root, first);
-        if (first == "save") { leader.Expect("ready"); leader.Go(); }
+        if (first == "save" && steps[0] != "ready") { leader.Expect("ready"); leader.Go(); }
         leader.Expect(steps[0]);
         using var follower = new ChildProcess(root, first == "save" ? "copy" : "save");
         if (first == "copy") { follower.Expect("waiting"); follower.Go(); }
@@ -125,10 +126,11 @@ static class PublicationChecks
                 using var file = NativeFiles.OpenFile(path);
                 if (NativeFiles.Info(file).Links != 2) throw new IOException("The writer missed its live link.");
             }
-            if (first == "save" && phase == (cut == "locked" ? "locked" : "linked")) follower.Expect("waiting");
+            if (first == "save" && phase == (cut == "locked" || save[0] == "ready" ? save[0] : "linked")) follower.Expect("waiting");
             if (phase == cut || phase == steps[^1]) break;
             leader.Go();
         }
+        string[] remaining = cut == "ready" ? [OperationFiles.Temporaries(path).Single()] : [];
         leader.Finish(cut != "none");
         if (first == "save")
         {
@@ -141,19 +143,21 @@ static class PublicationChecks
         }
         else
         {
-            foreach (var phase in new[] { "ready", "locked", "linked", "closed" })
+            if (save[0] != "ready") { follower.Expect("ready"); follower.Go(); }
+            foreach (var phase in save.SkipLast(1))
             {
                 follower.Expect(phase);
-                if (phase == "locked") Holding(source, "save");
+                if (phase == save[0]) Holding(source, "save");
                 follower.Go();
             }
             follower.Expect("saved");
         }
         follower.Finish(false);
         using var handle = NativeFiles.OpenFile(path);
-        var expected = cut == "locked" ? "old" : "new";
+        var expected = cut == save[0] ? "old" : "new";
         if (NativeFiles.Info(handle).Links != 1 || File.ReadAllText(path) != expected
-            || Directory.EnumerateFiles(source, "*.tmp", SearchOption.AllDirectories).Any())
+            || !Directory.EnumerateFiles(source, "*.tmp", SearchOption.AllDirectories).SequenceEqual(remaining)
+            || Directory.EnumerateFiles(copy, "*.tmp", SearchOption.AllDirectories).Any())
             throw new IOException("The published generation or its link count changed.");
         if (cut != "acquired" && File.ReadAllText(destination) != (first == "save" ? expected : "old"))
             throw new IOException("The copy did not match the generation held by the folder.");

@@ -176,8 +176,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             return journal;
         }
         var conflicts = false;
-        var createdDirectories = new Dictionary<string, FileIdentity>(StringComparer.OrdinalIgnoreCase);
+        var directories = new Dictionary<string, FileIdentity>(StringComparer.OrdinalIgnoreCase);
         var emptied = ParentsOfDeletedEntries(journal);
+        var parents = journal.Entries.Where(entry => entry.Original.Directory)
+            .ToDictionary(entry => entry.Original.Path, StringComparer.OrdinalIgnoreCase);
         var saving = false;
         void Commit() { saving = true; Save(journalPath, journal); saving = false; }
         foreach (var entry in journal.Entries.Where(entry => entry.Status is "deleted" or "deleteIntent" or "restoreIntent" or "restored").OrderBy(entry => Depth(entry.Original.Path)))
@@ -212,7 +214,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
                             entry.RestoredIdentity = current.Identity;
-                            createdDirectories.Add(entry.Original.Path, current.Identity);
+                            directories.Add(entry.Original.Path, current.Identity);
                         }
                     }
                     entry.Status = "restored";
@@ -220,45 +222,62 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     Commit();
                     continue;
                 }
+                var parent = Path.GetDirectoryName(entry.Original.Path)!;
+                var folder = parents.GetValueOrDefault(parent);
+                var expectedParent = folder?.RestoredIdentity ?? folder?.Original.Identity;
+                emptied.Add(parent);
                 entry.Status = "restoreIntent";
                 Commit();
                 if (entry.Original.Directory)
                 {
-                    using var restored = FileLease.Create(entry.Original.Path, true);
+                    using var restored = FileLease.Create(entry.Original.Path, true, expectedParent);
                     restored.RestoreData(entry.BackupPath, entry.Original);
                     var snapshot = restored.Capture();
                     if (!entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("Restored directory data or permissions differ from the backup.");
-                    createdDirectories.Add(entry.Original.Path, snapshot.Identity);
+                    directories.Add(entry.Original.Path, snapshot.Identity);
                     entry.RestoredIdentity = snapshot.Identity;
                     entry.DirectoryMetadataRestored = false;
                     Commit();
                 }
-                else RestoreFile(entry, Commit);
+                else RestoreFile(entry, expectedParent, Commit);
                 entry.Status = "restored";
                 entry.Error = null;
                 Commit();
             }
             catch (Exception error) when (!saving) { entry.Error = Named(entry, NativeFiles.Pending(error) ? new InvalidDataException(StillHeld, error) : error); conflicts = true; Save(journalPath, journal); }
         }
-        foreach (var entry in journal.Entries.Where(entry => createdDirectories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
+        foreach (var (path, entry) in parents)
+            if (entry.Status == "backedUp" && emptied.Contains(path) && !entry.DirectoryMetadataRestored)
+                directories.Add(path, entry.Original.Identity);
+        foreach (var entry in journal.Entries.Where(entry => directories.ContainsKey(entry.Original.Path)).OrderByDescending(entry => Depth(entry.Original.Path)))
         {
             try
             {
-                using (var directory = FileLease.OpenForRestore(entry.Original.Path))
+                var path = entry.Original.Path;
+                var children = journal.Entries.Where(child => string.Equals(Path.GetDirectoryName(child.Original.Path), path, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var untouched = entry.Status == "backedUp";
+                var changed = untouched ? children.FirstOrDefault(child => child.Status == "backedUp" && !Unchanged(child.Original)) : null;
+                using (var directory = FileLease.OpenForRestore(path))
                 {
-                    var children = journal.Preview.Files.Where(file => string.Equals(Path.GetDirectoryName(file.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase)).Select(file => file.Path).Order(StringComparer.OrdinalIgnoreCase);
                     var current = directory.Capture();
-                    if (current.Identity != createdDirectories[entry.Original.Path] || !Matches(entry.Original, current, childrenChanged: true) ||
-                        !directory.Children().SequenceEqual(children, StringComparer.OrdinalIgnoreCase))
-                        throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
-                    if (journal.Entries.Any(child => child.Original.Path != entry.Original.Path && Within(child.Original.Path, entry.Original.Path) && (child.Status != "restored" || child.Error is not null)))
+                    if (current.Identity != directories[path])
+                        throw new InvalidDataException(KeptAtRestore + path + " was kept, and its backup stays for recovery.");
+                    if (changed is not null || !Matches(entry.Original, current, childrenChanged: true) ||
+                        !directory.Children().SequenceEqual(children.Select(child => child.Original.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (!untouched) throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
+                        entry.Error = KeptAtRestore + (changed?.Original.Path ?? path) + " was kept, and the folder metadata was left unchanged.";
+                        continue;
+                    }
+                    if (journal.Entries.Any(child => child.Original.Path != path && Within(child.Original.Path, path) &&
+                        !(untouched && child.Status == "backedUp") && (child.Status != "restored" || child.Error is not null)))
                         throw new InvalidDataException("A directory still has unresolved child data; its metadata was left unchanged.");
                     directory.RestoreMetadata(entry.Original);
                 }
                 using (var restored = FileLease.Open(entry.Original.Path))
                 {
                     var snapshot = restored.Capture();
-                    if (snapshot.Identity != createdDirectories[entry.Original.Path] || !entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("Restored directory metadata differs from the backup.");
+                    if (snapshot.Identity != directories[entry.Original.Path] || !entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("Restored directory metadata differs from the backup.");
                 }
                 entry.DirectoryMetadataRestored = true;
                 entry.Error = null;
@@ -270,8 +289,18 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal;
     }
 
+    private static bool Unchanged(FileSnapshot file)
+    {
+        try
+        {
+            using var current = FileLease.Open(file.Path);
+            return file.SameObjectAndContent(current.Capture());
+        }
+        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return false; }
+    }
+
     private static HashSet<string?> ParentsOfDeletedEntries(FileCleanupJournal journal) => journal.Entries
-        .Where(entry => entry.Status is "deleted" or "restoreIntent" or "restored")
+        .Where(entry => entry.Status is "deleted" or "restoreIntent" || entry.Status == "restored" && entry.RestoredIdentity is not null)
         .Select(entry => Path.GetDirectoryName(entry.Original.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool Matches(FileSnapshot original, FileSnapshot current, bool childrenChanged) =>
@@ -372,7 +401,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
     }
 
-    private static void RestoreFile(FileBackupEntry entry, Action commit)
+    private static void RestoreFile(FileBackupEntry entry, FileIdentity? expectedParent, Action commit)
     {
         FileLease? staging = null, keeper = null;
         FileIdentity placed;
@@ -384,7 +413,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 if (entry.RestoreStagingPath is not null && entry.RestoredIdentity is not null)
                 {
-                    try { staging = FileLease.OpenForRestore(entry.RestoreStagingPath); }
+                    try { staging = FileLease.OpenForRestore(entry.RestoreStagingPath, expectedParent); }
                     catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
                     if (staging is not null && staging.Identity() != entry.RestoredIdentity)
                     {
@@ -401,7 +430,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 if (staging is null)
                 {
                     var path = Path.Combine(Path.GetDirectoryName(entry.Original.Path)!, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
-                    staging = FileLease.Create(path, false);
+                    staging = FileLease.Create(path, false, expectedParent);
                     created = true;
                     entry.RestoredIdentity = staging.Identity();
                     entry.RestoreStagingPath = staging.Path;

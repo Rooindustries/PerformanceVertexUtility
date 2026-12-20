@@ -111,7 +111,7 @@ static class WriterCutChecks
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
-        var links = label is "NTFS" or "ReFS";
+        var links = Publication.SupportsLinks(Path.Combine(directory, "state.json"));
         var kinds = writers.ToList();
         if (setups)
             kinds.Add(("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
@@ -332,28 +332,31 @@ static class WriterCutChecks
     {
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
         using var writer = Process.Start(start) ?? throw new InvalidOperationException("The writer did not start.");
-        string? outcome;
+        var timeout = TimeSpan.FromMilliseconds(RooIndustriesJobChild.ChildDeadline);
+        string? Read() => writer.StandardOutput.ReadLineAsync().WaitAsync(timeout).GetAwaiter().GetResult();
         try
         {
-            outcome = writer.StandardOutput.ReadLine();
-            if (outcome?.StartsWith("ready ") == true)
+            var errors = writer.StandardError.ReadToEndAsync();
+            var outcome = Read();
+            if (outcome?.StartsWith("ready ", StringComparison.Ordinal) == true)
                 using (hold())
                 {
                     clock.Restart();
                     writer.StandardInput.WriteLine();
                     during?.Invoke();
-                    outcome = writer.StandardOutput.ReadLine();
+                    outcome = Read();
                     clock.Stop();
                 }
             writer.StandardInput.Close();
-            if (outcome != "done") outcome += " " + writer.StandardError.ReadToEnd();
+            var error = errors.WaitAsync(timeout).GetAwaiter().GetResult();
+            if (!writer.WaitForExit(10000)) throw new TimeoutException("The writer did not exit.");
+            return outcome == "done" ? outcome : outcome + " " + error;
         }
         finally
         {
-            writer.StandardInput.Close();
-            if (!writer.WaitForExit(10000)) writer.Kill();
+            if (!writer.HasExited) writer.Kill(true);
+            if (!writer.WaitForExit(5000)) throw new TimeoutException("The writer was still running after it was stopped.");
         }
-        return outcome;
     }
 
     private static bool Kept(string path, byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
