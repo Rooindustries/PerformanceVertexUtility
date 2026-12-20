@@ -74,12 +74,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 var source = Recheck(file.Path, () => FileLease.Open(file.Path, writable: !file.Directory));
                 held.Add(file.Path, source);
-                if (!file.SameObjectAndContent(Recheck(file.Path, source.Capture))) throw new InvalidDataException(ChangedAfterReview + file.Path);
-                if (file.Directory)
-                {
-                    var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase)).Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
-                    if (!Recheck(file.Path, source.Children).SequenceEqual(expected, StringComparer.OrdinalIgnoreCase)) throw new InvalidDataException(ChangedAfterReview + file.Path);
-                }
+                if (!Recheck(file.Path, () => MatchesReview(preview, file, source))) throw new InvalidDataException(ChangedAfterReview + file.Path);
             }
             Commit();
             foreach (var entry in journal.Entries.Where(entry => entry.Status == "pending"))
@@ -178,14 +173,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         {
             var started = retired || journal.VerificationCopies is not null ||
                 journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null);
-            var complete = DropBackups(journal);
+            var complete = DropBackups(journal, restoring: true);
             if (complete && !started) return journal;
-            if (complete && journal.VerificationCopies is null)
-            {
-                journal.Status = "restored";
-                foreach (var entry in journal.Entries) entry.Error = null;
-            }
-            else journal.Status = "needsReconciliation";
+            journal.Status = complete && journal.VerificationCopies is null ? "restored" : "needsReconciliation";
             Save(journalPath, journal);
             return journal;
         }
@@ -200,10 +190,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         {
             try
             {
-                if (entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash) throw new InvalidDataException("The file backup is missing or changed.");
-                FileLease? existing = null;
-                try { existing = FileLease.Open(entry.Original.Path); }
-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
+                RequireBackup(entry);
+                var existing = OpenOriginal(entry.Original.Path);
                 if (existing is not null)
                 {
                     using (existing)
@@ -231,7 +219,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         if (surviving && current.Identity != entry.Original.Identity ||
                             !Matches(entry.Original, current, unfinishedDirectory))
                         {
-                            var kept = KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.";
+                            var kept = KeptBackup(entry.Original.Path);
                             if (entry.Status != "deleteIntent" || current.Identity != entry.Original.Identity || current.Attributes != entry.Original.Attributes)
                                 throw new InvalidDataException(kept);
                             entry.Status = "backedUp";
@@ -289,7 +277,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 {
                     var current = directory.Capture();
                     if (current.Identity != directories[path])
-                        throw new InvalidDataException(KeptAtRestore + path + " was kept, and its backup stays for recovery.");
+                        throw new InvalidDataException(KeptBackup(path));
                     if (changed is not null || !Matches(entry.Original, current, childrenChanged: true) ||
                         !directory.Children().SequenceEqual(children.Select(child => child.Original.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
                     {
@@ -317,14 +305,32 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal;
     }
 
+    private static string KeptBackup(string path) => KeptAtRestore + path + " was kept, and its backup stays for recovery.";
+
+    private static void RequireBackup(FileBackupEntry entry)
+    {
+        if (entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash) throw new InvalidDataException("The file backup is missing or changed.");
+    }
+
+    private static FileLease? OpenOriginal(string path)
+    {
+        try { return FileLease.Open(path); }
+        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return null; }
+    }
+
     private static bool Unchanged(FileSnapshot file)
     {
-        try
-        {
-            using var current = FileLease.Open(file.Path);
-            return file.SameObjectAndContent(current.Capture());
-        }
-        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return false; }
+        using var current = OpenOriginal(file.Path);
+        return current is not null && file.SameObjectAndContent(current.Capture());
+    }
+
+    private static bool MatchesReview(FileCleanupPreview preview, FileSnapshot file, FileLease? source)
+    {
+        if (source is null || !file.SameObjectAndContent(source.Capture())) return false;
+        if (!file.Directory) return true;
+        var expected = preview.Files.Where(child => string.Equals(Path.GetDirectoryName(child.Path), file.Path, StringComparison.OrdinalIgnoreCase))
+            .Select(child => child.Path).Order(StringComparer.OrdinalIgnoreCase);
+        return source.Children().SequenceEqual(expected, StringComparer.OrdinalIgnoreCase);
     }
 
     private static bool SurvivingDirectory(FileBackupEntry entry) =>
@@ -387,33 +393,50 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static bool Preparing(FileCleanupJournal journal) =>
         journal.Entries.All(entry => entry.Status is "pending" or "backedUp" or "retiring");
 
-    private static bool DropBackups(FileCleanupJournal journal, Dictionary<string, FileLease>? held = null)
+    private static bool DropBackups(FileCleanupJournal journal, Dictionary<string, FileLease>? held = null, bool restoring = false)
     {
         if (!Preparing(journal)) return false;
+        var complete = true;
         foreach (var entry in journal.Entries)
         {
+            var checkingOriginal = entry.Status == "backedUp";
             try
             {
-                var source = held?.GetValueOrDefault(entry.Original.Path);
-                using var reopened = entry.BackupHash is not null && source is null ? FileLease.Open(entry.Original.Path) : null;
-                if (entry.BackupHash is not null && !entry.Original.SameObjectAndContent((source ?? reopened!).Capture()))
-                    throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
+                var path = entry.Original.Path;
+                var source = held?.GetValueOrDefault(path);
+                var verify = checkingOriginal || entry.BackupHash is not null;
+                using var reopened = verify && source is null ? OpenOriginal(path) : null;
+                if (verify && !MatchesReview(journal.Preview, entry.Original, source ?? reopened))
+                {
+                    if (!checkingOriginal) throw new InvalidDataException(ChangedAfterReview + path);
+                    RequireBackup(entry);
+                    entry.Error = restoring ? KeptBackup(path) : ChangedAfterReview + path;
+                    if (!restoring) complete = false;
+                    continue;
+                }
+                checkingOriginal = false;
                 FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash);
             }
             catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
             {
+                complete = false;
+                if (checkingOriginal)
+                {
+                    entry.Error = Named(entry, error);
+                    continue;
+                }
                 var reason = StoppedAt + entry.BackupPath + ": " + Plain(error);
                 entry.Error = entry.Status != "retiring" && entry.Error is not null ? entry.Error + Environment.NewLine + reason : reason;
                 entry.Status = "retiring";
-                journal.Status = "needsReconciliation";
                 continue;
             }
-            if (entry.Status == "retiring") entry.Error = null;
+            if (held is null || entry.Status == "retiring") entry.Error = null;
             entry.BackupIdentity = null;
             entry.BackupHash = null;
             entry.Status = "pending";
         }
-        return journal.Entries.All(entry => entry.Status == "pending");
+        if (!complete) journal.Status = "needsReconciliation";
+        return complete;
     }
 
     private static bool StillPending(string path)

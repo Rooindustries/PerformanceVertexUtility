@@ -60,6 +60,8 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "delete");
         ManyApps(check, 1, failAt: "writable");
         ManyApps(check, 1, failAt: "removed");
+        foreach (var change in new[] { "first-removed", "first-edited", "first-added", "first-held" })
+            ManyApps(check, 1, failAt: change);
         ManyApps(check, 3, failAt: "child-intent");
         ManyApps(check, 1, failAt: "child-intent-undo");
         ManyApps(check, 1, failAt: "folder-backed-up");
@@ -432,6 +434,7 @@ static class RelevantOwnerChecks
         var maps = Path.Combine(root, "maps");
         var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
         var refusedIntent = failAt is "writable" or "removed";
+        var firstIntent = failAt?.StartsWith("first-", StringComparison.Ordinal) == true;
         var settingsPath = Path.Combine(apps, "Roo Industries Batch 0", "settings.txt");
         Microsoft.Win32.SafeHandles.SafeFileHandle? holder = null, busy = null;
         try
@@ -521,7 +524,7 @@ static class RelevantOwnerChecks
                     failAt == "folder-retry" && failed ? states.Contains("restoreIntent") :
                     failAt == "child-intent" || directUndo && !folderIntent ? states.Contains("deleted") :
                     failAt is "pending" or "released" ? states.Skip(1).All(state => state == "deleted") && (states[0] == "deleted" || status == "needsReconciliation" && states[0] == "deleteIntent") :
-                    states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
+                    states.Contains("deleteIntent") && (firstIntent || failAt == "replaced" || states.Contains("deleted"))))
                 {
                     failed = true;
                     refusals--;
@@ -576,6 +579,41 @@ static class RelevantOwnerChecks
                 FileLease.ReadingBackup = null;
 #endif
                 if (denied is not null) DenyCopy(denied, false);
+            }
+            if (firstIntent)
+            {
+                var entries = FileEntries().ToArray();
+                var folder = entries.Single(entry => entry.Original.Directory);
+                var file = entries.Single(entry => !entry.Original.Directory);
+                var target = failAt == "first-added" ? folder : file;
+                var extra = Path.Combine(folder.Original.Path, "new.txt");
+                var stopped = failed && applied.Status == "needsReconciliation" && entries.All(entry => entry.Status == "backedUp") && File.ReadAllText(settingsPath) == "fixture 0";
+                if (failAt == "first-held")
+                {
+                    using var locked = File.Open(settingsPath, FileMode.Open, FileAccess.Read, FileShare.None);
+                    var blocked = batch.Restore(journal);
+                    stopped &= blocked.Status == "needsReconciliation" && (blocked.Entries[0].Error ?? "").Contains(settingsPath + ": " + new System.ComponentModel.Win32Exception(32).Message);
+                }
+                if (failAt == "first-removed") File.Delete(settingsPath);
+                else if (failAt == "first-added")
+                {
+                    File.WriteAllText(extra, "new data");
+                    Directory.SetLastWriteTimeUtc(folder.Original.Path, DateTime.FromFileTimeUtc(folder.Original.LastWriteTime));
+                }
+                else File.WriteAllText(settingsPath, "new data");
+                if (failAt is "first-edited" or "first-added")
+                {
+                    var retry = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+                    stopped &= retry.Status == "needsReconciliation" && (retry.Entries[0].Error ?? "").Contains(FileCleanupEngine.ChangedAfterReview + target.Original.Path);
+                }
+                var undo = batch.Restore(journal);
+                var kept = FileEntries().Single(entry => entry.Original.Path == target.Original.Path);
+                var intact = failAt == "first-removed" ? !File.Exists(settingsPath) : failAt == "first-added"
+                    ? File.ReadAllText(extra) == "new data" && File.ReadAllText(settingsPath) == "fixture 0" && !File.Exists(file.BackupPath) : File.ReadAllText(settingsPath) == "new data";
+                check(stopped && undo.Status == "restored" && intact && kept.Status == "backedUp" && kept.BackupPath == target.BackupPath &&
+                    File.Exists(kept.BackupPath) && OperationFiles.HashFile(kept.BackupPath) == target.BackupHash && (undo.Entries[0].Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + target.Original.Path),
+                    $"After the first intent save is refused ({failAt}), Undo keeps the change and its backup. Stopped {stopped}, undo {undo.Status}, {undo.Entries[0].Error}");
+                return;
             }
             if (directUndo)
             {

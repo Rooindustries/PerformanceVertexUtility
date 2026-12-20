@@ -288,7 +288,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
     {
         journal.FileStatus = result.Status;
         var incomplete = journal.RestoreStarted
-            ? result.Status != "restored" && result.Entries.Any(entry => entry.Status is not ("pending" or "backedUp"))
+            ? result.Status != "restored" && result.Entries.Any(entry => entry.Status != "pending")
             : result.Status != "applied";
         if (incomplete)
         {
