@@ -251,7 +251,7 @@ public static class RooIndustriesQueryOnlyJob {
         if (-not $stuck.HasExited) { $stuck.Process.Kill() }
         $exitSeenAfterDispose = $stuck.WaitForExit(15000) -and $stuck.HasExited
     } catch { $stuckFailure = $_ } finally {
-        Complete-Cleanup $stuckFailure 'the narrowed job fixture' @({ $field.SetValue($stuck, $full) }, { $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed) }, { $stuck.Dispose() })
+        Complete-Cleanup $stuckFailure 'the narrowed job fixture' @({ $field.SetValue($stuck, $full) }, { if (-not [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)) { throw 'The narrowed job handle could not be closed' } }, { $stuck.Dispose() })
     }
     Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
     Check $runningAfterDispose 'A child still running at Dispose reads as running after Dispose'
