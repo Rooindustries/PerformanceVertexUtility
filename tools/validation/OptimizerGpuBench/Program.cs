@@ -219,6 +219,7 @@ static class GpuMeasurement
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-result.json" : "background-result.json"),
             new WorkResult(Identity(process), gpu.Adapter, gpu.Elements, gpu.Iterations, gpu.Dispatches - beforeDispatches,
                 observedSeconds, totalGpu, gpu.Polls - beforePolls, verified, samples.ToArray()));
+        gpu.Dispose();
         if (!exit.WaitOne(TimeSpan.FromMilliseconds(3 * RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("GPU fixture exit signal did not arrive.");
     }
 
