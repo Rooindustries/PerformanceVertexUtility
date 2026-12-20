@@ -137,11 +137,11 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     foreach($case in $cases){
         $run=Invoke-Helper $case
         $text=$run|ConvertTo-Json -Compress -Depth 4
-        $made=[Security.AccessControl.DirectorySecurity]::new()
-        if($run.first.made){$made.SetSecurityDescriptorSddlForm($run.first.made)}
-        $others=@($made.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'})
+        $madeSd=[Security.AccessControl.DirectorySecurity]::new()
+        if($run.first.made){$madeSd.SetSecurityDescriptorSddlForm($run.first.made)}
+        $others=@($madeSd.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'})
         Check ($run.root -eq $case.root -and $run.first.exit -eq 0 -and $run.first.output -and -not $run.first.error) ('With the '+$case.name+' data folder, a helper the app starts compiles its C# and runs') $text
-        Check ($run.first.temp -eq $shared -and $run.first.made -and $made.AreAccessRulesProtected -and $made.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) ('With the '+$case.name+' data folder, that helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM') $text
+        Check ($run.first.temp -eq $shared -and $run.first.made -and $madeSd.AreAccessRulesProtected -and $madeSd.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) ('With the '+$case.name+' data folder, that helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM') $text
         Check ($run.second.refused -ceq ('Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.')) ('With the '+$case.name+' data folder, once standard users can change the shared temp folder, the same app refuses its next helper with a plain message') $text
         Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
         Remove-Item -LiteralPath $shared -Recurse -Force
@@ -299,6 +299,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             $password=ConvertTo-SecureString ('Wt!3'+[Convert]::ToBase64String($random)) -AsPlainText -Force
             [Array]::Clear($random,0,$random.Length)
             $made=Get-Date
+            [IO.File]::WriteAllText((Join-Path $Journal 'account'),$accountName)
             $account=New-LocalUser -Name $accountName -Password $password
             $users=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
             if(-not(Get-LocalGroupMember -SID $users|Where-Object {$_.SID -eq $account.SID})){Add-LocalGroupMember -SID $users -Member $account}
