@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
@@ -20,6 +21,62 @@ static partial class DataFolderChecks
             File.WriteAllText(full, text);
         }
         return root;
+    }
+
+    private static void Cleanup(Exception? failure, string check, params Action[] steps)
+    {
+        var errors = new List<Exception>();
+        foreach (var step in steps)
+        {
+            try { step(); }
+            catch (Exception error) { errors.Add(error); }
+        }
+        if (errors.Count == 0) return;
+        if (failure is null && errors.Count == 1) ExceptionDispatchInfo.Capture(errors[0]).Throw();
+        throw new AggregateException("The " + check + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? errors : errors.Prepend(failure));
+    }
+
+    private static void Ending(List<Exception> killed, Action end)
+    {
+        try { end(); }
+        catch (Exception error) { killed.Add(error); }
+    }
+
+    private static void Fixture(List<Exception> killed, string name, params Action[] steps)
+    {
+        if (killed.Count != 0) throw new InvalidOperationException("The child could not be ended, so the fixture is kept: " + Path.GetFileName(name), killed.Count == 1 ? killed[0] : new AggregateException(killed));
+        Cleanup(null, "fixture " + name, steps);
+    }
+
+    private static void CleanupOrder(Action<bool, string> check)
+    {
+        var original = new InvalidOperationException("original");
+        var first = new IOException("first");
+        var third = new IOException("third");
+        var secondRan = false;
+        var fourthRan = false;
+        Exception? thrown = null;
+        try { Cleanup(original, "cleanup order check", () => throw first, () => secondRan = true, () => throw third, () => fourthRan = true); }
+        catch (Exception error) { thrown = error; }
+        check(thrown is AggregateException aggregate && aggregate.InnerExceptions.SequenceEqual(new Exception[] { original, first, third }) && secondRan && fourthRan,
+            "A cleanup step that throws does not stop the later steps, and the original failure is reported first with every cleanup error after it: " + thrown?.GetType().Name);
+        var only = new IOException("only");
+        Exception? rethrown = null;
+        try { Cleanup(null, "cleanup single check", () => throw only, () => { }); }
+        catch (Exception error) { rethrown = error; }
+        check(ReferenceEquals(rethrown, only), "A single cleanup error with no earlier failure is thrown as it is: " + rethrown?.GetType().Name);
+        Exception? none = null;
+        try { Cleanup(null, "cleanup none check", () => { }, () => { }); }
+        catch (Exception error) { none = error; }
+        check(none is null, "Cleanup with no failing step throws nothing: " + none?.GetType().Name);
+        var kill = new IOException("kill");
+        var deleted = 0;
+        Exception? kept = null;
+        try { Fixture([kill], "fixture check", () => deleted++); }
+        catch (Exception error) { kept = error; }
+        check(deleted == 0 && kept is InvalidOperationException { InnerException: var inner } && ReferenceEquals(inner, kill), "A fixture whose child could not be ended is kept, with the kill error inside: " + kept?.GetType().Name);
+        Fixture([], "fixture check", () => deleted++);
+        check(deleted == 1, "A fixture whose child ended is deleted");
     }
 
     private static string WorkerState(string timerFolder, int processId, long created, string executable)
@@ -70,25 +127,20 @@ static partial class DataFolderChecks
                     check(!lookalike.HasExited, "A program whose command line only contains --timer-worker inside a longer argument is never ended");
                 }
                 catch (Exception error) { caseFailure = error; throw; }
-                finally
-                {
-                    try { H.Forget(root, operations); H.Delete(root); H.Sweep(id); }
-                    catch (Exception error) when (caseFailure is not null) { throw new AggregateException("The old timer state check for " + item.Label + " failed and its cleanup was not complete.", caseFailure, error); }
-                }
+                finally { Cleanup(caseFailure, "old timer state check for " + item.Label, () => H.Forget(root, operations), () => H.Delete(root), () => H.Sweep(id)); }
             }
         }
         catch (Exception error) { stateFailure = error; throw; }
         finally
         {
-            try
-            {
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null); Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
-                if (!probe.HasExited) probe.Kill(true);
-                if (!fake.HasExited) fake.Kill(true);
-                if (!lookalike.HasExited) lookalike.Kill(true);
-                H.Delete(state);
-            }
-            catch (Exception error) when (stateFailure is not null) { throw new AggregateException("The old timer state check failed and its cleanup was not complete.", stateFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(stateFailure, "old timer state check",
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
+                () => Ending(killed, () => { if (!probe.HasExited) probe.Kill(true); }),
+                () => Ending(killed, () => { if (!fake.HasExited) fake.Kill(true); }),
+                () => Ending(killed, () => { if (!lookalike.HasExited) lookalike.Kill(true); }),
+                () => Fixture(killed, state, () => H.Delete(state)));
         }
     }
 
@@ -511,15 +563,10 @@ static partial class DataFolderChecks
             try { child?.Dispose(); } catch (Exception error) { ended = error; }
             var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
             OperationFiles.Writing = null;
-            try
-            {
-                if (!stopped || ended is not null)
-                    throw new TimeoutException("A save or the move did not stop at " + label + ", so the fixture is kept: " + id, ended);
-                H.Forget(root);
-                H.Delete(root);
-                H.Sweep(id);
-            }
-            catch (Exception error) when (failure is not null) { throw new AggregateException("The move order check at " + label + " failed and its cleanup was not complete.", failure, error); }
+            if (!stopped || ended is not null)
+                Cleanup(failure, "move order check at " + label, () => throw new TimeoutException("A save or the move did not stop at " + label + ", so the fixture is kept: " + id, ended));
+            else
+                Cleanup(failure, "move order check at " + label, () => H.Forget(root), () => H.Delete(root), () => H.Sweep(id));
         }
     }
 
@@ -564,18 +611,15 @@ static partial class DataFolderChecks
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            try
-            {
-                busy = true;
-                resume.Set();
-                Publication.Step = null;
-                if (!child.HasExited) child.Kill(true);
-                var stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
-                if (!stopped)
-                    throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root) + " (move " + RooIndustriesJobChild.Ended(child) + ")");
-                busy = false;
-            }
-            catch (Exception error) when (failure is not null) { throw new AggregateException("The save and move check failed and its cleanup was not complete.", failure, error); }
+            busy = true;
+            var stopped = false;
+            Cleanup(failure, "save and move check",
+                () => resume.Set(),
+                () => Publication.Step = null,
+                () => { if (!child.HasExited) child.Kill(true); },
+                () => stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000),
+                () => { if (!stopped) throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root) + " (move " + RooIndustriesJobChild.Ended(child) + ")"); });
+            busy = false;
         }
     }
 #endif
@@ -604,8 +648,7 @@ static partial class DataFolderChecks
         catch (Exception error) { exitFailure = error; throw; }
         finally
         {
-            try { H.Forget(root, root + ".secure-other", root + ".secure-prank"); H.Delete(root); H.Sweep(id); }
-            catch (Exception error) when (exitFailure is not null) { throw new AggregateException("The protected folder rename check failed and its cleanup was not complete.", exitFailure, error); }
+            Cleanup(exitFailure, "protected folder rename check", () => H.Forget(root, root + ".secure-other", root + ".secure-prank"), () => H.Delete(root), () => H.Sweep(id));
         }
 
 #if GOVERNOR_TEST_HOOKS
@@ -652,16 +695,14 @@ static partial class DataFolderChecks
                 catch (Exception error) { failure = error; throw; }
                 finally
                 {
-                    try
-                    {
-                        var saving = busy;
-                        busy = true;
-                        if (!child.HasExited) child.Kill(true);
-                        if (!child.WaitForExit(10000))
-                            throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window + " (" + RooIndustriesJobChild.Ended(child) + ")");
-                        busy = saving;
-                    }
-                    catch (Exception error) when (failure is not null) { throw new AggregateException("The migration check failed and its cleanup was not complete.", failure, error); }
+                    var saving = busy;
+                    busy = true;
+                    var exited = false;
+                    Cleanup(failure, "migration check",
+                        () => { if (!child.HasExited) child.Kill(true); },
+                        () => exited = child.WaitForExit(10000),
+                        () => { if (!exited) throw new TimeoutException("Migration did not exit at " + at + ", so the fixture is kept: " + window + " (" + RooIndustriesJobChild.Ended(child) + ")"); });
+                    busy = saving;
                 }
                 var again = H.Child(["--child-resume-data", windowRoot]);
                 using var account = WindowsIdentity.GetCurrent();
@@ -682,8 +723,7 @@ static partial class DataFolderChecks
             catch (Exception error) { windowFailure = error; throw; }
             finally
             {
-                try { if (!busy) { H.Forget(windowRoot); H.Delete(windowRoot); H.Sweep(window); } }
-                catch (Exception error) when (windowFailure is not null) { throw new AggregateException("The kill and resume check at " + at + " failed and its cleanup was not complete.", windowFailure, error); }
+                if (!busy) Cleanup(windowFailure, "kill and resume check at " + at, () => H.Forget(windowRoot), () => H.Delete(windowRoot), () => H.Sweep(window));
             }
         }
 
@@ -710,9 +750,8 @@ static partial class DataFolderChecks
         catch (Exception error) { lostFailure = error; throw; }
         finally
         {
-            try { H.Forget(lost); H.Delete(lost); H.Sweep(lostId); }
-            catch (Exception error) when (lostFailure is not null) { throw new AggregateException("The lost protection record check failed and its cleanup was not complete.", lostFailure, error); }
-            finally { Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previousRoot); }
+            Cleanup(lostFailure, "lost protection record check", () => H.Forget(lost), () => H.Delete(lost), () => H.Sweep(lostId),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previousRoot));
         }
 #endif
 
@@ -746,8 +785,7 @@ static partial class DataFolderChecks
         catch (Exception error) { strayFailure = error; throw; }
         finally
         {
-            try { H.Forget(strayRoot); H.Delete(strayRoot); H.Sweep(strays); }
-            catch (Exception error) when (strayFailure is not null) { throw new AggregateException("The stray writer check failed and its cleanup was not complete.", strayFailure, error); }
+            Cleanup(strayFailure, "stray writer check", () => H.Forget(strayRoot), () => H.Delete(strayRoot), () => H.Sweep(strays));
         }
     }
 
@@ -788,8 +826,7 @@ static partial class DataFolderChecks
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            try { H.Forget(root); H.Delete(root); H.Sweep(id); }
-            catch (Exception error) when (failure is not null) { throw new AggregateException("The unreadable entries check failed and its cleanup was not complete.", failure, error); }
+            Cleanup(failure, "unreadable entries check", () => H.Forget(root), () => H.Delete(root), () => H.Sweep(id));
         }
     }
 
@@ -837,17 +874,15 @@ static partial class DataFolderChecks
         catch (Exception error) { refusedFailure = error; throw; }
         finally
         {
-            try
-            {
-                if (debug >= 0) RooIndustriesProcessFixture.RestoreDebug(debug);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
-                if (!worker.HasExited) worker.Kill(true);
-                try { H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"); }
-                finally { File.Delete(xml); H.Forget(root); H.Delete(root); H.Delete(state); H.Sweep(id); }
-            }
-            catch (Exception error) when (refusedFailure is not null) { throw new AggregateException("The check for a timer worker that cannot be opened failed and its cleanup was not complete.", refusedFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(refusedFailure, "check for a timer worker that cannot be opened",
+                () => { if (debug >= 0) RooIndustriesProcessFixture.RestoreDebug(debug); },
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
+                () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(true); }),
+                () => H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"),
+                () => Fixture(killed, root, () => File.Delete(xml), () => H.Forget(root), () => H.Delete(root), () => H.Delete(state), () => H.Sweep(id)));
         }
     }
 
@@ -871,8 +906,8 @@ static partial class DataFolderChecks
         catch (Exception error) { lateFailure = error; throw; }
         finally
         {
-            try { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
-            catch (Exception error) when (lateFailure is not null) { throw new AggregateException("The check for a timer worker that ends before it releases failed and its cleanup was not complete.", lateFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(lateFailure, "check for a timer worker that ends before it releases", () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(); }), () => Fixture(killed, control, () => H.Delete(control)));
         }
         var refusedControl = Path.Combine(H.Local, H.Name("releasefail"));
         Directory.CreateDirectory(refusedControl);
@@ -891,8 +926,8 @@ static partial class DataFolderChecks
         catch (Exception error) { releaseFailure = error; throw; }
         finally
         {
-            try { if (!refusing.HasExited) refusing.Kill(); H.Delete(refusedControl); }
-            catch (Exception error) when (releaseFailure is not null) { throw new AggregateException("The check for a timer worker that records a failed release failed and its cleanup was not complete.", releaseFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(releaseFailure, "check for a timer worker that records a failed release", () => Ending(killed, () => { if (!refusing.HasExited) refusing.Kill(); }), () => Fixture(killed, refusedControl, () => H.Delete(refusedControl)));
         }
         var opened = typeof(TimerControl).GetProperty("StateReadForTest", flags);
         foreach (var fails in new[] { true, false })
@@ -928,8 +963,8 @@ static partial class DataFolderChecks
             catch (Exception error) { goneFailure = error; throw; }
             finally
             {
-                try { if (!ending.HasExited) ending.Kill(); H.Delete(goneControl); }
-                catch (Exception error) when (goneFailure is not null) { throw new AggregateException("The check for a timer worker that ends before it is opened failed and its cleanup was not complete.", goneFailure, error); }
+                var killed = new List<Exception>();
+                Cleanup(goneFailure, "check for a timer worker that ends before it is opened", () => Ending(killed, () => { if (!ending.HasExited) ending.Kill(); }), () => Fixture(killed, goneControl, () => H.Delete(goneControl)));
             }
         }
         var timeout = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("TimeoutForTest", flags);
@@ -951,8 +986,8 @@ static partial class DataFolderChecks
         catch (Exception error) { exitingFailure = error; throw; }
         finally
         {
-            try { if (!exiting.HasExited) exiting.Kill(); H.Delete(exitOperations); }
-            catch (Exception error) when (exitingFailure is not null) { throw new AggregateException("The check for a legacy timer worker that exits after its stop wait failed and its cleanup was not complete.", exitingFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(exitingFailure, "check for a legacy timer worker that exits after its stop wait", () => Ending(killed, () => { if (!exiting.HasExited) exiting.Kill(); }), () => Fixture(killed, exitOperations, () => H.Delete(exitOperations)));
         }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
         foreach (var live in new[] { true, false })
@@ -977,8 +1012,8 @@ static partial class DataFolderChecks
             catch (Exception error) { commandLineFailure = error; throw; }
             finally
             {
-                try { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
-                catch (Exception error) when (commandLineFailure is not null) { throw new AggregateException("The check for a timer worker whose command line cannot be read failed and its cleanup was not complete.", commandLineFailure, error); }
+                var killed = new List<Exception>();
+                Cleanup(commandLineFailure, "check for a timer worker whose command line cannot be read", () => Ending(killed, () => { if (!legacy.HasExited) legacy.Kill(); }), () => Fixture(killed, operations, () => H.Delete(operations)));
             }
         }
     }
@@ -1015,8 +1050,8 @@ static partial class DataFolderChecks
         catch (Exception error) { identityFailure = error; throw; }
         finally
         {
-            try { if (!live.HasExited) live.Kill(); File.Delete(copy); }
-            catch (Exception error) when (identityFailure is not null) { throw new AggregateException("The process identity check failed and its cleanup was not complete.", identityFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(identityFailure, "process identity check", () => Ending(killed, () => { if (!live.HasExited) live.Kill(); }), () => Fixture(killed, copy, () => File.Delete(copy)));
         }
     }
 
@@ -1049,8 +1084,8 @@ static partial class DataFolderChecks
             catch (Exception error) { workerFailure = error; throw; }
             finally
             {
-                try { if (!worker.HasExited) worker.Kill(); H.Delete(control); }
-                catch (Exception error) when (workerFailure is not null) { throw new AggregateException("The check for a timer worker recorded with a " + start + " start time failed and its cleanup was not complete.", workerFailure, error); }
+                var killed = new List<Exception>();
+                Cleanup(workerFailure, "check for a timer worker recorded with a " + start + " start time", () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(); }), () => Fixture(killed, control, () => H.Delete(control)));
             }
             var operations = Path.Combine(H.Local, H.Name("unverifiedlegacy"));
             var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
@@ -1068,8 +1103,8 @@ static partial class DataFolderChecks
             catch (Exception error) { legacyFailure = error; throw; }
             finally
             {
-                try { if (!legacy.HasExited) legacy.Kill(); H.Delete(operations); }
-                catch (Exception error) when (legacyFailure is not null) { throw new AggregateException("The check for a legacy timer worker recorded with a " + start + " start time failed and its cleanup was not complete.", legacyFailure, error); }
+                var killed = new List<Exception>();
+                Cleanup(legacyFailure, "check for a legacy timer worker recorded with a " + start + " start time", () => Ending(killed, () => { if (!legacy.HasExited) legacy.Kill(); }), () => Fixture(killed, operations, () => H.Delete(operations)));
             }
         }
     }
@@ -1114,17 +1149,15 @@ static partial class DataFolderChecks
         catch (Exception error) { unwindFailure = error; throw; }
         finally
         {
-            try
-            {
-                if (debug is { } attributes) RooIndustriesProcessFixture.RestoreDebug(attributes);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null);
-                Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null);
-                if (!worker.HasExited) worker.Kill(true);
-                try { H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"); }
-                finally { File.Delete(xml); H.Forget(root); H.Delete(root); H.Delete(state); H.Sweep(id); }
-            }
-            catch (Exception error) when (unwindFailure is not null) { throw new AggregateException("The timer restart unwind check failed and its cleanup was not complete.", unwindFailure, error); }
+            var killed = new List<Exception>();
+            Cleanup(unwindFailure, "timer restart unwind check",
+                () => { if (debug is { } attributes) RooIndustriesProcessFixture.RestoreDebug(attributes); },
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
+                () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(true); }),
+                () => H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"),
+                () => Fixture(killed, root, () => File.Delete(xml), () => H.Forget(root), () => H.Delete(root), () => H.Delete(state), () => H.Sweep(id)));
         }
     }
 
@@ -1184,12 +1217,14 @@ static partial class DataFolderChecks
             }
             catch (Exception error) { state = "it could not be ended: " + error.Message; }
             child?.Dispose();
-            var leftovers = new List<Exception>();
-            try { H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"); } catch (Exception error) { leftovers.Add(error); }
-            if (running) leftovers.Add(new TimeoutException("The migration child did not stop, so the fixture is kept: " + id + " (" + state + ")"));
-            else try { File.Delete(xml); H.Forget(root); H.Delete(root); H.Sweep(id); } catch (Exception error) { leftovers.Add(error); }
-            if (leftovers.Count != 0)
-                throw failure is null && leftovers.Count == 1 ? leftovers[0] : new AggregateException("The suspend and resume check" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
+            if (running)
+                Cleanup(failure, "suspend and resume check",
+                    () => H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"),
+                    () => throw new TimeoutException("The migration child did not stop, so the fixture is kept: " + id + " (" + state + ")"));
+            else
+                Cleanup(failure, "suspend and resume check",
+                    () => H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"),
+                    () => File.Delete(xml), () => H.Forget(root), () => H.Delete(root), () => H.Sweep(id));
         }
     }
 
@@ -1238,8 +1273,7 @@ static partial class DataFolderChecks
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            try { H.Forget(legacy, current); H.Delete(selection); H.Sweep(id); }
-            catch (Exception error) when (failure is not null) { throw new AggregateException("The data folder resolution check failed and its cleanup was not complete.", failure, error); }
+            Cleanup(failure, "data folder resolution check", () => H.Forget(legacy, current), () => H.Delete(selection), () => H.Sweep(id));
         }
     }
 }
