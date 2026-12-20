@@ -56,16 +56,9 @@ static class ToolLauncherChecks
             check(service.Resolve(tool).FromArchive, "A user-writable Utilities copy is not launched when the shipped archive has the tool");
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", Path.Combine(root, "absent"));
             service.OpenAsync(tool).GetAwaiter().GetResult();
-            var calls = Path.Combine(cache, "Utilities", "Other", "Fixture", "calls.log");
-            var until = DateTime.UtcNow.AddMilliseconds(RooIndustriesJobChild.ChildDeadline);
-            while (!File.Exists(calls) && DateTime.UtcNow < until) Thread.Sleep(50);
-            check(File.Exists(calls) && File.Exists(Path.Combine(cache, "Utilities", "Other", "Fixture", "dependency.txt")), "Open launches the disposable executable with its companion files after extraction completes");
+            var folder = Path.Combine(cache, "Utilities", "Other", "Fixture");
+            check(WaitForFixture(folder, RooIndustriesJobChild.ChildDeadline) && File.Exists(Path.Combine(folder, "dependency.txt")), "Open launches the disposable executable with its companion files after extraction completes");
             check(!service.Resolve(tool).FromArchive && service.Resolve(tool).Action == "Open", "A completely extracted portable tool is reused without a download");
-            var launchedReport = Path.Combine(cache, "Utilities", "Other", "Fixture", "env-report.txt");
-            var launchedPid = File.Exists(calls) ? int.Parse(File.ReadLines(launchedReport).First(line => line.StartsWith("#PID=", StringComparison.Ordinal))[5..]) : 0;
-            foreach (var launched in System.Diagnostics.Process.GetProcessesByName("SCEWIN64"))
-                using (launched)
-                    if (launched.Id == launchedPid && StartedBefore(launched, File.GetLastWriteTimeUtc(launchedReport)) && !launched.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(launched) + ")");
         }
         catch (Exception error) { failure = error; throw; }
         finally
@@ -134,12 +127,9 @@ static class ToolLauncherChecks
             release = true;
             holder.Wait(60000);
             var folder = Path.Combine(cacheRoot, id, "Utilities", "Other", "Fixture");
-            var calls = Path.Combine(folder, "calls.log");
-            var until = DateTime.UtcNow.AddSeconds(10);
-            while (outcome == "opened" && !File.Exists(calls) && DateTime.UtcNow < until) Thread.Sleep(50);
-            check(held && waited && outcome == "opened" && File.Exists(calls) && File.Exists(Path.Combine(folder, "padding.bin")),
+            var launched = outcome == "opened" && WaitForFixture(folder, 10000);
+            check(held && waited && launched && File.Exists(Path.Combine(folder, "padding.bin")),
                 "A tool whose extracted folder Windows refuses to move into place while a file inside it is open waits and opens once the file closes: held " + held + ", still waiting after 500 ms " + waited + ", " + outcome);
-            Thread.Sleep(150);
         }
         finally
         {
@@ -150,6 +140,21 @@ static class ToolLauncherChecks
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "The held tool folder check removes its cache and package fixture");
+    }
+
+    private static bool WaitForFixture(string folder, int launchTimeout)
+    {
+        var calls = Path.Combine(folder, "calls.log");
+        var until = DateTime.UtcNow.AddMilliseconds(launchTimeout);
+        while (!File.Exists(calls) && DateTime.UtcNow < until) Thread.Sleep(50);
+        if (!File.Exists(calls)) return false;
+        var report = Path.Combine(folder, "env-report.txt");
+        var pid = int.Parse(File.ReadLines(report).First(line => line.StartsWith("#PID=", StringComparison.Ordinal))[5..]);
+        foreach (var child in System.Diagnostics.Process.GetProcessesByName("SCEWIN64"))
+            using (child)
+                if (child.Id == pid && StartedBefore(child, File.GetLastWriteTimeUtc(report)) && !child.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+                    throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(child) + ")");
+        return true;
     }
 
     private static bool StartedBefore(System.Diagnostics.Process process, DateTime reportWrittenUtc)

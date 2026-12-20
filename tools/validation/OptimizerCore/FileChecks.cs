@@ -61,6 +61,17 @@ static class FileChecks
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);
             check(keptNewer.Status == "needsReconciliation" && keptNewer.Entries.Any(entry => (entry.Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + text + " was kept")) && File.ReadAllText(text) == "new user data", "Repeated file restore preserves newer destination data");
+            var refused = false;
+            try { using var invalid = new Microsoft.Win32.SafeHandles.SafeFileHandle(); NativeFiles.HasExtendedAttributes(invalid); }
+            catch (IOException) { refused = true; }
+            check(refused, "An unsuccessful extended attribute query cannot authorize deleting a backup by hash");
+            foreach (var folder in new[] { operations, reviews }.Distinct())
+            {
+                var legacy = Path.Combine(folder, "legacy-backup");
+                File.WriteAllText(legacy, "saved");
+                FileLease.DeleteBackup(legacy, null, OperationFiles.HashFile(legacy));
+                check(!File.Exists(legacy), "A plain earlier backup with a verified hash is removed on " + new DriveInfo(folder).DriveFormat);
+            }
             if (records is not null)
             {
                 File.SetAttributes(reviewPath, FileAttributes.ReadOnly);

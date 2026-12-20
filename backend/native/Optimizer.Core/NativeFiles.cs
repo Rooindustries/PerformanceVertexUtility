@@ -206,14 +206,12 @@ internal static class NativeFiles
 
     public static bool HasExtendedAttributes(SafeFileHandle handle)
     {
-        var buffer = Marshal.AllocHGlobal(4);
-        try
-        {
-            Marshal.WriteInt32(buffer, 0);
-            var status = NtQueryInformationFile(handle, out _, buffer, 4, 7);
-            return status >= 0 && Marshal.ReadInt32(buffer) != 0;
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
+        const int easNotSupported = unchecked((int)0xC000004F);
+        var status = NtQueryInformationFile(handle, out var result, out var size, sizeof(uint), 7);
+        if (status == easNotSupported) return false;
+        if (status != 0 || result.Information != sizeof(uint))
+            throw new IOException("Windows could not check the file's extended attributes.");
+        return size != 0;
     }
 
     public static bool DeleteHandle(SafeFileHandle handle)
@@ -506,5 +504,5 @@ internal static class NativeFiles
     [DllImport("ntdll.dll")]
     private static extern int RtlGetLastNtStatus();
     [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus status, IntPtr information, uint length, int kind);
+    private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus status, out uint information, uint length, int kind);
 }

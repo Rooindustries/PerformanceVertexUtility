@@ -177,6 +177,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
         var conflicts = false;
         var createdDirectories = new Dictionary<string, FileIdentity>(StringComparer.OrdinalIgnoreCase);
+        var emptied = ParentsOfDeletedEntries(journal);
         var saving = false;
         void Commit() { saving = true; Save(journalPath, journal); saving = false; }
         foreach (var entry in journal.Entries.Where(entry => entry.Status is "deleted" or "deleteIntent" or "restoreIntent" or "restored").OrderBy(entry => Depth(entry.Original.Path)))
@@ -202,9 +203,11 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                                 current = VerifyRestored(entry, current.Identity);
                             }
                         }
-                        var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored && entry.RestoredIdentity == current.Identity;
-                        var compared = unfinishedDirectory ? current with { LastWriteTime = entry.Original.LastWriteTime } : current;
-                        if (!entry.Original.SameRestorableData(compared)) throw new InvalidDataException(KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.");
+                        var interrupted = entry.Status == "deleteIntent" && entry.Original.Directory;
+                        var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored &&
+                            (interrupted ? emptied.Contains(entry.Original.Path) : entry.RestoredIdentity == current.Identity);
+                        if (interrupted && current.Identity != entry.Original.Identity || !Matches(entry.Original, current, unfinishedDirectory))
+                            throw new InvalidDataException(KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.");
                         if (!entry.Original.Directory && entry.RestoredIdentity == current.Identity) entry.RestoreStagingPath = null;
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
@@ -244,7 +247,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 using (var directory = FileLease.OpenForRestore(entry.Original.Path))
                 {
                     var children = journal.Preview.Files.Where(file => string.Equals(Path.GetDirectoryName(file.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase)).Select(file => file.Path).Order(StringComparer.OrdinalIgnoreCase);
-                    if (directory.Capture().Identity != createdDirectories[entry.Original.Path] || !directory.Children().SequenceEqual(children, StringComparer.OrdinalIgnoreCase))
+                    var current = directory.Capture();
+                    if (current.Identity != createdDirectories[entry.Original.Path] || !Matches(entry.Original, current, childrenChanged: true) ||
+                        !directory.Children().SequenceEqual(children, StringComparer.OrdinalIgnoreCase))
                         throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
                     if (journal.Entries.Any(child => child.Original.Path != entry.Original.Path && Within(child.Original.Path, entry.Original.Path) && (child.Status != "restored" || child.Error is not null)))
                         throw new InvalidDataException("A directory still has unresolved child data; its metadata was left unchanged.");
@@ -265,10 +270,16 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         return journal;
     }
 
+    private static HashSet<string?> ParentsOfDeletedEntries(FileCleanupJournal journal) => journal.Entries
+        .Where(entry => entry.Status is "deleted" or "restoreIntent" or "restored")
+        .Select(entry => Path.GetDirectoryName(entry.Original.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static bool Matches(FileSnapshot original, FileSnapshot current, bool childrenChanged) =>
+        original.SameRestorableData(original.Directory && childrenChanged ? current with { LastWriteTime = original.LastWriteTime } : current);
+
     private static void Reopen(FileCleanupJournal journal, Dictionary<string, FileLease> held)
     {
-        var emptied = journal.Entries.Where(entry => entry.Status == "deleted")
-            .Select(entry => Path.GetDirectoryName(entry.Original.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var emptied = ParentsOfDeletedEntries(journal);
         foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted").OrderByDescending(entry => Depth(entry.Original.Path)))
         {
             bool changed;
@@ -286,9 +297,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 var current = source.Capture();
                 var same = current.Identity == entry.Original.Identity;
                 if (same) entry.Status = "backedUp";
-                var lostChild = entry.Original.Directory && emptied.Contains(entry.Original.Path);
                 changed = !same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
-                    entry.Original.Differences(current).Any(field => !(lostChild && field == "last-write time"));
+                    !Matches(entry.Original, current, emptied.Contains(entry.Original.Path));
             }
             catch (Win32Exception error) when (entry.Status == "deleteIntent" && NativeFiles.Pending(error)) { throw DeletePending(entry.Original.Path); }
             catch (Exception error) { throw Unreadable(entry.Original.Path, error); }

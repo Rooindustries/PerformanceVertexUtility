@@ -58,6 +58,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
         ManyApps(check, 3, failAt: "child-intent");
+        ManyApps(check, 1, failAt: "folder-intent");
         ManyApps(check, 3, failAt: "changed");
         ManyApps(check, 3, failAt: "replaced");
         ManyApps(check, 3, failAt: "acl");
@@ -431,6 +432,7 @@ static class RelevantOwnerChecks
                 var name = "Roo Industries Batch " + index;
                 var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
                 File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
+                if (failAt == "folder-intent") Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-1));
                 if (failAt is "changed" or "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
                 if (failAt is "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
                 if (failAt == "gained")
@@ -555,6 +557,17 @@ static class RelevantOwnerChecks
                 FileLease.ReadingBackup = null;
 #endif
                 if (denied is not null) DenyCopy(denied, false);
+            }
+            if (failAt == "folder-intent")
+            {
+                var folder = FileEntries().Single(entry => entry.Original.Directory && entry.Status == "deleteIntent").Original;
+                var child = FileEntries().Single(entry => entry.Status == "deleted").Original;
+                var touched = Directory.GetLastWriteTimeUtc(folder.Path).ToFileTimeUtc() != folder.LastWriteTime;
+                var direct = batch.Restore(journal);
+                using var recovered = FileLease.Open(folder.Path);
+                check(failed && touched && direct.Status == "restored" && folder.SameObjectAndContent(recovered.Capture()) && File.ReadAllText(child.Path) == "fixture 0",
+                    "Direct Undo after child deletion restores the original folder metadata and child: " + direct.Status + ", " + direct.Entries[0].Error);
+                return;
             }
             var copyKept = File.Exists(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"));
             var gone = Directory.GetDirectories(apps).Length == 0;
