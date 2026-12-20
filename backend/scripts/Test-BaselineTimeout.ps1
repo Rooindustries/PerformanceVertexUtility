@@ -40,6 +40,9 @@ try {
         Write-Host 'before timeout: host'
         Write-Output 'before timeout: output'
         [Console]::Error.WriteLine('before timeout: error')
+        Write-Host 'FAIL before timeout'
+        Write-Host '::error::x'
+        Write-Host '##[add-mask]y'
     }
     if (($order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep' -and -not $Nested) -or ($order -eq 'Orphan' -and $Nested)) {
         Add-Type -TypeDefinition @"
@@ -272,7 +275,7 @@ function Invoke-Suite([string]$Order) {
         & $realStop $Tree $Notes $Deadline
     }
     try {
-        try { . $runSuite }
+        try { $console = (. $runSuite 6>&1 | ForEach-Object { [string]$_ }) -join "`n" }
         catch {
             if ($job) { $job.Dispose() }
             throw
@@ -307,6 +310,10 @@ function Invoke-Suite([string]$Order) {
         if ($summary.outputReaderFailure -or $out -notcontains 'before timeout: host' -or
             $out -notcontains 'before timeout: output' -or $err -notcontains 'before timeout: error') {
             throw "$Order lost output: $out $err"
+        }
+        $block = [regex]::Match($console, '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL before timeout\n::error::x\n##\[add-mask\]y\n::\1::$')
+        if (-not $block.Success -or $console.Remove($block.Index, $block.Length) -cmatch 'FAIL before timeout|::error::x|##\[add-mask\]y') {
+            throw "$Order printed the failed check outside a stop-commands block: $console"
         }
         $roles = if ($detached -or $Order -in 'DuringGrace','Separate','Orphan') { 'top','nested' } else { 'top' }
         if ($Order -in 'Intermediate','Orphan') { $roles += 'intermediate' }
