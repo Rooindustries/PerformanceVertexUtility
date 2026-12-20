@@ -153,7 +153,7 @@ try{
             if($planted){Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted");$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted`n"+$plantedIdentity)}
             try{
                 $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
-                [IO.File]::WriteAllText($marker,$id)
+                Save-RooIndustriesFile $marker $id
                 $halt=Join-Path $out 'halt'
                 $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'" -Halt "'+$halt+'"'))
                 $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
@@ -205,7 +205,7 @@ try{
         Assert-Aside
         Save-RooIndustriesFile (Join-Path $journal 'sddl') (Get-Acl -LiteralPath $suite).Sddl
         Save-RooIndustriesFile (Join-Path $journal 'aside') (Get-RooIndustriesItemIdentity $suite)
-        [IO.File]::WriteAllText((Join-Path $suite ('wide-temp-check-'+$id+'.aside')),$id)
+        Save-RooIndustriesFile (Join-Path $suite ('wide-temp-check-'+$id+'.aside')) $id
         try{[IO.Directory]::Move($suite,$aside)}catch{throw ('The shared helper folder '+$suite+' could not be moved aside to '+$aside+': '+$_.Exception.Message)}
     }
     & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $out -DotNetPath $DotNetPath -Id $id -Journal $journal
