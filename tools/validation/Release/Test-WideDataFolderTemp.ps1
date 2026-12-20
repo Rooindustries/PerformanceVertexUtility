@@ -29,11 +29,9 @@ $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimi
 function Invoke-Helper($Case){
     if(Test-Path -LiteralPath $result){Remove-Item -LiteralPath $result -Force}
     New-Item -ItemType Directory -Force -Path (Split-Path $Case.root)|Out-Null
-    $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root
-    $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     Save-Claimed -Open
-    try{$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
+    try{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot;$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
     finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;Save-Claimed}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
     return [pscustomobject]@{crash=$text}

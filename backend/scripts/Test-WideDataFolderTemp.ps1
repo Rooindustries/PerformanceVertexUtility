@@ -190,7 +190,7 @@ try{
 }
 catch{$problems.Add($_.Exception.Message)}
 finally{
-    if($journaled){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
+    if($journaled -and -not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
     try{if($outIdentity -and (Get-RooIndustriesItemIdentity $out) -ceq $outIdentity){[IO.Directory]::Delete($out,$true)}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
     if($recorded -and -not $survived -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out)){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
     if($owned){$lock.ReleaseMutex()}
