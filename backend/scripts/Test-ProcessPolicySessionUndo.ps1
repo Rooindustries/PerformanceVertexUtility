@@ -382,6 +382,15 @@ try {
     }
     Check ($cimReuse.rowMoved -and $cimPriority -eq 'Normal' -and $cimControlPriority -eq 'BelowNormal' -and $cimChanged -contains $cimControl.Id -and @($cimChanged -ne $cimControl.Id).Count -eq 0 -and $cimStop.status -eq 'completed') 'A process that takes over a matched PID after the command line query is not changed by a rule that matched the old command line' @{ hookRan = $cimReuse.done; rowMoved = $cimReuse.rowMoved; matchedPid = $cimReuse.pid; takeoverPid = $(if ($cimReused) { $cimReused.Id }); controlPid = $cimControl.Id; changedPids = $cimChanged; priority = $cimPriority; controlPriority = $cimControlPriority; status = $cimStart.status; stopStatus = $cimStop.status }
 
+    $guardedProbe = [RooIndustriesPolicyUndoReuse]::Start($cimExe, '-t 127.0.0.2')
+    $probes.Add($guardedProbe) | Out-Null
+    $global:RooIndustriesPolicyCimReuse = @{ probe = $guardedProbe; exe = $cimExe; done = $false; rowMoved = $false; reused = $null; pid = $guardedProbe.Id; probes = $probes }
+    $guardedBreak = Set-PSBreakpoint -Variable items -Mode Write -Action $cimAction
+    try { $guardedItems = Get-RooIndustriesProcessPolicySnapshot -IncludeCommandLine } finally { Remove-PSBreakpoint -Breakpoint $guardedBreak }
+    $guarded = $global:RooIndustriesPolicyCimReuse
+    $guardedLine = [string]@($guardedItems | Where-Object { $guarded.reused -and $_.pid -eq $guarded.reused.Id })[0].commandLine
+    Check ($guarded.rowMoved -and $guardedLine.Contains('127.0.0.3')) 'A process that takes over a matched PID gets its own command line, not the old one' @{ hookRan = $guarded.done; rowMoved = $guarded.rowMoved; takeoverPid = $(if ($guarded.reused) { $guarded.reused.Id }); commandLine = $guardedLine }
+
     $guardedSnapshot = ${function:Get-RooIndustriesProcessPolicySnapshot}.ToString()
     $unguardedSnapshot = $guardedSnapshot -replace '(?m)^\s*try \{ if \(\[Math\]::Abs\(\$cim\.CreationDate.*$', ''
     $global:RooIndustriesPolicyCimReuse = @{ probe = $cimControl; exe = $cimExe; done = $false; rowMoved = $false; reused = $null; pid = $cimControl.Id; probes = $probes }
