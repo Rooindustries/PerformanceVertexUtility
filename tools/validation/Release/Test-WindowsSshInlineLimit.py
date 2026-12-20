@@ -68,7 +68,7 @@ def chain_payloads():
     def transport(host, program, arguments, **options):
         assert host == offline
         script = base64.b64decode(options['input']).decode() if program == 'ssh' else ''
-        stdout = json.dumps({'machine': machine, 'admin': True}) if 'GetTempPath' in script else json.dumps({'sid': args.expected_sid}) if '@{sid=' in script else ''
+        stdout = 'NO_FRAME_LEDGER' if "'NO_FRAME_LEDGER'" in script else json.dumps({'machine': machine, 'admin': True}) if 'GetTempPath' in script else json.dumps({'sid': args.expected_sid}) if '@{sid=' in script else ''
         return subprocess.CompletedProcess(arguments, 0, stdout, '')
     w.invoke, w.run_transport = measured, transport
     try:

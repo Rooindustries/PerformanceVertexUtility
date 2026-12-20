@@ -23,11 +23,11 @@ $ProgressPreference='SilentlyContinue'
 . (Join-Path $PSScriptRoot '..\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\LoadTimes\LoadTimesHandoff.Common.ps1')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
-if($Phase -cne 'summary'){Assert-RooIndustriesDisposableMachine}
 if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not$PSBoundParameters.ContainsKey('Evidence')){$Evidence=Join-Path $env:ROO_INDUSTRIES_HARNESS_ROOT 'integration-evidence'}
 $BackupRoot,$Evidence=@($BackupRoot,$Evidence)|ForEach-Object {if($_ -and $_ -notlike '\\*'){$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($_)}else{$_}}
 $separator=[IO.Path]::DirectorySeparatorChar;$backupPath,$evidencePath,$frameRoot=@($BackupRoot,$Evidence,$env:ROO_INDUSTRIES_HARNESS_ROOT)|ForEach-Object {if($_){[IO.Path]::GetFullPath(($_ -replace '^\\\\\?\\UNC\\','\\' -replace '^\\\\\?\\','')).TrimEnd($separator)}else{''}}
 if([string]::Equals($backupPath,$evidencePath,[StringComparison]::OrdinalIgnoreCase) -or $backupPath.StartsWith($evidencePath+$separator,[StringComparison]::OrdinalIgnoreCase) -or ($frameRoot -and $backupPath.StartsWith($frameRoot+$separator,[StringComparison]::OrdinalIgnoreCase) -and -not[string]::Equals([IO.Path]::GetDirectoryName($backupPath),$frameRoot,[StringComparison]::OrdinalIgnoreCase))){throw '-BackupRoot must lie outside the evidence folder and, if it lies inside the frame, directly under the frame root.'}
+if($Phase -cne 'summary'){Assert-RooIndustriesDisposableMachine}
 if($env:ROO_INDUSTRIES_HARNESS_ROOT -and -not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){. (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')}
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $local=[Environment]::GetFolderPath('LocalApplicationData')
@@ -1268,11 +1268,6 @@ function Invoke-Helper([string]$Path,[string[]]$Arguments,[hashtable]$Environmen
 }
 
 if($Phase -eq 'preflight'){Assert-PlainRecoveryPath $backupPath;Assert-PlainRecoveryPath $evidencePath}
-if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Evidence 'evidence'|Out-Null;if($Phase -eq 'preflight' -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){$previous=Join-Path $Evidence ('previous-'+[DateTime]::UtcNow.Ticks);New-FrameAwareDirectory $previous 'evidence'|Out-Null;Get-ChildItem -LiteralPath $Evidence -Force|Where-Object FullName -ne $previous|Move-Item -Destination $previous}}
-else{if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)};New-FrameAwareDirectory $Evidence 'evidence'|Out-Null}
-if($env:ROO_INDUSTRIES_HARNESS_ROOT){Initialize-HarnessBuildFolders $Source}
-$log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
-if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
 if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','validators','scenario','static-checks','setup-fallbacks'){
     $baselinePath=Join-Path $backup 'machine-state.json'
     if(-not (Test-Path -LiteralPath $baselinePath)){throw 'No baseline machine-state.json; this phase refuses to alter the PC.'}
@@ -1283,8 +1278,13 @@ if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','val
     foreach($name in 'RooIndustriesOptimizationSuite',('RooIndustriesOptimizationSuite' -replace 'Industries',''),'RooIndustriesOptimizationSuite.Timer'){if(@($baseline.localSiblings) -contains $name -and (-not (Test-Path -LiteralPath (Join-Path $backup $name)) -or -not (Test-Path -LiteralPath ((Join-Path $backup $name)+'.manifest.json')))){throw ('The backup of '+$name+' is missing; no live data will be touched.')}}
     if($baseline.appFolder -or @($baseline.uninstallEntries).Count){throw 'The as-found installation has no verified rollback source; this phase refuses to remove it.'}
     if($baseline.backupFormat -ne 3){throw 'Historical backup format requires an audited manual restore; this driver keeps it unchanged.'}
-    $recoveryScope=Read-RecoveryScope
 }
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){New-FrameAwareDirectory $Evidence 'evidence'|Out-Null;if($Phase -eq 'preflight' -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){$previous=Join-Path $Evidence ('previous-'+[DateTime]::UtcNow.Ticks);New-FrameAwareDirectory $previous 'evidence'|Out-Null;Get-ChildItem -LiteralPath $Evidence -Force|Where-Object FullName -ne $previous|Move-Item -Destination $previous}}
+else{if($Phase -eq 'preflight' -and (Test-Path -LiteralPath $Evidence) -and @(Get-ChildItem -LiteralPath $Evidence -Force).Count){Move-Item -LiteralPath $Evidence -Destination ($Evidence+'.previous-'+[DateTime]::UtcNow.Ticks)};New-FrameAwareDirectory $Evidence 'evidence'|Out-Null}
+if($env:ROO_INDUSTRIES_HARNESS_ROOT){Initialize-HarnessBuildFolders $Source}
+$log=Join-Path $Evidence (($Phase+$(if($Phase -eq 'scenario'){'-'+$Scenario}elseif($Phase -eq 'install-other'){'-'+$Label}else{''}))+'.log')
+if(Test-Path -LiteralPath $log){Move-Item -LiteralPath $log -Destination ($log+'.previous-'+[DateTime]::UtcNow.Ticks)}
+if($Phase -in 'install-old','install-other','upgrade','uninstall','cleanup','validators','scenario','static-checks','setup-fallbacks'){$recoveryScope=Read-RecoveryScope}
 if($Phase -ceq 'install-other' -and (Get-RecoveryWorkspace) -ceq $backup){Open-RecoveryEpoch 'installed'}
 if($Phase -in 'install-other','upgrade','uninstall','scenario','static-checks','setup-fallbacks'){Require-RecoveryEpoch 'installed'|Out-Null}
 switch($Phase){
