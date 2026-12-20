@@ -62,6 +62,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 1, failAt: "folder-backed-up");
         ManyApps(check, 1, failAt: "folder-swapped");
         ManyApps(check, 1, failAt: "folder-intent");
+        ManyApps(check, 1, failAt: "folder-retry");
         ManyApps(check, 3, failAt: "changed");
         ManyApps(check, 3, failAt: "replaced");
         ManyApps(check, 3, failAt: "acl");
@@ -422,7 +423,8 @@ static class RelevantOwnerChecks
             var inner = check;
             check = (passed, text) => inner(passed, text + "; with an unrelated path exclusion saved");
         }
-        var directUndo = failAt is "child-intent-undo" or "folder-backed-up" or "folder-swapped" or "folder-intent";
+        var folderIntent = failAt is "folder-intent" or "folder-retry";
+        var directUndo = folderIntent || failAt is "child-intent-undo" or "folder-backed-up" or "folder-swapped";
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
         var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
@@ -435,8 +437,9 @@ static class RelevantOwnerChecks
             {
                 var name = "Roo Industries Batch " + index;
                 var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
-                File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
-                if (directUndo) Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-1));
+                var data = failAt == "folder-retry" ? Directory.CreateDirectory(Path.Combine(folder, "data")).FullName : folder;
+                File.WriteAllText(Path.Combine(data, "settings.txt"), "fixture " + index);
+                if (directUndo) Directory.SetLastWriteTimeUtc(data, DateTime.UtcNow.AddDays(-1));
                 if (failAt is "changed" or "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
                 if (failAt is "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
                 if (failAt == "gained")
@@ -488,7 +491,7 @@ static class RelevantOwnerChecks
             }
             CleanupBatchJournal applied;
             var failed = false;
-            var refusals = failAt is "pending" or "released" or "undo" or "child-intent" or "child-intent-undo" ? 2 : 1;
+            var refusals = failAt is "pending" or "released" or "undo" or "child-intent" or "child-intent-undo" or "folder-retry" ? 2 : 1;
             holder = failAt switch
             {
                 "pending" or "released" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
@@ -509,7 +512,8 @@ static class RelevantOwnerChecks
                 var status = (string?)saved["status"];
                 if (failAt == "recreated" ? status == "applied" && saved["fileStatus"] is not null : saved["entries"]?[0]?["backupPath"] is not null && saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray() is var states &&
                     (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") :
-                    failAt == "child-intent" || directUndo && failAt != "folder-intent" ? states.Contains("deleted") :
+                    failAt == "folder-retry" && failed ? states.Contains("restoreIntent") :
+                    failAt == "child-intent" || directUndo && !folderIntent ? states.Contains("deleted") :
                     failAt is "pending" or "released" ? states.Skip(1).All(state => state == "deleted") && (states[0] == "deleted" || status == "needsReconciliation" && states[0] == "deleteIntent") :
                     states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
                 {
@@ -551,6 +555,9 @@ static class RelevantOwnerChecks
             {
                 using (lockFirst ? new FileStream(firstMap, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
                     applied = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+                if (failAt == "folder-retry")
+                    check(batch.Restore(journal).Status == "needsReconciliation" && refusals == 0,
+                        "Undo stops after recording the surviving folder and before restoring its file");
             }
             finally
             {
@@ -564,7 +571,7 @@ static class RelevantOwnerChecks
             }
             if (directUndo)
             {
-                var folder = FileEntries().Single(entry => entry.Original.Directory && entry.Status == (failAt == "folder-intent" ? "deleteIntent" : "backedUp")).Original;
+                var folder = FileEntries().Single(entry => entry.Original.Directory && entry.Status == (failAt == "folder-retry" ? "restored" : folderIntent ? "deleteIntent" : "backedUp")).Original;
                 var child = FileEntries().Single(entry => !entry.Original.Directory && entry.Status == (failAt == "child-intent-undo" ? "deleteIntent" : "deleted")).Original;
                 var touched = Directory.GetLastWriteTimeUtc(folder.Path).ToFileTimeUtc() != folder.LastWriteTime;
                 if (failAt == "folder-swapped")
@@ -577,7 +584,11 @@ static class RelevantOwnerChecks
                     Directory.Delete(folder.Path);
                     Directory.Move(folder.Path + ".original", folder.Path);
                 }
+                var parent = Path.GetDirectoryName(folder.Path)!;
+                var newer = DateTime.UtcNow.AddDays(1);
+                if (failAt == "folder-retry") Directory.SetLastWriteTimeUtc(parent, newer);
                 var direct = batch.Restore(journal);
+                if (failAt == "folder-retry") check(Directory.GetLastWriteTimeUtc(parent) == newer, "Retrying Undo keeps the newer timestamp of the surviving folder's parent");
                 using var recovered = FileLease.Open(folder.Path);
                 check(failed && touched && direct.Status == "restored" && folder.SameObjectAndContent(recovered.Capture()) && File.ReadAllText(child.Path) == "fixture 0",
                     $"Direct Undo after child deletion ({failAt}) restores the original folder metadata and child: " + direct.Status + ", " + direct.Entries[0].Error);

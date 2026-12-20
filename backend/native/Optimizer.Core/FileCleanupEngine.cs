@@ -205,10 +205,11 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                                 current = VerifyRestored(entry, current.Identity);
                             }
                         }
-                        var interrupted = entry.Status == "deleteIntent" && entry.Original.Directory;
+                        var surviving = SurvivingDirectory(entry);
                         var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored &&
-                            (interrupted ? emptied.Contains(entry.Original.Path) : entry.RestoredIdentity == current.Identity);
-                        if (interrupted && current.Identity != entry.Original.Identity || !Matches(entry.Original, current, unfinishedDirectory))
+                            (surviving ? emptied.Contains(entry.Original.Path) : entry.RestoredIdentity == current.Identity);
+                        if (surviving && current.Identity != entry.Original.Identity ||
+                            !Matches(entry.Original, current, unfinishedDirectory))
                             throw new InvalidDataException(KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.");
                         if (!entry.Original.Directory && entry.RestoredIdentity == current.Identity) entry.RestoreStagingPath = null;
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
@@ -299,9 +300,20 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         catch (Win32Exception error) when (NativeFiles.Missing(error)) { return false; }
     }
 
-    private static HashSet<string?> ParentsOfDeletedEntries(FileCleanupJournal journal) => journal.Entries
-        .Where(entry => entry.Status is "deleted" or "restoreIntent" || entry.Status == "restored" && entry.RestoredIdentity is not null)
-        .Select(entry => Path.GetDirectoryName(entry.Original.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static bool SurvivingDirectory(FileBackupEntry entry) =>
+        entry.Original.Directory && (entry.Status == "deleteIntent" ||
+            entry.Status == "restored" && entry.RestoredIdentity == entry.Original.Identity);
+
+    private static HashSet<string?> ParentsOfDeletedEntries(FileCleanupJournal journal) =>
+        journal.Entries
+            .Where(entry => entry.Status switch
+            {
+                "deleted" or "restoreIntent" => true,
+                "restored" => entry.RestoredIdentity is not null && !SurvivingDirectory(entry),
+                _ => false
+            })
+            .Select(entry => Path.GetDirectoryName(entry.Original.Path))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private static bool Matches(FileSnapshot original, FileSnapshot current, bool childrenChanged) =>
         original.SameRestorableData(original.Directory && childrenChanged ? current with { LastWriteTime = original.LastWriteTime } : current);
