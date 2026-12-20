@@ -139,8 +139,10 @@ static class FileChecks
                     OperationFiles.WriteBytes(journal, checkpointBytes!);
                     var retry = engine.Apply(review, hash, journal);
                     var undo = engine.Restore(journal);
-                    var recorded = OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single();
-                    check(stopped.Status == "needsReconciliation" && retry.Status == "needsReconciliation" && undo.Status == "needsReconciliation" &&
+                    var blocked = OperationFiles.Read<FileCleanupJournal>(journal);
+                    var recorded = blocked.Entries.Single();
+                    check(OperationFiles.Deserialize<FileCleanupJournal>(checkpointBytes!).SchemaVersion == (cut == "reserved" ? 1 : 2) && blocked.SchemaVersion == 2 &&
+                        stopped.Status == "needsReconciliation" && retry.Status == "needsReconciliation" && undo.Status == "needsReconciliation" &&
                         backup is not null && recorded.BackupPath == backup && recorded.Error?.Contains(backup) == true && File.ReadAllText(target) == "reviewed" &&
                         (cut == "held" ? held!.Length > 0 && File.Exists(backup) : File.ReadAllText(backup) == "other"),
                         "Retry and undo keep the " + cut + " backup path and leave unrelated files alone");

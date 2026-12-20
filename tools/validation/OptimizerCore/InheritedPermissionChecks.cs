@@ -8,6 +8,11 @@ using RooIndustries.Optimizer;
 
 static class InheritedPermissionChecks
 {
+    sealed record EarlierEntry(FileSnapshot Original, string BackupPath, string? BackupHash, string Status, string? Error,
+        string? RestoreStagingPath, FileIdentity? RestoredIdentity, bool DirectoryMetadataRestored);
+    sealed record EarlierJournal(int SchemaVersion, string PreviewPath, string ReviewHash, FileCleanupPreview Preview,
+        EarlierEntry[] Entries, string Status, DateTime UpdatedAtUtc);
+
     public static void Run(Action<bool, string> check)
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -90,6 +95,9 @@ static class InheritedPermissionChecks
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var after = probe ? DataRootHarness.Standard("open-write", operations) : "";
             var gone = !Directory.Exists(app);
+            var earlier = OperationFiles.Read<EarlierJournal>(journal);
+            check(earlier.SchemaVersion == 1 && earlier.Entries.All(entry => entry.Status == "deleted" && entry.BackupHash == OperationFiles.HashFile(entry.BackupPath)),
+                "The earlier version can read the completed " + name + " cleanup and verify every backup before Undo");
             var restored = engine.Restore(journal);
             var exact = preview.Files.Where(saved => !File.Exists(saved.Path) && !Directory.Exists(saved.Path) || !Read(saved.Path).SequenceEqual(saved.Security)).Select(saved => Path.GetFileName(saved.Path)).ToArray();
             var content = File.Exists(file) && File.ReadAllText(file) == "inherited " + name && (!explicitDefault || File.ReadAllText(made) == "defaults " + name);
@@ -194,7 +202,7 @@ static class InheritedPermissionChecks
                 var rest = Directory.GetFileSystemEntries(operations, "*verify-*");
                 check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && Shown(applied) && untouched,
                     "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
-                var settled = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+                var settled = OperationFiles.Read<EarlierJournal>(files.JournalPath);
                 check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == (restore ? "restored" : "applied") && rest.Length == 0 &&
                     settled.SchemaVersion == 1 && !File.ReadAllText(files.JournalPath).Contains("\"verificationCopies\"", StringComparison.Ordinal) &&
                     (restore ? File.ReadAllText(file) == name && !CleanupBatch.HasRestorableEntries(last) : !Directory.Exists(app)),
@@ -205,9 +213,10 @@ static class InheritedPermissionChecks
                     var others = new[] { scratch, sibling }.Select(path => Path.Combine(Directory.CreateDirectory(path).FullName, "other.txt")).ToArray();
                     foreach (var path in others) File.WriteAllText(path, "other");
                     pending.SchemaVersion = 1;
+                    foreach (var entry in pending.Entries) entry.BackupIdentity = FileLease.IdentityOf(entry.BackupPath);
                     OperationFiles.Write(files.JournalPath, pending);
                     var retried = batch.Restore(journal);
-                    check(retried.Status == "restored" && OperationFiles.Read<FileCleanupJournal>(files.JournalPath).VerificationCopies is null && others.All(path => File.Exists(path) && File.ReadAllText(path) == "other"),
+                    check(retried.Status == "restored" && OperationFiles.Read<EarlierJournal>(files.JournalPath).SchemaVersion == 1 && others.All(path => File.Exists(path) && File.ReadAllText(path) == "other"),
                         "Retry leaves a replaced backup check folder and an unrelated folder with the same name pattern intact.");
                 }
                 check(Closed(before), "A standard account cannot open any file in operations for write before Apply when it holds a file it planted in a ProgramData folder's backup check copy: " + before);

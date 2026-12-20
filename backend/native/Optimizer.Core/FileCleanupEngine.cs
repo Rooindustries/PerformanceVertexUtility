@@ -573,7 +573,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static int Depth(string path) => path.Count(character => character == '\\');
     private static void Save(string path, FileCleanupJournal journal)
     {
-        journal.SchemaVersion = journal.VerificationCopies is null ? 1 : 2;
+        var hasBackupIdentities = false;
+        var retiring = false;
+        var committed = false;
+        foreach (var entry in journal.Entries)
+        {
+            hasBackupIdentities |= entry.BackupIdentity is not null;
+            retiring |= entry.Status == "retiring";
+            committed |= entry.Status is "deleted" or "restoreIntent" or "restored";
+        }
+        if (committed && hasBackupIdentities)
+        {
+            foreach (var entry in journal.Entries) entry.BackupIdentity = null;
+            hasBackupIdentities = false;
+        }
+        journal.SchemaVersion = journal.VerificationCopies is not null || retiring || hasBackupIdentities ? 2 : 1;
         journal.UpdatedAtUtc = DateTime.UtcNow;
         OperationFiles.Write(path, journal);
     }
