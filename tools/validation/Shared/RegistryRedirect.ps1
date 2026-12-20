@@ -198,7 +198,7 @@ function Save-RooIndustriesFile([string]$Path,[string]$Text) {
         $stream.Write($bytes,0,$bytes.Length)
         $stream.Flush($true)
     } finally {$stream.Dispose()}
-    try{if([IO.File]::Exists($Path)){[IO.File]::Replace($next,$Path,[NullString]::Value)}else{[IO.File]::Move($next,$Path)}}catch{[IO.File]::Delete($next);throw}
+    try{if([IO.File]::Exists($Path)){[IO.File]::Replace($next,$Path,[NullString]::Value)}else{[IO.File]::Move($next,$Path)}}catch{$failed=$_;try{[IO.File]::Delete($next)}catch{$null=$_};throw $failed}
 }
 
 function Test-RooIndustriesStandInAccount {
