@@ -126,9 +126,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 entry.Status = "deleteIntent";
                 Commit();
                 at = entry;
-                var immediate = source.MarkDelete();
-                source.Dispose(); held.Remove(entry.Original.Path);
-                if (!immediate) VerifyDeleted(entry.Original.Path);
+                DeleteAndVerify(source);
+                held.Remove(entry.Original.Path);
                 entry.Status = "deleted";
                 Commit();
             }
@@ -141,7 +140,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             foreach (var entry in journal.Entries) entry.Error = null;
             var active = at ?? journal.Entries.FirstOrDefault(entry => entry.Status is "deleteIntent" or "pending") ?? journal.Entries.First();
             active.Error = at is null ? error.Message : Named(at, error);
-            DropBackups(journal);
+            DropBackups(journal, held);
             Save(journalPath, journal);
         }
         finally { foreach (var source in held.Values) source.Dispose(); }
@@ -195,22 +194,35 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     using (existing)
                     {
                         var current = existing.Capture();
-                        if (!entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity == current.Identity)
-                        {
-                            var archived = (entry.Original.Attributes & ~(uint)FileAttributes.Normal) | (uint)FileAttributes.Archive;
-                            if (current.Attributes != entry.Original.Attributes && current.Attributes == archived &&
-                                entry.Original.SameRestorableData(current with { Attributes = entry.Original.Attributes }))
-                            {
-                                existing.FinishRename(entry.Original);
-                                current = VerifyRestored(entry, current.Identity);
-                            }
-                        }
                         var surviving = SurvivingDirectory(entry);
                         var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored &&
                             (surviving ? emptied.Contains(entry.Original.Path) : entry.RestoredIdentity == current.Identity);
+                        if (current.Attributes != entry.Original.Attributes)
+                        {
+                            var interrupted = entry.Status switch
+                            {
+                                "deleteIntent" when current.Identity == entry.Original.Identity && (entry.Original.Attributes & (uint)FileAttributes.ReadOnly) != 0 =>
+                                    current.Attributes == NativeFiles.WithoutReadOnly(entry.Original.Attributes),
+                                "restoreIntent" when !entry.Original.Directory && entry.RestoredIdentity == current.Identity =>
+                                    current.Attributes == ((entry.Original.Attributes & ~(uint)FileAttributes.Normal) | (uint)FileAttributes.Archive),
+                                _ => false
+                            };
+                            if (interrupted && Matches(entry.Original, current with { Attributes = entry.Original.Attributes }, unfinishedDirectory))
+                            {
+                                existing.RestoreAttributeFlags(entry.Original);
+                                current = existing.Capture();
+                            }
+                        }
                         if (surviving && current.Identity != entry.Original.Identity ||
                             !Matches(entry.Original, current, unfinishedDirectory))
-                            throw new InvalidDataException(KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.");
+                        {
+                            var kept = KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.";
+                            if (entry.Status != "deleteIntent" || current.Identity != entry.Original.Identity || current.Attributes != entry.Original.Attributes)
+                                throw new InvalidDataException(kept);
+                            entry.Status = "backedUp";
+                            entry.Error = kept;
+                            continue;
+                        }
                         if (!entry.Original.Directory && entry.RestoredIdentity == current.Identity) entry.RestoreStagingPath = null;
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
@@ -336,9 +348,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 }
                 held.Add(entry.Original.Path, source);
                 var current = source.Capture();
-                var same = current.Identity == entry.Original.Identity;
-                if (same) entry.Status = "backedUp";
-                changed = !same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
+                changed = current.Identity != entry.Original.Identity || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
                     !Matches(entry.Original, current, emptied.Contains(entry.Original.Path));
             }
             catch (Win32Exception error) when (entry.Status == "deleteIntent" && NativeFiles.Pending(error)) { throw DeletePending(entry.Original.Path); }
@@ -362,12 +372,19 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static bool Preparing(FileCleanupJournal journal) =>
         journal.Entries.All(entry => entry.Status is "pending" or "backedUp" or "retiring");
 
-    private static bool DropBackups(FileCleanupJournal journal)
+    private static bool DropBackups(FileCleanupJournal journal, Dictionary<string, FileLease>? held = null)
     {
         if (!Preparing(journal)) return false;
         foreach (var entry in journal.Entries)
         {
-            try { FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash); }
+            try
+            {
+                var source = held?.GetValueOrDefault(entry.Original.Path);
+                using var reopened = entry.BackupHash is not null && source is null ? FileLease.Open(entry.Original.Path) : null;
+                if (entry.BackupHash is not null && !entry.Original.SameObjectAndContent((source ?? reopened!).Capture()))
+                    throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
+                FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash);
+            }
             catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 var reason = StoppedAt + entry.BackupPath + ": " + Plain(error);
@@ -392,6 +409,13 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     }
 
     internal static InvalidDataException DeletePending(string path) => new(StoppedAt + path + ": " + new Win32Exception(32).Message);
+
+    internal static void DeleteAndVerify(FileLease source)
+    {
+        bool immediate;
+        using (source) immediate = source.MarkDelete();
+        if (!immediate) VerifyDeleted(source.Path);
+    }
 
     private static void VerifyDeleted(string path)
     {
@@ -434,8 +458,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     }
                     if (staging is not null && !entry.Original.SameRestorableData(staging.Capture()))
                     {
-                        staging.MarkDelete();
-                        staging.Dispose();
+                        DeleteAndVerify(staging);
                         staging = null;
                     }
                 }
@@ -460,11 +483,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             }
             finally
             {
-                if (staging is not null)
+                if (created && !renamed)
                 {
-                    try { if (created && !renamed) staging.MarkDelete(); }
-                    finally { staging.Dispose(); }
+                    keeper?.Dispose();
+                    DeleteAndVerify(staging!);
                 }
+                else staging?.Dispose();
             }
             keeper.RestoreAttributes(entry.Original);
         }

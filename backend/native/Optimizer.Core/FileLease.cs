@@ -199,6 +199,7 @@ public sealed class FileLease : IDisposable
 
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? ReadingBackup { get; set; }
+    internal static string? ClassicDeletePath { get; set; }
 #endif
     internal void Backup(string destination, Action<FileIdentity> created)
     {
@@ -269,7 +270,7 @@ public sealed class FileLease : IDisposable
 
     public FileIdentity Identity() => Identity(_handle);
 
-    internal void FinishRename(FileSnapshot original)
+    internal void RestoreAttributeFlags(FileSnapshot original)
     {
         using var attributes = Reopen(_handle, WriteAttributes | Synchronize);
         var basic = new FileBasicInfo { FileAttributes = original.Attributes };
@@ -279,6 +280,13 @@ public sealed class FileLease : IDisposable
     public bool MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
+#if GOVERNOR_TEST_HOOKS
+        if (Path == ClassicDeletePath)
+        {
+            if (NativeFiles.ClassicDelete(_handle) is { } error) throw error;
+            return false;
+        }
+#endif
         return MarkDeleted(_handle);
     }
 

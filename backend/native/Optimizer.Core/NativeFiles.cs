@@ -63,6 +63,8 @@ internal static class NativeFiles
     }
 
 #if GOVERNOR_TEST_HOOKS
+    internal static Action<SafeFileHandle>? ReadOnlyCleared { get; set; }
+
     public static uint? Names(string path)
     {
         using var publication = new RooIndustries.Storage.Publication(path);
@@ -229,8 +231,11 @@ internal static class NativeFiles
         try { reopened = FileLease.Reopen(handle, WriteAttributes | Synchronize); }
         catch (Win32Exception error) { return error; }
         using var attributes = reopened;
-        var cleared = new BasicInformation { Attributes = Settable(original.Attributes & ~1u) };
+        var cleared = new BasicInformation { Attributes = WithoutReadOnly(original.Attributes) };
         if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
+#if GOVERNOR_TEST_HOOKS
+        ReadOnlyCleared?.Invoke(handle);
+#endif
         var deleted = Disposition(handle);
         if (deleted is null && DeletePendingOn(handle)) return null;
         var back = new BasicInformation { Attributes = Settable(original.Attributes) };
@@ -240,6 +245,7 @@ internal static class NativeFiles
             (Exception?)deleted ?? restore);
     }
 
+    internal static uint WithoutReadOnly(uint attributes) => Settable(attributes & ~(uint)FileAttributes.ReadOnly);
     private static uint Settable(uint attributes) => attributes is 0 ? (uint)FileAttributes.Normal : attributes;
 
     private static Win32Exception? Disposition(SafeFileHandle handle)

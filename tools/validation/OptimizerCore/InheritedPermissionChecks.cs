@@ -23,6 +23,7 @@ static class InheritedPermissionChecks
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
         CheckCopy(check, hold: true, restore: true);
+        UnfilledRestoreFile(check, "held");
 #endif
         RefusedCopy(check);
         UnfilledRestoreFile(check, "owned");
@@ -308,14 +309,28 @@ static class InheritedPermissionChecks
             File.WriteAllBytes(stage, []);
             if (kind != "unrecorded") entry.RestoredIdentity = FileLease.IdentityOf(stage);
             if (kind == "replaced") File.Move(stage, Path.Combine(root, "original"));
-            if (kind != "owned") File.WriteAllText(stage, "other");
+            var owned = kind is "owned" or "held";
+            if (!owned) File.WriteAllText(stage, "other");
             OperationFiles.Write(journal, applied);
+            var waited = true;
+#if GOVERNOR_TEST_HOOKS
+            if (kind == "held")
+            {
+                using var holder = NativeFiles.OpenEntry(stage, false);
+                FileLease.ClassicDeletePath = stage;
+                FileCleanupJournal waiting;
+                try { waiting = engine.Restore(journal); }
+                finally { FileLease.ClassicDeletePath = null; }
+                waited = waiting.Status == "needsReconciliation" && waiting.Entries.Single().RestoreStagingPath == stage &&
+                    NativeFiles.Probe(stage) == NativeFiles.Presence.DeletePending && !File.Exists(file);
+            }
+#endif
             var restored = engine.Restore(journal);
             var left = Directory.GetFiles(app, ".roo-industries-restore-*").Select(Path.GetFileName).ToArray();
             var back = File.Exists(file) && File.ReadAllText(file) == "kept in the backup";
-            var kept = kind == "owned" ? left.Length == 0 : left.Length == 1 && File.Exists(stage) && File.ReadAllText(stage) == "other";
-            check(applied.Status == "applied" && restored.Status == "restored" && back && kept,
-                "Undo recovers after a stop and removes only its own staging file (" + kind + "): applied " + applied.Status + ", undo " + restored.Status + ", back " + back +
+            var kept = owned ? left.Length == 0 : left.Length == 1 && File.Exists(stage) && File.ReadAllText(stage) == "other";
+            check(applied.Status == "applied" && waited && restored.Status == "restored" && back && kept,
+                "Undo recovers after a stop and removes only its own staging file (" + kind + "): applied " + applied.Status + ", waited " + waited + ", undo " + restored.Status + ", back " + back +
                 ", left " + string.Join(", ", left) + ", undo reason " + string.Join(" | ", restored.Entries.Select(item => item.Error).OfType<string>()));
         }
         finally { Directory.Delete(root, true); }

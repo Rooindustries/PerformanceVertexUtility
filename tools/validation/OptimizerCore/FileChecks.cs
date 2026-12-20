@@ -5,7 +5,7 @@ static class FileChecks
 {
     public static void Run(Action<bool, string> check, string? records = null)
     {
-        var root = TestFixtures.InheritingRoot("file-core");
+        var root = TestFixtures.InheritingRoot("file-controls");
         var source = Path.Combine(root, "Application files");
         var operations = Path.Combine(root, "Operations");
         Directory.CreateDirectory(Path.Combine(source, "Settings"));
@@ -117,6 +117,29 @@ static class FileChecks
                 "Retry uses the recorded directory identity and finalizes metadata after all child data is restored");
 
 #if GOVERNOR_TEST_HOOKS
+            var downloads = Path.Combine(root, "downloads");
+            var address = new ControlAddress("download-blocker", "fixture:" + downloads, "blocked");
+            var store = new WindowsControlStore();
+            var before = store.Read(address);
+            var plan = new ControlPlan([before], [new(before, ControlValues.From(true))], []);
+            ControlExecution.Apply(plan, store, _ => { });
+            var receipt = downloads + ".blocker.json";
+            var pending = false;
+            using (NativeFiles.OpenEntry(downloads, false))
+            {
+                FileLease.ClassicDeletePath = downloads;
+                try { ControlExecution.Rollback(plan, 1, store); }
+                catch (InvalidOperationException)
+                {
+                    pending = NativeFiles.Probe(downloads) == NativeFiles.Presence.DeletePending && File.Exists(receipt) &&
+                        OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring" && store.Read(address).LostLease;
+                }
+                finally { FileLease.ClassicDeletePath = null; }
+            }
+            ControlExecution.Rollback(plan, 1, store);
+            check(pending && NativeFiles.Probe(downloads) == NativeFiles.Presence.Missing && !File.Exists(receipt) && store.Read(address).Unchanged(before),
+                "Undo keeps the download blocker receipt while the folder is delete-pending and finishes once it disappears");
+
             foreach (var cut in new[] { "held", "reserved", "replaced" })
             {
                 var target = Path.Combine(root, cut + ".txt");
@@ -160,7 +183,15 @@ static class FileChecks
                 }
                 finally { OperationFiles.Writing = null; held?.Dispose(); }
                 if (cut != "held" && File.Exists(backup)) File.Move(backup, backup + ".other");
-                if (cut == "replaced") File.Move(backup + ".old", backup!);
+                if (cut == "replaced")
+                {
+                    File.Move(backup + ".old", backup!);
+                    var flags = File.GetAttributes(target);
+                    File.SetAttributes(target, flags | FileAttributes.Hidden);
+                    check(engine.Restore(journal).Status == "needsReconciliation" && File.Exists(backup),
+                        "Retiring a verified backup stops when the original file changes");
+                    File.SetAttributes(target, flags);
+                }
                 var settled = engine.Restore(journal);
                 check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single().BackupHash is null,
                     "Undo finishes retiring the " + cut + " backup once the path is clear");

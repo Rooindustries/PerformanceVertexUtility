@@ -55,6 +55,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 120);
         ManyApps(check, 3, lockFirst: true);
 #if GOVERNOR_TEST_HOOKS
+        ReadOnlyFile(check, FileAttributes.ReadOnly, interrupted: true);
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
         ManyApps(check, 3, failAt: "child-intent");
@@ -902,7 +903,7 @@ static class RelevantOwnerChecks
             "A review saved before fingerprints is compared with the same inventory hash the earlier build wrote: " + hash);
     }
 
-    static void ReadOnlyFile(Action<bool, string> check, FileAttributes attributes, bool mapped = false, bool integrity = false, FileAttributes folder = 0)
+    static void ReadOnlyFile(Action<bool, string> check, FileAttributes attributes, bool mapped = false, bool integrity = false, FileAttributes folder = 0, bool interrupted = false)
     {
         var root = TestFixtures.InheritingRoot("read-only-cleanup");
         if ((mapped || integrity) && PosixDelete(root)) { Directory.Delete(root); return; }
@@ -928,6 +929,32 @@ static class RelevantOwnerChecks
             var review = Path.Combine(root, "review.json");
             var journal = Path.Combine(root, "journal.json");
             OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [folder != 0 ? app : file], true));
+#if GOVERNOR_TEST_HOOKS
+            if (interrupted)
+            {
+                var hash = OperationFiles.HashFile(review);
+                FileLease.ClassicDeletePath = file;
+                NativeFiles.ReadOnlyCleared = handle =>
+                {
+                    if (NativeFiles.SameFinalPath(NativeFiles.FinalPath(handle), @"\\?\" + file)) throw new IOException("Interrupted after clearing read-only");
+                };
+                FileBackupEntry saved;
+                try { saved = engine.Apply(review, hash, journal).Entries.Single(); }
+                finally { NativeFiles.ReadOnlyCleared = null; FileLease.ClassicDeletePath = null; }
+                var retry = engine.Apply(review, hash, journal);
+                var entry = retry.Entries.Single();
+                var preserved = saved.Status == "deleteIntent" && File.GetAttributes(file) == FileAttributes.Normal && retry.Status == "needsReconciliation" &&
+                    entry.Status == "deleteIntent" && entry.BackupPath == saved.BackupPath && entry.BackupHash == saved.BackupHash && File.Exists(entry.BackupPath) && OperationFiles.HashFile(entry.BackupPath) == saved.BackupHash;
+                File.SetAttributes(file, FileAttributes.Hidden);
+                var keptChange = engine.Restore(journal).Status == "needsReconciliation" && File.GetAttributes(file) == FileAttributes.Hidden;
+                File.SetAttributes(file, FileAttributes.Normal);
+                var undo = engine.Restore(journal);
+                using var recovered = FileLease.Open(file);
+                check(preserved && keptChange && undo.Status == "restored" && saved.Original.SameObjectAndContent(recovered.Capture()),
+                    "Retry keeps the backup after classic delete cleared read-only and Undo preserves unrelated changes before restoring the original attributes: " + entry.Status + ", " + undo.Status);
+                return;
+            }
+#endif
             if (mapped && (image = LoadLibraryExW(file, IntPtr.Zero, 1)) == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
             var first = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var kept = File.Exists(file) ? File.GetAttributes(file) : (FileAttributes?)null;
