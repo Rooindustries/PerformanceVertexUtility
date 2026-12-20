@@ -43,7 +43,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         get
         {
             Accounting info;
-            if (job == IntPtr.Zero) return false;
+            if (job == IntPtr.Zero) return !disposed && !Process.HasExited;
             if (!QueryInformationJobObject(job, 1, out info, (uint)Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be read.");
             return info.ActiveProcesses != 0;
@@ -269,6 +269,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     }
 
     public const int ChildDeadline = 180000;
+    public const int ParentSignalDeadline = 3 * ChildDeadline;
 
 #if NETCOREAPP
     public static bool Reached(WaitHandle ready, Process child)
@@ -322,6 +323,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     public void InterruptConsoles(string helper)
     {
         if (!Running) return;
+        if (job == IntPtr.Zero) throw new InvalidOperationException("The child is still running but was already disposed, so its job is closed and its consoles cannot be interrupted.");
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(helper));
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
@@ -473,8 +475,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         Attempt(() => { if (output != null) output.Close(); }, ref first);
         Attempt(() => { if (error != null) error.Close(); }, ref first);
         Attempt(() => { if (Input != null) Input.Dispose(); }, ref first);
-        Attempt(() => { if (Process != null && !disposed && Process.HasExited) exitCode = Process.ExitCode; }, ref first);
-        Attempt(() => { if (Process != null && !disposed) { Process.Dispose(); disposed = true; } }, ref first);
+        Attempt(() => { if (Process != null && !disposed && Process.HasExited) { exitCode = Process.ExitCode; Process.Dispose(); disposed = true; } }, ref first);
         if (first != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
     }
 

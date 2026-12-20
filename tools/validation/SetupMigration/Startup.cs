@@ -30,7 +30,7 @@ namespace RooIndustries.OptimizationSuite.Services
             using var child = Process.Start(start)!;
             await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = locator.Root, confirm = true })); child.StandardInput.Close();
             var output = child.StandardOutput.ReadToEndAsync(); var error = child.StandardError.ReadToEndAsync();
-            await child.WaitForExitAsync();
+            if (!await Task.Run(() => child.WaitForExit(RooIndustriesJobChild.ChildDeadline))) { child.Kill(true); throw new TimeoutException("The data-secure host " + (child.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
             var text = await output; var errors = await error;
             File.WriteAllText(Path.Combine(locator.Work, "startup-host-output.json"), text);
             File.WriteAllText(Path.Combine(locator.Work, "startup-host-error.txt"), errors);

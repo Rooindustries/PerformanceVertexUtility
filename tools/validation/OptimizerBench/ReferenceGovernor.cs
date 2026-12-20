@@ -55,14 +55,22 @@ static class ReferenceGovernor
         finally { foreach (var process in processes) process.Dispose(); }
     }
 
-    public static void Stop(Process? process)
+    public static void Stop(Process? process, ref bool kept)
     {
         if (process is null) return;
-        using (process)
+        var alive = true;
+        try
         {
-            if (!process.HasExited) process.Kill();
-            if (!process.WaitForExit(10000)) throw new TimeoutException("The owned reference governor did not exit.");
+            using (process)
+            {
+                Exception? killError = null;
+                try { if (!process.HasExited) process.Kill(); } catch (Exception error) { killError = error; }
+                if (!process.WaitForExit(10000)) throw new TimeoutException("The owned reference governor did not exit.", killError);
+                alive = false;
+                if (killError is not null) throw new InvalidOperationException("Ending the owned reference governor failed, but it exited.", killError);
+            }
         }
+        finally { if (alive) kept = true; }
     }
 
     static string ShortDirectory(string path)

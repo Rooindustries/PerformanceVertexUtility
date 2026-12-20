@@ -133,9 +133,9 @@ static class HostOutputChecks
         await Scenario("A real helper that exits before reading a large request is reported as not having read it, without an exception", async () =>
         {
             using var helper = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c exit 3") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true })!;
-            await helper.WaitForExitAsync();
+            if (!await Task.Run(() => helper.WaitForExit(RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("The first cmd helper did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(helper) + ")");
             using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c exit 3") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true })!;
-            await other.WaitForExitAsync();
+            if (!await Task.Run(() => other.WaitForExit(RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("The second cmd helper did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(other) + ")");
             var naive = false;
             try { await other.StandardInput.BaseStream.WriteAsync(new byte[1 << 20]); } catch (IOException) { naive = true; }
             var written = await HostOutput.TryWriteRequestAsync(helper.StandardInput.BaseStream, new byte[1 << 20], CancellationToken.None);

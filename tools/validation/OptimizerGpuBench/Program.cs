@@ -10,6 +10,7 @@ try
     else if (args is ["--background", var background]) GpuMeasurement.Work(OperationFiles.Read<WorkRequest>(background), false);
     else if (args is [var repository, var dotnet, var output, var blocksText, var secondsText, var vendorText, var deviceText])
     {
+        RooIndustriesJobChild.ContainSelf();
         var blocks = int.Parse(blocksText); var seconds = int.Parse(secondsText);
         if (blocks is < 1 or > 30 || seconds is < 3 or > 60) throw new ArgumentException("Invalid measurement duration or paired-block count.");
         GpuMeasurement.Run(Path.GetFullPath(repository), Path.GetFullPath(dotnet), Path.GetFullPath(output), blocks, seconds, uint.Parse(vendorText), uint.Parse(deviceText));
@@ -18,7 +19,7 @@ try
 }
 catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
 
-sealed record WorkRequest(string Directory, string EventPrefix, int Seconds, uint VendorId, uint DeviceId);
+sealed record WorkRequest(string Directory, string EventPrefix, int Seconds, uint VendorId, uint DeviceId, RunningProcess Parent);
 sealed record Ready(RunningProcess Identity, AdapterIdentity Adapter);
 sealed record GpuSample(double ScheduledMs, double SubmittedMs, double CompletedMs, double GpuMs);
 sealed record WorkResult(RunningProcess Identity, AdapterIdentity Adapter, int Elements, int Iterations, long Dispatches,
@@ -29,6 +30,7 @@ static class GpuMeasurement
     public static void Run(string repository, string dotnet, string output, int blocks, int seconds, uint vendorId, uint deviceId)
     {
         using var lease = OperationFiles.Lock(Path.Combine(Path.GetTempPath(), "roo-industries-gpu-measure"));
+        using var self = new ProcessTarget(Environment.ProcessId);
         if (File.Exists(output)) throw new IOException("Choose a new output file for this experiment.");
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-gpu-measure-" + Guid.NewGuid().ToString("N"));
         var hostPath = Path.Combine(repository, "backend", "bin", "optimizer", "Optimizer.Host.dll");
@@ -39,6 +41,9 @@ static class GpuMeasurement
         var trials = new List<object>();
         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, vendorId, deviceId, trials });
         Directory.CreateDirectory(root);
+        var leftovers = new List<Exception>();
+        var kept = false;
+        Exception? failure = null;
         try
         {
             var bin = Path.Combine(root, "bin"); Directory.CreateDirectory(bin);
@@ -53,13 +58,15 @@ static class GpuMeasurement
                 foreach (var enabled in random.Next(2) == 0 ? new[] { false, true } : new[] { true, false })
                 {
                     var directory = Path.Combine(root, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
-                    var request = new WorkRequest(directory, "Local\\RooIndustriesGpu-" + Guid.NewGuid().ToString("N"), seconds, vendorId, deviceId);
+                    var request = new WorkRequest(directory, "Local\\RooIndustriesGpu-" + Guid.NewGuid().ToString("N"), seconds, vendorId, deviceId, self.Identity());
                     var path = Path.Combine(directory, "request.json"); OperationFiles.Write(path, request);
                     using var start = new EventWaitHandle(false, EventResetMode.ManualReset, request.EventPrefix + "-start");
                     using var exit = new EventWaitHandle(false, EventResetMode.ManualReset, request.EventPrefix + "-exit");
                     var store = new ProcessPolicyStore(Path.Combine(directory, "policies"));
                     Process? foreground = null, background = null, worker = null;
                     Task<string>? workerOutput = null, workerErrors = null;
+                    var errors = new List<Exception>();
+                    Exception? trialFailure = null;
                     try
                     {
                         foreground = Start(foregroundExe, "--foreground", path);
@@ -70,7 +77,7 @@ static class GpuMeasurement
                         while (!File.Exists(foregroundReadyPath) || !File.Exists(backgroundReadyPath))
                         {
                             Alive(foreground); Alive(background);
-                            if (readyClock.Elapsed > TimeSpan.FromSeconds(30)) throw new TimeoutException("GPU fixtures did not become ready.");
+                            if (readyClock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException("GPU fixtures did not become ready.");
                             Thread.Sleep(20);
                         }
                         var frontReady = OperationFiles.Read<Ready>(foregroundReadyPath);
@@ -92,7 +99,7 @@ static class GpuMeasurement
                             worker = Start(dotnet, hostPath, "policy-run", workerRequest);
                             workerOutput = worker.StandardOutput.ReadToEndAsync(); workerErrors = worker.StandardError.ReadToEndAsync();
                             var wait = Stopwatch.StartNew();
-                            while (GpuPriority.Read(background) != 1 && wait.Elapsed < TimeSpan.FromSeconds(15)) { Alive(worker); Thread.Sleep(20); }
+                            while (GpuPriority.Read(background) != 1 && wait.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) { Alive(worker, workerErrors); Thread.Sleep(20); }
                             if (GpuPriority.Read(background) != 1) throw new InvalidOperationException("The saved GPU-priority rule was not independently observed.");
                         }
                         var foregroundCpuBefore = foreground.TotalProcessorTime.TotalSeconds;
@@ -108,7 +115,7 @@ static class GpuMeasurement
                             if (GpuPriority.Read(foreground) != 2 || GpuPriority.Read(background) != (enabled ? 1 : 2) ||
                                 foreground.PriorityClass != ProcessPriorityClass.Normal || background.PriorityClass != ProcessPriorityClass.Normal)
                                 throw new InvalidOperationException("A competing control change invalidated the GPU trial.");
-                            if (clock.Elapsed > TimeSpan.FromSeconds(seconds + 60)) throw new TimeoutException("GPU fixtures did not finish their measured work and verification.");
+                            if (clock.ElapsedMilliseconds > seconds * 1000L + RooIndustriesJobChild.ChildDeadline) throw new TimeoutException("GPU fixtures did not finish their measured work and verification.");
                             Thread.Sleep(50);
                         }
                         var front = OperationFiles.Read<WorkResult>(foregroundResult);
@@ -123,9 +130,13 @@ static class GpuMeasurement
                         if (worker is not null)
                         {
                             store.RequestStop();
-                            if (!worker.WaitForExit(15000)) throw new TimeoutException("GPU policy worker did not stop.");
+                            if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+                            {
+                                worker.Kill(true);
+                                throw new TimeoutException("GPU policy worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
+                            }
                             if (worker.ExitCode != 0 || store.Status().State?.Status != "stopped")
-                                throw new InvalidOperationException("GPU policy recovery was incomplete: " + workerOutput!.GetAwaiter().GetResult() + workerErrors!.GetAwaiter().GetResult());
+                                throw new InvalidOperationException("GPU policy recovery was incomplete: " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
                         }
                         if (GpuPriority.Read(foreground) != 2 || GpuPriority.Read(background) != 2) throw new InvalidOperationException("Original GPU priorities were not restored before exit.");
                         trials.Add(new { block, enabled, foregroundPriority = 2, backgroundPriority = enabled ? 1 : 2, restoredPriority = 2,
@@ -133,20 +144,29 @@ static class GpuMeasurement
                         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, vendorId, deviceId, trials });
                         Console.WriteLine($"GPU block {block + 1}/{blocks}: {(enabled ? "Roo Industries rule" : "normal priority")}, foreground samples {front.Samples.Length}, background dispatches {back.Dispatches}");
                     }
+                    catch (Exception error) { trialFailure = error; throw; }
                     finally
                     {
-                        var errors = new List<Exception>();
                         if (worker is not null && !worker.HasExited)
                             try { store.RequestStop(); } catch (Exception error) { errors.Add(error); }
                         exit.Set(); start.Set();
-                        foreach (var process in new[] { worker, foreground, background })
-                            try { End(process); } catch (Exception error) { errors.Add(error); }
-                        if (errors.Count != 0) throw new AggregateException("GPU fixture shutdown was not clean.", errors);
+                        try { End(worker, ref kept, workerErrors); } catch (Exception error) { errors.Add(error); }
+                        foreach (var process in new[] { foreground, background })
+                            try { End(process, ref kept); } catch (Exception error) { errors.Add(error); }
+                        if (trialFailure is not null && errors.Count != 0) throw new AggregateException("The GPU trial failed and its fixture shutdown was not clean.", errors.Prepend(trialFailure));
                     }
+                    if (errors.Count != 0) throw new AggregateException("GPU fixture shutdown was not clean.", errors);
                 }
             }
         }
-        finally { Directory.Delete(root, true); }
+        catch (Exception error) { failure = error; throw; }
+        finally
+        {
+            if (kept) leftovers.Add(new InvalidOperationException("A GPU fixture process could not be confirmed ended, so " + root + " was kept."));
+            else try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The GPU measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
+        }
+        if (leftovers.Count != 0) throw new AggregateException("GPU measurement cleanup was not complete.", leftovers);
         OperationFiles.Write(output, new
         {
             schemaVersion = 1, status = "completed", measuredAtUtc = DateTime.UtcNow, machine = Environment.MachineName,
@@ -163,6 +183,8 @@ static class GpuMeasurement
     public static void Work(WorkRequest request, bool foreground)
     {
         using var process = Process.GetCurrentProcess();
+        using var parent = new ProcessTarget(request.Parent.ProcessId);
+        request.Parent.Verify(parent.Identity());
         process.PriorityClass = ProcessPriorityClass.Normal; process.PriorityBoostEnabled = false;
         using var start = EventWaitHandle.OpenExisting(request.EventPrefix + "-start");
         using var exit = EventWaitHandle.OpenExisting(request.EventPrefix + "-exit");
@@ -170,7 +192,7 @@ static class GpuMeasurement
         gpu.Run(1); gpu.Run(1);
         var beforeDispatches = gpu.Dispatches; var beforePolls = gpu.Polls;
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-ready.json" : "background-ready.json"), new Ready(Identity(process), gpu.Adapter));
-        if (!start.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("GPU fixture start signal did not arrive.");
+        while (!start.WaitOne(50)) if (parent.HasExited) throw new InvalidOperationException("The parent exited before it signalled start.");
         if (exit.WaitOne(0)) return;
         var clock = Stopwatch.StartNew();
         var samples = new List<GpuSample>();
@@ -203,7 +225,7 @@ static class GpuMeasurement
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-result.json" : "background-result.json"),
             new WorkResult(Identity(process), gpu.Adapter, gpu.Elements, gpu.Iterations, gpu.Dispatches - beforeDispatches,
                 observedSeconds, totalGpu, gpu.Polls - beforePolls, verified, samples.ToArray()));
-        if (!exit.WaitOne(TimeSpan.FromMinutes(1))) throw new TimeoutException("GPU fixture exit signal did not arrive.");
+        while (!exit.WaitOne(50) && !parent.HasExited) { }
     }
 
     static RunningProcess Identity(Process process) { using var target = new ProcessTarget(process.Id); return target.Identity(); }
@@ -213,15 +235,34 @@ static class GpuMeasurement
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         return Process.Start(start) ?? throw new InvalidOperationException("GPU measurement process did not start.");
     }
-    static void Alive(Process process) { if (process.HasExited) throw new InvalidOperationException(Path.GetFileName(process.StartInfo.FileName) + " exited early: " + process.StandardError.ReadToEnd()); }
-    static void End(Process? process)
+    static void Alive(Process process, Task<string>? errors = null)
+    {
+        if (!process.HasExited) return;
+        errors ??= process.StandardError.ReadToEndAsync();
+        throw new InvalidOperationException(Path.GetFileName(process.StartInfo.FileName) + " exited early: " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s"));
+    }
+    static void End(Process? process, ref bool kept, Task<string>? errors = null)
     {
         if (process is null) return;
-        using (process)
+        var alive = true;
+        try
         {
-            if (!process.WaitForExit(15000)) { process.Kill(); process.WaitForExit(); }
-            if (process.ExitCode != 0) throw new InvalidOperationException("GPU fixture exit " + process.ExitCode + ": " + process.StandardError.ReadToEnd());
+            using (process)
+            {
+                var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+                alive = running;
+                Exception? killError = null;
+                if (running) try { process.Kill(true); } catch (Exception error) { killError = error; }
+                if (!running && process.ExitCode == 0) return;
+                var exited = process.WaitForExit(10000);
+                alive = !exited;
+                var state = !exited ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
+                errors ??= process.StandardError.ReadToEndAsync();
+                var message = "GPU fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s") + (killError is null ? "" : " Ending it failed: " + killError.Message);
+                throw running ? new TimeoutException(message, killError) : new InvalidOperationException(message);
+            }
         }
+        finally { if (alive) kept = true; }
     }
     static object[] Controllers() => Process.GetProcessesByName("ProcessGovernor").Concat(Process.GetProcessesByName("ProcessLasso")).Select(process =>
     {

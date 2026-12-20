@@ -15,6 +15,7 @@ sealed class GpuWorkload : IDisposable
     readonly ID3D11Buffer _buffer, _staging;
     readonly ID3D11UnorderedAccessView _view;
     readonly ID3D11Query _disjoint, _begin, _end;
+    bool _disposed;
     public AdapterIdentity Adapter { get; }
     public int Elements { get; }
     public int Iterations { get; }
@@ -102,6 +103,8 @@ sealed class GpuWorkload : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _context.ClearState(); _context.Flush();
         _end.Dispose(); _begin.Dispose(); _disjoint.Dispose(); _staging.Dispose(); _view.Dispose(); _buffer.Dispose(); _shader.Dispose();
         _context.Dispose(); _device.Dispose();

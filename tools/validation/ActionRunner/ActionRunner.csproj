@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="PreloadOrders.cs" />
+    <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
     <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
     <ProjectReference Include="../../../backend/native/Optimizer.Host/Optimizer.Host.csproj" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BackendLocator.cs" />

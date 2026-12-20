@@ -14,7 +14,9 @@ try {
         RuntimeEnvironment.Apply(start);
         start.ArgumentList.Add("-NoProfile");start.ArgumentList.Add("-NonInteractive");start.ArgumentList.Add("-Command");
         start.ArgumentList.Add("[Environment]::GetFolderPath('UserProfile'); $env:LOCALAPPDATA; $env:APPDATA; [IntPtr]::Size; $env:DOTNET_EnableDiagnostics; $env:COMPlus_EnableDiagnostics");
-        using var child=System.Diagnostics.Process.Start(start)!;var output=child.StandardOutput.ReadToEnd();var error=child.StandardError.ReadToEnd();child.WaitForExit();var lines=output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
+        using var child=System.Diagnostics.Process.Start(start)!;var reading=child.StandardOutput.ReadToEndAsync();var failing=child.StandardError.ReadToEndAsync();
+        if(!child.WaitForExit(RooIndustriesJobChild.ChildDeadline)){child.Kill(true);throw new TimeoutException("The launcher child "+(child.WaitForExit(10000)?"was ended":"was still running 10 s after it was ended")+" after "+RooIndustriesJobChild.ChildDeadline/1000+" s: "+(Task.WaitAll([reading,failing],10000)?reading.Result+" "+failing.Result:"its output stayed open for 10 s"));}
+        var output=reading.Result;var error=failing.Result;var lines=output.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
         if(child.ExitCode!=0||lines.Length!=6||lines[0]!=FolderFixture.Profile||lines[1]!=local||lines[2]!=roaming||lines[3]!="8"||lines[4]!="0"||lines[5]!="0")throw new Exception("Rebuilt child environment failed: "+error+output);
         if(Directory.Exists(@"C:\RooIndustriesF10Missing"))throw new Exception("Clean launcher created the poisoned profile");
         root=BrandCompatibility.DataRoot(local);

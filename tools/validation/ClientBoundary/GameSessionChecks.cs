@@ -171,52 +171,79 @@ static class GameSessionChecks
         catch (Exception error)
         {
             failure = error;
-            if (review is not null && Directory.Exists(review.SessionRoot))
+            try
             {
-                var evidence = Path.Combine(repo, "artifacts", "validation", "game-session-client-failure");
-                Directory.CreateDirectory(evidence);
-                foreach (var file in Directory.EnumerateFiles(review.SessionRoot, "*.json")) File.Copy(file, Path.Combine(evidence, Path.GetFileName(file)), true);
+                if (review is not null && Directory.Exists(review.SessionRoot))
+                {
+                    var evidence = Path.Combine(repo, "artifacts", "validation", "game-session-client-failure");
+                    Directory.CreateDirectory(evidence);
+                    foreach (var file in Directory.EnumerateFiles(review.SessionRoot, "*.json")) File.Copy(file, Path.Combine(evidence, Path.GetFileName(file)), true);
+                }
             }
+            catch (Exception evidenceError) { failure = new AggregateException(error, evidenceError); throw failure; }
             throw;
         }
         finally
         {
+            Exception? cleanupError = null;
+            var keepRoot = false;
             try
             {
+                Exception? sessionError = null;
                 try
                 {
                     if (review is not null && Directory.Exists(review.SessionRoot))
                     {
                         var status = await service.ReadGameSessionAsync(review.SessionRoot);
-                        if (status.HostRunning == true) await service.StopGameSessionAsync(review.SessionRoot);
-                        else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
+                        if (status.HostRunning == true) status = await service.StopGameSessionAsync(review.SessionRoot);
+                        else if (status.State is not null && !GameSessionDisplay.Restored(status)) status = await service.RecoverGameSessionAsync(review.SessionRoot);
+                        if (!GameSessionDisplay.Restored(status)) throw new InvalidOperationException("The game session was not put back: " + GameSessionDisplay.Title(status));
                     }
                 }
+                catch (Exception error) { sessionError = error; }
                 finally
                 {
                     var stuck = "";
                     try { if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; } }
                     catch (Exception error) { stuck += " Ending the game fixture failed: " + error.Message; }
-                    try { if (launcher is not null && !launcher.HasExited) { Exception? first = null; try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } catch (Exception error) { first = error; throw; } finally { try { if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } catch (Exception error) when (first is not null) { throw new AggregateException(first, error); } } } }
+                    Exception? stopError = null;
+                    try { if (launcher is not null && !launcher.HasExited) { try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } catch (Exception error) { stopError = error; } if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } }
                     catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
+                    try { if (game is null && launcher is not null && launcher.HasExited && launcher.ExitCode != 0) stuck += " The launcher fixture did not end cleanly, so a game it started may still be running (" + RooIndustriesJobChild.Ended(launcher) + ")."; }
+                    catch (Exception error) { stuck += " Checking how the launcher fixture ended failed: " + error.Message; }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
-                    try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0) { stuck += " Removing the launcher copy failed: " + error.Message; }
-                    if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
+                    Exception? copyError = null;
+                    keepRoot = stuck.Length != 0 || sessionError is not null;
+                    try { if (stuck.Length == 0) File.Delete(launcherPath); } catch (Exception error) { copyError = error; }
+                    var kept = " The fixture folder " + root + " was kept.";
+                    var cleanup = new[] { sessionError is null ? null : new InvalidOperationException(sessionError.Message + kept, sessionError), stopError, stuck.Length != 0 ? new TimeoutException(stuck.Trim() + kept) : null, copyError }.OfType<Exception>().ToArray();
+                    if (cleanup.Length != 0) cleanupError = cleanup.Length == 1 ? cleanup[0] : new AggregateException(cleanup);
                 }
-                if (review is not null && Directory.Exists(review.SessionRoot))
+                try
                 {
-                    var watchPath = Path.Combine(review.SessionRoot, "watch.json");
-                    if (File.Exists(watchPath))
+                    try
                     {
-                        var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
-                        bool gone;
-                        try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
-                        catch (ArgumentException) { gone = true; }
-                        if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                        if (review is not null && Directory.Exists(review.SessionRoot))
+                        {
+                            var watchPath = Path.Combine(review.SessionRoot, "watch.json");
+                            if (File.Exists(watchPath))
+                            {
+                                var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
+                                bool gone;
+                                Process? watcher = null;
+                                try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
+                                catch (Exception error) when (error is ArgumentException or InvalidOperationException || (error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited)) { gone = true; }
+                                finally { watcher?.Dispose(); }
+                                if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                            }
+                        }
                     }
+                    catch (Exception error) { throw new InvalidOperationException("The fixture folder " + root + " was kept: " + error.Message, error); }
+                    if (!keepRoot) Directory.Delete(root, true);
                 }
-                Directory.Delete(root, true);
+                catch (Exception error) when (cleanupError is not null) { throw new AggregateException(cleanupError, error); }
+                if (cleanupError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupError).Throw();
             }
             catch (Exception error) when (failure is not null) { throw new AggregateException("The game-session checks failed and their cleanup was not complete.", failure, error); }
         }

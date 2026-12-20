@@ -156,7 +156,8 @@ static class DeniedReleaseChecks
         start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(request);
         using var process = Process.Start(start) ?? throw new IOException("Could not start the fixture control helper.");
         var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(); var text = (await output).Trim();
+        if (!await Task.Run(() => process.WaitForExit(RooIndustriesJobChild.ChildDeadline))) { process.Kill(true); throw new TimeoutException("The missing-adapter control helper " + (process.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, errors], 10000) ? output.Result + " " + errors.Result : "its output stayed open for 10 s")); }
+        var text = (await output).Trim();
         if (process.ExitCode != 0) throw new IOException(await errors);
         const string prefix = "ROO_INDUSTRIES_CONTROL 0 ";
         if (batch) { if (!text.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException(text); text = text[prefix.Length..]; }
