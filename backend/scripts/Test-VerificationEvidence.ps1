@@ -8,7 +8,7 @@ if(-not $PythonPath){
     }
 }
 if(-not $PythonPath){throw 'Set ROO_INDUSTRIES_PYTHON_EXE to the validation Python interpreter.'}
-$out=Join-Path ([IO.Path]::GetTempPath()) ('roo-verification-evidence-'+[Guid]::NewGuid().ToString('N'))
+$out=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-verification-evidence-'+[Guid]::NewGuid().ToString('N'))
 try{
     & $PythonPath -I (Join-Path $repoRoot 'tools\validation\Release\Test-VerificationEvidence.py') --pwsh (Get-Process -Id $PID).Path --out $out
     if($LASTEXITCODE -ne 0){throw "Verification evidence checks failed with exit code $LASTEXITCODE."}
