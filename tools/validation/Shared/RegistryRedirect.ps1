@@ -158,7 +158,7 @@ public static class RooIndustriesOwnedItem
         {
             IntPtr owner, descriptor;
             if (GetSecurityInfo(file, 1, 1, out owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out descriptor) != 0) return "";
-            try { return new SecurityIdentifier(owner).Value; }
+            try { return owner == IntPtr.Zero ? "" : new SecurityIdentifier(owner).Value; }
             finally { LocalFree(descriptor); }
         }
         finally { CloseHandle(file); }

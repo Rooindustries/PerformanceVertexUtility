@@ -40,6 +40,13 @@ function Assert-Journal([string]$Path=$journal){
 }
 function Read-Lines([string]$Path){if(Test-Path -LiteralPath $Path){[IO.File]::ReadAllText($Path) -split "`n"}}
 function Assert-PlainSuite{if((Get-RooIndustriesItemIdentity $suite) -and ([IO.File]::GetAttributes($suite) -band [IO.FileAttributes]'Directory,ReparsePoint') -ne [IO.FileAttributes]::Directory){throw ($suite+' is not a plain folder, so the check changed nothing.')}}
+function Assert-Aside{
+    Assert-PlainSuite
+    if(Test-Path -LiteralPath $suite){
+        try{Assert-RooIndustriesDisposableMachine}catch{throw ('The shared helper folder '+$suite+' already exists. The check moves it aside only on a GitHub-hosted runner, a Depot runner or a booked test VM, so it changed nothing here.')}
+        if(Test-Path -LiteralPath $aside){throw ('The shared helper folder '+$suite+' was not moved aside, because '+$aside+' already exists.')}
+    }
+}
 function Remove-RunOut([string]$Run,[string]$Saved,[string]$Proof){
     $runOut=Join-Path $drive ('roo-industries-wide-temp-check-'+$Run)
     $now=Get-RooIndustriesItemIdentity $runOut
@@ -160,17 +167,14 @@ try{
             }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }
-    Assert-PlainSuite
-    if(Test-Path -LiteralPath $suite){
-        try{Assert-RooIndustriesDisposableMachine}catch{throw ('The shared helper folder '+$suite+' already exists. The check moves it aside only on a GitHub-hosted runner, a Depot runner or a booked test VM, so it changed nothing here.')}
-        if(Test-Path -LiteralPath $aside){throw ('The shared helper folder '+$suite+' was not moved aside, because '+$aside+' already exists.')}
-    }
+    Assert-Aside
     $null=[IO.Directory]::CreateDirectory($journal,$security)
     Assert-Journal
     $journaled=$true
     [IO.File]::WriteAllText((Join-Path $journal 'out'),$outIdentity)
     [IO.File]::WriteAllText((Join-Path $journal 'id'),$id)
     if(Test-Path -LiteralPath $suite){
+        Assert-Aside
         [IO.File]::WriteAllText((Join-Path $journal 'sddl'),(Get-Acl -LiteralPath $suite).Sddl)
         [IO.File]::WriteAllText((Join-Path $journal 'aside'),(Get-RooIndustriesItemIdentity $suite))
         [IO.File]::WriteAllText((Join-Path $suite ('wide-temp-check-'+$id+'.aside')),$id)
