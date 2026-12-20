@@ -208,6 +208,7 @@ try{
             }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }
+    if(-not $stepOwned){throw 'This run did not get the step back after the kill test, so it skipped the real check.'}
     Assert-Aside
     $null=[IO.Directory]::CreateDirectory($journal,$security)
     Assert-Journal

@@ -300,7 +300,7 @@ function Invoke-Suite([string]$Order) {
         . $summarize
         if ($Order -eq 'Recover') {
             $err = [IO.File]::ReadAllLines($summary.tests[0].stderr)
-            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $true -or [IO.Directory]::Exists((Join-Path $ResultsRoot 'left')) -or
+            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $true -or @($summary.tests[0].leftoverProcesses).Count -or [IO.Directory]::Exists((Join-Path $ResultsRoot 'left')) -or
                 [IO.File]::ReadAllText((Join-Path $ResultsRoot 'started')) -cne 'x' -or [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or
                 -not @($err -like 'The recovery after the timeout finished*').Count -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: finished') {
                 throw "The timeout did not run the check's recovery once without starting the check again: $console $testNotes"

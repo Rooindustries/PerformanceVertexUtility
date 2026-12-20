@@ -303,7 +303,7 @@ foreach ($test in $testScripts) {
         try {
             $recovery = [RooIndustriesJobChild]::Start($recoverStart, $true)
             try {
-                $recovered = $recovery.TryFinish(300000) -and $recovery.ExitCode -eq 0
+                $recovered = $recovery.TryFinish(300000) -and $recovery.HasExited -and $recovery.ExitCode -eq 0
                 $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + ($recovery.Output + ' ' + $recovery.Error).Trim())
             } finally {
                 try { $recovery.Dispose() } finally { $recovery.Release() }
