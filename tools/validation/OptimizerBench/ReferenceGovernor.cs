@@ -63,9 +63,11 @@ static class ReferenceGovernor
         {
             using (process)
             {
-                if (!process.HasExited) process.Kill();
-                if (!process.WaitForExit(10000)) throw new TimeoutException("The owned reference governor did not exit.");
+                Exception? killError = null;
+                try { if (!process.HasExited) process.Kill(); } catch (Exception error) { killError = error; }
+                if (!process.WaitForExit(10000)) throw new TimeoutException("The owned reference governor did not exit.", killError);
                 alive = false;
+                if (killError is not null) throw new InvalidOperationException("Ending the owned reference governor failed, but it exited.", killError);
             }
         }
         finally { if (alive) kept = true; }

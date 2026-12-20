@@ -250,14 +250,15 @@ static class GpuMeasurement
             using (process)
             {
                 var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
-                if (running) process.Kill(true);
+                Exception? killError = null;
+                if (running) try { process.Kill(true); } catch (Exception error) { killError = error; }
                 if (!running && process.ExitCode == 0) { alive = false; return; }
                 var exited = process.WaitForExit(10000);
                 alive = !exited;
                 var state = !exited ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
                 errors ??= process.StandardError.ReadToEndAsync();
-                var message = "GPU fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s");
-                throw running ? new TimeoutException(message) : new InvalidOperationException(message);
+                var message = "GPU fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s") + (killError is null ? "" : " Ending it failed: " + killError.Message);
+                throw running ? new TimeoutException(message, killError) : new InvalidOperationException(message);
             }
         }
         finally { if (alive) kept = true; }

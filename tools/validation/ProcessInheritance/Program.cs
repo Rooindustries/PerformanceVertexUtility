@@ -71,8 +71,8 @@ static class Fixture
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            exit.Set();
             var errors = new List<Exception>();
+            try { exit.Set(); } catch (Exception error) { errors.Add(error); }
             try { released = launcher.WaitForExit(10000); } catch (Exception error) { errors.Add(error); }
             var ended = false;
             try { launcher.Kill(); ended = true; }

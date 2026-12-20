@@ -201,32 +201,37 @@ static class GameSessionChecks
                     var stuck = "";
                     try { if (game is not null && !game.HasExited) { game.Kill(); if (!game.WaitForExit(10000)) stuck += " The game fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(game) + ")."; } }
                     catch (Exception error) { stuck += " Ending the game fixture failed: " + error.Message; }
-                    try { if (launcher is not null && !launcher.HasExited) { Exception? first = null; try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } catch (Exception error) { first = error; throw; } finally { try { if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } catch (Exception error) when (first is not null) { throw new AggregateException(first, error); } } } }
+                    Exception? stopError = null;
+                    try { if (launcher is not null && !launcher.HasExited) { try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } catch (Exception error) { stopError = error; } if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } }
                     catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
                     Exception? copyError = null;
                     keepRoot = stuck.Length != 0;
                     try { if (!keepRoot) File.Delete(launcherPath); } catch (Exception error) { copyError = error; }
-                    var cleanup = new[] { sessionError, keepRoot ? new TimeoutException(stuck.Trim() + " The fixture folder " + root + " was kept.") : null, copyError }.OfType<Exception>().ToArray();
+                    var cleanup = new[] { sessionError, stopError, keepRoot ? new TimeoutException(stuck.Trim() + " The fixture folder " + root + " was kept.") : null, copyError }.OfType<Exception>().ToArray();
                     if (cleanup.Length != 0) cleanupError = cleanup.Length == 1 ? cleanup[0] : new AggregateException(cleanup);
                 }
                 try
                 {
-                    if (review is not null && Directory.Exists(review.SessionRoot))
+                    try
                     {
-                        var watchPath = Path.Combine(review.SessionRoot, "watch.json");
-                        if (File.Exists(watchPath))
+                        if (review is not null && Directory.Exists(review.SessionRoot))
                         {
-                            var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
-                            bool gone;
-                            Process? watcher = null;
-                            try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
-                            catch (Exception error) when (error is ArgumentException or InvalidOperationException || (error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited)) { gone = true; }
-                            finally { watcher?.Dispose(); }
-                            if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s. The fixture folder " + root + " was kept.");
+                            var watchPath = Path.Combine(review.SessionRoot, "watch.json");
+                            if (File.Exists(watchPath))
+                            {
+                                var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
+                                bool gone;
+                                Process? watcher = null;
+                                try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
+                                catch (Exception error) when (error is ArgumentException or InvalidOperationException || (error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited)) { gone = true; }
+                                finally { watcher?.Dispose(); }
+                                if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                            }
                         }
                     }
+                    catch (Exception error) { throw new InvalidOperationException("The fixture folder " + root + " was kept: " + error.Message, error); }
                     if (!keepRoot) Directory.Delete(root, true);
                 }
                 catch (Exception error) when (cleanupError is not null) { throw new AggregateException(cleanupError, error); }

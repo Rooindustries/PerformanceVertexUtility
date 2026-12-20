@@ -316,6 +316,7 @@ static class TimerStartupChecks
         start.ArgumentList.Add("--timer-worker"); start.ArgumentList.Add(probeLaunch);
         using var probe = Process.Start(start)!;
         Exception? reuseFailure = null;
+        var workerStuck = false;
         try
         {
             File.WriteAllText(Path.Combine(control, "startup-worker-fixture.txt"), "exit");
@@ -326,7 +327,7 @@ static class TimerStartupChecks
                 hook.SetValue(null, (Func<SafeProcessHandle, int, int>)((handle, pid) =>
                 {
                     launchedHandle = handle; launchedPid = pid;
-                    if (WaitForSingleObject(handle, 10000) != 0) throw new TimeoutException("The disposable worker did not exit before PID substitution.");
+                    if (WaitForSingleObject(handle, 10000) != 0) { workerStuck = true; throw new TimeoutException("The disposable worker did not exit before PID substitution."); }
                     return probe.Id;
                 }));
                 Exception? failure = null;
@@ -351,13 +352,13 @@ static class TimerStartupChecks
             var leftovers = new List<Exception>();
             var probeEnded = false;
             try { if (!probe.WaitForExit(0)) { probe.Kill(); if (!probe.WaitForExit(10000)) throw new TimeoutException("The PID-reuse probe did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(probe) + ")"); } probeEnded = true; } catch (Exception error) { leftovers.Add(error); }
-            if (probeEnded)
+            if (probeEnded && !workerStuck)
             {
                 try { File.Delete(Path.Combine(control, "startup-worker-fixture.txt")); } catch (Exception error) { leftovers.Add(error); }
                 try { File.Delete(Path.Combine(control, "startup-worker-probe.json")); } catch (Exception error) { leftovers.Add(error); }
                 try { Directory.Delete(probeRoot, true); } catch (Exception error) { leftovers.Add(error); }
             }
-            else leftovers.Add(new IOException("The PID-reuse probe could not be confirmed ended, so " + probeRoot + " and its startup worker files in " + control + " were kept."));
+            else leftovers.Add(new IOException("The PID-reuse probe or its disposable worker could not be confirmed ended, so " + probeRoot + " and its startup worker files in " + control + " were kept."));
             if (leftovers.Count != 0) throw new AggregateException("The PID-reuse check" + (reuseFailure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), reuseFailure is null ? leftovers : leftovers.Prepend(reuseFailure));
         }
     }

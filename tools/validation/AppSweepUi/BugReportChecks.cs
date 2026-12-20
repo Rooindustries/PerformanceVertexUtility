@@ -1651,7 +1651,19 @@ static class BugReportChecks
         File.WriteAllLines(script, lines);
         using var run = Process.Start(new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"") { RedirectStandardOutput = true, UseShellExecute = false })!;
         var output = run.StandardOutput.ReadToEndAsync();
-        if (!run.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { var ended = false; Exception? killError = null; try { run.Kill(true); ended = run.WaitForExit(10000); } catch (Exception error) { killError = error; } kept |= !ended; throw new TimeoutException("diskpart " + (ended ? "was ended" : "could not be confirmed ended, so " + folder + " is kept,") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s"), killError); }
+        bool finished;
+        try { finished = run.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
+        catch (Exception error) { kept = true; throw new InvalidOperationException("diskpart could not be confirmed ended, so " + folder + " is kept: " + error.Message, error); }
+        if (!finished)
+        {
+            var ended = false;
+            Exception? killError = null;
+            try { run.Kill(true); ended = run.WaitForExit(10000); } catch (Exception error) { killError = error; }
+            kept |= !ended;
+            var shown = output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s";
+            var state = ended ? "was ended" : "could not be confirmed ended, so " + folder + " is kept,";
+            throw new TimeoutException("diskpart " + state + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + shown + (killError is null ? "" : " Ending it failed: " + killError.Message), killError);
+        }
         if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.Result.ReplaceLineEndings(" "));
     }
 

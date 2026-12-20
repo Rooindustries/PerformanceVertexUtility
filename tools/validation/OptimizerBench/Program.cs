@@ -26,6 +26,7 @@ var measuredBinaries = new
     protectionCatalogSha256 = OperationFiles.HashFile(Path.Combine(repo, "backend", "profiles", "protected-processes.json")),
 };
 Process? worker = null;
+var workerKilled = false;
 var probes = new List<Process>();
 var samples = new List<object>();
 var detections = new List<double>();
@@ -133,6 +134,7 @@ try
     store.RequestStop();
     if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
     {
+        workerKilled = true;
         worker.Kill(true);
         throw new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([stdout, stderr], 10000) ? stdout.Result + " " + stderr.Result : "its output stayed open for 10 s"));
     }
@@ -162,7 +164,7 @@ finally
             if (!process.WaitForExit(10000)) { kept = true; leftovers.Add(new TimeoutException("A measurement probe was still running 10 s after it was ended, so the fixture is kept: " + root + ", " + probePath)); }
         }
         catch (Exception error) { kept = true; leftovers.Add(new InvalidOperationException("A measurement probe could not be confirmed ended, so the fixture is kept: " + root + ", " + probePath, error)); }
-        process.Dispose();
+        try { process.Dispose(); } catch (Exception error) { leftovers.Add(error); }
     }
     if (worker is not null)
     {
@@ -171,7 +173,7 @@ finally
             if (!worker.HasExited)
             {
                 try { store.RequestStop(); } catch (Exception error) { leftovers.Add(error); }
-                if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+                if (!worker.WaitForExit(workerKilled ? 10000 : RooIndustriesJobChild.ChildDeadline))
                 {
                     try { worker.Kill(true); } catch (Exception error) { leftovers.Add(error); }
                     var ended = worker.WaitForExit(10000);
@@ -181,7 +183,7 @@ finally
             }
         }
         catch (Exception error) { kept = true; leftovers.Add(new InvalidOperationException("The measured worker could not be confirmed ended, so the fixture is kept: " + root + ", " + probePath, error)); }
-        worker.Dispose();
+        try { worker.Dispose(); } catch (Exception error) { leftovers.Add(error); }
     }
     try { if (!kept && File.Exists(probePath)) File.Delete(probePath); } catch (Exception error) { leftovers.Add(error); }
     try { if (!kept && Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
