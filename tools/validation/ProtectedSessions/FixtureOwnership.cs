@@ -17,6 +17,7 @@ sealed class FixtureScope
     readonly Dictionary<string, (RegistryValueKind Kind, object Value)> owned = [];
     internal FixtureScope(string root, string evidenceFolder)
     {
+        if (!PolicyRootSecurity.MarkerKey.Contains("Fixture-", StringComparison.Ordinal)) throw new InvalidOperationException("Run these checks through Test-ProtectedGameSessions.ps1 or Test-FixtureCleanup.ps1, which give them their own marker key.");
         Root = Path.GetFullPath(root); evidence = Path.Combine(evidenceFolder, "cleanup-" + Guid.NewGuid().ToString("N") + ".json");
         marker = PolicyRootSecurity.MarkerName(Root); using var identity = WindowsIdentity.GetCurrent(); sid = identity.User!.Value;
         using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);

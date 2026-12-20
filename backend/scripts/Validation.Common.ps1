@@ -514,7 +514,7 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
         }
         Write-SectionTime "$Label publication"
     }
-    & $plainExe '--state-volume' (Join-Path $Directory 'cs') $Label $permissions
+    & $hookedExe '--state-volume' (Join-Path $Directory 'cs') $Label $permissions
     if ($LASTEXITCODE) {
         $script:failures++
         Write-Output ('FAIL ' + $Label + ' state-volume run exited ' + $LASTEXITCODE)

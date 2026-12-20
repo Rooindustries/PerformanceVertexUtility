@@ -13,7 +13,7 @@ public sealed class RooIndustriesClaimsHive : IDisposable
     IntPtr hive;
     bool mapped;
     static void Require(int status) { if (status != 0) throw new System.ComponentModel.Win32Exception(status); }
-    public RooIndustriesClaimsHive(string file, string local)
+    public RooIndustriesClaimsHive(string file, string local, string markers)
     {
         Require(RegLoadAppKeyW(file, out hive, 0xF003F, 1, 0));
         try
@@ -24,7 +24,7 @@ public sealed class RooIndustriesClaimsHive : IDisposable
                 using (var folders = root.CreateSubKey(identity.User.Value + @"\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))
                     folders.SetValue("Local AppData", local, RegistryValueKind.String);
                 using (var real = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-                using (var source = real.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots"))
+                using (var source = real.OpenSubKey(markers))
                 using (var target = root.CreateSubKey(@"RooIndustriesClaimsMachine\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots"))
                 {
                     var prefix = System.IO.Path.GetFullPath(local).TrimEnd('\\').ToUpperInvariant() + @"\";

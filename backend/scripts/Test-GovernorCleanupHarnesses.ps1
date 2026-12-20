@@ -21,7 +21,7 @@ try {
     $createdFixture=$true
     [IO.File]::WriteAllText($marker,'Roo Industries percent folders owned scratch')
     New-SealedDirectory $source
-    foreach($folder in 'tools','tools\validation','tools\validation\Governor','tools\validation\LoadTimes','backend','backend\scripts','backend\native','backend\native\ProcessOutput'){
+    foreach($folder in 'tools','tools\validation','tools\validation\Governor','tools\validation\LoadTimes','tools\validation\Shared','backend','backend\scripts','backend\native','backend\native\ProcessOutput'){
         New-SealedDirectory (Join-Path $source $folder)
     }
     New-SealedDirectory (Join-Path $source 'backend\native\Storage')
@@ -29,6 +29,7 @@ try {
     foreach($name in @(
         'tools/validation/Governor/Test-GovernorInstalled.ps1'
         'tools/validation/LoadTimes/CleanupOwnership.Common.ps1'
+        'tools/validation/Shared/RegistryRedirect.ps1'
         'backend/native/Storage/RooIndustriesPublication.cs'
         'backend/scripts/Invoke-GovernorSetup.ps1'
         'backend/scripts/BrandCompatibility.Common.ps1'
@@ -87,7 +88,7 @@ try {
             try{if($watch){$watch.Dispose()}}finally{$child.Dispose();$child.Release()}
         }
         $passes=@(@($answer) -match '^PASS ').Count;$fails=@(@($answer) -match '^FAIL ').Count;$skips=@(@($answer) -cmatch '^SKIP').Count
-        if($code -ne 0 -or $fails -or $skips -or $passes -ne $run.passes){$failed+=$run.name+': exit '+$code+', PASS '+$passes+' of '+$run.passes+', FAIL '+$fails+', SKIP '+$skips}
+        if($code -ne 0 -or $fails -or $skips -or $passes -ne $run.passes){$detail=@(@($answer) -match '^FAIL ');if(-not$detail.Count){$detail=@(@($answer) -match '\S'|Select-Object -Last 3)};$failed+=$run.name+': exit '+$code+', PASS '+$passes+' of '+$run.passes+', FAIL '+$fails+', SKIP '+$skips+' :: '+($detail -join ' | ')}
     }
 } finally {
     if($createdFixture){

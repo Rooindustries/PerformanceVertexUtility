@@ -1,4 +1,6 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$AppRoot,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][ValidateSet('before','after')][string]$Label,[string]$DotNetPath='',[ValidateSet('kept','saved-change')][string]$Scenario='kept')
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 if($DotNetPath){
  if(-not[IO.File]::Exists($DotNetPath)){throw 'The requested runtime host does not exist.'}
@@ -31,7 +33,7 @@ function All{@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::
 function Texts{@(All|Where-Object {$_.Current.ControlType -eq $CT::Text}|ForEach-Object {$_.Current.Name})}
 function ById([string]$id){$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$id))}
 function Button([string]$name){$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button)))}
-function Activate($e){if(-not$e){throw 'Missing UI element'};try{$e.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{};try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Activate($e){if(-not$e){throw 'Missing UI element'};WaitFor {$e.Current.IsEnabled} 90 ($(if($e.Current.AutomationId){$e.Current.AutomationId}else{$e.Current.Name})+' to be enabled')|Out-Null;try{$e.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{};try{$e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();return}catch{};$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Nav([string]$name){Activate (WaitFor {@(All|Where-Object {$_.Current.Name -eq $name -and $_.Current.ControlType -eq $CT::ListItem})|Select-Object -First 1} 45 $name)}
 function Capture([string]$path){
  $h=[IntPtr]::new($window.Current.NativeWindowHandle);$rect=New-Object RooIndustriesRestoreKeptUi+Rect;if(-not[RooIndustriesRestoreKeptUi]::GetWindowRect($h,[ref]$rect)){throw 'The app window could not be measured.'}

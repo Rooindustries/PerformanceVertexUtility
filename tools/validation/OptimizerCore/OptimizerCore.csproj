@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
+    <Compile Include="../Shared/MachineKeyBaseline.cs" Link="MachineKeyBaseline.cs" />
     <Compile Include="../Shared/EarlierTimerScript.cs" Link="EarlierTimerScript.cs" />
     <Compile Include="../Shared/PowerShellText.cs" Link="PowerShellText.cs" />
     <Compile Include="../Shared/TaskSchedulerTypeInfo.cs" Link="TaskSchedulerTypeInfo.cs" />

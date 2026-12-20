@@ -9,6 +9,8 @@ $ProgressPreference='SilentlyContinue'
 $bootstrapRoot=if($Part -eq 'p5'){Get-RooIndustriesLocalDataRoot -LocalData (Get-RooIndustriesLocalAppData)}else{''}
 . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\Invoke-UpdateScenario.ps1')) -Source (Get-HarnessToolPath $Source) -OutRoot (Get-HarnessToolPath $OutRoot) -Scenario seed -EvidenceName $Part -HelpersOnly -InitialDataRoot $bootstrapRoot
 Add-Type -Path (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Background\Oracle.cs'))
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1'))
+Assert-RooIndustriesDisposableMachine
 $nonce=Initialize-HarnessInvocation $Part $OutRoot
 $release=Read-HarnessInputText $ReleasePath|ConvertFrom-Json
 $item=$release.payload.installer

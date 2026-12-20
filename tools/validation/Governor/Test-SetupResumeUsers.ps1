@@ -70,7 +70,7 @@ function Remove-Watchdog { Write-Log 'Removed fixture recovery' }
     $request=Join-Path $folder 'worker-request.json'
     $owned=$false
     try {
-        if($null -ne $key.GetValue($marker)){throw 'Resume fixture already has a record'}
+        if($key.GetValueNames() -contains $marker){throw 'Resume fixture already has a record'}
         foreach($case in 'missing request','absent','damaged','mismatched','paused','disabled','valid'){
             $stale=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\whoami.exe')
             Disable-ScheduledTask -TaskName $record.taskName | Out-Null

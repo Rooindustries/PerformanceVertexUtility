@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRo
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
+. (Join-Path $Source 'backend\scripts\Validation.Common.ps1')
 $nonce=Initialize-HarnessInvocation ('ordinary-removal-'+$Label) $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
@@ -17,7 +18,7 @@ function WatchClaimArguments{foreach($process in @(Get-CimInstance Win32_Process
 $dotnet=@((Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),(Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'),(Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')|Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}|Where-Object {@(& $_ --list-sdks 2>$null|Where-Object {$_ -match '^8\.'}).Count})
 if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
-$guard=$null;$fixture=$null;$app=$null;$status='fail';$script:window=$null;$failure=$null
+$guard=$null;$fixture=$null;$createdGovernorRoots=@();$app=$null;$status='fail';$script:window=$null;$failure=$null
 function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Exception.Message);throw}}
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The Suite is already open; this capture does not take over another window.'}
@@ -56,11 +57,7 @@ if (!PolicyRootSecurity.Elevated() || TestStorage.DataRoot is not null || TestSt
 var real = BrandCompatibility.DataRoot(RuntimeEnvironment.LocalAppData);
 var marker = PolicyRootSecurity.MarkerName(real);
 var markerKey = PolicyRootSecurity.MarkerKey;
-var parts = markerKey.Split('\\');
-var markerChain = Enumerable.Range(1, parts.Length).Select(count => string.Join('\\', parts.Take(count))).ToArray();
-bool Exists(string path) { using var key = Registry.LocalMachine.OpenSubKey(path); return key is not null; }
-string[] MarkerValues() { using var key = Registry.LocalMachine.OpenSubKey(markerKey); return key?.GetValueNames().Where(name => name == marker || name.StartsWith(marker + "|", StringComparison.Ordinal)).ToArray() ?? []; }
-var keysBefore = markerChain.Where(Exists).ToHashSet();
+string[] MarkerValues() { using var key = Registry.LocalMachine.OpenSubKey(markerKey); return key?.GetValueNames().Where(name => string.Equals(name, marker, StringComparison.OrdinalIgnoreCase) || name.StartsWith(marker + "|", StringComparison.OrdinalIgnoreCase)).ToArray() ?? []; }
 var folderBefore = Directory.Exists(real);
 var markerBefore = MarkerValues().Length > 0;
 if (folderBefore != markerBefore) throw new InvalidOperationException("Only one of the data folder and its protection marker exists; this capture never repairs or replaces existing state.");
@@ -104,12 +101,6 @@ finally
         if (Directory.Exists(real)) Directory.Delete(real, true);
         using (var key = Registry.LocalMachine.OpenSubKey(markerKey, true))
             foreach (var value in MarkerValues()) key!.DeleteValue(value);
-        foreach (var path in markerChain.Reverse().Where(path => !keysBefore.Contains(path)))
-        {
-            using (var key = Registry.LocalMachine.OpenSubKey(path))
-                if (key is not null && (key.SubKeyCount != 0 || key.ValueCount != 0)) break;
-            Registry.LocalMachine.DeleteSubKey(path, false);
-        }
     }
 }
 '@
@@ -120,6 +111,7 @@ finally
  $start=[Diagnostics.ProcessStartInfo]::new($dotnet,('"'+(Join-Path $seedRoot 'bin\proof\OptimizerCore.dll')+'" "'+$ready+'"'))
  $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardError=$true;$start.RedirectStandardOutput=$true
  $start.EnvironmentVariables.Remove('ROO_INDUSTRIES_TEST_DATA_ROOT');$start.EnvironmentVariables.Remove('ROO_INDUSTRIES_TEST_REGISTRY_ROOT')
+ $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
  $guard=Start-OwnedProcess -StartInfo $start -Purpose 'disposable-removal-fixture' -Lifetime invocation
  $errorRead=$guard.process.StandardError.ReadToEndAsync();$outRead=$guard.process.StandardOutput.ReadToEndAsync()
  WaitFor {([IO.File]::Exists($ready) -or $guard.process.HasExited)} 120 'the disposable removal fixture'|Out-Null
@@ -169,6 +161,7 @@ try{
     if(-not $guard.process.HasExited){$guard.process.StandardInput.WriteLine('finished');$guard.process.StandardInput.Close()}
     if(-not $guard.process.WaitForExit(30000)){Stop-HarnessProcess $guard;throw 'Fixture cleanup took too long.'}
     if($guard.process.ExitCode -ne 0){throw ('Fixture cleanup failed: '+$errorRead.GetAwaiter().GetResult())}
+    Remove-RooIndustriesGovernorRootsCreatedLevels $createdGovernorRoots
     if($fixture -and ([IO.Directory]::Exists((Split-Path -Parent $fixture.root)) -or (Test-Path -LiteralPath ('HKLM:\'+$fixture.key)) -or (Test-Path -LiteralPath ('HKCU:\'+$fixture.entry)))){throw 'A disposable fixture remained.'}
     $evidence.fixtureCleaned=$true
   }}},
