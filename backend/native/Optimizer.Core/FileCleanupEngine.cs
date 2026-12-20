@@ -13,6 +13,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then Restore this cleanup again.";
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? BackingUp { get; set; }
+    internal static Action<bool>? DeletingBackup { get; set; }
     internal static bool InterruptAfterDeleteIntent { get; set; }
     internal static Action<string>? Verifying { get; set; }
 #endif
@@ -405,57 +406,72 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 .Where(Preparing).SelectMany(group => group);
         }
         var complete = true;
-        foreach (var entry in entries)
+        foreach (var entry in entries) complete &= Retire(entry);
+        if (!complete) journal.Status = "needsReconciliation";
+        return complete;
+
+        bool Retire(FileBackupEntry entry)
         {
             var retiring = entry.Status == "retiring";
             if (retiring && NativeFiles.Probe(entry.BackupPath) == NativeFiles.Presence.Missing)
             {
                 Retired(entry);
-                continue;
+                return true;
             }
-            var checkingOriginal = entry.Status == "backedUp";
-            var saving = false;
+
+            var original = entry.Original;
+            var verify = entry.Status == "backedUp" || entry.BackupHash is not null;
+            FileLease? reopened = null;
             try
             {
-                var path = entry.Original.Path;
-                var source = held?.GetValueOrDefault(path);
-                var verify = checkingOriginal || entry.BackupHash is not null;
-                using var reopened = verify && source is null ? OpenOriginal(path) : null;
-                if (verify && !MatchesReview(journal.Preview, entry.Original, source ?? reopened))
+                try
                 {
-                    if (!checkingOriginal) throw new InvalidDataException(ChangedAfterReview + path);
-                    RequireBackup(entry);
-                    entry.Error = restoring ? KeptBackup(path) : ChangedAfterReview + path;
-                    if (!restoring) complete = false;
-                    continue;
+                    var source = held?.GetValueOrDefault(original.Path);
+                    if (verify && source is null) reopened = OpenOriginal(original.Path);
+                    if (verify && !MatchesReview(journal.Preview, original, source ?? reopened))
+                    {
+                        if (entry.Status == "pending") throw new InvalidDataException(ChangedAfterReview + original.Path);
+                        RequireBackup(entry);
+                        entry.Status = "backedUp";
+                        entry.Error = restoring ? KeptBackup(original.Path) : ChangedAfterReview + original.Path;
+                        return restoring;
+                    }
                 }
-                if (checkingOriginal)
+                catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    if (entry.Status == "pending") entry.Status = "retiring";
+                    entry.Error = Named(entry, error);
+                    return false;
+                }
+
+                if (entry.Status == "backedUp")
                 {
                     entry.Status = "retiring";
-                    saving = true;
                     Save(journalPath, journal);
-                    saving = false;
-                    checkingOriginal = false;
                 }
-                FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash);
-            }
-            catch (Exception error) when (!saving && error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                complete = false;
-                if (checkingOriginal)
+
+                try
                 {
-                    entry.Error = Named(entry, error);
-                    continue;
+#if GOVERNOR_TEST_HOOKS
+                    DeletingBackup?.Invoke(false);
+#endif
+                    FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash);
+#if GOVERNOR_TEST_HOOKS
+                    DeletingBackup?.Invoke(true);
+#endif
                 }
-                var reason = StoppedAt + entry.BackupPath + ": " + Plain(error);
-                entry.Error = !retiring && entry.Error is not null ? entry.Error + Environment.NewLine + reason : reason;
-                entry.Status = "retiring";
-                continue;
+                catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    var reason = StoppedAt + entry.BackupPath + ": " + Plain(error);
+                    entry.Error = !retiring && entry.Error is not null ? entry.Error + Environment.NewLine + reason : reason;
+                    entry.Status = "retiring";
+                    return false;
+                }
+                Retired(entry, held is not null && !retiring);
+                return true;
             }
-            Retired(entry, held is not null && !retiring);
+            finally { reopened?.Dispose(); }
         }
-        if (!complete) journal.Status = "needsReconciliation";
-        return complete;
     }
 
     private static void Retired(FileBackupEntry entry, bool keepError = false)

@@ -182,16 +182,23 @@ static class FileChecks
                         "Retry and undo keep the " + cut + " backup path and leave unrelated files alone");
                 }
                 finally { OperationFiles.Writing = null; held?.Dispose(); }
-                if (cut != "held" && File.Exists(backup)) File.Move(backup, backup + ".other");
                 if (cut == "replaced")
                 {
-                    File.Move(backup + ".old", backup!);
                     var flags = File.GetAttributes(target);
                     File.SetAttributes(target, flags | FileAttributes.Hidden);
-                    check(engine.Restore(journal).Status == "needsReconciliation" && File.Exists(backup),
-                        "Retiring a verified backup stops when the original file changes");
+                    check(engine.Restore(journal).Status == "needsReconciliation" && File.ReadAllText(backup!) == "other",
+                        "Undo of a changed original refuses a replacement backup");
+                    File.Move(backup!, backup + ".other");
+                    File.Move(backup + ".old", backup!);
+                    var retirement = File.ReadAllBytes(journal);
+                    var kept = engine.Restore(journal);
+                    check(kept.Status == "restored" && kept.Entries.Single().Status == "backedUp" && File.Exists(backup) &&
+                        File.GetAttributes(target) == (flags | FileAttributes.Hidden) && kept.Entries.Single().Error?.StartsWith(FileCleanupEngine.KeptAtRestore + target) == true,
+                        "Undo keeps the valid backup and the user's attribute change when retirement resumes");
+                    OperationFiles.WriteBytes(journal, retirement);
                     File.SetAttributes(target, flags);
                 }
+                else if (cut == "reserved") File.Move(backup!, backup + ".other");
                 var settled = engine.Restore(journal);
                 check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single().BackupHash is null,
                     "Undo finishes retiring the " + cut + " backup once the path is clear");

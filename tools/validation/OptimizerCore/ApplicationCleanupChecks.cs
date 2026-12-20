@@ -57,6 +57,76 @@ static class ApplicationCleanupChecks
                 check(restored.Status == "restored" && key?.GetValue("Setting") as string == "original registry" && File.ReadAllText(Path.Combine(source, "settings.txt")) == "original settings", "Combined recovery restores independent original file and registry data");
             check(engine.Apply(reviewPath, hash, journalPath).Status == "restored" && Directory.Exists(source), "A duplicate apply cannot restart deletion after restoration begins");
 #if GOVERNOR_TEST_HOOKS
+            var original = Path.Combine(source, "settings.txt");
+            var extra = Path.Combine(source, "new.txt");
+            string[] steps = ["start", "folder saved", "before folder delete", "after folder delete", "file saved", "before file delete", "after file delete", "files restored", "part saved", "finished"];
+            foreach (var cut in steps)
+            foreach (var change in new[] { "none", "edit", "remove", "add", "held" })
+            {
+                File.Delete(extra);
+                File.WriteAllText(original, "original settings");
+                var review = Path.Combine(operation, "cut.json");
+                var journal = Path.Combine(records ?? operation, Guid.NewGuid().ToString("N") + ".json");
+                var item = engine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == source);
+                var files = engine.Preview(review, [item.ItemId], true, true).Files!;
+                FileCleanupJournal Saved() => OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+                OperationFiles.Writing = (path, bytes) =>
+                {
+                    if (path == files.JournalPath && OperationFiles.Deserialize<FileCleanupJournal>(bytes).Entries.Any(entry => entry.Status == "deleteIntent"))
+                        throw new UnauthorizedAccessException("Access is denied.");
+                };
+                var stopped = false;
+                var appSaves = new Queue<string>(["start", "part saved", "finished"]);
+                var fileSaves = new Queue<string>(["folder saved", "file saved", "files restored"]);
+                void Stop(string step)
+                {
+                    if (step != cut) return;
+                    OperationFiles.Writing = (_, _) => throw new OperationCanceledException();
+                    throw new OperationCanceledException();
+                }
+                try
+                {
+                    var appliedCut = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                    if (appliedCut.Status != "needsReconciliation" || Saved().Entries.Any(entry => entry.Status != "backedUp")) throw new InvalidOperationException("Expected both backups.");
+                    OperationFiles.Writing = null;
+                    OperationFiles.Written = path => Stop((path == journal ? appSaves : fileSaves).Dequeue());
+                    FileCleanupEngine.DeletingBackup = after => Stop((after ? "after " : "before ") + (fileSaves.Count == 2 ? "folder delete" : "file delete"));
+                    engine.Restore(journal);
+                }
+                catch (OperationCanceledException) { stopped = true; }
+                finally { OperationFiles.Writing = null; OperationFiles.Written = null; FileCleanupEngine.DeletingBackup = null; }
+                var saved = Saved();
+                var folder = saved.Entries.Single(entry => entry.Original.Directory);
+                var file = saved.Entries.Single(entry => !entry.Original.Directory);
+                var folderLive = cut is "start" or "folder saved" or "before folder delete";
+                var fileLive = folderLive || cut is "after folder delete" or "file saved" or "before file delete";
+                stopped &= File.Exists(folder.BackupPath) == folderLive && File.Exists(file.BackupPath) == fileLive;
+                var keepFolder = folderLive && change is "remove" or "add";
+                var keepFile = fileLive && change is "edit" or "remove";
+                if (change == "edit") File.WriteAllText(original, "edited");
+                if (change == "remove") File.Delete(original);
+                if (change == "add") { File.WriteAllText(extra, "added"); Directory.SetLastWriteTimeUtc(source, DateTime.FromFileTimeUtc(folder.Original.LastWriteTime)); }
+                if (change == "held")
+                {
+                    using var held = File.Open(original, FileMode.Open, FileAccess.Read, FileShare.None);
+                    var blocked = engine.Restore(journal);
+                    stopped &= fileLive ? blocked.Status == "needsReconciliation" && blocked.Errors.Contains(FileCleanupEngine.StoppedAt + original + ": " + new System.ComponentModel.Win32Exception(32).Message)
+                        : blocked.Status == "restored";
+                }
+                var undo = engine.Restore(journal);
+                var final = Saved();
+                bool Accounted(FileBackupEntry before, bool keep)
+                {
+                    var entry = final.Entries.Single(entry => entry.Original.Path == before.Original.Path);
+                    return entry.BackupPath == before.BackupPath && (keep ? entry.Status == "backedUp" && entry.BackupHash == before.BackupHash &&
+                        File.Exists(entry.BackupPath) && OperationFiles.HashFile(entry.BackupPath) == before.BackupHash && undo.Errors.Contains(FileCleanupEngine.KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.")
+                        : entry.Status == "pending" && entry.BackupHash is null && entry.BackupIdentity is null && !File.Exists(entry.BackupPath));
+                }
+                check(stopped && undo.Status == "restored" && final.Status == "restored" && final.SchemaVersion == (keepFolder || keepFile ? 2 : 1) &&
+                    (change == "remove" ? !File.Exists(original) : File.ReadAllText(original) == (change == "edit" ? "edited" : "original settings")) &&
+                    (change == "add" ? File.ReadAllText(extra) == "added" : !File.Exists(extra)) && Accounted(folder, keepFolder) && Accounted(file, keepFile),
+                    $"Undo cut {cut}, {change}: {undo.Status}, {string.Join("; ", undo.Errors)}");
+            }
             var target = Path.Combine(root, "settings.txt");
             context = context with { Application = application with { InstallLocation = target } };
             foreach (var cut in new[] { "before retirement", "after retirement", "edited", "removed", "unchanged" })

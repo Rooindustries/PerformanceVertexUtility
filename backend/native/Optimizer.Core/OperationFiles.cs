@@ -199,6 +199,9 @@ public static partial class OperationFiles
             Writing?.Invoke(path, bytes);
 #endif
             file.Publish(replace);
+#if GOVERNOR_TEST_HOOKS
+            Written?.Invoke(path);
+#endif
         }
         if (replace) RetireTemporaries(path, Publish, accept);
         else Publish();
@@ -263,6 +266,7 @@ public static partial class OperationFiles
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
     internal static Action<string, byte[]>? Writing { get; set; }
+    internal static Action<string>? Written { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)
