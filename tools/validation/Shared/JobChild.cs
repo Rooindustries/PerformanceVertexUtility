@@ -43,7 +43,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         get
         {
             Accounting info;
-            if (job == IntPtr.Zero) return false;
+            if (job == IntPtr.Zero) return !disposed && !Process.HasExited;
             if (!QueryInformationJobObject(job, 1, out info, (uint)Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be read.");
             return info.ActiveProcesses != 0;
