@@ -165,7 +165,7 @@ static partial class DataFolderChecks
             {
                 if (step != "locked") return;
                 saveReady.Set();
-                if (!releaseSave.Wait(60000))
+                if (!releaseSave.Wait(RooIndustriesJobChild.ChildDeadline + 60000))
                     throw new TimeoutException(label + ": the held save was not released.");
             };
             var pendingSave = Task.Run<Exception?>(() =>
@@ -1025,13 +1025,15 @@ static partial class DataFolderChecks
         var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity.User!.Value + "|" + rules.Root.ToUpperInvariant())))[..20];
         var task = prefix + suffix;
         var xml = Path.Combine(Path.GetTempPath(), task + ".xml");
+        Process? child = null;
+        Exception? failure = null;
         try
         {
             Legacy(root, ("A.txt", "A"), (@"process-rules\rules\rule.json", "{}"));
             File.WriteAllText(xml, ScenarioTaskXml(identity), System.Text.Encoding.Unicode);
             check(H.Run("schtasks.exe", "/Create /TN \"" + task + "\" /XML \"" + xml + "\" /F").Exit == 0 && Enabled(task), "The scenario's own governor-style task exists and is enabled");
             var env = new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix, ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"] = "30000", ["ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT"] = "detached" };
-            using var child = H.Start(["--child-secure-data", root], env);
+            child = H.Start(["--child-secure-data", root], env);
             var clock = Stopwatch.StartNew();
             while (Directory.Exists(root) && !child.HasExited && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) Thread.Sleep(100);
             if (Directory.Exists(root))
@@ -1054,10 +1056,20 @@ static partial class DataFolderChecks
             var third = H.Child(["--child-secure-data", root, "--resume"], new Dictionary<string, string> { ["ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX"] = prefix });
             check(third.Exit == 0 && !Enabled(task), "A task the user disabled on their own is not enabled by a later start");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
+            var state = child is { HasExited: false } ? RooIndustriesJobChild.Ended(child) : null;
+            var running = child is { HasExited: false };
+            child?.Dispose();
             H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
-            File.Delete(xml); H.Forget(root); H.Delete(root); H.Sweep(id);
+            File.Delete(xml);
+            if (running)
+            {
+                var kept = new TimeoutException("The migration child was still running 10 s after it was ended, so the fixture is kept: " + id + " (" + state + ")");
+                throw failure is null ? kept : new AggregateException("The suspend and resume check failed and its migration child did not stop.", failure, kept);
+            }
+            H.Forget(root); H.Delete(root); H.Sweep(id);
         }
     }
 
