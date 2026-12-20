@@ -41,13 +41,14 @@ function Clear-Shared{
 }
 function Verdict($Run){if($Run.refused -ceq $refusal){'refused'}elseif($Run.exit -eq 0 -and $Run.temp -eq $shared){'accepted'}else{'neither'}}
 function Remove-Run{
+    # shortcut: a task descendant whose parent exited before this snapshot is not found; give the task's processes a run-id marker if one ever survives.
     try{
         $tree=@(Get-CimInstance Win32_Process|Where-Object ProcessId -ne $PID)
         $doomed=@($tree|Where-Object {$_.CommandLine -and $_.CommandLine.Contains($task)})
         for($n=0;$n -lt $doomed.Count;$n++){$parent=$doomed[$n];$doomed+=@($tree|Where-Object {$_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $doomed.ProcessId -notcontains $_.ProcessId})}
     }catch{$doomed=@();Check $false 'The check listed its scheduled task''s processes' $_.Exception.Message}
     try{Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}catch{Check $false 'The check removed its scheduled task' $_.Exception.Message}
-    try{$doomed|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}catch{Check $false 'The check ended its scheduled task''s processes' $_.Exception.Message}
+    try{$doomed|ForEach-Object {$d=$_;Get-CimInstance Win32_Process -Filter ('ProcessId='+$d.ProcessId)|Where-Object CreationDate -eq $d.CreationDate|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}}catch{Check $false 'The check ended its scheduled task''s processes' $_.Exception.Message}
     $taskLeft={@(Get-CimInstance Win32_Process|Where-Object {$p=$_;$p.ProcessId -ne $PID -and (($p.CommandLine -and $p.CommandLine.Contains($task)) -or @($doomed|Where-Object {$_.ProcessId -eq $p.ProcessId -and $_.CreationDate -eq $p.CreationDate}).Count)})}
     if($password){$password.Dispose()}
     if($account){
@@ -60,8 +61,10 @@ function Remove-Run{
             while(@(Get-CimInstance Win32_UserProfile -Filter $filter|Where-Object Loaded).Count -and $clock.Elapsed.TotalSeconds -lt 90){Start-Sleep -Milliseconds 500}
             Get-CimInstance Win32_UserProfile -Filter $filter|Remove-CimInstance
         }catch{Check $false 'The check removed its standard account''s profile' $_.Exception.Message}
-        if(@(Get-CimInstance Win32_UserProfile -Filter $filter).Count){Check $false 'The check removed its standard account' 'its profile is still there, so the account was kept for the next start to remove'}
-        else{try{Remove-LocalUser -SID $account.SID}catch{Check $false 'The check removed its standard account' $_.Exception.Message}}
+        try{
+            if(@(Get-CimInstance Win32_UserProfile -Filter $filter).Count){Check $false 'The check removed its standard account' 'its profile is still there, so the account was kept for the next start to remove'}
+            else{Remove-LocalUser -SID $account.SID}
+        }catch{Check $false 'The check removed its standard account' $_.Exception.Message}
     }
     try{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)}catch{Check $false 'The check removed its registry key' $_.Exception.Message}
     try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
@@ -80,7 +83,7 @@ function Remove-Run{
 if($Recover){
     if(Test-Path -LiteralPath $claimedFile){$shared=[IO.File]::ReadAllText($claimedFile);if($shared){$sharedRoot=Split-Path $shared;$claimed=$true}}
     $fixtureFile=Join-Path $Journal 'fixture'
-    if(Test-Path -LiteralPath $fixtureFile){$fixture=[IO.File]::ReadAllText($fixtureFile);if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id)){throw ($fixtureFile+' does not name this run''s data folder, so the check changed nothing.')}}
+    if(Test-Path -LiteralPath $fixtureFile){$fixture=[IO.File]::ReadAllText($fixtureFile);if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id,[StringComparison]::Ordinal)){throw ($fixtureFile+' does not name this run''s data folder, so the check changed nothing.')}}
     $account=@(Get-LocalUser|Where-Object Name -eq $accountName)[0];$made=[datetime]::MinValue
     Remove-Run
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}

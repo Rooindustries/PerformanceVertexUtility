@@ -91,6 +91,7 @@ try{
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
             $planted=-not(Test-Path -LiteralPath $suite)
+            $survived=$false
             if($planted){[IO.File]::WriteAllText((Join-Path $record $id),'planted');$null=[IO.Directory]::CreateDirectory($suite,$security)}
             try{
                 $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
@@ -106,7 +107,7 @@ try{
                     $until=[DateTime]::UtcNow.AddSeconds(300)
                     while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
                     $null=cmd /c ("taskkill /PID "+$child.Id+" /T /F >nul 2>&1")
-                    if(-not $child.WaitForExit(30000)){throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
+                    if(-not $child.WaitForExit(30000)){$survived=$true;throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
                 }finally{$child.Dispose()}
                 if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
                 $killed=[IO.File]::ReadAllText($halt)
@@ -119,11 +120,13 @@ try{
                 if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
                 'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){' and created the standard account '+$user.Name})
             }finally{
-                try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
-                try{
-                    if(Test-Path -LiteralPath $marker){Remove-Item -LiteralPath $marker -Force}
-                    if($planted -and (Test-Path -LiteralPath $suite)){[IO.Directory]::Delete($suite)}
-                }catch{$problems.Add($_.Exception.Message)}
+                if(-not $survived){
+                    try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
+                    try{
+                        if(Test-Path -LiteralPath $marker){Remove-Item -LiteralPath $marker -Force}
+                        if($planted -and (Test-Path -LiteralPath $suite)){[IO.Directory]::Delete($suite)}
+                    }catch{$problems.Add($_.Exception.Message)}
+                }
             }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }
