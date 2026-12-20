@@ -353,7 +353,7 @@ try {
     $global:RooIndustriesPolicyCimReuse = @{ probe = $cimProbe; exe = $cimExe; done = $false; rowMoved = $false; reused = $null; pid = $cimProbe.Id; probes = $probes }
     $cimControl = [RooIndustriesPolicyUndoReuse]::Start($cimExe, '-t 127.0.0.2')
     $probes.Add($cimControl) | Out-Null
-    $cimBreak = Set-PSBreakpoint -Script $snapshotScript -Line $itemsLine -Action {
+    $cimAction = {
         $reuse = $global:RooIndustriesPolicyCimReuse
         if ($reuse.done) { return }
         $reuse.done = $true
@@ -366,6 +366,7 @@ try {
         $cimById[$reuse.reused.Id] = $row
         $reuse.rowMoved = $null -ne $row -and ([string]$row.CommandLine).Contains('127.0.0.2')
     }
+    $cimBreak = Set-PSBreakpoint -Script $snapshotScript -Line $itemsLine -Action $cimAction
     try {
         try {
             $cimStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = (New-PolicyProfile 'Cim' @('Cim') @{ priorityClass = 'BelowNormal' } @('*127.0.0.2*')); PollIntervalSeconds = 1; MaxDurationSeconds = 1; StateRoot = (Join-Path $liveRoot 'state-Cim'); IncludeCommandLine = $true; ConfirmApply = $true }
@@ -380,6 +381,15 @@ try {
         $cimStop = if ($cimSession) { try { Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', $cimSession.FullName, '-ConfirmApply') } catch { @{ status = $_.Exception.Message } } } else { @{ status = 'no session.json was written' } }
     }
     Check ($cimReuse.rowMoved -and $cimPriority -eq 'Normal' -and $cimControlPriority -eq 'BelowNormal' -and $cimChanged -contains $cimControl.Id -and @($cimChanged -ne $cimControl.Id).Count -eq 0 -and $cimStop.status -eq 'completed') 'A process that takes over a matched PID after the command line query is not changed by a rule that matched the old command line' @{ hookRan = $cimReuse.done; rowMoved = $cimReuse.rowMoved; matchedPid = $cimReuse.pid; takeoverPid = $(if ($cimReused) { $cimReused.Id }); controlPid = $cimControl.Id; changedPids = $cimChanged; priority = $cimPriority; controlPriority = $cimControlPriority; status = $cimStart.status; stopStatus = $cimStop.status }
+
+    $guardedSnapshot = ${function:Get-RooIndustriesProcessPolicySnapshot}.ToString()
+    $unguardedSnapshot = $guardedSnapshot -replace '(?m)^\s*try \{ if \(\[Math\]::Abs\(\$cim\.CreationDate.*$', ''
+    $global:RooIndustriesPolicyCimReuse = @{ probe = $cimControl; exe = $cimExe; done = $false; rowMoved = $false; reused = $null; pid = $cimControl.Id; probes = $probes }
+    $unguardedBreak = Set-PSBreakpoint -Variable items -Mode Write -Action $cimAction
+    try { $unguardedItems = & ([scriptblock]::Create($unguardedSnapshot)) -IncludeCommandLine } finally { Remove-PSBreakpoint -Breakpoint $unguardedBreak }
+    $unguarded = $global:RooIndustriesPolicyCimReuse
+    $unguardedLine = [string]@($unguardedItems | Where-Object { $unguarded.reused -and $_.pid -eq $unguarded.reused.Id })[0].commandLine
+    Check ($unguardedSnapshot -ne $guardedSnapshot -and $unguarded.rowMoved -and $unguardedLine.Contains('127.0.0.2')) 'Without the start time check, a process that takes over a matched PID would carry the old command line' @{ guardRemoved = ($unguardedSnapshot -ne $guardedSnapshot); hookRan = $unguarded.done; rowMoved = $unguarded.rowMoved; takeoverPid = $(if ($unguarded.reused) { $unguarded.reused.Id }); commandLine = $unguardedLine }
 
     Set-RooIndustriesProcessGpuPriority $laterProbe 'BelowNormal'
     $laterRoot = Join-Path $liveRoot 'state-Later'
