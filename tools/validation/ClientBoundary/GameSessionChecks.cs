@@ -191,8 +191,9 @@ static class GameSessionChecks
                     if (review is not null && Directory.Exists(review.SessionRoot))
                     {
                         var status = await service.ReadGameSessionAsync(review.SessionRoot);
-                        if (status.HostRunning == true) await service.StopGameSessionAsync(review.SessionRoot);
-                        else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
+                        if (status.HostRunning == true) status = await service.StopGameSessionAsync(review.SessionRoot);
+                        else if (status.State is not null && !GameSessionDisplay.Restored(status)) status = await service.RecoverGameSessionAsync(review.SessionRoot);
+                        if (!GameSessionDisplay.Restored(status)) throw new InvalidOperationException("The game session was not put back: " + GameSessionDisplay.Title(status));
                     }
                 }
                 catch (Exception error) { sessionError = error; }
@@ -207,9 +208,10 @@ static class GameSessionChecks
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
                     Exception? copyError = null;
-                    keepRoot = stuck.Length != 0;
-                    try { if (!keepRoot) File.Delete(launcherPath); } catch (Exception error) { copyError = error; }
-                    var cleanup = new[] { sessionError, stopError, keepRoot ? new TimeoutException(stuck.Trim() + " The fixture folder " + root + " was kept.") : null, copyError }.OfType<Exception>().ToArray();
+                    keepRoot = stuck.Length != 0 || sessionError is not null;
+                    try { if (stuck.Length == 0) File.Delete(launcherPath); } catch (Exception error) { copyError = error; }
+                    var kept = " The fixture folder " + root + " was kept.";
+                    var cleanup = new[] { sessionError is null ? null : new InvalidOperationException(sessionError.Message + kept, sessionError), stopError, stuck.Length != 0 ? new TimeoutException(stuck.Trim() + kept) : null, copyError }.OfType<Exception>().ToArray();
                     if (cleanup.Length != 0) cleanupError = cleanup.Length == 1 ? cleanup[0] : new AggregateException(cleanup);
                 }
                 try

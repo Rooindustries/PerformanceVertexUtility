@@ -1665,7 +1665,7 @@ static class BugReportChecks
             var state = ended ? "was ended" : "could not be confirmed ended, so " + folder + " is kept,";
             throw new TimeoutException("diskpart " + state + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + shown + (killError is null ? "" : " Ending it failed: " + killError.Message), killError);
         }
-        if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.Result.ReplaceLineEndings(" "));
+        if (run.ExitCode != 0) { kept = true; throw new InvalidOperationException("diskpart failed, so " + folder + " is kept: " + output.Result.ReplaceLineEndings(" ")); }
     }
 
     private static void GovernorRotation(Action<bool, string> check, string root, ref bool kept)
