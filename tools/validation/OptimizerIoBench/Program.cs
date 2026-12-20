@@ -238,6 +238,7 @@ sealed class CapturedProcess : IDisposable
 {
     public Process Process { get; }
     readonly Task<string> _output, _errors;
+    bool _killed;
     public string Output => _output.GetAwaiter().GetResult();
     public CapturedProcess(string executable, string[] arguments)
     {
@@ -251,6 +252,7 @@ sealed class CapturedProcess : IDisposable
     {
         if (!Process.WaitForExit(RooIndustriesJobChild.ChildDeadline))
         {
+            _killed = true;
             Process.Kill(true);
             throw new TimeoutException("Measurement process did not exit in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (Process.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([_output, _errors], 10000) ? _output.Result + " " + _errors.Result : "its output stayed open for 10 s"));
         }
@@ -260,7 +262,7 @@ sealed class CapturedProcess : IDisposable
     {
         try
         {
-            if (!Process.HasExited && !Process.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { Process.Kill(true); if (!Process.WaitForExit(10000)) throw new TimeoutException("Owned measurement process was still running 10 s after it was ended."); }
+            if (!Process.HasExited && !Process.WaitForExit(_killed ? 10000 : RooIndustriesJobChild.ChildDeadline)) { Process.Kill(true); if (!Process.WaitForExit(10000)) throw new TimeoutException("Owned measurement process was still running 10 s after it was ended."); }
         }
         finally { Process.Dispose(); }
     }

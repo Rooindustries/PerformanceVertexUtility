@@ -231,7 +231,7 @@ public static class RooIndustriesQueryOnlyJob {
         $field.SetValue($stuck, [IntPtr]::Zero)
         $stuck.Dispose()
         $runningAfterDispose = -not $stuck.HasExited -and -not $stuck.WaitForExit(0)
-        $stuck.Process.Kill()
+        if (-not $stuck.HasExited) { $stuck.Process.Kill() }
         $exitSeenAfterDispose = $stuck.WaitForExit(15000) -and $stuck.HasExited
     } finally {
         $field.SetValue($stuck, $full)

@@ -356,9 +356,10 @@ static class CpuContention
             using (process)
             {
                 var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+                alive = running;
                 Exception? killError = null;
                 if (running) try { process.Kill(true); } catch (Exception error) { killError = error; }
-                if (!running && process.ExitCode == 0) { alive = false; return; }
+                if (!running && process.ExitCode == 0) return;
                 var exited = process.WaitForExit(10000);
                 alive = !exited;
                 var state = !exited ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;

@@ -1660,7 +1660,8 @@ static class BugReportChecks
             Exception? killError = null;
             try { run.Kill(true); ended = run.WaitForExit(10000); } catch (Exception error) { killError = error; }
             kept |= !ended;
-            var shown = output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s";
+            var shown = "its output stayed open for 10 s";
+            try { if (output.Wait(10000)) shown = output.Result.ReplaceLineEndings(" "); } catch (Exception error) { shown = "its output could not be read: " + error.Message; }
             var state = ended ? "was ended" : "could not be confirmed ended, so " + folder + " is kept,";
             throw new TimeoutException("diskpart " + state + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + shown + (killError is null ? "" : " Ending it failed: " + killError.Message), killError);
         }

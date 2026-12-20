@@ -235,7 +235,7 @@ static class GameSessionChecks
                     if (!keepRoot) Directory.Delete(root, true);
                 }
                 catch (Exception error) when (cleanupError is not null) { throw new AggregateException(cleanupError, error); }
-                if (cleanupError is not null) throw cleanupError;
+                if (cleanupError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupError).Throw();
             }
             catch (Exception error) when (failure is not null) { throw new AggregateException("The game-session checks failed and their cleanup was not complete.", failure, error); }
         }
