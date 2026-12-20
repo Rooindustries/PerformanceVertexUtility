@@ -21,6 +21,7 @@ $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powers
 $inner=Join-Path $root 'tools\validation\Release\Test-WideDataFolderTemp.ps1'
 $journaled=$false
 $owned=$false
+$stepOwned=$false
 $recorded=$false
 $problems=[Collections.Generic.List[string]]::new()
 function Get-Reasons{
@@ -113,6 +114,11 @@ try{
         $lock=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempCheck')
         try{$owned=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
         if(-not $owned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
+    }
+    $step=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempStep')
+    try{$stepOwned=$step.WaitOne(0)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
+    if(-not $stepOwned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
+    if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         $null=[IO.Directory]::CreateDirectory($record,$security)
         Assert-Journal $record
         [IO.File]::WriteAllText((Join-Path $record $id),'')
@@ -126,7 +132,6 @@ try{
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
             Assert-PlainSuite
             $planted=-not(Get-RooIndustriesItemIdentity $suite)
-            $survived=$false
             if($planted){[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity+"`nplanted");$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity+"`nplanted`n"+$plantedIdentity)}
             try{
                 $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
@@ -136,13 +141,16 @@ try{
                 $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
                 $start.EnvironmentVariables['ROO_INDUSTRIES_WIDE_TEMP_HALT']=$halt
                 foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$start.EnvironmentVariables.Remove($name)}
+                $stepOwned=$false;$step.ReleaseMutex()
                 $child=[Diagnostics.Process]::Start($start)
                 try{
                     $text=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
                     $until=[DateTime]::UtcNow.AddSeconds(300)
                     while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
                     $null=cmd /c ("taskkill /PID "+$child.Id+" /T /F >nul 2>&1")
-                    if(-not $child.WaitForExit(30000)){$survived=$true;throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
+                    if(-not $child.WaitForExit(30000)){throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
+                    try{$stepOwned=$step.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
+                    if(-not $stepOwned){throw 'Another wide data folder temp check took the step the kill test stopped.'}
                 }finally{$child.Dispose()}
                 if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
                 $killed=[IO.File]::ReadAllText($halt)
@@ -157,7 +165,7 @@ try{
                 if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
                 'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){', created the standard account '+$user.Name})+' and let its last helper create a shared helper folder it had not recorded yet'
             }finally{
-                if(-not $survived){
+                if($stepOwned){
                     try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
                     try{
                         if((Test-Path -LiteralPath $marker -PathType Leaf) -and [IO.File]::ReadAllText($marker) -ceq $id){[IO.File]::Delete($marker)}
@@ -192,7 +200,8 @@ catch{$problems.Add($_.Exception.Message)}
 finally{
     if($journaled -and -not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
     try{if($outIdentity -and (Get-RooIndustriesItemIdentity $out) -ceq $outIdentity){[IO.Directory]::Delete($out,$true)}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
-    if($recorded -and -not $survived -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out)){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
+    if($recorded -and $stepOwned -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out)){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
+    if($stepOwned){$step.ReleaseMutex()}
     if($owned){$lock.ReleaseMutex()}
     if($problems.Count){throw ($problems -join ' ')}
 }
