@@ -18,6 +18,7 @@ $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powers
 $inner=Join-Path $root 'tools\validation\Release\Test-WideDataFolderTemp.ps1'
 $journaled=$false
 $owned=$false
+$recorded=$false
 $problems=[Collections.Generic.List[string]]::new()
 function Get-Reasons{
     $result=Join-Path $out 'result.json'
@@ -82,6 +83,7 @@ try{
         $null=[IO.Directory]::CreateDirectory($record,$security)
         Assert-Journal $record
         [IO.File]::WriteAllText((Join-Path $record $id),'')
+        $recorded=$true
     }
     $null=[IO.Directory]::CreateDirectory($out,$security)
     Complete-Journal
@@ -149,7 +151,7 @@ catch{$problems.Add($_.Exception.Message)}
 finally{
     if($journaled){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
     try{if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Recurse -Force}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
-    if($owned -and (Test-Path -LiteralPath $record) -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out)){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
+    if($recorded -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out)){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
     if($owned){$lock.ReleaseMutex()}
     if($problems.Count){throw ($problems -join ' ')}
 }
