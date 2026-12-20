@@ -32,6 +32,7 @@ function Invoke-Helper($Case){
     return [pscustomobject]@{crash=$text}
 }
 function New-Level([string]$Path,[string]$Sddl){$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);$null=[IO.Directory]::CreateDirectory($Path,$security)}
+function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scripting.FileSystemObject;try{$fso.GetFolder($A).ShortPath -eq $fso.GetFolder($B).ShortPath}catch{$false}}
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function Clear-Shared{
     foreach($path in $shared,$sharedRoot){
@@ -262,11 +263,10 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             New-Level $userOut ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;'+$who+')')
             $run=Invoke-AsTask $null $userOut $accountName $password
             $ownTemp=Join-Path ([string]@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$who+"'")|ForEach-Object LocalPath)[0]) 'AppData\Local\Temp'
-            $fso=New-Object -ComObject Scripting.FileSystemObject
-            $own=try{$fso.GetFolder($run.temp).ShortPath -eq $fso.GetFolder($ownTemp).ShortPath}catch{$false}
+            $own=Test-SameFolder $run.temp $ownTemp
             $run.text+=' profileTemp='+$ownTemp
         }else{$run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) $fixture;$own=$true}
-        Check ($run.user -eq $who -and $run.temp -and $own -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and $run.cs.temp -eq $run.temp -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) $limited $run.text
+        Check ($run.user -eq $who -and $run.temp -and $own -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and (Test-SameFolder $run.cs.temp $run.temp) -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) $limited $run.text
     }
     Clear-Shared
     $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) $task
