@@ -10,6 +10,7 @@ try
     else if (args is ["--background", var background]) GpuMeasurement.Work(OperationFiles.Read<WorkRequest>(background), false);
     else if (args is [var repository, var dotnet, var output, var blocksText, var secondsText, var vendorText, var deviceText])
     {
+        RooIndustriesJobChild.ContainSelf();
         var blocks = int.Parse(blocksText); var seconds = int.Parse(secondsText);
         if (blocks is < 1 or > 30 || seconds is < 3 or > 60) throw new ArgumentException("Invalid measurement duration or paired-block count.");
         GpuMeasurement.Run(Path.GetFullPath(repository), Path.GetFullPath(dotnet), Path.GetFullPath(output), blocks, seconds, uint.Parse(vendorText), uint.Parse(deviceText));

@@ -11,6 +11,7 @@ if (args.Length > 0 && args[0].StartsWith("--cpu-", StringComparison.Ordinal))
 }
 if (args is ["--probe"]) { Thread.Sleep(TimeSpan.FromMinutes(10)); return; }
 if (args.Length != 3) throw new ArgumentException("Provide repository root, dotnet executable and output JSON path.");
+RooIndustriesJobChild.ContainSelf();
 var repo = Path.GetFullPath(args[0]);
 var dotnet = Path.GetFullPath(args[1]);
 var outputPath = Path.GetFullPath(args[2]);

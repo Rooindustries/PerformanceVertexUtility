@@ -28,6 +28,7 @@ static class CpuContention
         }
         if (args is not ["--cpu-measure", var repository, var dotnet, var output, var blocksText, var durationText])
             throw new ArgumentException("CPU measurement needs repository, dotnet, output, paired-block count and trial seconds.");
+        RooIndustriesJobChild.ContainSelf();
         var blocks = int.Parse(blocksText);
         var seconds = int.Parse(durationText);
         if (blocks is < 1 or > 30 || seconds is < 3 or > 60) throw new ArgumentException("Use 1–30 paired blocks and 3–60 seconds per trial.");
