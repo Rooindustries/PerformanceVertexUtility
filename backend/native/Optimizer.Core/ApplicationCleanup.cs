@@ -292,11 +292,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         }
         if (result.VerificationCopies is not { } copies) return;
         foreach (var id in copies.Keys)
-        {
-            var path = FileCleanupEngine.VerificationPath(files.JournalPath, id);
-            if (!journal.Errors.Any(error => error.Contains(path, StringComparison.OrdinalIgnoreCase)))
-                journal.Errors.Add(FileCleanupEngine.StoppedAt + path + ": Windows couldn't remove this backup check copy. Close any program using it and try again.");
-        }
+            journal.Errors.Add(FileCleanupEngine.StoppedAt + FileCleanupEngine.VerificationPath(files.JournalPath, id) + ": Windows couldn't remove this backup check copy. Close any program using it and try again.");
     }
 
     private LeftoverDiscoveryResult Scan(CleanupContext context, CancellationToken cancellationToken)

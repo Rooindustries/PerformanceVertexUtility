@@ -180,18 +180,19 @@ static class InheritedPermissionChecks
             else
             {
                 var untouched = File.Exists(file) && File.ReadAllText(file) == name;
+                bool Shown(CleanupBatchJournal state) => (state.Entries.Single().Error ?? "").Split(Environment.NewLine).Any(line => line.StartsWith(FileCleanupEngine.StoppedAt + scratch + ": ", StringComparison.Ordinal));
                 var again = Retry();
                 var pending = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
                 var kept = Directory.GetFileSystemEntries(operations, "*verify-*").Length;
                 var expected = restore ? File.ReadAllText(file) == name : pending.Status == "applied" && !Directory.Exists(app);
                 check(expected && kept == 1 && again.Status == "needsReconciliation" && CleanupBatch.HasRestorableEntries(again) &&
-                    again.Entries.Single().Error?.Contains(scratch, StringComparison.OrdinalIgnoreCase) == true,
+                    Shown(again),
                     $"The {name} cleanup names the held copy and remains retryable after {(restore ? "Restore leaves the app intact" : "Apply removes the app")}: {again.Status}, copies {kept}, {again.Entries.Single().Error}");
                 File.WriteAllText(signal + ".release", "");
                 var released = holder?.Wait(60000) == true ? holder.Result : "not released";
                 var last = Retry();
                 var rest = Directory.GetFileSystemEntries(operations, "*verify-*");
-                check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && reason.Contains(scratch, StringComparison.OrdinalIgnoreCase) && untouched,
+                check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && Shown(applied) && untouched,
                     "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
                 check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == (restore ? "restored" : "applied") && rest.Length == 0 &&
                     (restore ? File.ReadAllText(file) == name && !CleanupBatch.HasRestorableEntries(last) : !Directory.Exists(app)),
