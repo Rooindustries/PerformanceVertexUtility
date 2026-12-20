@@ -1066,8 +1066,14 @@ static partial class DataFolderChecks
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            var state = child is { HasExited: false } ? RooIndustriesJobChild.Ended(child) : null;
-            var running = child is { HasExited: false };
+            string? state = null;
+            var running = true;
+            try
+            {
+                state = child is { HasExited: false } ? RooIndustriesJobChild.Ended(child) : null;
+                running = child is { HasExited: false };
+            }
+            catch (Exception error) { state = "it could not be ended: " + error.Message; }
             child?.Dispose();
             H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
             if (running)
