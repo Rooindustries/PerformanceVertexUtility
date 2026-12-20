@@ -17,9 +17,14 @@ $result=Join-Path $OutDir 'helper.json'
 $shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$null
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
+$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 function Save-Entry([string]$Name,[string[]]$Lines){[IO.File]::WriteAllText((Join-Path $Journal $Name),($Lines -join "`n"))}
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
-function Save-Claimed{Save-Entry 'claimed' $shared,(Get-RooIndustriesItemIdentity $sharedRoot)}
+function Save-Claimed([switch]$Open){
+    $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
+    if(-not $now -or ($entry[2] -ceq 'started' -and (Get-RooIndustriesItemOwner $sharedRoot) -in 'S-1-5-32-544','S-1-5-18',$me)){$kept=$now}
+    Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''})
+}
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
 function Invoke-Helper($Case){
     if(Test-Path -LiteralPath $result){Remove-Item -LiteralPath $result -Force}
@@ -27,6 +32,7 @@ function Invoke-Helper($Case){
     $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
+    Save-Claimed -Open
     try{$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
     finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;Save-Claimed}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
@@ -36,6 +42,7 @@ function New-Level([string]$Path,[string]$Sddl){if(Get-RooIndustriesItemIdentity
 function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scripting.FileSystemObject;try{$fso.GetFolder($A).ShortPath -eq $fso.GetFolder($B).ShortPath}catch{$false}}
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function Clear-Shared{
+    Save-Claimed
     $now=Get-RooIndustriesItemIdentity $sharedRoot
     if($now -cne @(Read-Entry 'claimed')[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
     if($now){
@@ -227,11 +234,12 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $out=Join-Path $fixture ('child-'+[Guid]::NewGuid().ToString('N')+'.txt')
         $saved=$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive
         $env:TEMP=$parentTemp;$env:TMP=$parentTemp;$env:ProgramData=$decoy;$env:ALLUSERSPROFILE=$decoy;$env:SystemDrive=$decoy
+        Save-Claimed -Open
         try{
             Assert-RooIndustriesValidationScript (Join-Path $task 'launch.ps1')
             $ps=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $task 'launch.ps1') (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') $out 2>&1|Out-String
             $cs=Invoke-Helper @{root=(Join-Path $fixture 'launch\RooIndustriesOptimizationSuite');temp='launch'}
-        }finally{$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive=$saved}
+        }finally{$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive=$saved;Save-Claimed}
         try{$ps=$ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$ps}}
         return @{ps=$ps;cs=$cs.first;text=(@{ps=$ps;cs=$cs}|ConvertTo-Json -Compress -Depth 4)}
     }
@@ -260,12 +268,13 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             }while($targets.Count)
         }finally{foreach($entry in @($Tree.Values)){if($entry.pin){$entry.pin.Dispose()}}}
     }
-    function Invoke-AsTask($Principal,[string]$Folder,[string]$Account,[Security.SecureString]$Password){
+    function Invoke-AsTask($Principal,[string]$Folder,[string]$Account,[Security.SecureString]$Password,[switch]$Halt){
         $out=Join-Path $Folder ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
         foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll','limited-helper.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
         $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out
         if(-not$Account){Register-ScheduledTask -TaskName $taskName -Action (New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments) -Principal $Principal|Out-Null}
         $tree=[ordered]@{};$process=$null
+        Save-Claimed -Open
         try{
             if($Account){
                 $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),$arguments)
@@ -278,6 +287,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             try{
                 if($Account){try{Stop-TaskProcesses $out $tree}finally{if($process){$process.Dispose()}}}
                 else{try{try{Stop-ScheduledTask -TaskName $taskName}finally{Stop-TaskProcesses $out $tree}}finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}}
+                if($Halt){[IO.File]::WriteAllText($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$id);[IO.File]::Move($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$env:ROO_INDUSTRIES_WIDE_TEMP_HALT);Start-Sleep -Seconds 3600;[Environment]::Exit(1)}
             }finally{Save-Claimed}
         }
         if(-not(Test-Path -LiteralPath $out)){return @{ps=$null;cs=$null;temp=$null;user=$null;text='the task wrote no result in 180 s'}}
@@ -291,10 +301,10 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         @{expect='refused';name='a regular file where the shared temp folder goes';prepare={New-Level $sharedRoot $adminOnly;[IO.File]::WriteAllText($shared,$id)};after={[IO.File]::ReadAllText($shared) -ceq $id}}
         @{expect='refused';name='a linked RooIndustriesOptimizationSuite folder';prepare={$null=cmd /c mklink /J $sharedRoot $linkTarget};after={-not @(Get-ChildItem -LiteralPath $linkTarget -Force).Count}}
         @{expect='refused';name='a linked shared temp folder';prepare={New-Level $sharedRoot $adminOnly;$null=cmd /c mklink /J $shared $linkTarget};after={-not @(Get-ChildItem -LiteralPath $linkTarget -Force).Count}}
-        @{expect='refused';name='a regular file named RooIndustriesOptimizationSuite';prepare={[IO.File]::WriteAllText($sharedRoot,$id)};after={[IO.File]::ReadAllText($sharedRoot) -ceq $id}}
+        @{expect='refused';name='a regular file named RooIndustriesOptimizationSuite';prepare={$file=[IO.File]::Open($sharedRoot,'CreateNew');try{$file.Write([Text.Encoding]::ASCII.GetBytes($id),0,$id.Length)}finally{$file.Dispose()}};after={[IO.File]::ReadAllText($sharedRoot) -ceq $id}}
         @{expect='accepted';name='a shared temp folder owned by TrustedInstaller and open only to administrators, SYSTEM and TrustedInstaller';prepare={New-Level $shared ($adminOnly+'(A;OICI;FA;;;'+$trustedInstaller+')');Set-Owner $shared $trustedInstaller}}
         @{expect='refused';name='a shared temp folder owned by the Users group';prepare={New-Level $shared $adminOnly;Set-Owner $shared 'S-1-5-32-545'}}
-        @{expect='refused';name='a RooIndustriesOptimizationSuite folder owned by the Users group';prepare={New-Level $shared $adminOnly;Set-Owner $sharedRoot 'S-1-5-32-545'}}
+        @{expect='refused';name='a RooIndustriesOptimizationSuite folder owned by the Users group';prepare={New-Level $shared $adminOnly;Save-Claimed;Set-Owner $sharedRoot 'S-1-5-32-545'}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder standard users can delete';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200a9;;;BU)(A;;SD;;;BU)');New-Level $shared $adminOnly}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder whose children standard users can delete';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200e9;;;BU)');New-Level $shared $adminOnly}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder whose permissions standard users can change';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200a9;;;BU)(A;;WD;;;BU)');New-Level $shared $adminOnly}}
@@ -317,6 +327,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     )
     foreach($level in $levels){
         Clear-Shared
+        Save-Claimed -Open
         try{& $level.prepare}finally{Save-Claimed}
         $raw=if($level.raw){[bool](& $level.raw)}else{$true}
         $run=Invoke-Launchers
@@ -331,10 +342,10 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     $canary=Join-Path $fixture 'canary'
     New-Item -ItemType Directory -Path $canary|Out-Null
     [IO.File]::WriteAllText((Join-Path $canary 'kept'),$id)
+    Save-Claimed -Open
     try{New-Level $shared $adminOnly;$null=cmd /c mklink /J (Join-Path $shared 'link') $canary;$linked=$LASTEXITCODE -eq 0}finally{Save-Claimed}
     Clear-Shared
     Check ($linked -and (Test-Path -LiteralPath (Join-Path $canary 'kept')) -and -not(Test-Path -LiteralPath $sharedRoot)) 'The check deletes a junction inside the shared temp folder without following it'
-    $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $policy=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me;$guard=$null
@@ -370,9 +381,8 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         Check ($run.user -eq $who -and $run.temp -and $own -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and (Test-SameFolder $run.cs.temp $run.temp) -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) $limited $run.text
     }
     Clear-Shared
-    $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) $task
+    $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) $task -Halt:([bool]$env:ROO_INDUSTRIES_WIDE_TEMP_HALT)
     Check ($run.user -eq 'S-1-5-18' -and (Verdict $run.ps) -eq 'accepted' -and $run.cs.refused -ceq 'The app could not use this Windows user''s AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app''s install folder.') 'A helper the PowerShell launcher starts as SYSTEM gets the shared temp folder, and the C# launcher, which no SYSTEM process uses, refuses SYSTEM''s profile before it picks a temp folder' $run.text
-    if($env:ROO_INDUSTRIES_WIDE_TEMP_HALT){[IO.File]::WriteAllText($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$id);[IO.File]::Move($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$env:ROO_INDUSTRIES_WIDE_TEMP_HALT);Start-Sleep -Seconds 3600;[Environment]::Exit(1)}
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
 }finally{Remove-Run}

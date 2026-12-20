@@ -83,6 +83,7 @@ function Complete-Journal{
     [IO.Directory]::Delete($journal,$true)
 }
 function Complete-Runs{
+    Assert-PlainSuite
     foreach($file in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object Name -cne $id)){
         if($file.Name -cnotmatch '^[0-9a-f]{32}$'){throw ($file.FullName+' is not a run record, so the check changed nothing. Delete it, then try again.')}
         $lines=@(Read-Lines $file.FullName)
@@ -142,11 +143,12 @@ try{
                 $accountEntry=@(Read-Lines (Join-Path $journal 'account'))
                 $user=if($accountEntry.Count -gt 1 -and $accountEntry[1]){@(Get-LocalUser|Where-Object {$_.SID.Value -eq $accountEntry[1]})[0]}
                 $profiles=if($user){"SID='"+$user.SID.Value+"'"}
-                $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($accountEntry.Count -and -not $user){'no standard account with the SID the journal names'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
+                $claimedEntry=@(Read-Lines (Join-Path $journal 'claimed'))
+                $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or -not(Get-RooIndustriesItemIdentity $suite) -or (Get-RooIndustriesItemIdentity $suite) -ceq $claimedEntry[1]){'no shared helper folder made in a step the journal still has open'}),$(if($accountEntry.Count -and -not $user){'no standard account with the SID the journal names'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
                 Complete-Journal
                 $wrong+=@(@($(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if($planted -and (Test-Path -LiteralPath (Join-Path $suite 'temp'))){'the claimed shared temp folder'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if(Test-Path -LiteralPath ('HKLM:\Software\RooIndustriesWideTempFixture-'+$killed)){'the registry key'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq ('RooIndustriesWideTempFixture-'+$killed)).Count){'the scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-task-'+$killed))){'the task folder'}),$(if(Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$killed))){'the data folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))|Where-Object {$_})
                 if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
-                'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){' and created the standard account '+$user.Name})
+                'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){', created the standard account '+$user.Name})+' and let its last helper create a shared helper folder it had not recorded yet'
             }finally{
                 if(-not $survived){
                     try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}

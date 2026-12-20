@@ -113,6 +113,7 @@ function Use-RooIndustriesOwnedItem {
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 public static class RooIndustriesOwnedItem
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -127,6 +128,10 @@ public static class RooIndustriesOwnedItem
     private static extern bool CreateDirectoryW(string path, ref SecurityAttributes security);
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll")]
+    private static extern uint GetSecurityInfo(IntPtr handle, int type, int information, out IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr descriptor);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
     public static string Of(string path)
     {
         IntPtr file = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
@@ -142,6 +147,19 @@ public static class RooIndustriesOwnedItem
             if (!GetFileInformationByHandleEx(file, 18, out info, (uint)Marshal.SizeOf(typeof(FileIdInfo))))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), path);
             return info.Volume.ToString("x16") + "-" + info.High.ToString("x16") + info.Low.ToString("x16");
+        }
+        finally { CloseHandle(file); }
+    }
+    public static string Owner(string path)
+    {
+        IntPtr file = CreateFileW(path, 0x20000, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (file == new IntPtr(-1)) return "";
+        try
+        {
+            IntPtr owner, descriptor;
+            if (GetSecurityInfo(file, 1, 1, out owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out descriptor) != 0) return "";
+            try { return new SecurityIdentifier(owner).Value; }
+            finally { LocalFree(descriptor); }
         }
         finally { CloseHandle(file); }
     }
@@ -165,6 +183,11 @@ public static class RooIndustriesOwnedItem
 function Get-RooIndustriesItemIdentity([string]$Path) {
     Use-RooIndustriesOwnedItem
     [RooIndustriesOwnedItem]::Of($Path)
+}
+
+function Get-RooIndustriesItemOwner([string]$Path) {
+    Use-RooIndustriesOwnedItem
+    [RooIndustriesOwnedItem]::Owner($Path)
 }
 
 function New-RooIndustriesOwnedFolder([string]$Path,[string]$Sddl) {
