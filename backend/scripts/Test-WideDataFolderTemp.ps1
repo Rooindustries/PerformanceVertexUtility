@@ -29,7 +29,7 @@ function Get-Reasons([string]$Folder=$out){
     $result=Join-Path $Folder 'result.json'
     if(-not(Test-Path -LiteralPath $result)){return ''}
     try{
-        $rows=Get-Content -LiteralPath $result -Raw|ConvertFrom-Json
+        $rows=[IO.File]::ReadAllText($result)|ConvertFrom-Json
         $reasons=@($rows|Where-Object {-not $_.passed}|ForEach-Object {$_.check+$(if($_.detail){' :: '+$_.detail})}) -join '; '
         if($reasons){': '+$reasons}else{''}
     }
@@ -71,7 +71,7 @@ function Complete-Journal{
     if($run){
         [IO.File]::Delete((Join-Path $journal 'result.json'))
         & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $journal -DotNetPath $DotNetPath -Id $run -Journal $journal -Recover
-        $left=if($LASTEXITCODE -ne 0){'The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+'.'}
+        $left=if($LASTEXITCODE -ne 0){'The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+' and any shared helper folder moved aside, at '+$suite+'-wide-temp-check-'+$run+'.'}
         if($left -and (Test-Path -LiteralPath (Join-Path $journal 'claimed'))){throw $left}
         $sddlFile=Join-Path $journal 'sddl'
         $saved=@(Read-Lines (Join-Path $journal 'aside'))[0]
@@ -80,19 +80,19 @@ function Complete-Journal{
         if(Get-RooIndustriesItemIdentity $runAside){
             $found=Join-Path $runAside $asideMarker
             if(-not $saved -or (Get-RooIndustriesItemIdentity $runAside) -cne $saved -or -not(Test-Path -LiteralPath $found -PathType Leaf) -or -not $run.StartsWith([IO.File]::ReadAllText($found),[StringComparison]::Ordinal)){throw ($runAside+' is not the folder run '+$run+' moved aside from '+$suite+', so the check kept both and '+$journal+'.')}
-            if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move '+$suite+' away, then try again to put the original back.')}
-            try{[IO.Directory]::Move($runAside,$suite)}catch{throw ('The shared helper folder was not put back from '+$runAside+' to '+$suite+': '+$_.Exception.Message)}
+            if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move '+$suite+' away, then try again to put the original back.'+$(if($left){' '+$left}))}
+            try{[IO.Directory]::Move($runAside,$suite)}catch{throw ('The shared helper folder was not put back from '+$runAside+' to '+$suite+': '+$_.Exception.Message+$(if($left){' '+$left}))}
         }
         if($saved -and (Get-RooIndustriesItemIdentity $suite) -ceq $saved){
             if(Test-Path -LiteralPath $sddlFile){
                 $sddl=[IO.File]::ReadAllText($sddlFile)
                 if((Get-Acl -LiteralPath $suite).Sddl -cne $sddl){
-                    try{$acl=Get-Acl -LiteralPath $suite;$acl.SetSecurityDescriptorSddlForm($sddl);Set-Acl -LiteralPath $suite -AclObject $acl}catch{throw ('The permissions of '+$suite+' were not put back to '+$sddl+': '+$_.Exception.Message+' The check kept '+$journal+'.')}
-                    if((Get-Acl -LiteralPath $suite).Sddl -cne $sddl){throw ('The permissions of '+$suite+' still differ from '+$sddl+', so the check kept '+$journal+'.')}
+                    try{$acl=Get-Acl -LiteralPath $suite;$acl.SetSecurityDescriptorSddlForm($sddl);Set-Acl -LiteralPath $suite -AclObject $acl}catch{throw ('The permissions of '+$suite+' were not put back to '+$sddl+': '+$_.Exception.Message+' The check kept '+$journal+'.'+$(if($left){' '+$left}))}
+                    if((Get-Acl -LiteralPath $suite).Sddl -cne $sddl){throw ('The permissions of '+$suite+' still differ from '+$sddl+', so the check kept '+$journal+'.'+$(if($left){' '+$left}))}
                 }
             }
             $marker=Join-Path $suite $asideMarker
-            if((Test-Path -LiteralPath $marker -PathType Leaf) -and $run.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker)}
+            if((Test-Path -LiteralPath $marker -PathType Leaf) -and $run.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker);[IO.File]::Delete($marker+'.next')}
         }
         if($left){throw $left}
         if($run -ne $id){Remove-RunOut $run @(Read-Lines (Join-Path $journal 'out'))[0] $journal}
@@ -111,7 +111,7 @@ function Complete-Runs{
         $runMarker=Join-Path $suite ('wide-temp-check-'+$file.Name+'.marker')
         if(Test-Path -LiteralPath $runMarker){
             if(-not(Test-Path -LiteralPath $runMarker -PathType Leaf) -or -not $file.Name.StartsWith([IO.File]::ReadAllText($runMarker),[StringComparison]::Ordinal)){throw ($runMarker+' is not the marker run '+$file.Name+' wrote, so the check kept it and '+$file.FullName+'.')}
-            [IO.File]::Delete($runMarker)
+            [IO.File]::Delete($runMarker);[IO.File]::Delete($runMarker+'.next')
         }
         $now=Get-RooIndustriesItemIdentity $suite
         if($lines[1] -ceq 'planted' -and $now){
@@ -150,7 +150,8 @@ try{
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
             Assert-Aside
             $planted=-not(Get-RooIndustriesItemIdentity $suite)
-            if($planted){Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted");$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted`n"+$plantedIdentity)}
+            if($planted){$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly}
+            $beforeIdentity=Get-RooIndustriesItemIdentity $suite;$beforeSddl=if($beforeIdentity){(Get-Acl -LiteralPath $suite).Sddl}
             try{
                 $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
                 Save-RooIndustriesFile $marker $id
@@ -172,20 +173,21 @@ try{
                 if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
                 $killed=[IO.File]::ReadAllText($halt)
                 if($killed -cnotmatch '^[0-9a-f]{32}$'){throw ('The run the kill test stops wrote no run id: '+$killed)}
-                $accountEntry=@(Read-Lines (Join-Path $journal 'account'))
-                $user=if($accountEntry.Count -gt 1 -and $accountEntry[1]){@(Get-LocalUser|Where-Object {$_.SID.Value -eq $accountEntry[1]})[0]}
-                $profiles=if($user){"SID='"+$user.SID.Value+"'"}
                 $claimedEntry=@(Read-Lines (Join-Path $journal 'claimed'))
-                $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or -not(Get-RooIndustriesItemIdentity $suite) -or (Get-RooIndustriesItemIdentity $suite) -cne $claimedEntry[1]){'no shared helper folder recorded in a step the journal still has open'}),$(if($accountEntry.Count -and -not $user){'no standard account with the SID the journal names'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
-                Complete-Journal
-                $wrong+=@(@($(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if($planted -and (Test-Path -LiteralPath (Join-Path $suite 'temp'))){'the claimed shared temp folder'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if(Test-Path -LiteralPath ('HKLM:\Software\RooIndustriesWideTempFixture-'+$killed)){'the registry key'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq ('RooIndustriesWideTempFixture-'+$killed)).Count){'the scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-task-'+$killed))){'the task folder'}),$(if(Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$killed))){'the data folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))|Where-Object {$_})
+                $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or $claimedEntry[1]){'the journal does not show the run stopped while the app made the shared helper folder'}),$(if(-not(Get-RooIndustriesItemIdentity $suite)){'no shared helper folder the app made'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
+                $recoverStart=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -Recover'))
+                $recoverStart.UseShellExecute=$false;$recoverStart.CreateNoWindow=$true;$recoverStart.RedirectStandardOutput=$true;$recoverStart.RedirectStandardError=$true
+                $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE']=$DotNetPath
+                $recovery=[Diagnostics.Process]::Start($recoverStart)
+                try{$recoveryOut=$recovery.StandardOutput.ReadToEndAsync();$recoveryErrors=$recovery.StandardError.ReadToEndAsync();if(-not $recovery.WaitForExit(300000)){$recovery.Kill()};$recoveryText=$recoveryOut.Result+$recoveryErrors.Result;$recoveryExit=$recovery.ExitCode}finally{$recovery.Dispose()}
+                $wrong+=@(@($(if($recoveryExit -ne 0){'the recovery exited '+$recoveryExit}),$(if($recoveryText -cmatch '(?m)^(PASS|FAIL|SKIP) (?!The check (removed|ended|listed))'){'the recovery ran a check besides its cleanup'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if((Get-RooIndustriesItemIdentity $suite) -cne $beforeIdentity -or (Get-Acl -LiteralPath $suite).Sddl -cne $beforeSddl){'the shared helper folder was not put back with its identity and permissions'}),$(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $suite 'temp')){'the claimed shared temp folder'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if(Test-Path -LiteralPath ('HKLM:\Software\RooIndustriesWideTempFixture-'+$killed)){'the registry key'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq ('RooIndustriesWideTempFixture-'+$killed)).Count){'the scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-task-'+$killed))){'the task folder'}),$(if(Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$killed))){'the data folder'}))|Where-Object {$_})
                 if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
-                'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){', created the standard account '+$user.Name})+' and recorded the shared helper folder its last helper made while that step was still open'
+                'PASS A new process given -Recover after a run was killed once the app had made the shared helper folder puts that folder back with its identity and permissions, removes the journal and runs no other check'
             }finally{
                 if($stepOwned){
                     try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
                     try{
-                        if((Test-Path -LiteralPath $marker -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker)}
+                        if((Test-Path -LiteralPath $marker -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker);[IO.File]::Delete($marker+'.next')}
                         if($planted -and (Get-RooIndustriesItemIdentity $suite)){
                             if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
                             else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}
