@@ -2204,10 +2204,7 @@ public sealed partial class RooIndustriesProcessGovernor
         string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
         string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
         if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
-        throw new IOException("The first save was refused before moving its temporary file.",
-            unchecked((int)0x80070005));
+        throw new UnauthorizedAccessException("The first save was refused before moving its temporary file.");
     }
 #endif
 

@@ -536,8 +536,9 @@ static class WriterCutChecks
             process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "first-save";
+            var clock = Stopwatch.StartNew();
             var trace = Cut(process, 0, "refused first save");
-            var refused = trace.Cut == "both renames refused" && Threw(trace.Ended, FirstSaveRefused) && !File.Exists(path)
+            var refused = trace.Cut == "both renames refused" && Threw(trace.Ended, FirstSaveRefused) && clock.Elapsed >= TimeSpan.FromSeconds(5) && !File.Exists(path)
                 && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
             if (!refused) return false;
             return retry(path) && Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();

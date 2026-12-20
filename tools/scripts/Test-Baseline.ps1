@@ -186,6 +186,8 @@ $suiteTimeoutSeconds = @{ 'Test-GovernorScenarios.ps1' = 2700; 'Test-Constrained
 if ($ShardIndex -ge $ShardCount) { throw 'ShardIndex must be lower than ShardCount.' }
 if ($ScenarioShardIndex -ge $ScenarioShardCount) { throw 'ScenarioShardIndex must be lower than ScenarioShardCount.' }
 $allTestScripts = @(Get-ChildItem (Join-Path $repoRoot 'backend\scripts') -Filter 'Test-*.ps1' -File | Sort-Object Name)
+$TestName = @($TestName -split ',' | Where-Object { $_ })
+$ExcludeTestName = @($ExcludeTestName -split ',' | Where-Object { $_ })
 $unknown = @(@($TestName) + @($ExcludeTestName) | Where-Object { $_ -notin $allTestScripts.Name })
 if ($unknown.Count -gt 0) { throw ('Unknown tests: ' + ($unknown -join ', ')) }
 $testScripts = @($allTestScripts | Where-Object { ($TestName.Count -eq 0 -or $_.Name -in $TestName) -and $_.Name -notin $ExcludeTestName })
