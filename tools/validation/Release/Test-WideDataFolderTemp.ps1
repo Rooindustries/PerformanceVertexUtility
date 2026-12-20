@@ -52,12 +52,12 @@ function Remove-Unfollowed([string]$Path){
 function Clear-Shared{
     Save-Claimed
     $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot
-    if($now -cne $entry[1]){throw ($sharedRoot+$(if($entry[1]){' is not the folder this run made last'}else{' was not recorded by a finished step, so delete it by hand if no app made it;'})+' the check kept it and '+$claimedFile+'.')}
+    if($now -cne $entry[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'. Delete it if no app made it, then try again.')}
     if($now -and (Test-PlainShared)){
         $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object Name -ne (Split-Path $shared -Leaf)|ForEach-Object Name)
-        if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'.')}
+        if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'. Move those items out, then try again.')}
         $temp=Get-RooIndustriesItemIdentity $shared
-        if($temp -cne $entry[3]){throw ($shared+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
+        if($temp -cne $entry[3]){throw ($shared+' is not the folder this run made last, so the check kept it and '+$claimedFile+'. Delete it if no app made it, then try again.')}
         if($temp){Remove-Unfollowed $shared}
         [IO.Directory]::Delete($sharedRoot)
     }elseif($now){Remove-Unfollowed $sharedRoot}
@@ -66,8 +66,8 @@ function Clear-Shared{
 function Remove-Owned([string]$Name,[string]$Path,[string]$Label){
     $entry=@(Read-Entry $Name)
     $now=Get-RooIndustriesItemIdentity $Path
-    if(-not $now -or ($entry[0] -ceq $Path -and -not $entry[1])){return}
-    if($entry[0] -cne $Path -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name));return}
+    if(-not $now){return}
+    if($entry[0] -cne $Path -or -not $entry[1] -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name)+'. Delete it if nothing else made it, then try again.');return}
     Remove-Unfollowed $Path
 }
 function Get-AccountProcesses([string]$Sid){

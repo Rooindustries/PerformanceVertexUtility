@@ -25,8 +25,8 @@ $owned=$false
 $stepOwned=$false
 $recorded=$false
 $problems=[Collections.Generic.List[string]]::new()
-function Get-Reasons{
-    $result=Join-Path $out 'result.json'
+function Get-Reasons([string]$Folder=$out){
+    $result=Join-Path $Folder 'result.json'
     if(-not(Test-Path -LiteralPath $result)){return ''}
     try{
         $rows=Get-Content -LiteralPath $result -Raw|ConvertFrom-Json
@@ -45,16 +45,16 @@ function Assert-PlainSuite{if((Get-RooIndustriesItemIdentity $suite) -and ([IO.F
 function Assert-Aside{
     Assert-PlainSuite
     if(Test-Path -LiteralPath $suite){
-        try{Assert-RooIndustriesDisposableMachine}catch{throw ('The shared helper folder '+$suite+' already exists. The check moves it aside only on a GitHub-hosted runner, a Depot runner or a booked test VM, so it changed nothing here.')}
-        if(-not(Test-RooIndustriesTrustedOwner $suite)){throw ('The shared helper folder '+$suite+' is not owned by administrators, SYSTEM or this account, so the check did not move it aside and changed nothing.')}
+        try{Assert-RooIndustriesDisposableMachine}catch{throw ('The shared helper folder '+$suite+' already exists. The check moves it aside only on a GitHub-hosted runner, a Depot runner or a booked test VM, so it did not run here.')}
+        if(-not(Test-RooIndustriesTrustedOwner $suite)){throw ('The shared helper folder '+$suite+' is not owned by administrators, SYSTEM or this account, so the check did not move it aside.')}
         if(Test-Path -LiteralPath $aside){throw ('The shared helper folder '+$suite+' was not moved aside, because '+$aside+' already exists.')}
     }
 }
 function Remove-RunOut([string]$Run,[string]$Saved,[string]$Proof){
     $runOut=Join-Path $drive ('roo-industries-wide-temp-check-'+$Run)
     $now=Get-RooIndustriesItemIdentity $runOut
-    if(-not $now -or -not $Saved){return}
-    if($now -cne $Saved){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'.')}
+    if(-not $now){return}
+    if(-not $Saved -or $now -cne $Saved){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'. Delete it if nothing else made it, then try again.')}
     [IO.Directory]::Delete($runOut,$true)
 }
 function Read-JournalRun{
@@ -69,9 +69,9 @@ function Complete-Journal{
     if(-not(Test-Path -LiteralPath $journal)){return}
     $run=Read-JournalRun
     if($run){
-        [IO.File]::Delete((Join-Path $out 'result.json'))
-        & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $out -DotNetPath $DotNetPath -Id $run -Journal $journal -Recover
-        if($LASTEXITCODE -ne 0){throw ('The check did not remove what run '+$run+' left behind'+(Get-Reasons)+', so it kept '+$journal+'.')}
+        [IO.File]::Delete((Join-Path $journal 'result.json'))
+        & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $journal -DotNetPath $DotNetPath -Id $run -Journal $journal -Recover
+        if($LASTEXITCODE -ne 0){throw ('The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+'.')}
         if($run -ne $id){Remove-RunOut $run @(Read-Lines (Join-Path $journal 'out'))[0] $journal}
         $sddlFile=Join-Path $journal 'sddl'
         $saved=@(Read-Lines (Join-Path $journal 'aside'))[0]
@@ -79,7 +79,7 @@ function Complete-Journal{
         $asideMarker='wide-temp-check-'+$run+'.aside'
         if(Get-RooIndustriesItemIdentity $runAside){
             $found=Join-Path $runAside $asideMarker
-            if(-not $saved -or (Get-RooIndustriesItemIdentity $runAside) -cne $saved -or -not(Test-Path -LiteralPath $found -PathType Leaf) -or [IO.File]::ReadAllText($found) -cne $run){throw ($runAside+' is not the folder run '+$run+' moved aside from '+$suite+', so the check kept both and '+$journal+'.')}
+            if(-not $saved -or (Get-RooIndustriesItemIdentity $runAside) -cne $saved -or -not(Test-Path -LiteralPath $found -PathType Leaf) -or -not $run.StartsWith([IO.File]::ReadAllText($found),[StringComparison]::Ordinal)){throw ($runAside+' is not the folder run '+$run+' moved aside from '+$suite+', so the check kept both and '+$journal+'.')}
             if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move one of them away, then delete '+$journal+'.')}
             try{[IO.Directory]::Move($runAside,$suite)}catch{throw ('The shared helper folder was not put back from '+$runAside+' to '+$suite+': '+$_.Exception.Message)}
         }
@@ -98,6 +98,8 @@ function Complete-Journal{
     [IO.Directory]::Delete($journal,$true)
 }
 function Complete-Runs{
+    if(-not(Test-Path -LiteralPath $record)){return}
+    Assert-Journal $record
     Assert-PlainSuite
     foreach($file in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object Name -cne $id)){
         if($file.Name -cmatch '^[0-9a-f]{32}\.next$'){$file.Delete();continue}
@@ -110,10 +112,10 @@ function Complete-Runs{
             [IO.File]::Delete($runMarker)
         }
         $now=Get-RooIndustriesItemIdentity $suite
-        if($lines[1] -ceq 'planted' -and $lines[2] -and $now){
-            if($now -cne $lines[2]){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'.')}
+        if($lines[1] -ceq 'planted' -and $now){
+            if(-not $lines[2] -or $now -cne $lines[2]){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'. Delete it if no app made it, then try again.')}
             $left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name)
-            if($left.Count){throw ($suite+' holds '+($left -join ', ')+', which run '+$file.Name+' did not make, so the check kept it and '+$file.FullName+'.')}
+            if($left.Count){throw ($suite+' holds '+($left -join ', ')+', which run '+$file.Name+' did not make, so the check kept it and '+$file.FullName+'. Move those items out, then try again.')}
             [IO.Directory]::Delete($suite)
         }
         $file.Delete()
@@ -128,7 +130,10 @@ try{
     $step=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempStep')
     try{$stepOwned=$step.WaitOne(0)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
     if(-not $stepOwned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
-    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside}
+    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside;$null=Test-RooIndustriesStandInAccount}
+    if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
+    if($owned){Complete-Runs}
+    Assert-Aside
     $null=Test-RooIndustriesStandInAccount
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         $null=[IO.Directory]::CreateDirectory($record,$security)
@@ -138,8 +143,6 @@ try{
     }
     $outIdentity=New-RooIndustriesOwnedFolder $out $adminOnly
     if($recorded){Save-RooIndustriesFile (Join-Path $record $id) $outIdentity}
-    if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
-    if($owned){Complete-Runs}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
             Assert-Aside
