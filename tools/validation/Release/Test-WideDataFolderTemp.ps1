@@ -21,11 +21,11 @@ function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
-    $entry=@(Read-Entry 'claimed');$open=$entry[2] -ceq 'started'
+    $entry=@(Read-Entry 'claimed');$started=$entry[2] -ceq 'started'
     $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or ($open -and ($entry[1] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
+    if(-not $now -or ($started -and ($entry[1] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
     $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
-    if(-not $nowTemp -or ($open -and ($entry[3] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
+    if(-not $nowTemp -or ($started -and ($entry[3] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
     Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''}),$keptTemp
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
@@ -211,6 +211,8 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
         Check ($run.first.temp -eq $shared -and $run.first.made -and $madeSd.AreAccessRulesProtected -and $madeSd.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) ('With the '+$case.name+' data folder, that helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM') $text
         Check ($run.second.refused -ceq ('Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.')) ('With the '+$case.name+' data folder, once standard users can change the shared temp folder, the same app refuses its next helper with a plain message') $text
         Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
+        $claimedNow=@(Read-Entry 'claimed')
+        Check ($claimedNow[1] -and $claimedNow[1] -ceq (Get-RooIndustriesItemIdentity $sharedRoot) -and $claimedNow[3] -ceq (Get-RooIndustriesItemIdentity $shared)) ('With the '+$case.name+' data folder, the check records the shared folders the app made, so it can remove them')
         Clear-Shared
     }
     Save-Entry 'task' $task
