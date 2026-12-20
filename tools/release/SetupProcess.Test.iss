@@ -1,5 +1,5 @@
 #ifndef OutputDir
-  #error Build this check with tools\scripts\Test-SetupProcess.ps1
+  #error Build this check with backend\scripts\Test-SetupProcess.ps1
 #endif
 
 [Setup]

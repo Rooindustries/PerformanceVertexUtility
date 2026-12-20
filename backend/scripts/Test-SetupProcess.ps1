@@ -32,8 +32,8 @@ try {
     & fsutil.exe hardlink create $linked $copy | Out-Null
     if (-not ('RooIndustriesProcessFixture' -as [type])) { Add-Type -Path (Join-Path $repoRoot 'tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs') }
     $drive = @([char[]]'RSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath ($_ + ':\')) })[0]
-    & subst.exe ($drive + ':') (Split-Path $copy) | Out-Null
     $debug = [RooIndustriesProcessFixture]::SetDebug($false)
+    & subst.exe ($drive + ':') (Split-Path $copy) | Out-Null
     try {
         Assert ((Test-Path -LiteralPath $linked) -and (Test-Path -LiteralPath ($drive + ':\' + $exe)) -and [string]::CompareOrdinal($twin, $copy) -ne 0 -and [string]::Compare($twin, $copy, [StringComparison]::InvariantCulture) -eq 0) 'The close fixtures exist, and the separate copy differs from the installed path only in how one letter is encoded'
         $cases = @(
