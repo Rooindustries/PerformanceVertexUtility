@@ -304,10 +304,11 @@ foreach ($test in $testScripts) {
             $recovery = [RooIndustriesJobChild]::Start($recoverStart, $true)
             try {
                 $recovered = $recovery.TryFinish(300000) -and $recovery.HasExited -and $recovery.ExitCode -eq 0
+                $recoveryText = ($recovery.Output + ' ' + $recovery.Error).Trim()
             } finally {
                 try { $recovery.Dispose() } finally { $recovery.Release() }
             }
-            $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + ($recovery.Output + ' ' + $recovery.Error).Trim())
+            $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + $recoveryText)
         } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout failed: ' + $_.Exception.Message) }
     }
     $watch.Stop()

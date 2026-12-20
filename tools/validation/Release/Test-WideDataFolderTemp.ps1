@@ -18,7 +18,7 @@ $shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$nu
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
 function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join-Path $Journal $Name) ($Lines -join "`n")}
-function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $next -and $next.StartsWith([string]$final,[StringComparison]::Ordinal)){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
+function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $final -and $null -ne $next -and $next.StartsWith($final,[StringComparison]::Ordinal)){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=-not $Recover -and $entry[2] -ceq 'started'
@@ -90,7 +90,7 @@ function Remove-Run{
     $entry=@(Read-Entry 'account');$sid=$null;$user=$null
     try{
         if($entry.Count){
-            if($entry.Count -eq 1){$entry+=@(Get-LocalUser|Where-Object {$_.Name -ceq $entry[0]}|ForEach-Object {$_.SID.Value})}
+            if($entry[1] -cnotmatch '^S-1-5-21(-\d+){4}$'){$entry=@($entry[0])+@(Get-LocalUser|Where-Object {$_.Name -ceq $entry[0]}|ForEach-Object {$_.SID.Value})}
             if($entry[1] -cmatch '^S-1-5-21(-\d+){4}$'){$sid=$entry[1];$user=@(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid})[0]}
             $foreign=@(Get-LocalUser|Where-Object {$_.Name -eq $entry[0] -and $_.SID.Value -ne $sid})
             if($foreign.Count){Check $false 'The check removed its standard account' ($entry[0]+' is the account '+$foreign[0].SID.Value+', not one this run created'+$(if($sid){' ('+$sid+')'})+', so the check left it alone')}
@@ -381,6 +381,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         try{$rng.GetBytes($random)}finally{$rng.Dispose()}
         $password=ConvertTo-SecureString ('Wt!3'+[Convert]::ToBase64String($random)) -AsPlainText -Force
         [Array]::Clear($random,0,$random.Length)
+        if(@(Get-LocalUser|Where-Object Name -eq $accountName).Count){throw ($accountName+' already exists, so the check did not create its standard account.')}
         Save-Entry 'account' $accountName
         $account=New-LocalUser -Name $accountName -Password $password
         Save-Entry 'account' $accountName,$account.SID.Value
