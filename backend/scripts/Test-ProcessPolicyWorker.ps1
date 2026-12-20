@@ -348,7 +348,7 @@ try {
     $held.Kill()
     Assert (@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count -eq 0) 'Enforcement happened with the desktop app closed'
 
-    $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots',$true)
+    $markers=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($workerRedirect.Key,$true)
     $markerName=Get-RooIndustriesDataRootMarkerName $policyRoot
     $savedMarker=$markers.GetValue($markerName)
     $otherAccount=$null

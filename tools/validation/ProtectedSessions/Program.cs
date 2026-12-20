@@ -193,7 +193,7 @@ try{
  var scheduledTask=ProtectedSessions.StartTaskName(scheduledRoot);
  var scheduledMarker=PolicyRootSecurity.MarkerName(scheduledRoot);
  using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
-  if(markers.GetValue(scheduledMarker)!=null)throw new IOException("The fixture marker already exists.");
+  if(markers.GetValueNames().Contains(scheduledMarker,StringComparer.OrdinalIgnoreCase))throw new IOException("The fixture marker already exists.");
   var script=Path.Combine(repo,"backend","scripts","Invoke-ProtectedGameSession.ps1");
   var hash=OperationFiles.HashFile(refusedPreview);
   markers.SetValue(scheduledMarker,"S-1-5-32-544",RegistryValueKind.String);

@@ -35,6 +35,13 @@ function Read-Probe{
 function Wait-Until([scriptblock]$Condition,[double]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();while($true){$met=$false;try{$met=[bool](& $Condition)}catch{};if($met){return [Math]::Round($clock.Elapsed.TotalSeconds,2)};if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null};Start-Sleep -Milliseconds 250}}
 function Governor-Task([string]$Sid){@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue|Where-Object {([string]$_.Description -split ' \| ')[1] -eq $Sid})}
 function Worker-Of([string]$Sid){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {[string]$_.CommandLine -match 'policy-run' -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $Sid})}
+function Remove-RecordedMarkers([string]$Sid){
+    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    try {$owned=@(if($markers){$markers.GetValueNames()|Where-Object {$markers.GetValue($_) -ceq $sid}})} finally {if($markers){$markers.Dispose()}}
+    $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in $owned){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]={param($value) $value -ceq $sid};$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"|protected-at'"]={param($value) Test-RooIndustriesProtectedAtValue $value}}
+    try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app $created)){Check $row.Passed $row.Row}}
+    catch {Check $false $_.Exception.Message}
+}
 $state=if(Test-Path -LiteralPath $statePath){Get-Content -Raw -LiteralPath $statePath|ConvertFrom-Json}else{$null}
 $createdGovernorRoots=@()
 if($Phase -eq 'cleanup' -and $state -and $state.createdGovernorRoots){$createdGovernorRoots=@($state.createdGovernorRoots)}
@@ -151,14 +158,7 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         Start-Sleep -Seconds 3
         try {
             if($sid){
-                $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-                try {$owned=@(if($markers){$markers.GetValueNames()|Where-Object {$markers.GetValue($_) -ceq $sid}})} finally {if($markers){$markers.Dispose()}}
-                if($null -ne $keysBefore){
-                    $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in $owned){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]={param($value) $value -ceq $sid};$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"|protected-at'"]={param($value) Test-RooIndustriesProtectedAtValue $value}}
-                    try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app $created)){Check $row.Passed $row.Row}}
-                    catch {Check $false $_.Exception.Message}
-                }
-                Remove-RooIndustriesGovernorRootMarkersForSid $sid
+                if($null -ne $keysBefore){Remove-RecordedMarkers $sid}else{Remove-RooIndustriesGovernorRootMarkersForSid $sid}
                 for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
             }
         } finally {

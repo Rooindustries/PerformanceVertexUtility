@@ -656,24 +656,28 @@ static partial class DataFolderChecks
             }
             finally { if (!busy) { H.Forget(windowRoot); H.Delete(windowRoot); H.Sweep(window); } }
         }
-#endif
 
         var lostId = H.Name("lost-record");
         var lost = Path.Combine(H.Local, lostId);
+        var lostKey = @"Software\RooIndustriesLostRecordFixture-" + Guid.NewGuid().ToString("N");
+        var previousRoot = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT");
+        using (OwnedRegistryKey.Create(Registry.LocalMachine, lostKey))
         try
         {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", lostKey);
             PolicyRootSecurity.Secure(lost, DataFolder.Kind);
             var lostMarker = PolicyRootSecurity.MarkerName(lost);
             using (var suspended = Registry.LocalMachine.CreateSubKey(DataFolder.SuspendKey, true))
                 suspended.SetValue(lostMarker, "{\"tasks\":[],\"timer\":false,\"operations\":" + System.Text.Json.JsonSerializer.Serialize(Path.Combine(lost, "operations")) + "}");
-            using (var markers = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true)) markers!.DeleteValue(lostMarker);
+            using (var markers = Registry.LocalMachine.OpenSubKey(lostKey, true)!) markers.DeleteValue(lostMarker);
             string? refused = null;
             try { typeof(DataFolder).GetMethod("ResumeInterrupted", [typeof(string)])!.Invoke(null, [lost]); }
             catch (System.Reflection.TargetInvocationException error) when (error.InnerException is InvalidDataException inner && RooIndustries.Storage.Publication.Refusal(inner) == RooIndustries.Storage.LockRecordProblem.Missing) { refused = inner.Message; }
             using var kept = Registry.LocalMachine.OpenSubKey(DataFolder.SuspendKey);
             check(refused is not null && kept?.GetValue(lostMarker) is string, "A move to finish on a data folder whose protection record was lost is refused as missing and kept, not finished as the current account: " + (refused is null ? "not refused" : "refused"));
         }
-        finally { H.Forget(lost); H.Delete(lost); H.Sweep(lostId); }
+        finally { try { H.Forget(lost); H.Delete(lost); H.Sweep(lostId); } finally { Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previousRoot); } }
+#endif
 
         var strays = H.Name("strays");
         var strayRoot = Path.Combine(H.Local, strays);
