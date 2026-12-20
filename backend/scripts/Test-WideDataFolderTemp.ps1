@@ -172,7 +172,7 @@ try{
                         if((Test-Path -LiteralPath $marker -PathType Leaf) -and [IO.File]::ReadAllText($marker) -ceq $id){[IO.File]::Delete($marker)}
                         if($planted -and (Get-RooIndustriesItemIdentity $suite)){if($plantedIdentity -and (Get-RooIndustriesItemIdentity $suite) -ceq $plantedIdentity){[IO.Directory]::Delete($suite)}else{$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}}
                     }catch{$problems.Add($_.Exception.Message)}
-                }else{$problems.Add('This run lost the step, so the next start removes what the kill test left.')}
+                }else{$problems.Add('This run could not take the step back from the halt run, so the next start removes what the kill test left once the halt run ends.')}
             }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }

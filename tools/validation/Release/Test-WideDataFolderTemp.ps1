@@ -17,7 +17,6 @@ $result=Join-Path $OutDir 'helper.json'
 $shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$null
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
-$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 function Save-Entry([string]$Name,[string[]]$Lines){[IO.File]::WriteAllText((Join-Path $Journal $Name),($Lines -join "`n"))}
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
 function Save-Claimed([switch]$Open){
@@ -345,6 +344,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     try{New-Level $shared $adminOnly;$null=cmd /c mklink /J (Join-Path $shared 'link') $canary;$linked=$LASTEXITCODE -eq 0}finally{Save-Claimed}
     Clear-Shared
     Check ($linked -and (Test-Path -LiteralPath (Join-Path $canary 'kept')) -and -not(Test-Path -LiteralPath $sharedRoot)) 'The check deletes a junction inside the shared temp folder without following it'
+    $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $policy=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me;$guard=$null
