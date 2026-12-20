@@ -160,8 +160,8 @@ try{
                 try{
                     $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
                     Save-RooIndustriesFile $marker $id
-                    $halt=Join-Path $out ('halt-'+$point)
-                    $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'" -Halt "'+$halt+'" -HaltAt '+$point))
+                    $haltFile=Join-Path $out ('halt-'+$point)
+                    $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'" -Halt "'+$haltFile+'" -HaltAt '+$point))
                     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
                     foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$start.EnvironmentVariables.Remove($name)}
                     $stepOwned=$false;$step.ReleaseMutex()
@@ -169,14 +169,14 @@ try{
                     try{
                         $text=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
                         $until=[DateTime]::UtcNow.AddSeconds(300)
-                        while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
+                        while(-not(Test-Path -LiteralPath $haltFile) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
                         $null=cmd /c ("taskkill /PID "+$child.Id+" /T /F >nul 2>&1")
                         if(-not $child.WaitForExit(30000)){throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
                         try{$stepOwned=$step.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
                         if(-not $stepOwned){throw 'Another wide data folder temp check took the step the kill test stopped.'}
                     }finally{$child.Dispose()}
-                    if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
-                    $killed=[IO.File]::ReadAllText($halt)
+                    if(-not(Test-Path -LiteralPath $haltFile)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
+                    $killed=[IO.File]::ReadAllText($haltFile)
                     if($killed -cnotmatch '^[0-9a-f]{32}$'){throw ('The run the kill test stops wrote no run id: '+$killed)}
                     $accountEntry=@(Read-Lines (Join-Path $journal 'account'))
                     $user=if($accountEntry.Count -gt 1 -and $accountEntry[1]){@(Get-LocalUser|Where-Object {$_.SID.Value -eq $accountEntry[1]})[0]}

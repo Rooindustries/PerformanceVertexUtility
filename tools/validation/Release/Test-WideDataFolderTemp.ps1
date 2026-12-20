@@ -21,11 +21,11 @@ function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
-    $entry=@(Read-Entry 'claimed');$started=$entry[2] -ceq 'started'
+    $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
     $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or ($started -and ($entry[1] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
+    if(-not $now -or ($stepOpen -and ($entry[1] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
     $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
-    if(-not $nowTemp -or ($started -and ($entry[3] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
+    if(-not $nowTemp -or ($stepOpen -and ($entry[3] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
     Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''}),$keptTemp
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
@@ -129,7 +129,7 @@ function Remove-Run{
     try{Remove-Owned 'fixture' $fixture 'data folder'}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
     try{Remove-Owned 'task' $task 'task folder'}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
     try{
-        $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq $taskName).Count){'scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if($sid -and @(Get-AccountProcesses $sid).Count){'processes of '+$sid}),$(if($sid -and @(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid}).Count){'standard account '+$sid}),$(if($sid -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$sid}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}),$(if((& $runs).Count){'processes of its scheduled task'}))|Where-Object {$_}
+        $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Get-RooIndustriesItemIdentity $sharedRoot)){'shared folder'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq $taskName).Count){'scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if($sid -and @(Get-AccountProcesses $sid).Count){'processes of '+$sid}),$(if($sid -and @(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid}).Count){'standard account '+$sid}),$(if($sid -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$sid}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}),$(if((& $runs).Count){'processes of its scheduled task'}))|Where-Object {$_}
         Check (-not $left.Count) 'The check removed its data folder, registry key, scheduled task, shared folder and any standard account, its processes and its profile' ($left -join ', ')
         if($entry.Count){
             'Local accounts after cleanup: '+(@(Get-LocalUser|ForEach-Object Name) -join ', ')
