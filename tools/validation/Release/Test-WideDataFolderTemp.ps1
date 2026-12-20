@@ -165,6 +165,7 @@ if (args[2] == "launch") { File.WriteAllText(args[1], JsonSerializer.Serialize(n
 var root = DataFolder.Ensure();
 if (args[2] == "temp") Directory.CreateDirectory(Path.Combine(root, "temp"));
 var first = Launch();
+if (first.GetType().GetProperty("refused") is not null) { File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first })); return; }
 var shared = RuntimeEnvironment.SharedTempFolder;
 if (Directory.Exists(shared)) Directory.Delete(shared, true);
 var squat = new DirectorySecurity();
@@ -193,7 +194,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
         Check ($run.first.temp -eq $shared -and $run.first.made -and $madeSd.AreAccessRulesProtected -and $madeSd.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) ('With the '+$case.name+' data folder, that helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM') $text
         Check ($run.second.refused -ceq ('Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.')) ('With the '+$case.name+' data folder, once standard users can change the shared temp folder, the same app refuses its next helper with a plain message') $text
         Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
-        [IO.Directory]::Delete($shared,$true)
+        Clear-Shared
     }
     Save-Entry 'task' $task
     Save-Entry 'task' $task,(New-RooIndustriesOwnedFolder $task 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
