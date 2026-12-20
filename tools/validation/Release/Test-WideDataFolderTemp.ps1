@@ -22,7 +22,7 @@ function Save-Entry([string]$Name,[string[]]$Lines){[IO.File]::WriteAllText((Joi
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or ($entry[2] -ceq 'started' -and (Get-RooIndustriesItemOwner $sharedRoot) -in 'S-1-5-32-544','S-1-5-18',$me)){$kept=$now}
+    if(-not $now -or ($entry[2] -ceq 'started' -and (Get-RooIndustriesItemOwner $sharedRoot) -in 'S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',$me)){$kept=$now}
     Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''})
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
