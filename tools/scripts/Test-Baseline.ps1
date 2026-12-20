@@ -330,14 +330,21 @@ foreach ($test in $testScripts) {
         }
     }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
+    $echoed = New-Object System.Collections.Generic.List[string]
     $failing = $false
     foreach ($line in $output -split '\r?\n') {
         if ($line -cmatch '^(PASS|FAIL|SKIP)\b') { $failing = $Matches[1] -ceq 'FAIL' }
-        if ($failing -and $line) { Write-Host $line }
+        if ($failing -and $line) { $echoed.Add($line) }
     }
     if ($missedDeadline) {
-        Write-Host "DEADLINE $($test.Name) missed a child deadline:"
-        foreach ($item in $shown) { Write-Host $item }
+        $echoed.Add("DEADLINE $($test.Name) missed a child deadline:")
+        $echoed.AddRange($shown)
+    }
+    if ($echoed.Count) {
+        $resume = [Guid]::NewGuid().ToString('N')
+        Write-Host "::stop-commands::$resume"
+        foreach ($line in $echoed) { Write-Host $line }
+        Write-Host "::$resume::"
     }
     $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
