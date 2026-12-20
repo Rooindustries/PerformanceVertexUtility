@@ -358,6 +358,7 @@ static partial class DataFolderChecks
         using var release = new ManualResetEventSlim();
         Task<Exception?>[] saves = [];
         RooIndustriesJobChild? child = null;
+        Exception? failure = null;
         try
         {
             H.WritableRoot(root, owner, other);
@@ -489,6 +490,7 @@ static partial class DataFolderChecks
             for (var i = 0; i < paths.Length; i++)
                 check(File.ReadAllText(paths[i]) == values[i], "The last allowed save survives " + label + " " + i);
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             release.Set();
@@ -497,11 +499,15 @@ static partial class DataFolderChecks
             try { child?.Dispose(); } catch (Exception error) { ended = error; }
             var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
             OperationFiles.Writing = null;
-            if (!stopped || ended is not null)
-                throw new TimeoutException("A save or the move did not stop at " + label + ", so the fixture is kept: " + id, ended);
-            H.Forget(root);
-            H.Delete(root);
-            H.Sweep(id);
+            try
+            {
+                if (!stopped || ended is not null)
+                    throw new TimeoutException("A save or the move did not stop at " + label + ", so the fixture is kept: " + id, ended);
+                H.Forget(root);
+                H.Delete(root);
+                H.Sweep(id);
+            }
+            catch (Exception error) when (failure is not null) { throw new AggregateException("The move order check at " + label + " failed and its cleanup was not complete.", failure, error); }
         }
     }
 
@@ -1075,13 +1081,12 @@ static partial class DataFolderChecks
             }
             catch (Exception error) { state = "it could not be ended: " + error.Message; }
             child?.Dispose();
-            H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
-            if (running)
-            {
-                var kept = new TimeoutException("The migration child did not stop, so the fixture is kept: " + id + " (" + state + ")");
-                throw failure is null ? kept : new AggregateException("The suspend and resume check failed and its migration child did not stop.", failure, kept);
-            }
-            File.Delete(xml); H.Forget(root); H.Delete(root); H.Sweep(id);
+            var leftovers = new List<Exception>();
+            try { H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"); } catch (Exception error) { leftovers.Add(error); }
+            if (running) leftovers.Add(new TimeoutException("The migration child did not stop, so the fixture is kept: " + id + " (" + state + ")"));
+            else try { File.Delete(xml); H.Forget(root); H.Delete(root); H.Sweep(id); } catch (Exception error) { leftovers.Add(error); }
+            if (leftovers.Count != 0)
+                throw failure is null && leftovers.Count == 1 ? leftovers[0] : new AggregateException("The suspend and resume check" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
     }
 
