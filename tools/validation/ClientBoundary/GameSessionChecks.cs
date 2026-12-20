@@ -181,6 +181,8 @@ static class GameSessionChecks
         }
         finally
         {
+            Exception? cleanupError = null;
+            var keepRoot = false;
             try
             {
                 Exception? sessionError = null;
@@ -204,25 +206,35 @@ static class GameSessionChecks
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
                     Exception? copyError = null;
-                    try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0 || sessionError is not null) { copyError = error; }
-                    var cleanup = new[] { stuck.Length == 0 ? null : new TimeoutException(stuck.Trim()), copyError }.OfType<Exception>().ToArray();
-                    if (cleanup.Length != 0) throw sessionError is null && cleanup.Length == 1 ? cleanup[0] : new AggregateException(sessionError is null ? cleanup : cleanup.Prepend(sessionError));
-                }
-                if (review is not null && Directory.Exists(review.SessionRoot))
-                {
-                    var watchPath = Path.Combine(review.SessionRoot, "watch.json");
-                    if (File.Exists(watchPath))
+                    keepRoot = stuck.Length != 0;
+                    try { if (!keepRoot) File.Delete(launcherPath); } catch (Exception error) { copyError = error; }
+                    var cleanup = new[] { keepRoot ? new TimeoutException(stuck.Trim() + " The fixture folder " + root + " was kept.") : null, copyError }.OfType<Exception>().ToArray();
+                    if (cleanup.Length != 0)
                     {
-                        var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
-                        bool gone;
-                        Process? watcher = null;
-                        try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
-                        catch (Exception error) when (error is ArgumentException or InvalidOperationException || (error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited)) { gone = true; }
-                        finally { watcher?.Dispose(); }
-                        if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                        cleanupError = sessionError is null && cleanup.Length == 1 ? cleanup[0] : new AggregateException(sessionError is null ? cleanup : cleanup.Prepend(sessionError));
+                        if (sessionError is not null) throw cleanupError;
                     }
                 }
-                Directory.Delete(root, true);
+                try
+                {
+                    if (review is not null && Directory.Exists(review.SessionRoot))
+                    {
+                        var watchPath = Path.Combine(review.SessionRoot, "watch.json");
+                        if (File.Exists(watchPath))
+                        {
+                            var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
+                            bool gone;
+                            Process? watcher = null;
+                            try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
+                            catch (Exception error) when (error is ArgumentException or InvalidOperationException || (error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited)) { gone = true; }
+                            finally { watcher?.Dispose(); }
+                            if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                        }
+                    }
+                    if (!keepRoot) Directory.Delete(root, true);
+                }
+                catch (Exception error) when (cleanupError is not null) { throw new AggregateException(cleanupError, error); }
+                if (cleanupError is not null) throw cleanupError;
             }
             catch (Exception error) when (failure is not null) { throw new AggregateException("The game-session checks failed and their cleanup was not complete.", failure, error); }
         }

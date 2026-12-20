@@ -474,8 +474,7 @@ public sealed class RooIndustriesJobChild : IDisposable
         Attempt(() => { if (output != null) output.Close(); }, ref first);
         Attempt(() => { if (error != null) error.Close(); }, ref first);
         Attempt(() => { if (Input != null) Input.Dispose(); }, ref first);
-        Attempt(() => { if (Process != null && !disposed && Process.HasExited) exitCode = Process.ExitCode; }, ref first);
-        Attempt(() => { if (Process != null && !disposed) { Process.Dispose(); disposed = true; } }, ref first);
+        Attempt(() => { if (Process != null && !disposed && Process.HasExited) { exitCode = Process.ExitCode; Process.Dispose(); disposed = true; } }, ref first);
         if (first != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
     }
 

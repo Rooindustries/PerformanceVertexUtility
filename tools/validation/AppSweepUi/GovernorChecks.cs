@@ -975,8 +975,8 @@ static partial class GovernorChecks
         {
             var stuck = false;
             try { if (!alive.HasExited) { alive.Kill(entireProcessTree: true); stuck = !alive.WaitForExit(10000); } }
-            catch (Exception error) { leftovers.Add(error); }
-            if (stuck) leftovers.Add(new TimeoutException("The snapshot fixture " + alive.Id + " was still running 10 s after it was ended, so " + root + " was left"));
+            catch (Exception error) { leftovers.Add(error); stuck = true; }
+            if (stuck) leftovers.Add(new TimeoutException("The snapshot fixture " + alive.Id + " could not be confirmed ended, so " + root + " was left"));
             else
                 try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The real snapshot checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
@@ -1029,8 +1029,8 @@ static partial class GovernorChecks
             foreach (var process in started)
                 using (process)
                     try { if (!process.HasExited) { process.Kill(); if (!process.WaitForExit(10000)) stuck += " " + process.Id; } }
-                    catch (Exception error) { leftovers.Add(error); }
-            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The path rule fixtures" + stuck + " were still running 10 s after they were ended, so " + root + " was left"));
+                    catch (Exception error) { leftovers.Add(error); stuck += " " + process.Id; }
+            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The path rule fixtures" + stuck + " could not be confirmed ended, so " + root + " was left"));
             else
                 for (var attempt = 0; ; attempt++)
                     try { Directory.Delete(root, true); break; }

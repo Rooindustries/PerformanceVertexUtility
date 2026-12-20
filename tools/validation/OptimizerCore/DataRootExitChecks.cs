@@ -36,9 +36,14 @@ static partial class DataFolderChecks
         throw new AggregateException("The " + check + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? errors : errors.Prepend(failure));
     }
 
-    private static void Ending(List<Exception> killed, Action end)
+    private static void Ending(List<Exception> killed, Process child)
     {
-        try { end(); }
+        try
+        {
+            if (child.HasExited) return;
+            child.Kill(true);
+            if (!child.WaitForExit(10000)) throw new TimeoutException("Process " + child.Id + " was still running 10 s after it was ended.");
+        }
         catch (Exception error) { killed.Add(error); }
     }
 
@@ -137,9 +142,9 @@ static partial class DataFolderChecks
             Cleanup(stateFailure, "old timer state check",
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
-                () => Ending(killed, () => { if (!probe.HasExited) probe.Kill(true); }),
-                () => Ending(killed, () => { if (!fake.HasExited) fake.Kill(true); }),
-                () => Ending(killed, () => { if (!lookalike.HasExited) lookalike.Kill(true); }),
+                () => Ending(killed, probe),
+                () => Ending(killed, fake),
+                () => Ending(killed, lookalike),
                 () => Fixture(killed, state, () => H.Delete(state)));
         }
     }
@@ -880,7 +885,7 @@ static partial class DataFolderChecks
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
-                () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(true); }),
+                () => Ending(killed, worker),
                 () => H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"),
                 () => Fixture(killed, root, () => File.Delete(xml), () => H.Forget(root), () => H.Delete(root), () => H.Delete(state), () => H.Sweep(id)));
         }
@@ -907,7 +912,7 @@ static partial class DataFolderChecks
         finally
         {
             var killed = new List<Exception>();
-            Cleanup(lateFailure, "check for a timer worker that ends before it releases", () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(); }), () => Fixture(killed, control, () => H.Delete(control)));
+            Cleanup(lateFailure, "check for a timer worker that ends before it releases", () => Ending(killed, worker), () => Fixture(killed, control, () => H.Delete(control)));
         }
         var refusedControl = Path.Combine(H.Local, H.Name("releasefail"));
         Directory.CreateDirectory(refusedControl);
@@ -927,7 +932,7 @@ static partial class DataFolderChecks
         finally
         {
             var killed = new List<Exception>();
-            Cleanup(releaseFailure, "check for a timer worker that records a failed release", () => Ending(killed, () => { if (!refusing.HasExited) refusing.Kill(); }), () => Fixture(killed, refusedControl, () => H.Delete(refusedControl)));
+            Cleanup(releaseFailure, "check for a timer worker that records a failed release", () => Ending(killed, refusing), () => Fixture(killed, refusedControl, () => H.Delete(refusedControl)));
         }
         var opened = typeof(TimerControl).GetProperty("StateReadForTest", flags);
         foreach (var fails in new[] { true, false })
@@ -964,7 +969,7 @@ static partial class DataFolderChecks
             finally
             {
                 var killed = new List<Exception>();
-                Cleanup(goneFailure, "check for a timer worker that ends before it is opened", () => Ending(killed, () => { if (!ending.HasExited) ending.Kill(); }), () => Fixture(killed, goneControl, () => H.Delete(goneControl)));
+                Cleanup(goneFailure, "check for a timer worker that ends before it is opened", () => Ending(killed, ending), () => Fixture(killed, goneControl, () => H.Delete(goneControl)));
             }
         }
         var timeout = typeof(TimerControl).Assembly.GetType("RooIndustries.Optimization.ProcessOutput.ProcessStop")?.GetProperty("TimeoutForTest", flags);
@@ -987,7 +992,7 @@ static partial class DataFolderChecks
         finally
         {
             var killed = new List<Exception>();
-            Cleanup(exitingFailure, "check for a legacy timer worker that exits after its stop wait", () => Ending(killed, () => { if (!exiting.HasExited) exiting.Kill(); }), () => Fixture(killed, exitOperations, () => H.Delete(exitOperations)));
+            Cleanup(exitingFailure, "check for a legacy timer worker that exits after its stop wait", () => Ending(killed, exiting), () => Fixture(killed, exitOperations, () => H.Delete(exitOperations)));
         }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
         foreach (var live in new[] { true, false })
@@ -1013,7 +1018,7 @@ static partial class DataFolderChecks
             finally
             {
                 var killed = new List<Exception>();
-                Cleanup(commandLineFailure, "check for a timer worker whose command line cannot be read", () => Ending(killed, () => { if (!legacy.HasExited) legacy.Kill(); }), () => Fixture(killed, operations, () => H.Delete(operations)));
+                Cleanup(commandLineFailure, "check for a timer worker whose command line cannot be read", () => Ending(killed, legacy), () => Fixture(killed, operations, () => H.Delete(operations)));
             }
         }
     }
@@ -1051,7 +1056,7 @@ static partial class DataFolderChecks
         finally
         {
             var killed = new List<Exception>();
-            Cleanup(identityFailure, "process identity check", () => Ending(killed, () => { if (!live.HasExited) live.Kill(); }), () => Fixture(killed, copy, () => File.Delete(copy)));
+            Cleanup(identityFailure, "process identity check", () => Ending(killed, live), () => Fixture(killed, copy, () => File.Delete(copy)));
         }
     }
 
@@ -1085,7 +1090,7 @@ static partial class DataFolderChecks
             finally
             {
                 var killed = new List<Exception>();
-                Cleanup(workerFailure, "check for a timer worker recorded with a " + start + " start time", () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(); }), () => Fixture(killed, control, () => H.Delete(control)));
+                Cleanup(workerFailure, "check for a timer worker recorded with a " + start + " start time", () => Ending(killed, worker), () => Fixture(killed, control, () => H.Delete(control)));
             }
             var operations = Path.Combine(H.Local, H.Name("unverifiedlegacy"));
             var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
@@ -1104,7 +1109,7 @@ static partial class DataFolderChecks
             finally
             {
                 var killed = new List<Exception>();
-                Cleanup(legacyFailure, "check for a legacy timer worker recorded with a " + start + " start time", () => Ending(killed, () => { if (!legacy.HasExited) legacy.Kill(); }), () => Fixture(killed, operations, () => H.Delete(operations)));
+                Cleanup(legacyFailure, "check for a legacy timer worker recorded with a " + start + " start time", () => Ending(killed, legacy), () => Fixture(killed, operations, () => H.Delete(operations)));
             }
         }
     }
@@ -1155,7 +1160,7 @@ static partial class DataFolderChecks
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_GOVERNOR_TASK_PREFIX", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
-                () => Ending(killed, () => { if (!worker.HasExited) worker.Kill(true); }),
+                () => Ending(killed, worker),
                 () => H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F"),
                 () => Fixture(killed, root, () => File.Delete(xml), () => H.Forget(root), () => H.Delete(root), () => H.Delete(state), () => H.Sweep(id)));
         }

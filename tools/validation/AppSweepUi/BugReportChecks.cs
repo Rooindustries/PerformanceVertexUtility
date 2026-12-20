@@ -1645,13 +1645,13 @@ static class BugReportChecks
         return GetFinalPathNameByHandle(file, path, (uint)path.Capacity, 0) is > 0 and < 1024 ? path.ToString() : "";
     }
 
-    private static void DiskPart(string folder, params string[] lines)
+    private static void DiskPart(string folder, ref bool kept, params string[] lines)
     {
         var script = Path.Combine(folder, "diskpart-" + Guid.NewGuid().ToString("N") + ".txt");
         File.WriteAllLines(script, lines);
         using var run = Process.Start(new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"") { RedirectStandardOutput = true, UseShellExecute = false })!;
         var output = run.StandardOutput.ReadToEndAsync();
-        if (!run.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { run.Kill(true); throw new TimeoutException("diskpart " + (run.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s")); }
+        if (!run.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { run.Kill(true); var ended = run.WaitForExit(10000); kept |= !ended; throw new TimeoutException("diskpart " + (ended ? "was ended" : "was still running 10 s after it was ended, so " + folder + " is kept") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s")); }
         if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.Result.ReplaceLineEndings(" "));
     }
 
@@ -1953,7 +1953,7 @@ static class BugReportChecks
                     var disk = Path.Combine(Directory.CreateDirectory(fixture).FullName, format + ".vhdx");
                     var letter = Enumerable.Range('F', 21).Select(code => (char)code).First(code => !Directory.Exists(code + @":\"));
                     disks.Add(disk);
-                    DiskPart(fixture, "create vdisk file=\"" + disk + "\" maximum=256 type=expandable", "select vdisk file=\"" + disk + "\"", "attach vdisk", "create partition primary", "format fs=" + format + " quick", "assign letter=" + letter);
+                    DiskPart(fixture, ref kept, "create vdisk file=\"" + disk + "\" maximum=256 type=expandable", "select vdisk file=\"" + disk + "\"", "attach vdisk", "create partition primary", "format fs=" + format + " quick", "assign letter=" + letter);
                     volume = letter + @":\";
                 }
                 catch (Exception error)
@@ -2082,16 +2082,16 @@ static class BugReportChecks
             return Finish() == ("", "", "governor.log could not be read.\n" + Changed);
         });
 
-        kept = live;
+        kept |= live;
         if (!live)
             foreach (var disk in disks)
             {
-                try { DiskPart(fixture, "select vdisk file=\"" + disk + "\"", "detach vdisk"); }
+                try { DiskPart(fixture, ref kept, "select vdisk file=\"" + disk + "\"", "detach vdisk"); }
                 catch (Exception error) { rows.Add((false, "The governor rotation fixture detaches " + Path.GetFileName(disk) + " (" + error.Message + ")")); }
             }
         if (report?.Exception is { } late) rows.Add((false, "A governor bug report that outlived its row failed: " + late.GetBaseException().Message));
         foreach (var (passed, message) in rows) if (!passed) Console.WriteLine("FAIL " + message);
-        if (!live) Directory.Delete(fixture, true);
+        if (!kept) Directory.Delete(fixture, true);
         check(!live, "The governor rotation fixture is removed only after every bug report over it ended");
         foreach (var (passed, message) in rows) check(passed, message);
     }

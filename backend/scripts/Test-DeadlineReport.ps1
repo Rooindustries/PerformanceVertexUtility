@@ -223,15 +223,24 @@ public static class RooIndustriesQueryOnlyJob {
     $full = $field.GetValue($stuck)
     $narrowed = [RooIndustriesQueryOnlyJob]::Narrow($full)
     $refused = ''
+    $runningAfterDispose = $false
+    $exitSeenAfterDispose = $false
     try {
         $field.SetValue($stuck, $narrowed)
         try { $stuck.Kill() } catch { $refused = $_.Exception.InnerException.Message }
+        $field.SetValue($stuck, [IntPtr]::Zero)
+        $stuck.Dispose()
+        $runningAfterDispose = -not $stuck.HasExited -and -not $stuck.WaitForExit(0)
+        $stuck.Process.Kill()
+        $exitSeenAfterDispose = $stuck.WaitForExit(15000) -and $stuck.HasExited
     } finally {
         $field.SetValue($stuck, $full)
         $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)
         $stuck.Dispose()
     }
     Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
+    Check $runningAfterDispose 'A child that Dispose could not end still reads as running after Dispose'
+    Check $exitSeenAfterDispose 'A child killed after Dispose reads as exited once it ends'
 
     $stopFolder = Join-Path $root 'undying'
     [IO.Directory]::CreateDirectory($stopFolder) | Out-Null

@@ -153,17 +153,17 @@ try
 catch (Exception error) { failure = error; throw; }
 finally
 {
+    var kept = false;
     foreach (var process in probes)
     {
         try
         {
             if (!process.HasExited) process.Kill();
-            if (!process.WaitForExit(10000)) leftovers.Add(new TimeoutException("A measurement probe was still running 10 s after it was ended."));
+            if (!process.WaitForExit(10000)) { kept = true; leftovers.Add(new TimeoutException("A measurement probe was still running 10 s after it was ended, so the fixture is kept: " + root + ", " + probePath)); }
         }
-        catch (Exception error) { leftovers.Add(error); }
+        catch (Exception error) { kept = true; leftovers.Add(new InvalidOperationException("A measurement probe could not be confirmed ended, so the fixture is kept: " + root + ", " + probePath, error)); }
         process.Dispose();
     }
-    var kept = false;
     if (worker is not null)
     {
         if (!worker.HasExited)
@@ -173,18 +173,14 @@ finally
             {
                 try { worker.Kill(true); } catch (Exception error) { leftovers.Add(error); }
                 var ended = worker.WaitForExit(10000);
-                kept = !ended;
+                kept |= !ended;
                 leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (ended ? "was ended." : "was still running 10 s after it was ended, so the fixture is kept: " + root + ", " + probePath)));
             }
         }
         worker.Dispose();
     }
-    try
-    {
-        if (!kept && File.Exists(probePath)) File.Delete(probePath);
-        if (!kept && Directory.Exists(root)) Directory.Delete(root, true);
-    }
-    catch (Exception error) { leftovers.Add(error); }
+    try { if (!kept && File.Exists(probePath)) File.Delete(probePath); } catch (Exception error) { leftovers.Add(error); }
+    try { if (!kept && Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
     if (failure is not null && leftovers.Count != 0) throw new AggregateException("The measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
 }
 if (leftovers.Count != 0) throw new AggregateException("Measurement cleanup was not complete.", leftovers);

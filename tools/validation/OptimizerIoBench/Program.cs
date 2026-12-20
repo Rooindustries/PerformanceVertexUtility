@@ -40,6 +40,7 @@ static class StorageMeasurement
         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, priority, trials });
         Directory.CreateDirectory(root); Directory.CreateDirectory(evidence);
         var leftovers = new List<Exception>();
+        var disposeFailed = false;
         Exception? failure = null;
         try
         {
@@ -145,14 +146,14 @@ static class StorageMeasurement
                         if (worker is not null)
                         {
                             try { if (!worker.Process.HasExited) store.RequestStop(); } catch (Exception error) { failures.Add(error); }
-                            try { worker.Dispose(); } catch (Exception error) { failures.Add(error); }
+                            try { worker.Dispose(); } catch (Exception error) { failures.Add(error); disposeFailed = true; }
                         }
                         foreach (var (fixture, xml) in new[] { (foreground, foregroundXml), (background, backgroundXml) })
                         {
                             if (fixture is null) continue;
                             try { if (!File.Exists(xml) && fixture.Process.WaitForExit(RooIndustriesJobChild.ChildDeadline)) File.WriteAllText(xml, fixture.Output); }
                             catch (Exception error) { failures.Add(error); }
-                            try { fixture.Dispose(); } catch (Exception error) { failures.Add(error); }
+                            try { fixture.Dispose(); } catch (Exception error) { failures.Add(error); disposeFailed = true; }
                         }
                         if (trialFailure is not null && failures.Count != 0) throw new AggregateException("The trial failed and its fixture shutdown was not clean.", failures.Prepend(trialFailure));
                     }
@@ -165,7 +166,8 @@ static class StorageMeasurement
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (disposeFailed) leftovers.Add(new InvalidOperationException("A measurement process could not be confirmed ended, so " + root + " was kept."));
+            else try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("Measurement cleanup was not complete.", leftovers);

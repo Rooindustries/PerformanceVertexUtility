@@ -71,7 +71,7 @@ static class Fixture
         {
             exit.Set();
             released = launcher.WaitForExit(10000);
-            if (!released) launcher.Kill();
+            launcher.Kill();
             Directory.Delete(root, true);
         }
         Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + (released ? "" : "did not exit within 10 s and was ended, ") + "exit " + launcher.ExitCode + ": " + launcher.Output + launcher.Error));
