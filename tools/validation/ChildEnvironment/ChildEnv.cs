@@ -38,7 +38,7 @@ sealed class ChildEnv : IDisposable
         try { body(env); }
         catch (Exception error) { failure = error; throw; }
         finally { env.End(failure); }
-        check(env.RestoredAndRemoved(), "The marker folder is removed and every changed variable is restored");
+        check(env.RestoredAndRemoved(), "The marker folder is removed and every changed variable is restored" + (Directory.Exists(env.Folder) ? " (" + env.Folder + " was kept)" : ""));
     }
 
     public static async Task RunAsync(Action<bool, string> check, string mode, IReadOnlyDictionary<string, string>? overrides, Func<ChildEnv, Task> body)
@@ -48,7 +48,7 @@ sealed class ChildEnv : IDisposable
         try { await body(env); }
         catch (Exception error) { failure = error; throw; }
         finally { env.End(failure); }
-        check(env.RestoredAndRemoved(), "The marker folder is removed and every changed variable is restored");
+        check(env.RestoredAndRemoved(), "The marker folder is removed and every changed variable is restored" + (Directory.Exists(env.Folder) ? " (" + env.Folder + " was kept)" : ""));
     }
 
     ChildEnv(string mode, IReadOnlyDictionary<string, string>? overrides)
@@ -134,9 +134,7 @@ sealed class ChildEnv : IDisposable
     void End(Exception? failure)
     {
         Dispose();
-        if (!Directory.Exists(Folder)) return;
-        var kept = new IOException("The marker folder " + Folder + " could not be removed and was kept.");
-        throw failure is null ? kept : new AggregateException(failure, kept);
+        if (failure is not null && Directory.Exists(Folder)) throw new AggregateException(failure, new IOException("The marker folder " + Folder + " could not be removed and was kept."));
     }
 
     public bool RestoredAndRemoved() => !Directory.Exists(Folder) && saved.All(pair => Environment.GetEnvironmentVariable(pair.Key) == pair.Value);
