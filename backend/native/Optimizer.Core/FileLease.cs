@@ -260,10 +260,17 @@ public sealed class FileLease : IDisposable
 
     public FileIdentity Identity() => Identity(_handle);
 
-    public void MarkDelete()
+    internal void FinishRename(FileSnapshot original)
+    {
+        using var attributes = Reopen(_handle, WriteAttributes | Synchronize);
+        var basic = new FileBasicInfo { FileAttributes = original.Attributes };
+        if (!SetBasicInformation(attributes, 0, ref basic, Marshal.SizeOf<FileBasicInfo>())) Fail("SetFileInformationByHandle(FileBasicInfo)");
+    }
+
+    public bool MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
-        MarkDeleted(_handle);
+        return MarkDeleted(_handle);
     }
 
     private static bool MarkDeleted(SafeFileHandle handle)

@@ -216,6 +216,26 @@ static class PublicationAccessChecks
     {
         using var identity = WindowsIdentity.GetCurrent();
         var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+#if GOVERNOR_TEST_HOOKS
+        foreach (var competing in new[] { false, true })
+        {
+            var retry = Directory.CreateDirectory(Path.Combine(folder, competing ? "record-winner" : "record-retry")).FullName;
+            var destination = Path.Combine(retry, Publication.RecordFile);
+            var attempts = 0;
+            var blocked = false;
+            RooIndustriesTemporaryFile.BeforeRecordRename = temporary =>
+            {
+                if (++attempts == 1) throw new UnauthorizedAccessException();
+                if (competing) File.WriteAllText(destination, users.Value);
+                try { File.Move(temporary, temporary + ".moved"); File.WriteAllText(temporary, "other"); }
+                catch (Exception error) when ((error.HResult & 0xffff) is 5 or 32) { blocked = true; }
+            };
+            try { Publication.Record(retry, identity.User!); }
+            finally { RooIndustriesTemporaryFile.BeforeRecordRename = null; }
+            check(attempts == 2 && blocked && File.ReadAllText(destination) == (competing ? users : identity.User!).Value && Directory.GetFiles(retry).Length == 1,
+                "A denied record move keeps the temporary file locked and " + (competing ? "leaves the other writer's record intact" : "publishes the original bytes"));
+        }
+#endif
         var oversized = Directory.CreateDirectory(Path.Combine(folder, "oversized")).FullName;
         try
         {

@@ -57,6 +57,7 @@ static class RelevantOwnerChecks
 #if GOVERNOR_TEST_HOOKS
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
+        ManyApps(check, 3, failAt: "child-intent");
         ManyApps(check, 3, failAt: "changed");
         ManyApps(check, 3, failAt: "replaced");
         ManyApps(check, 3, failAt: "acl");
@@ -72,6 +73,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "undo");
         ManyApps(check, 3, failAt: "busy");
         ManyApps(check, 3, failAt: "child");
+        ManyApps(check, 1, failAt: "leaf");
         ManyApps(check, 3, failAt: "copy");
         ManyApps(check, 1, failAt: "before");
         ManyApps(check, 3, failAt: "final", excluded: true);
@@ -170,6 +172,7 @@ static class RelevantOwnerChecks
                     Directory.CreateSymbolicLink(parent, Offline);
                 },
             },
+            new("F11", "An unrelated app whose installation folder is pending deletion", OwnedAtApply, "folder", f => [Peer("f11", "Contoso Editor", Path.Combine(f.Root, "Editor"))]),
             new("F13", "A Store app whose external location is the reviewed folder", OwnedAtReview, "folder",
                 f => [Notes(f, "1.0.0.0") with { ExternalLocation = f.Folder }]) { Keys = [NotesKey] },
             new("R1", "An app whose name matches the reviewed key apart from its version", OwnedAtReview, "key", f => [Peer("r1", f.App.DisplayName + " 2.1", null)]),
@@ -341,6 +344,16 @@ static class RelevantOwnerChecks
             if (!row.DuringReview) context = context with { Peers = after(fixture), Fingerprints = afterKeys };
             if (row.Unreadable == "apply") context = context with { LocationsComplete = false };
             row.Change?.Invoke(fixture);
+            using var peer = row.Id == "F11" ? NativeFiles.OpenEntry(Directory.CreateDirectory(Path.Combine(dir, "Editor")).FullName, false) : null;
+            if (peer is not null)
+            {
+                var location = context.Peers.Single().InstallLocation!;
+                using (var deleting = NativeFiles.OpenEntry(location, true))
+                    if (NativeFiles.ClassicDelete(deleting) is { } error) throw error;
+                check(NativeFiles.ResolvedPath(location) is { Walk: NativeFiles.PathWalk.Unknown, Pending: true } &&
+                    !engine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == folder).OwnershipComplete,
+                    "F11: a pending peer folder leaves ownership unknown on a fresh scan");
+            }
             void Deny(bool on)
             {
                 var info = new FileInfo(map);
@@ -424,7 +437,8 @@ static class RelevantOwnerChecks
                     File.WriteAllText(Path.Combine(folder, "data", "a.txt"), "a " + index);
                     File.WriteAllText(Path.Combine(folder, "data", "b.txt"), "b " + index);
                 }
-                var app = new CleanupApplication { AppId = "fixture:batch-" + index, DisplayName = name, Publisher = "Fixture", InstallLocation = folder, PackageFamilyName = null };
+                var target = failAt == "leaf" ? Path.Combine(folder, "settings.txt") : folder;
+                var app = new CleanupApplication { AppId = "fixture:batch-" + index, DisplayName = name, Publisher = "Fixture", InstallLocation = target, PackageFamilyName = null };
                 var authority = new CleanupAuthority
                 {
                     AppId = app.AppId, ProviderIdentityHash = new string('C', 64), Owner = OperationOwner.Current(),
@@ -433,7 +447,7 @@ static class RelevantOwnerChecks
                 var context = new CleanupContext(Path.Combine(root, "queue.json"), authority, app, [], true) { Fingerprints = [UnrelatedKey] };
                 var engine = new ApplicationCleanup(() => context, [], [], currentExclusions: excluded ? () => new() { Paths = [Path.Combine(root, "elsewhere")], Registry = [] } : null, registrationsFolder: maps);
                 engines[app.AppId] = engine;
-                var item = engine.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == folder);
+                var item = engine.Scan(CancellationToken.None).Candidates.Single(candidate => candidate.Target == target);
                 var review = Path.Combine(root, "reviews", index + "-review.json");
                 engine.Preview(review, [item.ItemId], true, true);
                 parts.Add(new(review, OperationFiles.HashFile(review), Path.Combine(root, "reviews", index + "-journal.json")));
@@ -466,22 +480,24 @@ static class RelevantOwnerChecks
             }
             CleanupBatchJournal applied;
             var failed = false;
-            var refusals = failAt is "pending" or "released" or "undo" ? 2 : 1;
+            var refusals = failAt is "pending" or "released" or "undo" or "child-intent" ? 2 : 1;
             holder = failAt switch
             {
                 "pending" or "released" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
                 "busy" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 1, 1, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero),
-                "child" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"), 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero),
+                "child" or "leaf" => CreateFileW(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt"), 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero),
                 _ => null,
             };
 #if GOVERNOR_TEST_HOOKS
-            if (failAt is not (null or "undo" or "busy" or "child" or "copy")) OperationFiles.Writing = (_, bytes) =>
+            if (failAt is not (null or "undo" or "busy" or "child" or "leaf" or "copy")) OperationFiles.Writing = (_, bytes) =>
             {
                 if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
                 if (failAt == "recreated" ? status == "applied" && saved["fileStatus"] is not null : saved["entries"]?[0]?["backupPath"] is not null && saved["entries"]!.AsArray().Select(entry => (string?)entry!["status"]).ToArray() is var states &&
                     (failAt == "final" ? status == "applied" : failAt == "backup" ? status == "preparing" && states.Contains("backedUp") :
-                    failAt is "pending" or "released" ? status is "deleting" or "needsReconciliation" && states.All(state => state == "deleted") : states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
+                    failAt == "child-intent" ? states.Contains("deleted") :
+                    failAt is "pending" or "released" ? states.Skip(1).All(state => state == "deleted") && (states[0] == "deleted" || status == "needsReconciliation" && states[0] == "deleteIntent") :
+                    states.Contains("deleteIntent") && (failAt == "replaced" || states.Contains("deleted"))))
                 {
                     failed = true;
                     refusals--;
@@ -569,22 +585,28 @@ static class RelevantOwnerChecks
             var recreated = failed && failAt is "recreated" or "final" ? Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName : null;
             if (failed && failAt == "held") holder = CreateFileW(Path.Combine(apps, "Roo Industries Batch 0"), 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
             var intent = failAt == "released" && FileEntries().Any(entry => entry.Original.Directory && entry.Status == "deleteIntent");
+            if (failAt == "child-intent")
+            {
+                var child = FileEntries().Single(entry => entry.Status == "deleteIntent");
+                File.SetLastWriteTimeUtc(Path.GetDirectoryName(child.Original.Path)!, DateTime.UtcNow.AddMinutes(-1));
+            }
             var held = holder is { IsInvalid: false };
             if (failAt == "released") holder?.Dispose();
             var resumed = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var mapWhileHeld = File.Exists(firstMap);
             var heldUndo = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             var heldAgain = failAt == "held" ? batch.Restore(journal, ["fixture:batch-0"]) : null;
             holder?.Dispose();
-            var again = changed is null && failAt is not ("recreated" or "busy" or "child") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
+            var again = changed is null && failAt is not ("recreated" or "busy" or "child" or "leaf" or "pending") ? null : batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             CleanupBatchJournal? heldSettle = null;
             if (failed && failAt == "final")
                 using (CreateFileW(recreated!, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) heldSettle = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
-            var stale = failAt is "backup" or "delete" or "copy" && FileEntries().Any(entry => entry.Error is not null);
+            var stale = failAt is "backup" or "delete" or "copy" or "child-intent" && FileEntries().Any(entry => entry.Error is not null);
             if (failAt is not null)
             {
-                gone = Directory.GetDirectories(apps).Length == 0;
+                gone = failAt == "leaf" ? !File.Exists(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt")) : Directory.GetDirectories(apps).Length == 0;
                 mapsLeft = Directory.Exists(maps) ? Directory.GetFiles(maps, "*.registrations.json").Length : 0;
             }
             busy = failAt == "busy" ? CreateFileW(Directory.CreateDirectory(Path.Combine(apps, "Roo Industries Batch 0")).FullName, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero) : null;
@@ -728,19 +750,19 @@ static class RelevantOwnerChecks
                 var heldLines = (heldUndo?.Entries[0].Error ?? "").Split(Environment.NewLine).Concat((heldAgain?.Entries[0].Error ?? "").Split(Environment.NewLine)).ToArray();
                 bool StillHeld(CleanupBatchJournal? state) => state is null || state.Status == "needsReconciliation" && (state.Entries[0].Error ?? "").Split(Environment.NewLine) is var lines &&
                     lines.Contains(FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0") + ": " + FileCleanupEngine.StillHeld) && !lines.Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal));
-                var unlinked = failAt == "held" && PosixDelete(apps);
+                var unlinked = PosixDelete(apps);
                 bool PutBack(CleanupBatchJournal? state) => state is { Status: "partiallyRestored" } && state.Entries[0] is { Status: "restored", Error: null };
-                var undone = unlinked ? PutBack(heldUndo) && PutBack(heldAgain) && folders == 1 : StillHeld(heldUndo) && StillHeld(heldAgain) && gone;
-                check(failed && held && resumed.Status == "applied" && undone && mapsLeft == 0 && restored.Status == "restored" && back,
-                    "R-" + failAt + ": a batch " + (failAt == "held" ? "stopped after its first delete and resumed" : "whose last delete was never recorded, resumed") +
-                    " while another program holds its folder open, finishes" + (failAt != "held" ? ", the folder is gone once that program lets go" : unlinked ?
-                    ", on a volume that removes a held folder at once Undo of that app while it is still held puts it back and Restore again keeps it" :
-                    ", on a volume that leaves a held folder pending Undo and Restore again while it is still held each stop naming that folder in plain words, the folder is gone once that program lets go") +
-                    ", and Undo puts everything back: failed " +
+                var stopped = resumed.Status == "needsReconciliation" && mapWhileHeld && (resumed.Entries[0].Error ?? "").Contains(FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0"));
+                var outcome = unlinked ? resumed.Status == "applied" && !mapWhileHeld : stopped;
+                var undone = failAt == "pending" ? again?.Status == "applied" && gone && mapsLeft == 0 : unlinked
+                    ? PutBack(heldUndo) && PutBack(heldAgain) && folders == 1 && mapsLeft == 0
+                    : StillHeld(heldUndo) && StillHeld(heldAgain) && folders == count - 1 && mapsLeft == count;
+                check(failed && held && outcome && undone && restored.Status == "restored" && back,
+                    "R-" + failAt + ": a held folder completes only if already unlinked, otherwise its review stays until release, and Undo puts everything back: failed " +
                     failed + ", held " + held + ", resumed " + resumed.Status + ", undo while held " + heldUndo?.Status + " " + string.Join(" / ", heldLines) + ", folders gone " + gone + ", undo " + restored.Status + ", reason " + resumed.Entries[0].Error);
                 return;
             }
-            if (failAt is "busy" or "child")
+            if (failAt is "busy" or "child" or "leaf")
             {
                 var folder = Path.Combine(apps, "Roo Industries Batch 0");
                 var open = new System.ComponentModel.Win32Exception(32).Message;
@@ -749,10 +771,11 @@ static class RelevantOwnerChecks
                 bool Plain(CleanupBatchJournal? state) => !Lines(state).Any(line => line.Contains("NTSTATUS", StringComparison.Ordinal) || line.StartsWith(FileCleanupEngine.ChangedAfterReview, StringComparison.Ordinal));
                 bool Stops(CleanupBatchJournal state) => state.Status == "needsReconciliation" && Lines(state).Contains(stop) && Plain(state);
                 bool UndoStops(CleanupBatchJournal? state) => state?.Status == "needsReconciliation" && Lines(state).Contains(FileCleanupEngine.StoppedAt + folder + ": " + open) && Plain(state);
-                var undoHeld = failAt == "child" || busyHeld && UndoStops(busyUndo) && UndoStops(busyAgain);
-                var unlinked = failAt == "child" && PosixDelete(apps);
-                var outcome = unlinked ? applied.Status == "applied" && resumed.Status == "applied" : Stops(applied) && Stops(resumed);
-                check(held && outcome && again?.Status == "applied" && gone && mapsLeft == 0 && undoHeld && restored.Status == "restored" && back,
+                var undoHeld = failAt != "busy" || busyHeld && UndoStops(busyUndo) && UndoStops(busyAgain);
+                var unlinked = failAt != "busy" && PosixDelete(apps);
+                var outcome = unlinked ? applied.Status == "applied" && resumed.Status == "applied" && !mapWhileHeld : Stops(applied) && Stops(resumed) && mapWhileHeld;
+                check(held && outcome && again?.Status == "applied" && gone && mapsLeft == 0 && undoHeld && restored.Status == "restored" && back &&
+                    File.ReadAllText(Path.Combine(folder, "settings.txt")) == "fixture 0",
                     "R-" + failAt + ": a batch whose " + (failAt == "busy" ? "folder another program holds open without letting it be deleted" : "deleted file another program still holds open") +
                     (unlinked ? ", on a volume that removes a held file at once, finishes while that file is held" :
                     (failAt == "child" ? ", on a volume that leaves a held file pending," : "") + " stops naming " + (failAt == "busy" ? "that folder" : "that file, not its folder,") +

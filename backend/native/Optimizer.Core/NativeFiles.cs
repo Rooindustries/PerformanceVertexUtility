@@ -50,7 +50,7 @@ internal static class NativeFiles
 
     public enum Presence { Present, Missing, DeletePending }
 
-    public static bool Gone(Win32Exception error) => error.NativeErrorCode is 2 or 3 || Pending(error);
+    public static bool Missing(Win32Exception error) => error.NativeErrorCode is 2 or 3;
     public static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
 
     public static Presence Probe(string path)
@@ -310,16 +310,19 @@ internal static class NativeFiles
 
     internal enum PathWalk { Local, Absent, OffComputer, Unknown }
 
-    public static (PathWalk Walk, string? Path, FileAttributes Attributes) ResolvedPath(string path)
+    public static (PathWalk Walk, string? Path, FileAttributes Attributes, bool Pending) ResolvedPath(string path)
     {
         var links = 0;
         try
         {
             var (walk, handle) = Walk(path, ref links);
             using (handle)
-                return handle is null ? (walk == PathWalk.Absent && links != 0 ? PathWalk.Unknown : walk, null, 0) : FinalPath(handle) is { } final ? (PathWalk.Local, Normalize(final), Info(handle).Attributes | (links == 0 ? 0 : FileAttributes.ReparsePoint)) : (PathWalk.Unknown, null, 0);
+            {
+                if (handle is null) return (walk == PathWalk.Absent && links != 0 ? PathWalk.Unknown : walk, null, 0, false);
+                return FinalPath(handle) is { } final ? (PathWalk.Local, Normalize(final), Info(handle).Attributes | (links == 0 ? 0 : FileAttributes.ReparsePoint), false) : (PathWalk.Unknown, null, 0, false);
+            }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidDataException) { return (PathWalk.Unknown, null, 0); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidDataException) { return (PathWalk.Unknown, null, 0, Pending(error)); }
     }
 
     public static (string Name, FileAttributes Attributes)[] ReadDirectory(string path)
@@ -354,7 +357,7 @@ internal static class NativeFiles
             {
                 SafeFileHandle? child;
                 try { child = directory ? FileLease.OpenDirectoryChild(current, part) : FileLease.OpenMetadataChild(current, part); }
-                catch (Win32Exception error) when (Gone(error)) { return (PathWalk.Absent, null); }
+                catch (Win32Exception error) when (Missing(error)) { return (PathWalk.Absent, null); }
                 try
                 {
                     if (Info(child).IsLink)

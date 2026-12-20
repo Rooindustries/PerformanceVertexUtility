@@ -8,6 +8,7 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
     static readonly bool Windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     const int DispositionInfoEx = 21;
 #if GOVERNOR_TEST_HOOKS
+    internal static Action<string> BeforeRecordRename = null;
     [DllImport("kernel32.dll", EntryPoint = "SetLastError", SetLastError = true)]
     static extern void SetTestLastError(uint error);
 #endif
@@ -55,7 +56,7 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
             unchecked((int)0x80070005));
     }
 #endif
-    RooIndustriesTemporaryFile(string name, string path, FileStream stream)
+    internal RooIndustriesTemporaryFile(string name, string path, FileStream stream)
     { Name = name; target = path; Stream = stream; }
     public static RooIndustriesTemporaryFile Create(string name, string path) {
         if (!Windows) {
@@ -82,6 +83,18 @@ public sealed partial class RooIndustriesTemporaryFile : IDisposable {
         Stream.Flush(true);
         using (Windows && !link ? new Publication(target, Stream.SafeFileHandle, false) : null)
             Replace();
+    }
+    internal void PublishRecord() {
+        Publication.WhileDenied(target, delegate {
+#if GOVERNOR_TEST_HOOKS
+            if (BeforeRecordRename != null) BeforeRecordRename(Name);
+#endif
+            if (Renamed(3, 0)) { published = true; return; }
+            int failure = Marshal.GetHRForLastWin32Error();
+            int code = failure & 0xffff;
+            if ((code == 80 || code == 183) && File.Exists(target)) return;
+            Marshal.ThrowExceptionForHR(failure);
+        });
     }
     void Replace() {
         if (Windows) {
@@ -643,7 +656,7 @@ namespace RooIndustries.Storage
 
         public static void Record(string folder, SecurityIdentifier boundary)
         {
-            string path = Path.Combine(folder, RecordFile);
+            string path = Path.GetFullPath(Path.Combine(folder, RecordFile));
             if (File.Exists(path)) return;
             if (FolderSecurity(folder).DiscretionaryAcl == null)
                 boundary = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
@@ -661,23 +674,21 @@ namespace RooIndustries.Storage
             {
                 Marshal.StructureToPtr(attributes, pointer, false);
                 string expected = Resolve(temporary, folder);
-                using (var handle = CreateFile(temporary, 0x40000000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
+                using (var handle = CreateFile(temporary, 0x40010000, FileShare.None, pointer, FileMode.CreateNew, 0x80, IntPtr.Zero))
                 {
                     if (handle.IsInvalid) FailDenied();
-                    if (!OpenedAt(handle, expected)) throw Redirected(path);
-                    using (var stream = new FileStream(handle, FileAccess.Write))
+                    using (var file = new RooIndustriesTemporaryFile(temporary, path, new FileStream(handle, FileAccess.Write)))
                     {
+                        if (!OpenedAt(handle, expected)) throw Redirected(path);
                         var bytes = Encoding.ASCII.GetBytes(boundary.Value);
-                        stream.Write(bytes, 0, bytes.Length);
-                        stream.Flush(true);
+                        file.Stream.Write(bytes, 0, bytes.Length);
+                        file.Stream.Flush(true);
+                        file.PublishRecord();
                     }
                 }
-                try { WhileDenied(path, delegate { File.Move(temporary, path); }); }
-                catch (IOException) { if (!File.Exists(path)) throw; }
             }
             finally
             {
-                if (File.Exists(temporary)) File.Delete(temporary);
                 Marshal.FreeHGlobal(pointer);
                 LocalFree(attributes.Descriptor);
             }

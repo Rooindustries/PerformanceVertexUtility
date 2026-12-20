@@ -64,7 +64,7 @@ public sealed class FileBackupEntry
 
 public sealed class FileCleanupJournal
 {
-    public required int SchemaVersion { get; init; }
+    public required int SchemaVersion { get; set; }
     public required string PreviewPath { get; init; }
     public required string ReviewHash { get; init; }
     public required FileCleanupPreview Preview { get; init; }

@@ -173,7 +173,7 @@ static class InheritedPermissionChecks
                 bool kept;
                 try { kept = Directory.GetFiles(target).Length == 1 && File.ReadAllText(Path.Combine(target, "kept.txt")) == "kept"; }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { kept = false; }
-                check(planted.StartsWith("PLANTED", StringComparison.Ordinal) && late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept,
+                check(planted == "PLANTED CONVERTED" && late.StartsWith("DENIED", StringComparison.Ordinal) && left.Length == 0 && kept,
                     "A standard account plants an owner-only file, a folder and a junction in a ProgramData folder's backup check copy while it carries the source permissions, cannot write into it after the compare, and Apply removes everything planted without touching the junction's target: planted " + planted + ", after the compare " + late + ", left " + leftNames + ", target kept " + kept + ", apply " + applied.Status + ", reason " + reason);
                 check(Closed(before) && Closed(after), "A standard account cannot open any file in operations for write before or after Apply when it planted items in a ProgramData folder's backup check copy: before " + before + ", after " + after);
             }
@@ -185,7 +185,7 @@ static class InheritedPermissionChecks
                 var pending = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
                 var kept = Directory.GetFileSystemEntries(operations, "*verify-*").Length;
                 var expected = restore ? File.ReadAllText(file) == name : pending.Status == "applied" && !Directory.Exists(app);
-                check(expected && kept == 1 && again.Status == "needsReconciliation" && CleanupBatch.HasRestorableEntries(again) &&
+                check(expected && pending.SchemaVersion == 2 && pending.VerificationCopies?.Count == 1 && kept == 1 && again.Status == "needsReconciliation" && CleanupBatch.HasRestorableEntries(again) &&
                     Shown(again),
                     $"The {name} cleanup names the held copy and remains retryable after {(restore ? "Restore leaves the app intact" : "Apply removes the app")}: {again.Status}, copies {kept}, {again.Entries.Single().Error}");
                 File.WriteAllText(signal + ".release", "");
@@ -194,7 +194,9 @@ static class InheritedPermissionChecks
                 var rest = Directory.GetFileSystemEntries(operations, "*verify-*");
                 check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && Shown(applied) && untouched,
                     "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
+                var settled = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
                 check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == (restore ? "restored" : "applied") && rest.Length == 0 &&
+                    settled.SchemaVersion == 1 && !File.ReadAllText(files.JournalPath).Contains("\"verificationCopies\"", StringComparison.Ordinal) &&
                     (restore ? File.ReadAllText(file) == name && !CleanupBatch.HasRestorableEntries(last) : !Directory.Exists(app)),
                     $"After release the {name} cleanup removes its check copy through the batch: {released}, {last.Status}, left {string.Join(", ", rest.Select(Path.GetFileName))}");
                 if (!restore)
@@ -202,6 +204,7 @@ static class InheritedPermissionChecks
                     var sibling = Path.ChangeExtension(files.JournalPath, null) + "-verify-" + Guid.NewGuid().ToString("N");
                     var others = new[] { scratch, sibling }.Select(path => Path.Combine(Directory.CreateDirectory(path).FullName, "other.txt")).ToArray();
                     foreach (var path in others) File.WriteAllText(path, "other");
+                    pending.SchemaVersion = 1;
                     OperationFiles.Write(files.JournalPath, pending);
                     var retried = batch.Restore(journal);
                     check(retried.Status == "restored" && OperationFiles.Read<FileCleanupJournal>(files.JournalPath).VerificationCopies is null && others.All(path => File.Exists(path) && File.ReadAllText(path) == "other"),

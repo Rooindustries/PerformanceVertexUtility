@@ -110,7 +110,9 @@ static class ToolLauncherChecks
                     using (open)
                     {
                         held = true;
-                        while (!release && !File.Exists(Path.Combine(staging!, ".complete")) && DateTime.UtcNow < until) Thread.Sleep(1);
+                        var complete = Path.Combine(staging!, ".complete");
+                        while (!release && DateTime.UtcNow < until && !File.Exists(complete)) Thread.Sleep(1);
+                        if (release || DateTime.UtcNow >= until || !File.Exists(complete)) return;
                         Thread.Sleep(500);
                         waited = Directory.Exists(staging);
                     }

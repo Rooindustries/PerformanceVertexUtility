@@ -42,6 +42,20 @@ static class FileChecks
             if (restored.Status != "restored") Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(restored, OperationFiles.Json));
             check(restored.Status == "restored" && File.ReadAllBytes(text).SequenceEqual(originalText) && File.ReadAllBytes(text + ":extra").SequenceEqual(originalStreams) && File.ReadAllBytes(settings).SequenceEqual(originalSettings), "File restoration returns main data and alternate-stream bytes independently");
             check((File.GetAttributes(text) & FileAttributes.ReadOnly) != 0 && File.ReadAllText(sentinel) == "unrelated", "Read-only metadata and unrelated sibling data survive file recovery");
+            var renamed = restored.Entries.Single(entry => entry.Original.Path == text);
+            renamed.Status = "restoreIntent";
+            renamed.RestoreStagingPath = Path.Combine(source, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
+            restored.Status = "needsReconciliation";
+            OperationFiles.Write(journalPath, restored);
+            File.SetAttributes(text, FileAttributes.ReadOnly | FileAttributes.Hidden);
+            check(engine.Restore(journalPath).Status == "needsReconciliation" && File.GetAttributes(text).HasFlag(FileAttributes.Hidden),
+                "Restart leaves an unrelated attribute change on the published restore file alone");
+            File.SetAttributes(text, FileAttributes.ReadOnly | FileAttributes.Archive);
+            var finished = engine.Restore(journalPath);
+            var placed = finished.Entries.Single(entry => entry.Original.Path == text);
+            check(finished.Status == "restored" && placed.RestoreStagingPath is null && placed.RestoredIdentity == renamed.RestoredIdentity &&
+                File.GetAttributes(text) == FileAttributes.ReadOnly && File.ReadAllBytes(text + ":extra").SequenceEqual(originalStreams),
+                "Undo resumes after rename and verifies the recorded file with its original attributes and streams");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);

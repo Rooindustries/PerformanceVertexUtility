@@ -115,14 +115,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         source.Dispose(); held.Remove(entry.Original.Path);
                         var open = journal.Entries.FirstOrDefault(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase) &&
                             Recheck(child.Original.Path, () => StillPending(child.Original.Path)));
-                        throw new InvalidDataException(open is null ? ChangedAfterReview + entry.Original.Path : StoppedAt + open.Original.Path + ": " + new Win32Exception(32).Message);
+                        throw open is null ? new InvalidDataException(ChangedAfterReview + entry.Original.Path) : DeletePending(open.Original.Path);
                     }
                 }
                 entry.Status = "deleteIntent";
                 Commit();
                 at = entry;
-                source.MarkDelete();
+                var immediate = source.MarkDelete();
                 source.Dispose(); held.Remove(entry.Original.Path);
+                if (!immediate) VerifyDeleted(entry.Original.Path);
                 entry.Status = "deleted";
                 Commit();
             }
@@ -171,9 +172,20 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     using (existing)
                     {
                         var current = existing.Capture();
+                        if (!entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity == current.Identity)
+                        {
+                            var archived = (entry.Original.Attributes & ~(uint)FileAttributes.Normal) | (uint)FileAttributes.Archive;
+                            if (current.Attributes != entry.Original.Attributes && current.Attributes == archived &&
+                                entry.Original.SameRestorableData(current with { Attributes = entry.Original.Attributes }))
+                            {
+                                existing.FinishRename(entry.Original);
+                                current = VerifyRestored(entry, current.Identity);
+                            }
+                        }
                         var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored && entry.RestoredIdentity == current.Identity;
                         var compared = unfinishedDirectory ? current with { LastWriteTime = entry.Original.LastWriteTime } : current;
                         if (!entry.Original.SameRestorableData(compared)) throw new InvalidDataException(KeptAtRestore + entry.Original.Path + " was kept, and its backup stays for recovery.");
+                        if (!entry.Original.Directory && entry.RestoredIdentity == current.Identity) entry.RestoreStagingPath = null;
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
                             entry.RestoredIdentity = current.Identity;
@@ -235,6 +247,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     private static void Reopen(FileCleanupJournal journal, Dictionary<string, FileLease> held)
     {
+        var emptied = journal.Entries.Where(entry => entry.Status == "deleted")
+            .Select(entry => Path.GetDirectoryName(entry.Original.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in journal.Entries.Where(entry => entry.Status != "deleted").OrderByDescending(entry => Depth(entry.Original.Path)))
         {
             bool changed;
@@ -242,15 +256,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 FileLease source;
                 try { source = FileLease.Open(entry.Original.Path, writable: !entry.Original.Directory); }
-                catch (Win32Exception error) when (entry.Status == "deleteIntent" && NativeFiles.Gone(error)) { entry.Status = "deleted"; continue; }
+                catch (Win32Exception error) when (entry.Status == "deleteIntent" && NativeFiles.Missing(error))
+                {
+                    entry.Status = "deleted";
+                    emptied.Add(Path.GetDirectoryName(entry.Original.Path));
+                    continue;
+                }
                 held.Add(entry.Original.Path, source);
                 var current = source.Capture();
                 var same = current.Identity == entry.Original.Identity;
                 if (same) entry.Status = "backedUp";
-                var emptied = journal.Entries.Any(child => child.Status == "deleted" && string.Equals(Path.GetDirectoryName(child.Original.Path), entry.Original.Path, StringComparison.OrdinalIgnoreCase));
+                var lostChild = entry.Original.Directory && emptied.Contains(entry.Original.Path);
                 changed = !same || entry.BackupHash is null || OperationFiles.HashFile(entry.BackupPath) != entry.BackupHash ||
-                    entry.Original.Differences(current).Any(field => !(emptied && field == "last-write time"));
+                    entry.Original.Differences(current).Any(field => !(lostChild && field == "last-write time"));
             }
+            catch (Win32Exception error) when (entry.Status == "deleteIntent" && NativeFiles.Pending(error)) { throw DeletePending(entry.Original.Path); }
             catch (Exception error) { throw Unreadable(entry.Original.Path, error); }
             if (changed) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
         }
@@ -285,7 +305,18 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static bool StillPending(string path)
     {
         try { FileLease.Open(path).Dispose(); return false; }
-        catch (Win32Exception error) when (NativeFiles.Gone(error)) { return NativeFiles.Pending(error); }
+        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return false; }
+        catch (Win32Exception error) when (NativeFiles.Pending(error)) { return true; }
+    }
+
+    internal static InvalidDataException DeletePending(string path) => new(StoppedAt + path + ": " + new Win32Exception(32).Message);
+
+    private static void VerifyDeleted(string path)
+    {
+        try { FileLease.Open(path).Dispose(); }
+        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return; }
+        catch (Win32Exception error) when (NativeFiles.Pending(error)) { throw DeletePending(path); }
+        throw new InvalidDataException(StoppedAt + path + ": Data exists again. It will not be removed again.");
     }
 
     private static void Settle(FileCleanupJournal journal)
@@ -294,12 +325,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         foreach (var entry in journal.Entries)
         {
             entry.Error = null;
-            try
-            {
-                using var present = FileLease.Open(entry.Original.Path);
-                entry.Error = StoppedAt + entry.Original.Path + ": Data exists again. It will not be removed again.";
-            }
-            catch (Win32Exception error) when (NativeFiles.Gone(error)) { }
+            try { VerifyDeleted(entry.Original.Path); }
             catch (Exception error) { entry.Error = Named(entry, error); }
             if (entry.Error is not null) journal.Status = "needsReconciliation";
         }
@@ -346,9 +372,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 var snapshot = staging.Capture();
                 if (!entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("An unfinished restore file needs review before retrying.");
                 placed = snapshot.Identity;
+                if (keeper.Identity() != placed) throw new InvalidDataException("The restore file changed before publication.");
                 staging.RenameToSibling(Path.GetFileName(entry.Original.Path));
                 renamed = true;
-                entry.RestoreStagingPath = null;
             }
             finally
             {
@@ -361,9 +387,16 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             keeper.RestoreAttributes(entry.Original);
         }
         finally { keeper?.Dispose(); }
+        VerifyRestored(entry, placed);
+        entry.RestoreStagingPath = null;
+    }
+
+    private static FileSnapshot VerifyRestored(FileBackupEntry entry, FileIdentity placed)
+    {
         using var restored = FileLease.Open(entry.Original.Path);
         var current = restored.Capture();
         if (current.Identity != placed || !entry.Original.SameRestorableData(current)) throw new InvalidDataException("Restored file data or permissions differ from the backup.");
+        return current;
     }
 
     internal static string VerificationPath(string journalPath, Guid id) => Path.ChangeExtension(journalPath, null) + "-verify-" + id.ToString("N");
@@ -450,16 +483,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     {
         var journal = OperationFiles.Read<FileCleanupJournal>(path);
         ValidatePreview(journal.Preview);
-        if (journal.SchemaVersion != 1 || (expectedReviewHash is not null && journal.ReviewHash != expectedReviewHash)) throw new InvalidDataException("The file journal belongs to another review.");
+        if (journal.SchemaVersion is not (1 or 2)) throw new InvalidDataException("The file journal uses an unsupported version.");
+        if (expectedReviewHash is not null && journal.ReviewHash != expectedReviewHash) throw new InvalidDataException("The file journal belongs to another review.");
         var original = OperationFiles.Read<FileCleanupPreview>(journal.PreviewPath, journal.ReviewHash);
         if (JsonSerializer.Serialize(original, OperationFiles.Json) != JsonSerializer.Serialize(journal.Preview, OperationFiles.Json) || journal.Entries.Count != original.Files.Length)
             throw new InvalidDataException("The recovery journal does not match the reviewed files.");
+        var reviewedFiles = original.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
         foreach (var entry in journal.Entries)
         {
             if (entry.Status is not ("pending" or "backedUp" or "deleteIntent" or "deleted" or "restoreIntent" or "restored"))
                 throw new InvalidDataException("Unknown file recovery state.");
-            var reviewed = original.Files.SingleOrDefault(file => file.Path == entry.Original.Path);
-            if (reviewed is null || JsonSerializer.Serialize(reviewed, OperationFiles.Json) != JsonSerializer.Serialize(entry.Original, OperationFiles.Json))
+            if (!reviewedFiles.Remove(entry.Original.Path, out var reviewed) || JsonSerializer.Serialize(reviewed, OperationFiles.Json) != JsonSerializer.Serialize(entry.Original, OperationFiles.Json))
                 throw new InvalidDataException("A recovery entry changed its original file binding.");
             if (original.Roots.Any(root => Within(entry.BackupPath, root))) throw new InvalidDataException("Backup data overlaps a deletion target.");
             if (entry.RestoreStagingPath is not null && (!string.Equals(Path.GetDirectoryName(entry.RestoreStagingPath), Path.GetDirectoryName(entry.Original.Path), StringComparison.OrdinalIgnoreCase) ||
@@ -514,5 +548,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     private static bool Within(string path, string root) => string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
     private static int Depth(string path) => path.Count(character => character == '\\');
-    private static void Save(string path, FileCleanupJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
+    private static void Save(string path, FileCleanupJournal journal)
+    {
+        journal.SchemaVersion = journal.VerificationCopies is null ? 1 : 2;
+        journal.UpdatedAtUtc = DateTime.UtcNow;
+        OperationFiles.Write(path, journal);
+    }
 }
