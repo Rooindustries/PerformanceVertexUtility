@@ -131,7 +131,7 @@ try{
     try{$stepOwned=$step.WaitOne(0)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
     if(-not $stepOwned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
     if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside}
-    try{$null=Test-RooIndustriesStandInAccount}catch{throw ($_.Exception.Message+$(if(Test-Path -LiteralPath $journal){' An earlier run left '+$journal+'. Run the check again with UAC on, or on a disposable machine, to put back what that run changed.'}))}
+    try{$null=Test-RooIndustriesStandInAccount}catch{throw ($_.Exception.Message+$(if(Test-Path -LiteralPath $journal){' An earlier run left '+$journal+'. Run the check again on a disposable machine, or from an account Windows gives a non-elevated token, to put back what that run changed.'}))}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
     if($owned){Complete-Runs}
     Assert-Aside
