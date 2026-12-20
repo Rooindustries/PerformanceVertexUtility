@@ -246,7 +246,7 @@ static class TimerStartupChecks
             {
                 if (Directory.Exists(root))
                 {
-                    var residents = Residents(control);
+                    var residents = leftovers.Count == 0 ? Residents(control) : [];
                     if (leftovers.Count == 0 && residents.Length == 0) Directory.Delete(root, true);
                     else leftovers.Add(new IOException("Startup recovery files kept at " + root + " because cleanup was not complete" + (residents.Length == 0 ? "." : "; still running: " + string.Join(", ", residents.Select(resident => resident.Name + " " + resident.ProcessId)) + ".")));
                 }
