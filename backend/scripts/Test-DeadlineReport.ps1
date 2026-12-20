@@ -157,6 +157,7 @@ try {
     [IO.File]::WriteAllBytes($data, [byte[]]::new(8192))
     $holder = [IO.FileStream]::new($data, 'Open', 'ReadWrite', 'ReadWrite')
     $reading = $null
+    $holderFailure = $null
     try {
         $holder.Lock(4096, 4096)
         $reading = [IO.FileStream]::new($data, 'Open', 'Read', 'ReadWrite', 4096, $true)
@@ -177,9 +178,8 @@ try {
         $lineFailure = $null
         try { $null = $reader.ReadLine(1000, 'The failed reader') } catch { $lineFailure = $_.Exception.GetBaseException() }
         Check ($lineFailure -is [IO.IOException]) 'A line read after a failed read reports the failure, not the end of the output'
-    } finally {
-        if ($reading) { $reading.Dispose() }
-        $holder.Dispose()
+    } catch { $holderFailure = $_ } finally {
+        Complete-Cleanup $holderFailure $data @({ if ($reading) { $reading.Dispose() } }, { $holder.Dispose() })
     }
 
     $pidFile = Join-Path $root 'breakaway.pid'
@@ -202,13 +202,14 @@ try {
     $runnerStart.RedirectStandardOutput = $true
     $runnerStart.RedirectStandardError = $true
     $runner = [RooIndustriesJobChild]::Start($runnerStart)
+    $runnerFailure = $null
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (-not (Test-Path -LiteralPath $pidFile) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
         $ping = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText($pidFile))
         $runner.Process.Kill()
         Check $ping.WaitForExit(15000) 'A job that allows breakaway still ends its processes when its owner is killed'
-    } finally { $runner.Dispose() }
+    } catch { $runnerFailure = $_ } finally { Complete-Cleanup $runnerFailure 'the breakaway job fixture' @({ $runner.Dispose() }) }
 
     $queryOnly = Join-Path $root 'query-only.cs'
     [IO.File]::WriteAllText($queryOnly, @'
@@ -240,6 +241,7 @@ public static class RooIndustriesQueryOnlyJob {
     $refused = ''
     $runningAfterDispose = $false
     $exitSeenAfterDispose = $false
+    $stuckFailure = $null
     try {
         $field.SetValue($stuck, $narrowed)
         try { $stuck.Kill() } catch { $refused = $_.Exception.InnerException.Message }
@@ -248,10 +250,8 @@ public static class RooIndustriesQueryOnlyJob {
         $runningAfterDispose = -not $stuck.HasExited -and -not $stuck.WaitForExit(0)
         if (-not $stuck.HasExited) { $stuck.Process.Kill() }
         $exitSeenAfterDispose = $stuck.WaitForExit(15000) -and $stuck.HasExited
-    } finally {
-        $field.SetValue($stuck, $full)
-        $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)
-        $stuck.Dispose()
+    } catch { $stuckFailure = $_ } finally {
+        Complete-Cleanup $stuckFailure 'the narrowed job fixture' @({ $field.SetValue($stuck, $full) }, { $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed) }, { $stuck.Dispose() })
     }
     Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
     Check $runningAfterDispose 'A child still running at Dispose reads as running after Dispose'
@@ -292,7 +292,8 @@ public static class RooIndustriesQueryOnlyJob {
     $stopStart.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $stopFolder 'fixture.deadline'
     $stopStart.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $token
     $stopRun = [RooIndustriesJobChild]::Start($stopStart)
-    try { $stopRun.Finish(120000, 'The undying child fixture') } finally { $stopRun.Dispose() }
+    $stopFailure = $null
+    try { $stopRun.Finish(120000, 'The undying child fixture') } catch { $stopFailure = $_ } finally { Complete-Cleanup $stopFailure $stopFolder @({ $stopRun.Dispose() }) }
     Check $signal.WaitOne(0) 'Stopping a job that cannot be ended still raises the run signal'
     $ended = 'The undying child did not end (the child could not be ended: '
     $textRecord = @(Get-ChildItem -LiteralPath $stopFolder -Filter '*.txt')
