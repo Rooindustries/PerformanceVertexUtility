@@ -190,6 +190,25 @@ function Test-RooIndustriesTrustedOwner([string]$Path) {
     [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
+function Save-RooIndustriesFile([string]$Path,[string]$Text) {
+    $next=$Path+'.next'
+    $stream=[IO.FileStream]::new($next,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush($true)
+    } finally {$stream.Dispose()}
+    if([IO.File]::Exists($Path)){[IO.File]::Replace($next,$Path,$null)}else{[IO.File]::Move($next,$Path)}
+}
+
+function Test-RooIndustriesStandInAccount {
+    $policy=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if(-not($policy.EnableLUA -eq 0 -or ($me.EndsWith('-500') -and $policy.FilterAdministratorToken -ne 1))){return $false}
+    try{Assert-RooIndustriesDisposableMachine}catch{throw ('Windows gives '+$me+' no non-elevated token here (UAC is off, or it is the built-in Administrator without Admin Approval Mode), and the check creates a temporary standard account to stand in for it only on a disposable machine, so it changed nothing. '+$_.Exception.Message)}
+    $true
+}
+
 function New-RooIndustriesOwnedFolder([string]$Path,[string]$Sddl) {
     Use-RooIndustriesOwnedItem
     $descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($Sddl)

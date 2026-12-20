@@ -57,13 +57,18 @@ function Remove-RunOut([string]$Run,[string]$Saved,[string]$Proof){
     if(-not $Saved -or $now -cne $Saved){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'.')}
     [IO.Directory]::Delete($runOut,$true)
 }
-function Complete-Journal{
-    if(-not(Test-Path -LiteralPath $journal)){return}
+function Read-JournalRun{
     Assert-Journal
     $runFile=Join-Path $journal 'id'
-    if(Test-Path -LiteralPath $runFile){
-        $run=[IO.File]::ReadAllText($runFile)
-        if($run -cnotmatch '^[0-9a-f]{32}$'){throw ($runFile+' does not hold a run id, so the check changed nothing. Delete '+$journal+', then try again.')}
+    if(-not(Test-Path -LiteralPath $runFile)){return}
+    $run=[IO.File]::ReadAllText($runFile)
+    if($run -cnotmatch '^[0-9a-f]{32}$'){throw ($runFile+' does not hold a run id, so the check changed nothing. Delete '+$journal+', then try again.')}
+    $run
+}
+function Complete-Journal{
+    if(-not(Test-Path -LiteralPath $journal)){return}
+    $run=Read-JournalRun
+    if($run){
         [IO.File]::Delete((Join-Path $out 'result.json'))
         & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $out -DotNetPath $DotNetPath -Id $run -Journal $journal -Recover
         if($LASTEXITCODE -ne 0){throw ('The check did not remove what run '+$run+' left behind'+(Get-Reasons)+', so it kept '+$journal+'.')}
@@ -95,6 +100,7 @@ function Complete-Journal{
 function Complete-Runs{
     Assert-PlainSuite
     foreach($file in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object Name -cne $id)){
+        if($file.Name -cmatch '^[0-9a-f]{32}\.next$'){$file.Delete();continue}
         if($file.Name -cnotmatch '^[0-9a-f]{32}$'){throw ($file.FullName+' is not a run record, so the check changed nothing. Delete it, then try again.')}
         $lines=@(Read-Lines $file.FullName)
         Remove-RunOut $file.Name $lines[0] $file.FullName
@@ -106,7 +112,9 @@ function Complete-Runs{
         $now=Get-RooIndustriesItemIdentity $suite
         if($lines[1] -ceq 'planted' -and $now){
             if(-not $lines[2] -or $now -cne $lines[2]){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'.')}
-            if(-not @(Get-ChildItem -LiteralPath $suite -Force).Count){[IO.Directory]::Delete($suite)}
+            $left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name)
+            if($left.Count){throw ($suite+' holds '+($left -join ', ')+', which run '+$file.Name+' did not make, so the check kept it and '+$file.FullName+'.')}
+            [IO.Directory]::Delete($suite)
         }
         $file.Delete()
     }
@@ -120,21 +128,23 @@ try{
     $step=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempStep')
     try{$stepOwned=$step.WaitOne(0)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
     if(-not $stepOwned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
+    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside}
+    $null=Test-RooIndustriesStandInAccount
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         $null=[IO.Directory]::CreateDirectory($record,$security)
         Assert-Journal $record
-        [IO.File]::WriteAllText((Join-Path $record $id),'')
+        Save-RooIndustriesFile (Join-Path $record $id) ''
         $recorded=$true
     }
     $outIdentity=New-RooIndustriesOwnedFolder $out $adminOnly
-    if($recorded){[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity)}
+    if($recorded){Save-RooIndustriesFile (Join-Path $record $id) $outIdentity}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
     if($owned){Complete-Runs}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
             Assert-Aside
             $planted=-not(Get-RooIndustriesItemIdentity $suite)
-            if($planted){[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity+"`nplanted");$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity+"`nplanted`n"+$plantedIdentity)}
+            if($planted){Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted");$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted`n"+$plantedIdentity)}
             try{
                 $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
                 [IO.File]::WriteAllText($marker,$id)
@@ -170,7 +180,10 @@ try{
                     try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
                     try{
                         if((Test-Path -LiteralPath $marker -PathType Leaf) -and [IO.File]::ReadAllText($marker) -ceq $id){[IO.File]::Delete($marker)}
-                        if($planted -and (Get-RooIndustriesItemIdentity $suite)){if($plantedIdentity -and (Get-RooIndustriesItemIdentity $suite) -ceq $plantedIdentity){[IO.Directory]::Delete($suite)}else{$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}}
+                        if($planted -and (Get-RooIndustriesItemIdentity $suite)){
+                            if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
+                            else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}
+                        }
                     }catch{$problems.Add($_.Exception.Message)}
                 }else{$problems.Add('This run could not take the step back from the halt run, so the next start removes what the kill test left once the halt run ends.')}
             }
@@ -180,12 +193,12 @@ try{
     $null=[IO.Directory]::CreateDirectory($journal,$security)
     Assert-Journal
     $journaled=$true
-    [IO.File]::WriteAllText((Join-Path $journal 'out'),$outIdentity)
-    [IO.File]::WriteAllText((Join-Path $journal 'id'),$id)
+    Save-RooIndustriesFile (Join-Path $journal 'out') $outIdentity
+    Save-RooIndustriesFile (Join-Path $journal 'id') $id
     if(Test-Path -LiteralPath $suite){
         Assert-Aside
-        [IO.File]::WriteAllText((Join-Path $journal 'sddl'),(Get-Acl -LiteralPath $suite).Sddl)
-        [IO.File]::WriteAllText((Join-Path $journal 'aside'),(Get-RooIndustriesItemIdentity $suite))
+        Save-RooIndustriesFile (Join-Path $journal 'sddl') (Get-Acl -LiteralPath $suite).Sddl
+        Save-RooIndustriesFile (Join-Path $journal 'aside') (Get-RooIndustriesItemIdentity $suite)
         [IO.File]::WriteAllText((Join-Path $suite ('wide-temp-check-'+$id+'.aside')),$id)
         try{[IO.Directory]::Move($suite,$aside)}catch{throw ('The shared helper folder '+$suite+' could not be moved aside to '+$aside+': '+$_.Exception.Message)}
     }

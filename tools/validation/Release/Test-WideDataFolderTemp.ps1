@@ -17,12 +17,16 @@ $result=Join-Path $OutDir 'helper.json'
 $shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$null
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
-function Save-Entry([string]$Name,[string[]]$Lines){[IO.File]::WriteAllText((Join-Path $Journal $Name),($Lines -join "`n"))}
+function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join-Path $Journal $Name) ($Lines -join "`n")}
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
+function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
-    $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or (-not $Recover -and $entry[2] -ceq 'started' -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
-    Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''})
+    $entry=@(Read-Entry 'claimed');$adopt=-not $Recover -and $entry[2] -ceq 'started'
+    $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
+    if(-not $now -or ($adopt -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
+    $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
+    if(-not $nowTemp -or ($adopt -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
+    Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''}),$keptTemp
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
 function Invoke-Helper($Case){
@@ -38,14 +42,22 @@ function Invoke-Helper($Case){
 function New-Level([string]$Path,[string]$Sddl){if(Get-RooIndustriesItemIdentity $Path){throw ($Path+' already exists, so the check did not adopt it.')};$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);$null=[IO.Directory]::CreateDirectory($Path,$security)}
 function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scripting.FileSystemObject;try{$fso.GetFolder($A).ShortPath -eq $fso.GetFolder($B).ShortPath}catch{$false}}
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
+function Remove-Unfollowed([string]$Path){
+    $attributes=[IO.File]::GetAttributes($Path)
+    if(-not($attributes -band [IO.FileAttributes]::Directory)){[IO.File]::Delete($Path)}elseif($attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($Path)}else{[IO.Directory]::Delete($Path,$true)}
+}
 function Clear-Shared{
     Save-Claimed
-    $now=Get-RooIndustriesItemIdentity $sharedRoot
-    if($now -cne @(Read-Entry 'claimed')[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
-    if($now){
-        $attributes=[IO.File]::GetAttributes($sharedRoot)
-        if(-not($attributes -band [IO.FileAttributes]::Directory)){[IO.File]::Delete($sharedRoot)}elseif($attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($sharedRoot)}else{[IO.Directory]::Delete($sharedRoot,$true)}
-    }
+    $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot
+    if($now -cne $entry[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
+    if($now -and (Test-PlainShared)){
+        $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object Name -ne (Split-Path $shared -Leaf)|ForEach-Object Name)
+        if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'.')}
+        $temp=Get-RooIndustriesItemIdentity $shared
+        if($temp -cne $entry[3]){throw ($shared+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
+        if($temp){Remove-Unfollowed $shared}
+        [IO.Directory]::Delete($sharedRoot)
+    }elseif($now){Remove-Unfollowed $sharedRoot}
     Save-Claimed
 }
 function Remove-Owned([string]$Name,[string]$Path,[string]$Label){
@@ -131,12 +143,12 @@ if($Recover){
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
     exit 0
 }
-if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
-Save-Entry 'fixture' $fixture
-New-Item -ItemType Directory -Path $work,$fixture|Out-Null
-Save-Entry 'fixture' $fixture,(Get-RooIndustriesItemIdentity $fixture)
-[IO.File]::WriteAllText((Join-Path $fixture 'roo-industries-fixture.marker'),$id)
 try{
+    if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
+    if(@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'|Where-Object {Test-Path -LiteralPath (Join-Path $_ '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1')}).Count){throw 'Roo Industries Optimization Suite is installed here and can create the shared helper folder while the check runs; run the check on a PC without it.'}
+    $standIn=Test-RooIndustriesStandInAccount
+    if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){throw ('HKLM\'+$registryRoot+' already exists, so the check did not adopt it.')}
+    New-Item -ItemType Directory -Path $work|Out-Null
     [IO.File]::WriteAllText((Join-Path $work 'WideDataFolderTemp.csproj'),'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><ProjectReference Include="'+(Join-Path $Source 'backend\native\Optimizer.Core\Optimizer.Core.csproj')+'" /></ItemGroup></Project>')
     [IO.File]::WriteAllText((Join-Path $work 'Program.cs'),@'
 using System.Diagnostics;
@@ -176,10 +188,12 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     $null=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') '-' $result 'path'
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
-    if(@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'|Where-Object {Test-Path -LiteralPath (Join-Path $_ '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1')}).Count){throw 'Roo Industries Optimization Suite is installed here and can create the shared helper folder while the check runs; run the check on a PC without it.'}
     if(Get-RooIndustriesItemIdentity $sharedRoot){throw 'The shared helper folder already exists; the check does not reuse it.'}
+    Save-Entry 'fixture' $fixture
+    New-Item -ItemType Directory -Path $fixture|Out-Null
+    Save-Entry 'fixture' $fixture,(Get-RooIndustriesItemIdentity $fixture)
+    [IO.File]::WriteAllText((Join-Path $fixture 'roo-industries-fixture.marker'),$id)
     Save-Entry 'claimed' $shared,'';$claimed=$true
-    if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){throw ('HKLM\'+$registryRoot+' already exists, so the check did not adopt it.')}
     $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($registryRoot);try{$key.SetValue('RooIndustriesFixtureRun',$id)}finally{$key.Dispose()}
     foreach($case in $cases){
         $run=Invoke-Helper $case
@@ -301,7 +315,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         @{expect='refused';name='a linked shared temp folder';prepare={New-Level $sharedRoot $adminOnly;$null=cmd /c mklink /J $shared $linkTarget};after={-not @(Get-ChildItem -LiteralPath $linkTarget -Force).Count}}
         @{expect='refused';name='a regular file named RooIndustriesOptimizationSuite';prepare={$file=[IO.File]::Open($sharedRoot,'CreateNew');try{$file.Write([Text.Encoding]::ASCII.GetBytes($id),0,$id.Length)}finally{$file.Dispose()}};after={[IO.File]::ReadAllText($sharedRoot) -ceq $id}}
         @{expect='accepted';name='a shared temp folder owned by TrustedInstaller and open only to administrators, SYSTEM and TrustedInstaller';prepare={New-Level $shared ($adminOnly+'(A;OICI;FA;;;'+$trustedInstaller+')');Set-Owner $shared $trustedInstaller}}
-        @{expect='refused';name='a shared temp folder owned by the Users group';prepare={New-Level $shared $adminOnly;Set-Owner $shared 'S-1-5-32-545'}}
+        @{expect='refused';name='a shared temp folder owned by the Users group';prepare={New-Level $shared $adminOnly;Save-Claimed;Set-Owner $shared 'S-1-5-32-545'}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder owned by the Users group';prepare={New-Level $shared $adminOnly;Save-Claimed;Set-Owner $sharedRoot 'S-1-5-32-545'}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder standard users can delete';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200a9;;;BU)(A;;SD;;;BU)');New-Level $shared $adminOnly}}
         @{expect='refused';name='a RooIndustriesOptimizationSuite folder whose children standard users can delete';prepare={New-Level $sharedRoot ($adminOnly+'(A;;0x1200e9;;;BU)');New-Level $shared $adminOnly}}
@@ -345,40 +359,31 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     Clear-Shared
     Check ($linked -and (Test-Path -LiteralPath (Join-Path $canary 'kept')) -and -not(Test-Path -LiteralPath $sharedRoot)) 'The check deletes a junction inside the shared temp folder without following it'
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $policy=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
-    $who=$me;$guard=$null
-    if($policy.EnableLUA -eq 0 -or ($me.EndsWith('-500') -and $policy.FilterAdministratorToken -ne 1)){
-        $guard=try{Assert-RooIndustriesDisposableMachine;$null}catch{$_.Exception.Message}
-        if($guard){Check $false $limited ('Windows gives '+$me+' no non-elevated token here (UAC is off, or it is the built-in Administrator without Admin Approval Mode), and the check creates a temporary standard account to stand in for it only on a disposable machine. '+$guard)}
-        else{
-            $random=[byte[]]::new(32)
-            $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
-            try{$rng.GetBytes($random)}finally{$rng.Dispose()}
-            $password=ConvertTo-SecureString ('Wt!3'+[Convert]::ToBase64String($random)) -AsPlainText -Force
-            [Array]::Clear($random,0,$random.Length)
-            Save-Entry 'account' $accountName
-            $account=New-LocalUser -Name $accountName -Password $password
-            Save-Entry 'account' $accountName,$account.SID.Value
-            $users=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
-            if(-not(Get-LocalGroupMember -SID $users|Where-Object {$_.SID -eq $account.SID})){Add-LocalGroupMember -SID $users -Member $account}
-            $who=$account.SID.Value
-            $limited+=' (shown with the temporary standard account '+$accountName+', because Windows gives '+$me+' no non-elevated token here)'
-        }
-    }
-    if(-not$guard){
-        if($account){
-            $userOut=Join-Path $task 'standard-account'
-            New-Level $userOut ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;'+$who+')')
-            $run=Invoke-AsTask $null $userOut $accountName $password
-            $userProfile=[string]@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$who+"'")|ForEach-Object LocalPath)[0]
-            Save-Entry 'account' $accountName,$who,$userProfile
-            $ownTemp=Join-Path $userProfile 'AppData\Local\Temp'
-            $own=Test-SameFolder $run.temp $ownTemp
-            $run.text+=' profileTemp='+$ownTemp
-        }else{$run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) $fixture;$own=$true}
-        Check ($run.user -eq $who -and $run.temp -and $own -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and (Test-SameFolder $run.cs.temp $run.temp) -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) $limited $run.text
-    }
+    $who=$me
+    if($standIn){
+        $random=[byte[]]::new(32)
+        $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+        try{$rng.GetBytes($random)}finally{$rng.Dispose()}
+        $password=ConvertTo-SecureString ('Wt!3'+[Convert]::ToBase64String($random)) -AsPlainText -Force
+        [Array]::Clear($random,0,$random.Length)
+        Save-Entry 'account' $accountName
+        $account=New-LocalUser -Name $accountName -Password $password
+        Save-Entry 'account' $accountName,$account.SID.Value
+        $users=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+        if(-not(Get-LocalGroupMember -SID $users|Where-Object {$_.SID -eq $account.SID})){Add-LocalGroupMember -SID $users -Member $account}
+        $who=$account.SID.Value
+        $limited+=' (shown with the temporary standard account '+$accountName+', because Windows gives '+$me+' no non-elevated token here)'
+        $userOut=Join-Path $task 'standard-account'
+        New-Level $userOut ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;'+$who+')')
+        $run=Invoke-AsTask $null $userOut $accountName $password
+        $userProfile=[string]@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$who+"'")|ForEach-Object LocalPath)[0]
+        Save-Entry 'account' $accountName,$who,$userProfile
+        $ownTemp=Join-Path $userProfile 'AppData\Local\Temp'
+        $own=Test-SameFolder $run.temp $ownTemp
+        $run.text+=' profileTemp='+$ownTemp
+    }else{$run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) $fixture;$own=$true}
+    Check ($run.user -eq $who -and $run.temp -and $own -and $run.ps.exit -eq 0 -and $run.ps.temp -eq $run.temp -and $run.cs.exit -eq 0 -and (Test-SameFolder $run.cs.temp $run.temp) -and -not $run.cs.refused -and -not(Test-Path -LiteralPath $sharedRoot)) $limited $run.text
     Clear-Shared
     $run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) $task -Halt:([bool]$env:ROO_INDUSTRIES_WIDE_TEMP_HALT)
     Check ($run.user -eq 'S-1-5-18' -and (Verdict $run.ps) -eq 'accepted' -and $run.cs.refused -ceq 'The app could not use this Windows user''s AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app''s install folder.') 'A helper the PowerShell launcher starts as SYSTEM gets the shared temp folder, and the C# launcher, which no SYSTEM process uses, refuses SYSTEM''s profile before it picks a temp folder' $run.text
