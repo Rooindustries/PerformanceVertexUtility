@@ -110,6 +110,7 @@ static class CleanupUndoChecks
             var calls = 0;
             var armed = false;
             Dictionary<string, byte[]>? snapshot = null;
+            var backups = new List<FileStream>();
             string Of(string label)
             {
                 var folder = Path.Combine(runRoot, "Roo Industries Undo " + label);
@@ -134,7 +135,10 @@ static class CleanupUndoChecks
                 }
                 if (point.Mode.StartsWith("insert", StringComparison.Ordinal)) File.WriteAllText(unreviewed, Stranger);
                 if (point.Mode.EndsWith("stop", StringComparison.Ordinal)) snapshot = Snapshot(folders);
-                if (point.Mode == "stop") throw new IOException("The app stopped here.");
+                if (point.Mode != "stop") return;
+                foreach (var path in snapshot!.Keys.Where(path => Path.GetFileName(path).StartsWith("file-backup-", StringComparison.Ordinal)))
+                    backups.Add(File.OpenRead(path));
+                throw new IOException("The app stopped here.");
             }
             ApplicationCleanup App(string appId) => new(() =>
             {
@@ -216,7 +220,9 @@ static class CleanupUndoChecks
                 }
                 if (layout != OneApp) CleanupBatch.Preview(batchPath, parts.Values.ToArray());
                 armed = true;
-                var stopped = Apply();
+                string stopped;
+                try { stopped = Apply(); }
+                finally { foreach (var backup in backups) backup.Dispose(); }
                 armed = false;
                 if (point.Mode == "refuse" && point.Call > 0)
                 {

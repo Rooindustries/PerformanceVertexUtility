@@ -105,6 +105,55 @@ static class FileChecks
             check(resumed.Status == "restored" && File.ReadAllText(Path.Combine(partialRoot, "second.txt")) == "second original" && File.ReadAllText(firstFile) == "first original" && resumed.Entries.Single(entry => entry.Original.Directory).DirectoryMetadataRestored,
                 "Retry uses the recorded directory identity and finalizes metadata after all child data is restored");
 
+#if GOVERNOR_TEST_HOOKS
+            foreach (var cut in new[] { "held", "reserved", "replaced" })
+            {
+                var target = Path.Combine(root, cut + ".txt");
+                File.WriteAllText(target, "reviewed");
+                var review = Path.Combine(reviews, cut + "-review.json");
+                var journal = Path.Combine(operations, cut + "-journal.json");
+                OperationFiles.Write(review, engine.Preview(authority.AppId, identityHash, [target], true));
+                var hash = OperationFiles.HashFile(review);
+                FileStream? held = null;
+                string? backup = null;
+                byte[]? checkpointBytes = null;
+                OperationFiles.Writing = (path, bytes) =>
+                {
+                    if (path != journal || backup is not null) return;
+                    var saved = OperationFiles.Deserialize<FileCleanupJournal>(bytes);
+                    var entry = saved.Entries.Single();
+                    if (cut == "held" && entry.BackupHash is null || cut == "replaced" && saved.Status != "deleting") return;
+                    backup = entry.BackupPath;
+                    checkpointBytes = cut == "reserved" ? bytes : File.ReadAllBytes(path);
+                    if (cut == "held") held = File.OpenRead(backup);
+                    else
+                    {
+                        if (cut == "replaced") File.Move(backup, backup + ".old");
+                        File.WriteAllText(backup, "other");
+                    }
+                    if (cut != "reserved") throw new IOException("Interrupted backup");
+                };
+                try
+                {
+                    var stopped = engine.Apply(review, hash, journal);
+                    OperationFiles.WriteBytes(journal, checkpointBytes!);
+                    var retry = engine.Apply(review, hash, journal);
+                    var undo = engine.Restore(journal);
+                    var recorded = OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single();
+                    check(stopped.Status == "needsReconciliation" && retry.Status == "needsReconciliation" && undo.Status == "needsReconciliation" &&
+                        backup is not null && recorded.BackupPath == backup && recorded.Error?.Contains(backup) == true && File.ReadAllText(target) == "reviewed" &&
+                        (cut == "held" ? held!.Length > 0 && File.Exists(backup) : File.ReadAllText(backup) == "other"),
+                        "Retry and undo keep the " + cut + " backup path and leave unrelated files alone");
+                }
+                finally { OperationFiles.Writing = null; held?.Dispose(); }
+                if (cut != "held" && File.Exists(backup)) File.Move(backup, backup + ".other");
+                if (cut == "replaced") File.Move(backup + ".old", backup!);
+                var settled = engine.Restore(journal);
+                check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single().BackupHash is null,
+                    "Undo finishes retiring the " + cut + " backup once the path is clear");
+            }
+#endif
+
             var checkpointRoot = Path.Combine(root, "Creation checkpoint");
             Directory.CreateDirectory(checkpointRoot);
             File.WriteAllText(Path.Combine(checkpointRoot, "data.txt"), "checkpoint data");

@@ -40,9 +40,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         using var lease = OperationFiles.Lock(journalPath);
         var saved = OperationFiles.WriteStarted<FileCleanupJournal>(journalPath) ? ReadJournal(journalPath, reviewHash) : null;
         if (saved is not null) RetireVerificationCopies(journalPath, saved);
-        if (saved?.Status == "applied")
+        if (saved?.Status is "applied" or "restored")
         {
-            Settle(saved);
+            if (saved.Status == "applied") Settle(saved);
             Save(journalPath, saved);
             return saved;
         }
@@ -87,7 +87,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 #if GOVERNOR_TEST_HOOKS
                 BackingUp?.Invoke(entry.BackupPath);
 #endif
-                try { source.Backup(entry.BackupPath); }
+                try { source.Backup(entry.BackupPath, identity => { entry.BackupIdentity = identity; Commit(); }); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { at = null; throw; }
                 at = null;
                 entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
@@ -148,11 +148,19 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         using var lease = OperationFiles.Lock(journalPath);
         var journal = ReadJournal(journalPath);
         currentAuthority().Verify(journal.Preview.AppId, journal.Preview.ProviderIdentityHash);
-        var retirementOnly = journal.Status == "restored" && journal.VerificationCopies is not null;
+        var retirementOnly = journal.Status == "restored" && (journal.VerificationCopies is not null || Preparing(journal));
         var retired = RetireVerificationCopies(journalPath, journal);
-        if (retirementOnly || journal.Entries.All(entry => entry.Status is "pending" or "backedUp"))
+        if (retirementOnly)
         {
             if (retired) Save(journalPath, journal);
+            return journal;
+        }
+        if (Preparing(journal))
+        {
+            var started = journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null);
+            var complete = DropBackups(journal);
+            if (complete && started) journal.Status = "restored";
+            if (retired || started || !complete) Save(journalPath, journal);
             return journal;
         }
         var conflicts = false;
@@ -288,14 +296,24 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static string Named(FileBackupEntry entry, Exception error) =>
         new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore, StoppedAt }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + Plain(error);
 
+    private static bool Preparing(FileCleanupJournal journal) =>
+        journal.Entries.All(entry => entry.Status is "pending" or "backedUp" or "retiring");
+
     private static bool DropBackups(FileCleanupJournal journal)
     {
-        if (!journal.Entries.All(entry => entry.Status is "pending" or "backedUp")) return false;
+        if (!Preparing(journal)) return false;
         foreach (var entry in journal.Entries)
         {
-            try { File.Delete(entry.BackupPath); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
-            if (File.Exists(entry.BackupPath)) continue;
+            try { FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity); }
+            catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                entry.Status = "retiring";
+                entry.Error = StoppedAt + entry.BackupPath + ": " + Plain(error);
+                journal.Status = "needsReconciliation";
+                continue;
+            }
+            if (entry.Status == "retiring") entry.Error = null;
+            entry.BackupIdentity = null;
             entry.BackupHash = null;
             entry.Status = "pending";
         }
@@ -488,13 +506,18 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         var original = OperationFiles.Read<FileCleanupPreview>(journal.PreviewPath, journal.ReviewHash);
         if (JsonSerializer.Serialize(original, OperationFiles.Json) != JsonSerializer.Serialize(journal.Preview, OperationFiles.Json) || journal.Entries.Count != original.Files.Length)
             throw new InvalidDataException("The recovery journal does not match the reviewed files.");
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
         var reviewedFiles = original.Files.ToDictionary(file => file.Path, StringComparer.Ordinal);
         foreach (var entry in journal.Entries)
         {
-            if (entry.Status is not ("pending" or "backedUp" or "deleteIntent" or "deleted" or "restoreIntent" or "restored"))
+            if (entry.Status is not ("pending" or "backedUp" or "retiring" or "deleteIntent" or "deleted" or "restoreIntent" or "restored"))
                 throw new InvalidDataException("Unknown file recovery state.");
             if (!reviewedFiles.Remove(entry.Original.Path, out var reviewed) || JsonSerializer.Serialize(reviewed, OperationFiles.Json) != JsonSerializer.Serialize(entry.Original, OperationFiles.Json))
                 throw new InvalidDataException("A recovery entry changed its original file binding.");
+            var name = Path.GetFileName(entry.BackupPath);
+            if (!string.Equals(Path.GetDirectoryName(entry.BackupPath), directory, StringComparison.OrdinalIgnoreCase) ||
+                !name.StartsWith("file-backup-", StringComparison.Ordinal) || !Guid.TryParseExact(name["file-backup-".Length..], "N", out _))
+                throw new InvalidDataException("The backup path is outside its cleanup journal folder.");
             if (original.Roots.Any(root => Within(entry.BackupPath, root))) throw new InvalidDataException("Backup data overlaps a deletion target.");
             if (entry.RestoreStagingPath is not null && (!string.Equals(Path.GetDirectoryName(entry.RestoreStagingPath), Path.GetDirectoryName(entry.Original.Path), StringComparison.OrdinalIgnoreCase) ||
                 !BrandCompatibility.IsRestoreStage(Path.GetFileName(entry.RestoreStagingPath))))

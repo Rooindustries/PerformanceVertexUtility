@@ -195,12 +195,13 @@ public sealed class FileLease : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    public void Backup(string destination)
+    internal void Backup(string destination, Action<FileIdentity> created)
     {
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(destination);
 #endif
-        using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        created(Identity(output.SafeFileHandle));
         var bytes = new byte[65536];
         IntPtr context = IntPtr.Zero;
         try
@@ -298,6 +299,21 @@ public sealed class FileLease : IDisposable
     {
         using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize, 7, 1, 0x00200020);
         return Identity(entry);
+    });
+
+    internal static void DeleteBackup(string path, FileIdentity? expected) => Walk(path, (parent, name) =>
+    {
+        SafeFileHandle file;
+        try { file = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 1, 1, 0x00200060); }
+        catch (Win32Exception error) when (error.NativeErrorCode == 2) { return true; }
+        using (file)
+        {
+            if (expected is null || Identity(file) != expected)
+                throw new InvalidDataException("Another file occupies the backup path. It was left untouched.");
+            MarkDeleted(file);
+        }
+        RequireGone(parent, name);
+        return true;
     });
 
     public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
