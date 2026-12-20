@@ -51,7 +51,13 @@ function Complete-Journal{
         if(Test-Path -LiteralPath $runAside){
             if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move one of them away, then delete '+$journal+'.')}
             try{[IO.Directory]::Move($runAside,$suite)}catch{throw ('The shared helper folder was not put back from '+$runAside+' to '+$suite+': '+$_.Exception.Message)}
-            if(-not(Test-Path -LiteralPath $sddlFile) -or (Get-Acl -LiteralPath $suite).Sddl -cne [IO.File]::ReadAllText($sddlFile)){$problems.Add('The shared helper folder was put back from '+$runAside+' to '+$suite+', but its permissions no longer match the ones it had before the check'+$(if(Test-Path -LiteralPath $sddlFile){', which were '+[IO.File]::ReadAllText($sddlFile)})+'.')}
+        }
+        if((Test-Path -LiteralPath $sddlFile) -and (Test-Path -LiteralPath $suite)){
+            $sddl=[IO.File]::ReadAllText($sddlFile)
+            if((Get-Acl -LiteralPath $suite).Sddl -cne $sddl){
+                try{$acl=Get-Acl -LiteralPath $suite;$acl.SetSecurityDescriptorSddlForm($sddl);Set-Acl -LiteralPath $suite -AclObject $acl}catch{throw ('The permissions of '+$suite+' were not put back to '+$sddl+': '+$_.Exception.Message+' The check kept '+$journal+'.')}
+                if((Get-Acl -LiteralPath $suite).Sddl -cne $sddl){throw ('The permissions of '+$suite+' still differ from '+$sddl+', so the check kept '+$journal+'.')}
+            }
         }
     }
     Remove-Item -LiteralPath $journal -Recurse -Force

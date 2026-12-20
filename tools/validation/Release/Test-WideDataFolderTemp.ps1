@@ -72,12 +72,15 @@ function Remove-Run{
 }
 if($Recover){
     if(Test-Path -LiteralPath $claimedFile){$shared=[IO.File]::ReadAllText($claimedFile);if($shared){$sharedRoot=Split-Path $shared;$claimed=$true}}
+    $fixtureFile=Join-Path $Journal 'fixture'
+    if(Test-Path -LiteralPath $fixtureFile){$fixture=[IO.File]::ReadAllText($fixtureFile);if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id)){throw ($fixtureFile+' does not name this run''s data folder, so the check changed nothing.')}}
     $account=@(Get-LocalUser|Where-Object Name -eq $accountName)[0];$made=[datetime]::MinValue
     Remove-Run
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
     exit 0
 }
 if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
+[IO.File]::WriteAllText((Join-Path $Journal 'fixture'),$fixture)
 New-Item -ItemType Directory -Path $work,$fixture|Out-Null
 [IO.File]::WriteAllText((Join-Path $fixture 'roo-industries-fixture.marker'),$id)
 try{
