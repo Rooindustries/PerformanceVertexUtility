@@ -2,6 +2,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -107,12 +109,12 @@ suite_cases['suite-redaction-long-backslash-run'] = ('recovery-redaction', long_
 
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:
-    env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'ProgramFiles')}
+    env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'PROGRAMFILES')}
     for name, (content, expected) in cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
         if content is not None:
-            (evidence / 'setup-fallbacks.log').write_text(content)
+            (evidence / 'setup-fallbacks.log').write_text(content, newline='\n')
         result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'summary', '-Evidence', str(evidence), '-Expect', 'setup-fallbacks'], env=env, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         passed = result.returncode == expected
@@ -122,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
     for name, (content, expected) in summary_cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
-        (evidence / 'validators.log').write_text(content)
+        (evidence / 'validators.log').write_text(content, newline='\n')
         result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'summary', '-Evidence', str(evidence), '-Expect', 'validators'], env=env, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         shown = f'SKIP phase validators ran the check: optimizer-core exit 0 :: optimizer-core exit 0 in 208 s' in result.stdout and core_skip in result.stdout
@@ -197,15 +199,18 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         if not passed:
             failures.append(name)
     driver = runner.with_name('Run-FinalVerification.sh')
+    git = Path(os.environ.get('ProgramFiles', '')) / 'Git'
+    bash_env = {'PATH': os.pathsep.join((str(git / 'usr' / 'bin'), env['PATH']))} if os.name == 'nt' and (git / 'bin' / 'bash.exe').is_file() else {}
+    bash = str(git / 'bin' / 'bash.exe') if bash_env else 'bash'
     adapter = Path(scratch) / 'python-adapter'
-    adapter.write_text('#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec python3 "$@"\n')
+    adapter.write_text(f'#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n', newline='\n')
     adapter.chmod(0o700)
     for name, command, expected, extra in [('transport-failure', ['phase', 'summary'], 1, {}), ('unknown-start-phase', ['all'], 2, {'FROM': 'unknown'})]:
         out = Path(scratch) / name
         out.mkdir()
         (out / 'stage.json').write_text(json.dumps({'machine': 'FIXTURE-ONLY', 'stagingPath': 'C:\\fixture\\source', 'runRoot': 'C:\\fixture', 'manifestSha256': '0' * 64, 'frameId': '0' * 32}))
         mark = out / 'transport-reached'
-        result = subprocess.run(['bash', str(driver), *command], env=env | extra | {'OUT': str(out), 'HOST': 'fixture-only', 'MACHINE': 'FIXTURE-ONLY', 'PY': str(adapter), 'TRANSPORT_MARK': str(mark)}, text=True, capture_output=True)
+        result = subprocess.run([bash, driver.as_posix(), *command], env=env | bash_env | extra | {'OUT': out.as_posix(), 'HOST': 'fixture-only', 'MACHINE': 'FIXTURE-ONLY', 'PY': adapter.as_posix(), 'TRANSPORT_MARK': mark.as_posix()}, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         passed = result.returncode == expected and mark.exists() == (name == 'transport-failure')
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected}')
