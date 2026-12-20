@@ -265,6 +265,19 @@ end;
     }
 
     if($Scenario -in @('All','FolderDrive')){
+        $state=Join-Path $work 'state.json'
+        [IO.File]::WriteAllText($state,'[]')
+        (Get-Item -LiteralPath $state).IsReadOnly=$true
+        $net=Join-Path $env:SystemRoot 'System32\net.exe'
+        $swap='function global:'+$net+' { & net.exe @args; Remove-Item -LiteralPath $StatePath -Force }; function Start-Sleep { $null=New-Item -ItemType Directory -Path $StatePath }; '
+        try {
+            $run=Invoke-Setup 'displaced-state' 'Suspend' ($clm+$swap) $setup.Id
+            Check ($run.exit -ne 0 -and $run.log -match 'could not save' -and (Test-Path -LiteralPath $state -PathType Container) -and @(Get-ChildItem -LiteralPath $state -Force).Count -eq 0) 'Suspend refuses a directory replacing its state file during the access denied wait' ('exit='+$run.exit+' '+$run.log)
+        } finally {Remove-Item -LiteralPath $state -Recurse -Force}
+        $cmd=Join-Path $env:SystemRoot 'System32\cmd.exe'
+        $swap='function global:'+$cmd+' { & cmd.exe @args; if($env:RooIndustriesSetupMove -and $LASTEXITCODE -eq 0){Set-Content -LiteralPath $StatePath -Value "other"} }; '
+        $run=Invoke-Setup 'changed-state' 'Suspend' ($clm+$swap) $setup.Id
+        Check ($run.exit -ne 0 -and $run.log -match 'could not verify' -and (Get-Content -LiteralPath $state) -ceq 'other') 'Suspend reads back the exact state file before it can disable tasks' ('exit='+$run.exit+' '+$run.log)
         $fsutil=Join-Path $env:SystemRoot 'System32\fsutil.exe'
         foreach($case in @(@{name='localized';body='$global:LASTEXITCODE=0; ''C: - Lecteur fixe'''},@{name='unavailable';body='$global:LASTEXITCODE=1; ''Drive provider unavailable'''})){
             Register-FakeGovernor
