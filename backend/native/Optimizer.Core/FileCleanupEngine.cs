@@ -83,16 +83,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             foreach (var entry in journal.Entries.Where(entry => entry.Status == "pending"))
             {
                 at = entry;
+                void SaveBackup() { Commit(); at = entry; }
                 var source = held[entry.Original.Path];
 #if GOVERNOR_TEST_HOOKS
                 BackingUp?.Invoke(entry.BackupPath);
 #endif
-                try { source.Backup(entry.BackupPath, identity => { entry.BackupIdentity = identity; Commit(); }); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { at = null; throw; }
-                at = null;
-                entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
-                VerifyBackup(entry, journalPath, journal, Commit);
-                at = entry;
+                try
+                {
+                    source.Backup(entry.BackupPath, identity => { entry.BackupIdentity = identity; SaveBackup(); });
+                    entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
+                }
+                catch (Exception error) when (at is not null && error is IOException or UnauthorizedAccessException)
+                {
+                    throw new IOException(StoppedAt + entry.BackupPath + ": " + error.Message, error);
+                }
+                VerifyBackup(entry, journalPath, journal, SaveBackup);
                 if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
                 entry.Status = "backedUp";
                 Commit();
@@ -157,10 +162,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
         if (Preparing(journal))
         {
-            var started = journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null);
+            var started = retired || journal.VerificationCopies is not null ||
+                journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null);
             var complete = DropBackups(journal);
-            if (complete && started) journal.Status = "restored";
-            if (retired || started || !complete) Save(journalPath, journal);
+            if (complete && !started) return journal;
+            if (complete && journal.VerificationCopies is null)
+            {
+                journal.Status = "restored";
+                foreach (var entry in journal.Entries) entry.Error = null;
+            }
+            else journal.Status = "needsReconciliation";
+            Save(journalPath, journal);
             return journal;
         }
         var conflicts = false;
@@ -304,11 +316,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (!Preparing(journal)) return false;
         foreach (var entry in journal.Entries)
         {
-            try { FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity); }
+            try { FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash); }
             catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
             {
+                var reason = StoppedAt + entry.BackupPath + ": " + Plain(error);
+                entry.Error = entry.Status != "retiring" && entry.Error is not null ? entry.Error + Environment.NewLine + reason : reason;
                 entry.Status = "retiring";
-                entry.Error = StoppedAt + entry.BackupPath + ": " + Plain(error);
                 journal.Status = "needsReconciliation";
                 continue;
             }

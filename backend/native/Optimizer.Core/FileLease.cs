@@ -195,6 +195,9 @@ public sealed class FileLease : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? ReadingBackup { get; set; }
+#endif
     internal void Backup(string destination, Action<FileIdentity> created)
     {
 #if GOVERNOR_TEST_HOOKS
@@ -202,6 +205,9 @@ public sealed class FileLease : IDisposable
 #endif
         using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         created(Identity(output.SafeFileHandle));
+#if GOVERNOR_TEST_HOOKS
+        ReadingBackup?.Invoke(Path);
+#endif
         var bytes = new byte[65536];
         IntPtr context = IntPtr.Zero;
         try
@@ -301,20 +307,29 @@ public sealed class FileLease : IDisposable
         return Identity(entry);
     });
 
-    internal static void DeleteBackup(string path, FileIdentity? expected) => Walk(path, (parent, name) =>
+    internal static void DeleteBackup(string path, FileIdentity? expected, string? hash) => Walk(path, (parent, name) =>
     {
+        var access = ReadAttributes | Synchronize | Delete;
+        if (expected is null && hash is not null) access |= ReadData;
         SafeFileHandle file;
-        try { file = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 1, 1, 0x00200060); }
+        try { file = OpenRelative(parent, name, access, 1, 1, 0x00200060); }
         catch (Win32Exception error) when (error.NativeErrorCode == 2) { return true; }
         using (file)
         {
-            if (expected is null || Identity(file) != expected)
+            if (expected is null ? hash is null || !MatchesBackup(file, hash) : Identity(file) != expected)
                 throw new InvalidDataException("Another file occupies the backup path. It was left untouched.");
             MarkDeleted(file);
         }
         RequireGone(parent, name);
         return true;
     });
+
+    private static bool MatchesBackup(SafeFileHandle file, string hash)
+    {
+        RequireOrdinary(file);
+        return Standard(file).NumberOfLinks == 1 && !NativeFiles.HasExtraStreams(file) &&
+            !NativeFiles.HasExtendedAttributes(file) && StreamHash(file) == hash;
+    }
 
     public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
     {
@@ -588,6 +603,14 @@ public sealed class FileLease : IDisposable
         foreach (var ancestor in _ancestors.AsEnumerable().Reverse()) ancestor.Dispose();
     }
 
+    private static string StreamHash(SafeFileHandle source)
+    {
+        using var borrowed = new SafeFileHandle(source.DangerousGetHandle(), ownsHandle: false);
+        using var input = new FileStream(borrowed, FileAccess.Read);
+        input.Position = 0;
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+
     private FileStreamDigest[] ReadStreams(string canonical, bool directory)
     {
         var result = new List<FileStreamDigest>();
@@ -613,10 +636,7 @@ public sealed class FileLease : IDisposable
                     if (source.IsInvalid) { source.Dispose(); Fail("CreateFile(stream)"); }
                     _streams.Add(name, source);
                 }
-                using var borrowed = new SafeFileHandle(source.DangerousGetHandle(), ownsHandle: false);
-                using var input = new FileStream(borrowed, FileAccess.Read);
-                input.Position = 0;
-                result.Add(new(name, stream.Length, Convert.ToHexString(SHA256.HashData(input))));
+                result.Add(new(name, stream.Length, StreamHash(source)));
                 if (result.Count > 4096) throw new InvalidDataException("File contains too many streams to review.");
             } while (FindNextStream(find, out stream));
             var error = Marshal.GetLastWin32Error();

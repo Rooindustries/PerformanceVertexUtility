@@ -75,6 +75,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "child");
         ManyApps(check, 1, failAt: "leaf");
         ManyApps(check, 3, failAt: "copy");
+        ManyApps(check, 3, failAt: "read");
         ManyApps(check, 1, failAt: "before");
         ManyApps(check, 3, failAt: "final", excluded: true);
         ManyApps(check, 3, failAt: "held", excluded: true);
@@ -490,7 +491,13 @@ static class RelevantOwnerChecks
                 _ => null,
             };
 #if GOVERNOR_TEST_HOOKS
-            if (failAt is not (null or "undo" or "busy" or "child" or "leaf" or "copy")) OperationFiles.Writing = (_, bytes) =>
+            if (failAt == "read") FileLease.ReadingBackup = path =>
+            {
+                if (!path.EndsWith("settings.txt", StringComparison.Ordinal)) return;
+                failed = FileEntries().Single(entry => entry.Original.Path == path).BackupIdentity is not null;
+                throw new System.ComponentModel.Win32Exception(23, "BackupRead failed with Win32 23");
+            };
+            if (failAt is not (null or "undo" or "busy" or "child" or "leaf" or "copy" or "read")) OperationFiles.Writing = (_, bytes) =>
             {
                 if (refusals == 0 || System.Text.Json.Nodes.JsonNode.Parse(bytes) is not System.Text.Json.Nodes.JsonObject saved) return;
                 var status = (string?)saved["status"];
@@ -545,6 +552,7 @@ static class RelevantOwnerChecks
                 OperationFiles.Writing = null;
                 OperationFiles.Listing = null;
                 FileCleanupEngine.BackingUp = null;
+                FileLease.ReadingBackup = null;
 #endif
                 if (denied is not null) DenyCopy(denied, false);
             }
@@ -604,7 +612,7 @@ static class RelevantOwnerChecks
                 using (CreateFileW(recreated!, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) heldSettle = batch.Apply(batchPath, OperationFiles.HashFile(batchPath), journal);
             var keptChanged = changed is not null && File.Exists(changed) && File.ReadAllText(changed).EndsWith(" changed");
             var folders = Directory.GetDirectories(apps).Length;
-            var stale = failAt is "backup" or "delete" or "copy" or "child-intent" && FileEntries().Any(entry => entry.Error is not null);
+            var stale = failAt is "backup" or "delete" or "copy" or "read" or "child-intent" && FileEntries().Any(entry => entry.Error is not null);
             if (failAt is not null)
             {
                 gone = failAt == "leaf" ? !File.Exists(Path.Combine(apps, "Roo Industries Batch 0", "settings.txt")) : Directory.GetDirectories(apps).Length == 0;
@@ -815,13 +823,16 @@ static class RelevantOwnerChecks
             }
             if (failAt is not null)
             {
-                var bare = failAt == "copy"
-                    ? first?.Error is { Length: > 0 } copyError && copyKept && !copyError.Split(Environment.NewLine).Any(line => line.Contains(apps, StringComparison.OrdinalIgnoreCase) ||
-                        new[] { FileCleanupEngine.StoppedAt, FileCleanupEngine.RecheckFailed, FileCleanupEngine.ChangedAfterReview }.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal)))
-                    : first?.Error == "Access is denied.";
-                check(failed && applied.Status == "needsReconciliation" && bare && resumed.Status == "applied" && !stale && gone && mapsLeft == 0 && restored.Status == "restored" && back,
-                    "R-" + failAt + ": a batch whose " + (failAt == "copy" ? "backup copy can't be written" : "file journal save fails once " + (failAt == "backup" ? "during backup" : "after the first delete")) +
-                    " stops on the save without naming a reviewed file" + (failAt == "copy" ? " and deletes nothing" : "") + ", finishes when resumed with that stop cleared, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
+                var stop = failAt switch
+                {
+                    "read" => copyKept && first?.Error == FileCleanupEngine.StoppedAt + Path.Combine(apps, "Roo Industries Batch 0", "settings.txt") + ": " + new System.ComponentModel.Win32Exception(23).Message,
+                    "copy" => copyKept && first?.Error is { } error && !error.Contains(apps, StringComparison.OrdinalIgnoreCase) &&
+                        error.StartsWith(FileCleanupEngine.StoppedAt + Path.Combine(root, "reviews", "file-backup-"), StringComparison.Ordinal),
+                    _ => first?.Error == "Access is denied.",
+                };
+                check(failed && applied.Status == "needsReconciliation" && stop && resumed.Status == "applied" && !stale && gone && mapsLeft == 0 && restored.Status == "restored" && back,
+                    "R-" + failAt + ": a batch " + (failAt is "read" or "copy" ? "names the failed backup " + failAt + " and deletes nothing" : "reports the journal save failure without naming a reviewed file") +
+                    ", finishes when resumed with that stop cleared, removes every folder and fingerprint file, and Undo puts everything back: failed " + failed + ", first " + applied.Status +
                     ", resumed " + resumed.Status + ", stale stop " + stale + ", fingerprint files left " + mapsLeft + ", undo " + restored.Status + (first is null ? "" : ", first stop " + first.Error));
                 return;
             }

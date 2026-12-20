@@ -112,6 +112,30 @@ static class InheritedPermissionChecks
 #endif
                 check(Closed(before), "A standard account cannot open any file in operations for write before Apply of a ProgramData app folder: " + before);
                 check(Closed(after), "A standard account cannot open any file in operations for write after Apply of a ProgramData app folder: " + after);
+                foreach (var undo in new[] { false, true })
+                {
+                    var plan = engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true);
+                    var path = Path.Combine(operations, plan.OperationId + ".json");
+                    var saved = Path.Combine(operations, plan.OperationId + "-journal.json");
+                    OperationFiles.Write(path, plan);
+                    var entry = earlier.Entries.Single(item => item.Original.Path == file);
+                    var backup = Path.Combine(operations, "file-backup-" + Guid.NewGuid().ToString("N"));
+                    File.Copy(entry.BackupPath, backup);
+                    var old = entry with { Original = plan.Files.Single(), BackupPath = backup, Status = "backedUp" };
+                    OperationFiles.Write(saved, new EarlierJournal(1, path, OperationFiles.HashFile(path), plan, [old], "preparing", DateTime.UtcNow));
+                    if (undo)
+                    {
+                        File.WriteAllText(backup, "other");
+                        var blocked = engine.Apply(path, OperationFiles.HashFile(path), saved);
+                        var refused = engine.Restore(saved);
+                        check(blocked.Status == "needsReconciliation" && refused.Status == "needsReconciliation" && refused.Entries.Single().BackupHash == old.BackupHash &&
+                            File.ReadAllText(backup) == "other" && File.ReadAllText(file) == "inherited " + name, "Retry and Undo refuse a mismatched earlier backup and keep its record");
+                        File.Copy(entry.BackupPath, backup, true);
+                    }
+                    var retried = undo || engine.Apply(path, OperationFiles.HashFile(path), saved).Status == "applied" && !File.Exists(file);
+                    check(retried && engine.Restore(saved).Status == "restored" && !File.Exists(backup) && File.ReadAllText(file) == "inherited " + name,
+                        (undo ? "Undo after a mismatch" : "Retry then Undo") + " retires the earlier version's verified backup without an identity");
+                }
             }
         }
         finally
@@ -192,7 +216,7 @@ static class InheritedPermissionChecks
                 var again = Retry();
                 var pending = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
                 var kept = Directory.GetFileSystemEntries(operations, "*verify-*").Length;
-                var expected = restore ? File.ReadAllText(file) == name : pending.Status == "applied" && !Directory.Exists(app);
+                var expected = restore ? pending.Status == "needsReconciliation" && File.ReadAllText(file) == name : pending.Status == "applied" && !Directory.Exists(app);
                 check(expected && pending.SchemaVersion == 2 && pending.VerificationCopies?.Count == 1 && kept == 1 && again.Status == "needsReconciliation" && CleanupBatch.HasRestorableEntries(again) &&
                     Shown(again),
                     $"The {name} cleanup names the held copy and remains retryable after {(restore ? "Restore leaves the app intact" : "Apply removes the app")}: {again.Status}, copies {kept}, {again.Entries.Single().Error}");
@@ -203,6 +227,9 @@ static class InheritedPermissionChecks
                 check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && Shown(applied) && untouched,
                     "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
                 var settled = OperationFiles.Read<EarlierJournal>(files.JournalPath);
+                var recorded = OperationFiles.Read<ApplicationCleanupJournal>(Path.Combine(operations, "app.json"));
+                check(settled.Status == last.Status && settled.Entries.All(entry => entry.Error is null) && recorded.FileStatus == last.Status,
+                    $"After release the {name} cleanup records the same outcome throughout: batch {last.Status}, app files {recorded.FileStatus}, files {settled.Status}, errors {settled.Entries.Count(entry => entry.Error is not null)}");
                 check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == (restore ? "restored" : "applied") && rest.Length == 0 &&
                     settled.SchemaVersion == 1 && !File.ReadAllText(files.JournalPath).Contains("\"verificationCopies\"", StringComparison.Ordinal) &&
                     (restore ? File.ReadAllText(file) == name && !CleanupBatch.HasRestorableEntries(last) : !Directory.Exists(app)),
