@@ -27,7 +27,6 @@ function Get-Reasons{
     }
     catch{' and its result.json could not be read: '+$_.Exception.Message}
 }
-# ProgramData lets standard users create folders, so only an administrator-only journal is trusted.
 function Assert-Journal{
     $item=Get-Item -LiteralPath $journal -Force
     $acl=Get-Acl -LiteralPath $journal
@@ -47,10 +46,10 @@ function Complete-Journal{
         if($run -ne $id -and (Test-Path -LiteralPath $runOut)){Remove-Item -LiteralPath $runOut -Recurse -Force}
         $sddlFile=Join-Path $journal 'sddl'
         $runAside=$suite+'-wide-temp-check-'+$run
-        if((Test-Path -LiteralPath $sddlFile) -and (Test-Path -LiteralPath $runAside)){
+        if(Test-Path -LiteralPath $runAside){
             if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move one of them away, then delete '+$journal+'.')}
             try{[IO.Directory]::Move($runAside,$suite)}catch{throw ('The shared helper folder was not put back from '+$runAside+' to '+$suite+': '+$_.Exception.Message)}
-            if((Get-Acl -LiteralPath $suite).Sddl -cne [IO.File]::ReadAllText($sddlFile)){$problems.Add('The shared helper folder was put back from '+$runAside+' to '+$suite+', but its permissions no longer match the ones it had before the check.')}
+            if(-not(Test-Path -LiteralPath $sddlFile) -or (Get-Acl -LiteralPath $suite).Sddl -cne [IO.File]::ReadAllText($sddlFile)){$problems.Add('The shared helper folder was put back from '+$runAside+' to '+$suite+', but its permissions no longer match the ones it had before the check.')}
         }
     }
     Remove-Item -LiteralPath $journal -Recurse -Force
