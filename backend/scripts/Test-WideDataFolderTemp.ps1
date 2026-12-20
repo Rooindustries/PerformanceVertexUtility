@@ -45,6 +45,7 @@ function Assert-Aside{
     Assert-PlainSuite
     if(Test-Path -LiteralPath $suite){
         try{Assert-RooIndustriesDisposableMachine}catch{throw ('The shared helper folder '+$suite+' already exists. The check moves it aside only on a GitHub-hosted runner, a Depot runner or a booked test VM, so it changed nothing here.')}
+        if((Get-RooIndustriesItemOwner $suite) -notin 'S-1-5-32-544','S-1-5-18',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw ('The shared helper folder '+$suite+' is not owned by administrators, SYSTEM or this account, so the check did not move it aside and changed nothing.')}
         if(Test-Path -LiteralPath $aside){throw ('The shared helper folder '+$suite+' was not moved aside, because '+$aside+' already exists.')}
     }
 }
