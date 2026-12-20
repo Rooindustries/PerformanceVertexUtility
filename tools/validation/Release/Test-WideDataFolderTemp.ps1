@@ -191,7 +191,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     $null=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') '-' $result 'path'
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
-    if(Get-RooIndustriesItemIdentity $sharedRoot){throw 'The shared helper folder already exists; the check does not reuse it.'}
+    if(Get-RooIndustriesItemIdentity $sharedRoot){throw ('The shared helper folder '+$sharedRoot+' already exists, and the check does not reuse it. Move it away, then try again.')}
     Save-Entry 'fixture' $fixture
     New-Item -ItemType Directory -Path $fixture|Out-Null
     Save-Entry 'fixture' $fixture,(Get-RooIndustriesItemIdentity $fixture)

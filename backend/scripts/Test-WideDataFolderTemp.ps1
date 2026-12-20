@@ -80,7 +80,7 @@ function Complete-Journal{
         if(Get-RooIndustriesItemIdentity $runAside){
             $found=Join-Path $runAside $asideMarker
             if(-not $saved -or (Get-RooIndustriesItemIdentity $runAside) -cne $saved -or -not(Test-Path -LiteralPath $found -PathType Leaf) -or -not $run.StartsWith([IO.File]::ReadAllText($found),[StringComparison]::Ordinal)){throw ($runAside+' is not the folder run '+$run+' moved aside from '+$suite+', so the check kept both and '+$journal+'.')}
-            if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move one of them away, then delete '+$journal+'.')}
+            if(Test-Path -LiteralPath $suite){throw ('Something recreated '+$suite+' while the original shared helper folder was at '+$runAside+', so both were kept. Move '+$suite+' away, then try again to put the original back.')}
             try{[IO.Directory]::Move($runAside,$suite)}catch{throw ('The shared helper folder was not put back from '+$runAside+' to '+$suite+': '+$_.Exception.Message)}
         }
         if($saved -and (Get-RooIndustriesItemIdentity $suite) -ceq $saved){
@@ -130,11 +130,11 @@ try{
     $step=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempStep')
     try{$stepOwned=$step.WaitOne(0)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
     if(-not $stepOwned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
-    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside;$null=Test-RooIndustriesStandInAccount}
+    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside}
+    try{$null=Test-RooIndustriesStandInAccount}catch{throw ($_.Exception.Message+$(if(Test-Path -LiteralPath $journal){' An earlier run left '+$journal+'. Run the check again with UAC on, or on a disposable machine, to put back what that run changed.'}))}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
     if($owned){Complete-Runs}
     Assert-Aside
-    $null=Test-RooIndustriesStandInAccount
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         $null=[IO.Directory]::CreateDirectory($record,$security)
         Assert-Journal $record
@@ -216,7 +216,7 @@ try{
 catch{$problems.Add($_.Exception.Message)}
 finally{
     if($journaled -and -not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
-    try{if($outIdentity -and (Get-RooIndustriesItemIdentity $out) -ceq $outIdentity){[IO.Directory]::Delete($out,$true)}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
+    try{if($outIdentity -and (Get-RooIndustriesItemIdentity $out)){if((Get-RooIndustriesItemIdentity $out) -ceq $outIdentity){[IO.Directory]::Delete($out,$true)}else{$problems.Add($out+' is not the folder this run made, so the check kept it. Delete it if nothing else made it.')}}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
     if($recorded -and $stepOwned -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out) -and -not($planted -and (Get-RooIndustriesItemIdentity $suite))){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
     if($stepOwned){$step.ReleaseMutex()}
     if($owned){$lock.ReleaseMutex()}
