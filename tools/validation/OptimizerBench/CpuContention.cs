@@ -180,7 +180,7 @@ static class CpuContention
                                 throw new TimeoutException("The worker did not stop and restore its fixture in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
                             }
                             if (worker.ExitCode != 0 || store.Status().State?.Status != "stopped")
-                                throw new InvalidOperationException("Worker recovery was incomplete: " + workerOutput!.GetAwaiter().GetResult() + workerErrors!.GetAwaiter().GetResult());
+                                throw new InvalidOperationException("Worker recovery was incomplete: " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
                         }
                         if (reference is not null)
                         {

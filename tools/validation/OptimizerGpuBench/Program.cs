@@ -134,7 +134,7 @@ static class GpuMeasurement
                                 throw new TimeoutException("GPU policy worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
                             }
                             if (worker.ExitCode != 0 || store.Status().State?.Status != "stopped")
-                                throw new InvalidOperationException("GPU policy recovery was incomplete: " + workerOutput!.GetAwaiter().GetResult() + workerErrors!.GetAwaiter().GetResult());
+                                throw new InvalidOperationException("GPU policy recovery was incomplete: " + (Task.WaitAll([workerOutput!, workerErrors!], 10000) ? workerOutput!.Result + " " + workerErrors!.Result : "its output stayed open for 10 s"));
                         }
                         if (GpuPriority.Read(foreground) != 2 || GpuPriority.Read(background) != 2) throw new InvalidOperationException("Original GPU priorities were not restored before exit.");
                         trials.Add(new { block, enabled, foregroundPriority = 2, backgroundPriority = enabled ? 1 : 2, restoredPriority = 2,
