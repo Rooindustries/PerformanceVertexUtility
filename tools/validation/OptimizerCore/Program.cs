@@ -127,7 +127,14 @@ if (args is ["--data-folder", .. var scenarios])
     return;
 }
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
-if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
+string? refusing = null, shortNames = null;
+if (args is ["--files" or "--cleanup" or "--cleanup-undo", "--refusing-volume", var records, var aliases])
+{
+    refusing = Path.Combine(records, Guid.NewGuid().ToString("N"));
+    shortNames = Path.Combine(aliases, Guid.NewGuid().ToString("N"));
+    args = [args[0]];
+}
+if (args is ["--files"]) { FileChecks.Run(Check, refusing); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
 if (args is ["--policies"])
 {
@@ -152,9 +159,9 @@ if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
 if (args is ["--path-spelling-probe", .. var spellingPaths]) { PathSpellingChecks.ProtectedProbe(spellingPaths); return; }
 if (args is ["--path-spelling"]) { PathSpellingChecks.Run(Check); return; }
 if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChecks.Run(Check, publishedScenarios); return; }
-if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); InheritedPermissionChecks.Run(Check); ExclusionChecks.Run(Check); return; }
+if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check, refusing); RelevantOwnerChecks.Run(Check, shortNames); InheritedPermissionChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
-if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
+if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check, refusing); return; }
 if (args is ["--governor-restore"])
 {
     using var restoreFixture = DataRootHarness.CreateRegistryFixture();

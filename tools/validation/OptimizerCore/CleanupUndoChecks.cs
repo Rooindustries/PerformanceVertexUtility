@@ -61,7 +61,7 @@ static class CleanupUndoChecks
         new("stopped after the first app, then applied on its own under another review", 0, "foreign"),
     ];
 
-    public static void Run(Action<bool, string> check)
+    public static void Run(Action<bool, string> check, string? records = null)
     {
         var root = TestFixtures.InheritingRoot("cleanup-undo");
         var registryRoot = "Software\\RooIndustriesCleanupUndoTests\\" + Guid.NewGuid().ToString("N");
@@ -97,14 +97,16 @@ static class CleanupUndoChecks
             var runRoot = Path.Combine(root, index.ToString());
             var keys = registryRoot + "\\" + index;
             var operations = Path.Combine(runRoot, "operations");
+            var journals = records is null ? operations : Directory.CreateDirectory(Path.Combine(records, index.ToString())).FullName;
+            string[] folders = records is null ? [operations] : [operations, journals];
             string[] labels = layout == OneApp || layout == OnlyOfOne ? ["One"] : ["One", "Two"];
             var failingLabel = layout == SecondOfTwo ? "Two" : "One";
             var failing = "fixture:undo-" + failingLabel;
             var unreviewed = Path.Combine(runRoot, "Roo Industries Undo " + failingLabel, "unreviewed.txt");
             var contexts = new Dictionary<string, CleanupContext>();
             var parts = new Dictionary<string, CleanupPart>();
-            var batchPath = Path.Combine(operations, "batch-review.json");
-            var batchJournal = Path.Combine(operations, "batch-journal.json");
+            var batchPath = Path.Combine(journals, "batch-review.json");
+            var batchJournal = Path.Combine(journals, "batch-journal.json");
             var calls = 0;
             var armed = false;
             Dictionary<string, byte[]>? snapshot = null;
@@ -131,7 +133,7 @@ static class CleanupUndoChecks
                     contexts[appId] = contexts[appId] with { Peers = [.. contexts[appId].Peers, newcomer] };
                 }
                 if (point.Mode.StartsWith("insert", StringComparison.Ordinal)) File.WriteAllText(unreviewed, Stranger);
-                if (point.Mode.EndsWith("stop", StringComparison.Ordinal)) snapshot = Snapshot(operations);
+                if (point.Mode.EndsWith("stop", StringComparison.Ordinal)) snapshot = Snapshot(folders);
                 if (point.Mode == "stop") throw new IOException("The app stopped here.");
             }
             ApplicationCleanup App(string appId) => new(() =>
@@ -208,7 +210,7 @@ static class CleanupUndoChecks
                     previews.Add(reviewed);
                     if (reviewed.Registry is null || reviewed.Files is null)
                         throw new InvalidDataException("The review misses the app's folder or key.");
-                    var journalPath = Path.Combine(operations, label, "journal.json");
+                    var journalPath = Path.Combine(journals, label, "journal.json");
                     parts[appId] = new(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
                     if (appId == failing) plan = reviewed;
                 }
@@ -223,7 +225,7 @@ static class CleanupUndoChecks
                     results.Add((named, Refused + (named ? "" : " (got " + stopped + ")")));
                 }
                 var fileJournal = plan!.Files!.JournalPath;
-                if (snapshot is not null) Rewind(operations, snapshot, point.Mode == "insert-stop" ? fileJournal : null);
+                if (snapshot is not null) Rewind(folders, snapshot, point.Mode == "insert-stop" ? fileJournal : null);
                 if (point.Mode == "insert-stop")
                 {
                     var interrupted = OperationFiles.Read<FileCleanupJournal>(fileJournal);
@@ -325,15 +327,15 @@ static class CleanupUndoChecks
         }
     }
 
-    private static Dictionary<string, byte[]> Snapshot(string directory)
-        => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+    private static Dictionary<string, byte[]> Snapshot(string[] folders)
+        => folders.SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
             .Where(path => !path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
 
-    private static void Rewind(string directory, Dictionary<string, byte[]> snapshot, string? kept)
+    private static void Rewind(string[] folders, Dictionary<string, byte[]> snapshot, string? kept)
     {
         bool Kept(string path) => string.Equals(path, kept, StringComparison.OrdinalIgnoreCase);
-        foreach (var path in Directory.GetFiles(directory, "*", SearchOption.AllDirectories))
+        foreach (var path in folders.SelectMany(directory => Directory.GetFiles(directory, "*", SearchOption.AllDirectories)))
             if (!path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) && !Kept(path) && !snapshot.ContainsKey(path))
                 File.Delete(path);
         foreach (var (path, bytes) in snapshot)

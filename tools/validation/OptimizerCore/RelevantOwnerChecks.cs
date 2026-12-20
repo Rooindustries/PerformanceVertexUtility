@@ -40,7 +40,7 @@ static class RelevantOwnerChecks
         AppId = "fixture:peer-" + id, DisplayName = name, Publisher = "Fixture vendor", InstallLocation = location, PackageFamilyName = family,
     };
 
-    public static void Run(Action<bool, string> check)
+    public static void Run(Action<bool, string> check, string? aliasRoot = null)
     {
         GoldenInventoryHash(check);
         ReadOnlyFile(check, FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.Archive);
@@ -200,7 +200,7 @@ static class RelevantOwnerChecks
 
         void Case(Row row)
         {
-            var dir = Directory.CreateDirectory(Path.Combine(root, row.Id)).FullName;
+            var dir = Directory.CreateDirectory(Path.Combine(row.Id == "F7" ? aliasRoot ?? root : root, row.Id)).FullName;
             var vendor = Directory.CreateDirectory(Path.Combine(dir, "Vendor")).FullName;
             var name = "Roo Industries Owner " + row.Id;
             var folder = Directory.CreateDirectory(Path.Combine(vendor, name)).FullName;
@@ -216,6 +216,7 @@ static class RelevantOwnerChecks
             var brief = row.Id == "F7" ? PathSpellingChecks.Alias(folder, "ROOOWN~1") : null;
             if (row.Id == "F7" && brief is null)
             {
+                if (aliasRoot is not null) throw new IOException("The 8.3 ownership check could not create its short name.");
                 Console.WriteLine("SKIP F7: the reviewed folder has no 8.3 short name on this volume");
                 return;
             }
@@ -588,7 +589,7 @@ static class RelevantOwnerChecks
             if (failAt == "child-intent")
             {
                 var child = FileEntries().Single(entry => entry.Status == "deleteIntent");
-                File.SetLastWriteTimeUtc(Path.GetDirectoryName(child.Original.Path)!, DateTime.UtcNow.AddMinutes(-1));
+                Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(child.Original.Path)!, DateTime.UtcNow.AddMinutes(-1));
             }
             var held = holder is { IsInvalid: false };
             if (failAt == "released") holder?.Dispose();

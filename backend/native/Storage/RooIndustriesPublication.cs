@@ -222,7 +222,7 @@ namespace RooIndustries.Storage
     public sealed class Publication : IDisposable
     {
         public const int DeleteOnClose = 0x04000000;
-        const uint HardLinks = 0x00400000;
+        const uint HardLinks = 0x00400000, PosixUnlinkRename = 0x00000400;
         const uint SynchronizeAndModify = 0x100001;
         readonly Gate mutex;
 #if GOVERNOR_TEST_HOOKS
@@ -268,7 +268,7 @@ namespace RooIndustries.Storage
             uint flags;
             if (!GetVolumeInformation(root, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out flags, IntPtr.Zero, 0))
                 Fail();
-            return (flags & HardLinks) != 0;
+            return (flags & HardLinks) != 0 && (flags & PosixUnlinkRename) != 0;
         }
 
         static string TrimFolder(string path)

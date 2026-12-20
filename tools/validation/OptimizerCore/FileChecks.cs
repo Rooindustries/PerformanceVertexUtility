@@ -3,7 +3,7 @@ using RooIndustries.Optimizer;
 
 static class FileChecks
 {
-    public static void Run(Action<bool, string> check)
+    public static void Run(Action<bool, string> check, string? records = null)
     {
         var root = TestFixtures.InheritingRoot("file-core");
         var source = Path.Combine(root, "Application files");
@@ -32,7 +32,8 @@ static class FileChecks
             var engine = new FileCleanupEngine(() => authority);
             var preview = engine.Preview(authority.AppId, identityHash, [source], true);
             check(preview.Files.Length == 4 && preview.Files.Single(file => file.Path == text).Streams.Length == 2, "Handle-based preview captures the exact directory tree and alternate stream");
-            var reviewPath = Path.Combine(operations, "review.json");
+            var reviews = records ?? operations;
+            var reviewPath = Path.Combine(reviews, "review.json");
             var journalPath = Path.Combine(operations, "journal.json");
             OperationFiles.Write(reviewPath, preview);
             var applied = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
@@ -60,13 +61,20 @@ static class FileChecks
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);
             check(keptNewer.Status == "needsReconciliation" && keptNewer.Entries.Any(entry => (entry.Error ?? "").Contains(FileCleanupEngine.KeptAtRestore + text + " was kept")) && File.ReadAllText(text) == "new user data", "Repeated file restore preserves newer destination data");
+            if (records is not null)
+            {
+                File.SetAttributes(reviewPath, FileAttributes.ReadOnly);
+                using (var lease = FileLease.Open(reviewPath, writable: true))
+                    check(!lease.MarkDelete(), "The read-only review is pending classic deletion until its handle closes");
+                check(NativeFiles.Probe(reviewPath) == NativeFiles.Presence.Missing, "Closing the cleanup handle removes the read-only review on the refusing volume");
+            }
 
             var partialRoot = Path.Combine(root, "Partial recovery");
             Directory.CreateDirectory(partialRoot);
             File.WriteAllText(Path.Combine(partialRoot, "first.txt"), "first original");
             File.WriteAllText(Path.Combine(partialRoot, "second.txt"), "second original");
             var partialPreview = engine.Preview(authority.AppId, identityHash, [partialRoot], true);
-            var partialPath = Path.Combine(operations, "partial-preview.json");
+            var partialPath = Path.Combine(reviews, "partial-preview.json");
             var partialJournal = Path.Combine(operations, "partial-journal.json");
             OperationFiles.Write(partialPath, partialPreview);
             var partial = engine.Apply(partialPath, OperationFiles.HashFile(partialPath), partialJournal);
@@ -101,7 +109,7 @@ static class FileChecks
             Directory.CreateDirectory(checkpointRoot);
             File.WriteAllText(Path.Combine(checkpointRoot, "data.txt"), "checkpoint data");
             var checkpointPreview = engine.Preview(authority.AppId, identityHash, [checkpointRoot], true);
-            var checkpointPath = Path.Combine(operations, "checkpoint-preview.json");
+            var checkpointPath = Path.Combine(reviews, "checkpoint-preview.json");
             var checkpointJournal = Path.Combine(operations, "checkpoint-journal.json");
             OperationFiles.Write(checkpointPath, checkpointPreview);
             var checkpoint = engine.Apply(checkpointPath, OperationFiles.HashFile(checkpointPath), checkpointJournal);

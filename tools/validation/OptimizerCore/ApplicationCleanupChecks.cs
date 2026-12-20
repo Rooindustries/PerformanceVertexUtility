@@ -3,7 +3,7 @@ using RooIndustries.Optimizer;
 
 static class ApplicationCleanupChecks
 {
-    public static void Run(Action<bool, string> check)
+    public static void Run(Action<bool, string> check, string? records = null)
     {
         var root = TestFixtures.InheritingRoot("application-cleanup");
         var registryRoot = "Software\\RooIndustriesApplicationCleanupTests\\" + Guid.NewGuid().ToString("N");
@@ -28,8 +28,9 @@ static class ApplicationCleanupChecks
             var engine = new ApplicationCleanup(() => context, [root], [new("CurrentUser", "Registry64", registryRoot, "key", null)]);
             var scan = engine.Scan(CancellationToken.None);
             var selected = scan.Candidates.Select(item => item.ItemId).ToArray();
-            var reviewPath = Path.Combine(root, "operation", "review.json");
-            var journalPath = Path.Combine(root, "operation", "journal.json");
+            var operation = Path.Combine(root, "operation");
+            var reviewPath = Path.Combine(operation, "review.json");
+            var journalPath = Path.Combine(records ?? operation, "journal.json");
             context = context with { Peers = [application with { AppId = "fixture:another", DisplayName = "Another owner", InstallLocation = Path.Combine(source, "shared") }] };
             var rejected = false;
             try { engine.Preview(reviewPath, selected, true, true); } catch (InvalidDataException) { rejected = true; }
