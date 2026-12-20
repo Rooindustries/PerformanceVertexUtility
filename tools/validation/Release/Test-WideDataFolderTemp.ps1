@@ -41,7 +41,6 @@ function Clear-Shared{
 }
 function Verdict($Run){if($Run.refused -ceq $refusal){'refused'}elseif($Run.exit -eq 0 -and $Run.temp -eq $shared){'accepted'}else{'neither'}}
 function Remove-Run{
-    # shortcut: a task descendant whose parent exited before this snapshot is not found; give the task's processes a run-id marker if one ever survives.
     try{
         $tree=@(Get-CimInstance Win32_Process|Where-Object ProcessId -ne $PID)
         $doomed=@($tree|Where-Object {$_.CommandLine -and $_.CommandLine.Contains($task)})
