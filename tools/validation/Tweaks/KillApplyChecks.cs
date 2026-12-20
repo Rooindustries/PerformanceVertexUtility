@@ -34,7 +34,7 @@ static class KillApplyChecks
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), name)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = RooIndustriesJobChild.Start(start);
-        process.Finish(30000, "Fixture command " + name);
+        process.Finish(RooIndustriesJobChild.ChildDeadline, "Fixture command " + name);
         return (process.ExitCode, process.Output + process.Error);
     }
 
@@ -73,9 +73,10 @@ static class KillApplyChecks
             start.ArgumentList.Add("--kill-apply-child"); start.ArgumentList.Add(files);
             child = Process.Start(start)!;
             var output = child.StandardOutput.ReadToEndAsync(); var errors = child.StandardError.ReadToEndAsync();
-            var mid = WaitFor(() => store.Recovery().Pending is { Attempted: 2 } && State().Contains("START_PENDING"), 60);
+            var mid = WaitFor(() => child.HasExited || store.Recovery().Pending is { Attempted: 2 } && State().Contains("START_PENDING"), RooIndustriesJobChild.ChildDeadline / 1000);
             check(mid && !child.HasExited, "The apply child is blocked mid-write: its journal records the attempted start while the service is still starting" + (mid && !child.HasExited ? "" : " (journal " + store.Recovery().Pending + "; service " + State().Replace("\r", "").Replace("\n", " ") + "; child " + (child.HasExited ? "exited " + child.ExitCode + ": " + output.Result + errors.Result : "running") + ")"));
-            child.Kill(entireProcessTree: true); child.WaitForExit();
+            child.Kill(entireProcessTree: true);
+            if (!child.WaitForExit(10000)) throw new TimeoutException("The apply child was still running 10 s after it was ended: " + (Task.WaitAll([output, errors], 10000) ? output.Result + errors.Result : "its output stayed open for 10 s"));
             check(child.ExitCode != 0, "The apply child is killed before it finishes");
 
             var pending = store.Recovery();

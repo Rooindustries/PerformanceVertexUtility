@@ -35,7 +35,8 @@ var ownedProcesses=new Dictionary<Process,FixtureProcess>();
 ulong originalMask=0,firstMask=0,secondMask=0;
 Process? launcher=null,worker=null;var links=new List<string>();var files=new List<string>();string? mappedDrive=null,sharedFolder=null;var activeRoots=new List<string>();var sameName=new List<(FixtureProcess Process,string Root)>();var session=new ProtectedSessions(_=>false);int passed=0;
 void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text);Console.WriteLine("PASS "+text);passed++;}
-void Until(Func<bool> condition,string text,int seconds=20){var clock=Stopwatch.StartNew();while(!condition()){if(clock.Elapsed.TotalSeconds>seconds)throw new TimeoutException(text);Thread.Sleep(100);}}
+void Until(Func<bool> condition,string text,int seconds=20,Process? child=null){var clock=Stopwatch.StartNew();while(!condition()){if(child is {HasExited:true})throw new InvalidOperationException(text+" (exit "+child.ExitCode+")");if(clock.ElapsedMilliseconds>(child is null?seconds*1000:RooIndustriesJobChild.ChildDeadline))throw new TimeoutException(text+(child is null?"":" (still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s)"));Thread.Sleep(100);}}
+void Exits(Process child,string text,int milliseconds=RooIndustriesJobChild.ChildDeadline)=>Check(child.WaitForExit(milliseconds),text+(child.HasExited?"":" (still running after "+milliseconds/1000+" s)"));
 JsonElement V<T>(T value)=>JsonSerializer.SerializeToElement(value,OperationFiles.Json);
 Dictionary<string,JsonElement> Wanted()=>new(){["cpuPriority"]=V("AboveNormal"),["ioPriority"]=V(2),["memoryPriority"]=V(5),["affinity"]=V(new AffinityState(0,"0x"+firstMask.ToString("X"))),["gpuPriority"]=V(3)};
 void Strand(string record)
@@ -51,17 +52,17 @@ FixtureProcess StandardHolder(string path){var held=StandardFixtureHolder.Start(
 bool HeldElsewhere(string path){try{using var probe=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);return false;}catch(IOException){return true;}}
 string Review(string name){var path=Path.Combine(root,name+".preview.json");OperationFiles.Write(path,session.Preview(launcher!.Id,gamePath,Wanted(),true));return path;}
 Process Run(string preview,string target){Directory.CreateDirectory(target);activeRoots.Add(target);var request=Path.Combine(target,"request.json");OperationFiles.Write(request,new{schemaVersion=1,repoRoot=repo,sessionRoot=target,previewPath=preview,reviewHash=OperationFiles.HashFile(preview),confirm=true});return Start(workerExe,"run",request);}
-(int Exit,string Output) Shell(string program,string? arguments,params string[] values){var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,program)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};if(arguments is not null)info.Arguments=arguments;foreach(var value in values)info.ArgumentList.Add(value);using var process=RooIndustriesJobChild.Start(info);process.Finish(120000,program);return(process.ExitCode,process.Output);}
+(int Exit,string Output) Shell(string program,string? arguments,params string[] values){var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,program)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};if(arguments is not null)info.Arguments=arguments;foreach(var value in values)info.ArgumentList.Add(value);using var process=RooIndustriesJobChild.Start(info);process.Finish(RooIndustriesJobChild.ChildDeadline,program);return(process.ExitCode,process.Output);}
 int Tool(string program,string? arguments,params string[] values)=>Shell(program,arguments,values).Exit;
 int Junction(string link,string target){if(link.Contains('"')||target.Contains('"'))throw new ArgumentException("A junction path can't contain quotes.");return Tool("cmd.exe","/d /c mklink /J \""+link+"\" \""+target+"\"");}
 int Net(params string[] values)=>Tool("net.exe",null,values);
 int FileLink(string link,string target){if(link.Contains('"')||target.Contains('"'))throw new ArgumentException("A link path can't contain quotes.");return Tool("cmd.exe","/d /c mklink \""+link+"\" \""+target+"\"");}
 // The app reviews a game through its helper, which resolves the pick before the review resolves it again.
-ProtectedSessionPreview HostPreview(int launcherId,string picked){var output=Path.Combine(root,"host-"+Guid.NewGuid().ToString("N")[..12]+".preview.json");var info=new ProcessStartInfo(dotnet){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var value in new[]{Path.Combine(repo,"backend","bin","optimizer","Optimizer.Host.dll"),"protected-session-preview","-"})info.ArgumentList.Add(value);using var host=RooIndustriesJobChild.Start(info);host.Input.Write(JsonSerializer.Serialize(new{schemaVersion=1,repoRoot=repo,processId=launcherId,gamePath=picked,controls=Wanted(),acceptLauncherScope=true,outputPath=output,policyRoot=Path.Combine(root,"process-rules")},OperationFiles.Json));host.Input.Close();host.Finish(120000,"The protected session preview");if(host.ExitCode!=0)throw new InvalidOperationException("The app's helper refused the review of "+picked+": "+host.Output+host.Error);return OperationFiles.Read<ProtectedSessionPreview>(output);}
+ProtectedSessionPreview HostPreview(int launcherId,string picked){var output=Path.Combine(root,"host-"+Guid.NewGuid().ToString("N")[..12]+".preview.json");var info=new ProcessStartInfo(dotnet){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var value in new[]{Path.Combine(repo,"backend","bin","optimizer","Optimizer.Host.dll"),"protected-session-preview","-"})info.ArgumentList.Add(value);using var host=RooIndustriesJobChild.Start(info);host.Input.Write(JsonSerializer.Serialize(new{schemaVersion=1,repoRoot=repo,processId=launcherId,gamePath=picked,controls=Wanted(),acceptLauncherScope=true,outputPath=output,policyRoot=Path.Combine(root,"process-rules")},OperationFiles.Json));host.Input.Close();host.Finish(RooIndustriesJobChild.ChildDeadline,"The protected session preview");if(host.ExitCode!=0)throw new InvalidOperationException("The app's helper refused the review of "+picked+": "+host.Output+host.Error);return OperationFiles.Read<ProtectedSessionPreview>(output);}
 string? Refusal(string picked){try{session.Preview(launcher!.Id,picked,Wanted(),true);return null;}catch(InvalidDataException error){return error.Message;}}
 ProtectedSessionState State(string target)=>session.Status(target).State??throw new Exception("Session state missing");
 Process Launch(int number,string? launcherRoot=null,string? executable=null,string? launchPath=null){var gameRoot=Path.Combine(root,"game-"+number);Directory.CreateDirectory(gameRoot);OperationFiles.Write(Path.Combine(launcherRoot??root,"launch.json"),launchPath is null?new{root=gameRoot,mode=hardwareGpu?"gpu":"none"}:(object)new{root=gameRoot,mode=hardwareGpu?"gpu":"none",exe=launchPath});Until(()=>File.Exists(Path.Combine(gameRoot,"ready.json")),"Game fixture did not start");var data=OperationFiles.Read<JsonElement>(Path.Combine(gameRoot,"ready.json"));var game=Process.GetProcessById(data.GetProperty("pid").GetInt32());_ = game.Handle;var identity=FixtureProcess.Ready(Path.Combine(gameRoot,"ready.json"),executable??gamePath,["--game",gameRoot,hardwareGpu?"gpu":"none"],true,evidence);if(FixtureProcess.Created(game)!=identity.Creation){identity.Dispose();game.Dispose();throw new InvalidDataException("Fixture game handle identity mismatch.");}ownedProcesses.Add(game,identity);return game;}
-void CheckGame(Process game,int number){Check(game.WaitForExit(20000)&&game.ExitCode==0,"Owned game fixture exits successfully");if(hardwareGpu){var result=OperationFiles.Read<JsonElement>(Path.Combine(root,"game-"+number,"gpu-result.json"));Check(result.GetProperty("Adapter").GetProperty("VendorId").GetInt32()==0x1002&&result.GetProperty("Adapter").GetProperty("DeviceId").GetInt32()==0x7550&&result.GetProperty("Dispatches").GetInt64()>0&&result.GetProperty("verified").GetArrayLength()==4,"Actual RX9070XT GPU work and independent output checks completed");}}
+void CheckGame(Process game,int number){Check(game.WaitForExit(RooIndustriesJobChild.ChildDeadline)&&game.ExitCode==0,"Owned game fixture exits successfully"+(!game.HasExited?" (still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s)":game.ExitCode==0?"":" (exit "+game.ExitCode+")"));if(hardwareGpu){var result=OperationFiles.Read<JsonElement>(Path.Combine(root,"game-"+number,"gpu-result.json"));Check(result.GetProperty("Adapter").GetProperty("VendorId").GetInt32()==0x1002&&result.GetProperty("Adapter").GetProperty("DeviceId").GetInt32()==0x7550&&result.GetProperty("Dispatches").GetInt64()>0&&result.GetProperty("verified").GetArrayLength()==4,"Actual RX9070XT GPU work and independent output checks completed");}}
 double Captured(string target,Process game){var created=FixtureProcess.Created(game);var path=Path.Combine(target,"gpu-handles",game.Id+"-"+created+".transfer.json");Until(()=>File.Exists(path),"The game's GPU launch handle was not captured");var latency=(File.GetCreationTimeUtc(path)-DateTime.FromFileTimeUtc(created)).TotalMilliseconds;Console.WriteLine("MEASURE game "+game.Id+" captured "+latency.ToString("F1")+" ms after launch");return latency;}
 bool captureAvailable=false;
 int captureStatus=0;
@@ -77,7 +78,7 @@ try{
  var stopFailures=new List<string>();
  foreach(var stopStep in new[]{-1,0,1}){
   var actor=Start(Path.Combine(Environment.SystemDirectory,"PING.EXE"),"-n","300","127.0.0.1");
-  void End(){actor.Kill();actor.WaitForExit();}
+  void End(){actor.Kill();if(!actor.WaitForExit(10000))throw new TimeoutException("The held fixture at stop step "+stopStep+" ("+RooIndustriesJobChild.Ended(actor)+")");}
   if(stopStep<0)End();
   FixtureProcess.StopStepForTests=at=>{if(at==stopStep)End();};
   string? stopError=null;
@@ -87,13 +88,13 @@ try{
  }
  Check(stopFailures.Count==0,"Every held fixture stop step counts a fixture that ended by itself as stopped");
  foreach(var readStep in new[]{0,1}){
-  FixtureProcess.CommandStepForTests=(at,pid)=>{if(at==readStep){using var ended=Process.GetProcessById(pid);ended.Kill();ended.WaitForExit();}};
+  FixtureProcess.CommandStepForTests=(at,pid)=>{if(at==readStep){using var ended=Process.GetProcessById(pid);ended.Kill();if(!ended.WaitForExit(10000))throw new TimeoutException("The fixture at command read step "+readStep+" was still running 10 s after it was ended");}};
   string? exitedError=null;
   try{using var early=FixtureProcess.Create(Path.Combine(Environment.SystemDirectory,"PING.EXE"),["-n","300","127.0.0.1"],null,evidence);}catch(FixtureExitedException error){exitedError=error.Message+" ("+error.InnerException?.Message+")";}finally{FixtureProcess.CommandStepForTests=null;}
   Check(exitedError?.Contains("exited with code 0xFFFFFFFF")==true,"A started fixture that ends at command read step "+readStep+" is reported as exited with its exit code"+(exitedError is null?"":": "+exitedError));
  }
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
- launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start");
+ launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start",child:launcher);
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;
  if(secondMask==0)throw new InvalidOperationException("At least two allowed logical processors are required for the affinity-switch fixture.");
  Check(Oracle.Affinity(launcher)==originalMask&&Oracle.Io(launcher)==1&&Oracle.Memory(launcher)==2,"Discriminating launcher baseline is independently verified");
@@ -102,7 +103,7 @@ try{
  var plan=OperationFiles.Read<ProtectedSessionPreview>(preview);OperationFiles.Write(preview,plan with{OriginalAffinity=new(0,"0x0")});Reject(()=>session.Check(preview,OperationFiles.HashFile(preview)),"A conflicting original affinity cannot authorize apply");OperationFiles.Write(preview,plan);
  var oldLock=Path.Combine(Path.GetTempPath(),BrandCompatibility.LauncherLeasePrefix+plan.Launcher.ProcessId+"-"+plan.Launcher.CreationTimeFileTimeUtc+".lock");
  holder=StandardHolder(oldLock);Check(HeldElsewhere(oldLock),"The old user temp launcher lock name is held open by that process");
- var target=Path.Combine(root,"session1");worker=Run(preview,target);Until(()=>File.Exists(Path.Combine(target,"session.json"))&&State(target).Status=="armed","Session did not arm");
+ var target=Path.Combine(root,"session1");worker=Run(preview,target);Until(()=>File.Exists(Path.Combine(target,"session.json"))&&State(target).Status=="armed","Session did not arm",child:worker);
  Check(!holder.Wait(0)&&HeldElsewhere(oldLock),"The session armed while that process still held the old temp launcher lock name");
  Check(File.Exists(Path.Combine(root,BrandCompatibility.LauncherLeasePrefix+plan.Launcher.ProcessId+"-"+plan.Launcher.CreationTimeFileTimeUtc+".lock")),"The session keeps its launcher lock inside the protected recovery folder");
  Check(!worker.HasExited&&State(target).JobStatus=="applied"&&worker.MainWindowHandle==IntPtr.Zero,"Worker is armed without an automatic expiry or visible window");
@@ -154,7 +155,7 @@ try{
   }
   File.WriteAllText(Path.Combine(root,"game-1","stop"),"");CheckGame(game,1);
  }
- foreach(var item in sameName)File.WriteAllText(Path.Combine(item.Root,"stop"),"");Check(sameName.All(item=>item.Process.Wait(15000)),"The same-name programs exit after the game got its settings beside them");
+ foreach(var item in sameName)File.WriteAllText(Path.Combine(item.Root,"stop"),"");var sameRunning=sameName.Where(item=>!item.Process.Wait(RooIndustriesJobChild.ChildDeadline)).Select(item=>item.Root).ToList();Check(sameRunning.Count==0,"The same-name programs exit after the game got its settings beside them"+(sameRunning.Count==0?"":" (still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s: "+string.Join(", ",sameRunning)+")"));
  Until(()=>State(target).Status=="armed","Session did not rearm after game exit");
  Oracle.SetMemory(launcher,2);Oracle.SetIo(launcher,1);
  Until(()=>Oracle.Memory(launcher)==5&&Oracle.Io(launcher)==2,"Launcher defaults were not sustained after a reset");
@@ -163,7 +164,7 @@ try{
   Until(()=>State(target).Games.Count==3&&State(target).Status=="active","Second game instance did not receive saved controls");
   Check(game.PriorityClass==ProcessPriorityClass.AboveNormal&&Oracle.Gpu(game)==3&&Oracle.Memory(game)==5,"A new game PID receives the same saved launch and actual GPU priorities");
   CaughtWithin(target,game,"The armed session catches a later game start within 50 ms");
-  session.Command(target,"stop");Check(worker.WaitForExit(20000),"Worker stops on explicit request");Restored(target);
+  session.Command(target,"stop");Exits(worker,"Worker stops on explicit request");Restored(target);
   Check(Oracle.Gpu(game)==2&&Oracle.Affinity(game)==originalMask,"Independent live readback confirms GPU and affinity restoration");
   Check(State(target).Games.Last().Fields.Where(field=>field.Route=="launch").All(field=>field.Status=="restartRequired"),"Startup priorities accurately report restart required for a running game");
   File.WriteAllText(Path.Combine(root,"game-2","stop"),"");CheckGame(game,2);
@@ -180,7 +181,7 @@ try{
     markers.SetValue(markerName,"S-1-5-32-544",RegistryValueKind.String);
     var info=new ProcessStartInfo(workerExe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};info.ArgumentList.Add("run");info.ArgumentList.Add(refusedRequest);info.Environment["DOTNET_ROOT_X64"]=Path.GetDirectoryName(dotnet);
     using var refusedWorker=Process.Start(info)??throw new Exception("Fixture start failed");ownedProcesses.Add(refusedWorker,FixtureProcess.Started(refusedWorker,evidence));var stderr=refusedWorker.StandardError.ReadToEndAsync();
-    if(!refusedWorker.WaitForExit(60000))throw new TimeoutException("The refused session worker did not exit");refusedExit=refusedWorker.ExitCode;refusedError=stderr.Result;
+    if(!refusedWorker.WaitForExit(RooIndustriesJobChild.ChildDeadline))throw new TimeoutException("The refused session worker was still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s");refusedExit=refusedWorker.ExitCode;refusedError=stderr.Result;
    }finally{markers.SetValue(markerName,savedMarker,RegistryValueKind.String);}
   }
   Check(refusedExit==2&&refusedError.Contains("must identify a Windows user",StringComparison.Ordinal),"A session worker whose folder's lock record names no Windows user exits with code 2 and names the reason on stderr");
@@ -192,7 +193,7 @@ try{
  var scheduledTask=ProtectedSessions.StartTaskName(scheduledRoot);
  var scheduledMarker=PolicyRootSecurity.MarkerName(scheduledRoot);
  using(var markers=Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey,true)!){
-  if(markers.GetValue(scheduledMarker)!=null)throw new IOException("The fixture marker already exists.");
+  if(markers.GetValueNames().Contains(scheduledMarker,StringComparer.OrdinalIgnoreCase))throw new IOException("The fixture marker already exists.");
   var script=Path.Combine(repo,"backend","scripts","Invoke-ProtectedGameSession.ps1");
   var hash=OperationFiles.HashFile(refusedPreview);
   markers.SetValue(scheduledMarker,"S-1-5-32-544",RegistryValueKind.String);
@@ -215,20 +216,20 @@ try{
    finally{Shell("schtasks.exe",null,"/Delete","/TN",scheduledTask,"/F");}
   }
  }
- var crashPreview=Review("crash");var crashRoot=Path.Combine(root,"session2");worker=Run(crashPreview,crashRoot);Until(()=>File.Exists(Path.Combine(crashRoot,"session.json"))&&State(crashRoot).Status=="armed","Crash-test session did not arm");
+ var crashPreview=Review("crash");var crashRoot=Path.Combine(root,"session2");worker=Run(crashPreview,crashRoot);Until(()=>File.Exists(Path.Combine(crashRoot,"session.json"))&&State(crashRoot).Status=="armed","Crash-test session did not arm",child:worker);
  using(var game=Launch(3)){
   Until(()=>State(crashRoot).Status=="active","Crash-test controls were not applied");CaughtWithin(crashRoot,game,"A new session catches its game within 50 ms");
   Reject(()=>session.Recover(crashRoot,State(crashRoot).Preview.OperationId),"Concurrent recovery cannot take over a live worker");
-  ownedProcesses[worker].Stop();Check(worker.WaitForExit(10000),"Only the disposable session worker is terminated for the crash test");Restored(crashRoot);
+  ownedProcesses[worker].Stop();Exits(worker,"Only the disposable session worker is terminated for the crash test",10000);Restored(crashRoot);
   Check(Oracle.Gpu(game)==2&&Oracle.Affinity(game)==originalMask,"Independent watcher restores actual GPU priority and job affinity after worker termination");
   File.WriteAllText(Path.Combine(root,"game-3","stop"),"");CheckGame(game,3);
  }
  worker.Dispose();worker=null;
- var conflictPreview=Review("conflict");var conflictRoot=Path.Combine(root,"session3");worker=Run(conflictPreview,conflictRoot);Until(()=>File.Exists(Path.Combine(conflictRoot,"session.json"))&&State(conflictRoot).Status=="armed","Conflict session did not arm");
+ var conflictPreview=Review("conflict");var conflictRoot=Path.Combine(root,"session3");worker=Run(conflictPreview,conflictRoot);Until(()=>File.Exists(Path.Combine(conflictRoot,"session.json"))&&State(conflictRoot).Status=="armed","Conflict session did not arm",child:worker);
  using(var game=Launch(4)){
   Until(()=>State(conflictRoot).Status=="active","Conflict-test controls not applied");Oracle.SetGpu(game,1);
   Until(()=>State(conflictRoot).Games.Single().Fields.Single(field=>field.Name=="gpuPriority").Status=="conflict","Foreign GPU value was not reported");
-  Check(Oracle.Gpu(game)==1,"A different third-party GPU value is preserved");session.Command(conflictRoot,"stop");Check(worker.WaitForExit(20000),"Conflicting session stops without overwriting another writer");
+  Check(Oracle.Gpu(game)==1,"A different third-party GPU value is preserved");session.Command(conflictRoot,"stop");Exits(worker,"Conflicting session stops without overwriting another writer");
   Until(()=>File.Exists(Path.Combine(conflictRoot,"recovery-result.json")),"Conflict recovery watcher did not finish");
   Check(State(conflictRoot).Status=="recoveryRequired"&&Oracle.Gpu(game)==1&&Oracle.Affinity(game)==originalMask,"GPU conflict remains explicit while independently owned affinity is released");
   Strand(State(conflictRoot).Games.Single().Fields.Single(field=>field.Name=="gpuPriority").JournalPath!);
@@ -251,12 +252,12 @@ try{
  worker.Dispose();worker=null;
  var linked=Path.Combine(root,"linked");Check(Junction(linked,bin)==0,"A folder junction to the game's folder is created for the junction pick");links.Add(linked);
  var junctionPreview=Path.Combine(root,"junction.preview.json");OperationFiles.Write(junctionPreview,session.Preview(launcher.Id,Path.Combine(linked,Path.GetFileName(gamePath)),Wanted(),true));
- var junctionRoot=Path.Combine(root,"session4");worker=Run(junctionPreview,junctionRoot);Until(()=>File.Exists(Path.Combine(junctionRoot,"session.json"))&&State(junctionRoot).Status=="armed","Junction session did not arm");
+ var junctionRoot=Path.Combine(root,"session4");worker=Run(junctionPreview,junctionRoot);Until(()=>File.Exists(Path.Combine(junctionRoot,"session.json"))&&State(junctionRoot).Status=="armed","Junction session did not arm",child:worker);
  using(var game=Launch(6,launchPath:Path.Combine(linked,Path.GetFileName(gamePath)))){
   Until(()=>State(junctionRoot).Status=="active","A game picked through a folder junction was not followed when its launcher started it",30);
   Check(game.PriorityClass==ProcessPriorityClass.AboveNormal&&Oracle.Gpu(game)==3&&Oracle.Affinity(game)==firstMask,"A game picked through a folder junction gets its GPU priority, priority and cores when its launcher starts it");
   Check(string.Equals(State(junctionRoot).Preview.GamePath,gamePath,StringComparison.OrdinalIgnoreCase),"The junction pick is reviewed at the game's real path");
-  session.Command(junctionRoot,"stop");Check(worker.WaitForExit(20000),"The junction session stops");Restored(junctionRoot);
+  session.Command(junctionRoot,"stop");Exits(worker,"The junction session stops");Restored(junctionRoot);
   Check(Oracle.Gpu(game)==2&&Oracle.Affinity(game)==originalMask,"Stop puts back the GPU priority and cores of the game picked through a junction");
   File.WriteAllText(Path.Combine(root,"game-6","stop"),"");CheckGame(game,6);
  }
@@ -271,7 +272,7 @@ try{
   var share=@"\\localhost\"+shareName;
   Check(free is not null&&Net("use",free,share)==0,"The share is mapped as a network drive on a letter nothing else uses");mappedDrive=free;
   var mappedRoot=Directory.CreateDirectory(Path.Combine(root,"mapped-launcher")).FullName;
-  var mappedLauncher=Start(Path.Combine(mappedDrive!+@"\",Path.GetFileName(launcherPath)),"--launcher",mappedRoot);Until(()=>File.Exists(Path.Combine(mappedRoot,"launcher-ready.json")),"The launcher on the mapped drive did not start");
+  var mappedLauncher=Start(Path.Combine(mappedDrive!+@"\",Path.GetFileName(launcherPath)),"--launcher",mappedRoot);Until(()=>File.Exists(Path.Combine(mappedRoot,"launcher-ready.json")),"The launcher on the mapped drive did not start",child:mappedLauncher);
   var mappedOriginal=(Affinity:Oracle.Affinity(mappedLauncher),Io:Oracle.Io(mappedLauncher),Memory:Oracle.Memory(mappedLauncher));
   var mappedPreview=Path.Combine(root,"mapped.preview.json");OperationFiles.Write(mappedPreview,session.Preview(mappedLauncher.Id,Path.Combine(mappedDrive+@"\",Path.GetFileName(gamePath)),Wanted(),true));
   Check(string.Equals(OperationFiles.Read<ProtectedSessionPreview>(mappedPreview).GamePath,Path.Combine(share,Path.GetFileName(gamePath)),StringComparison.OrdinalIgnoreCase),"The mapped-drive pick is reviewed at the share's network path");
@@ -286,16 +287,16 @@ try{
   using(var pipe=new System.IO.Pipes.NamedPipeServerStream(remotePipe,System.IO.Pipes.PipeDirection.InOut,1,System.IO.Pipes.PipeTransmissionMode.Byte,System.IO.Pipes.PipeOptions.Asynchronous)){
    Check(Refusal(@"\\localhost\pipe\"+remotePipe)==$"Windows can't tell where {remotePipe} is really stored, so a session couldn't recognize the game when it starts. Pick the game from the drive or folder it's installed in.","A named pipe picked through its network path is refused in plain words");
   }
-  var mappedRootSession=Path.Combine(root,"session5");worker=Run(mappedPreview,mappedRootSession);Until(()=>File.Exists(Path.Combine(mappedRootSession,"session.json"))&&State(mappedRootSession).Status=="armed","Mapped-drive session did not arm");
+  var mappedRootSession=Path.Combine(root,"session5");worker=Run(mappedPreview,mappedRootSession);Until(()=>File.Exists(Path.Combine(mappedRootSession,"session.json"))&&State(mappedRootSession).Status=="armed","Mapped-drive session did not arm",child:worker);
   using(var game=Launch(7,mappedRoot,Path.Combine(share,Path.GetFileName(gamePath)),Path.Combine(mappedDrive+@"\",Path.GetFileName(gamePath)))){
    Until(()=>State(mappedRootSession).Status=="active","A game picked through a mapped drive was not followed when its launcher started it",30);
    Check(game.PriorityClass==ProcessPriorityClass.AboveNormal&&Oracle.Gpu(game)==3&&Oracle.Affinity(game)==firstMask,"A game picked through a mapped drive gets its GPU priority, priority and cores when its launcher starts it");
-   session.Command(mappedRootSession,"stop");Check(worker.WaitForExit(20000),"The mapped-drive session stops");Restored(mappedRootSession);
+   session.Command(mappedRootSession,"stop");Exits(worker,"The mapped-drive session stops");Restored(mappedRootSession);
    Check(Oracle.Gpu(game)==2&&Oracle.Affinity(game)==originalMask,"Stop puts back the GPU priority and cores of the game picked through a mapped drive");
    Check((Oracle.Affinity(mappedLauncher),Oracle.Io(mappedLauncher),Oracle.Memory(mappedLauncher))==mappedOriginal,"Stop puts back the cores and I/O and memory defaults of the launcher started from the mapped drive");
    File.WriteAllText(Path.Combine(root,"game-7","stop"),"");CheckGame(game,7);
   }
-  File.WriteAllText(Path.Combine(mappedRoot,"stop-launcher"),"");Check(mappedLauncher.WaitForExit(15000),"The launcher on the mapped drive exits");
+  File.WriteAllText(Path.Combine(mappedRoot,"stop-launcher"),"");Exits(mappedLauncher,"The launcher on the mapped drive exits");
  }
  var junctionSaved=OperationFiles.Read<ProtectedSessionPreview>(junctionPreview);
  Check(ProtectedSessions.ProfileMismatch(junctionSaved with{GamePath=@"\\?\"+gamePath},HostPreview(launcher.Id,@"\\?\"+gamePath)) is null,"Settings an earlier version saved with the \\\\?\\ spelling of the game's path still turn on");
@@ -331,7 +332,7 @@ try{
 
 static class Fixtures{
  public static void Hold(string path,string ready,string stop){using var file=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,4096,FileOptions.DeleteOnClose);var principal=new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent());File.WriteAllText(ready,JsonSerializer.Serialize(new{pid=Environment.ProcessId,creationTimeFileTimeUtc=FixtureProcess.Created(Process.GetCurrentProcess()).ToString(),administrator=principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)}));var until=DateTime.UtcNow.AddMinutes(10);while(!File.Exists(stop)&&DateTime.UtcNow<until)Thread.Sleep(100);}
- public static void Launcher(string root){using var self=Process.GetCurrentProcess();Oracle.SetIo(self,1);Oracle.SetMemory(self,2);File.WriteAllText(Path.Combine(root,"launcher-ready.json"),JsonSerializer.Serialize(new{pid=self.Id}));var children=new List<Process>();Directory.CreateDirectory(Path.Combine(root,"process-receipts"));try{var until=DateTime.UtcNow.AddMinutes(10);while(!File.Exists(Path.Combine(root,"stop-launcher"))&&DateTime.UtcNow<until){var path=Path.Combine(root,"launch.json");if(File.Exists(path)){using var doc=JsonDocument.Parse(File.ReadAllText(path));File.Delete(path);var named=doc.RootElement.TryGetProperty("exe",out var exe)?exe.GetString()!:"RooIndustriesLaunchPolicyProbe.exe";var info=new ProcessStartInfo(Path.IsPathRooted(named)?named:Path.Combine(Path.GetDirectoryName(typeof(Fixtures).Assembly.Location)!,named)){UseShellExecute=false,CreateNoWindow=true};info.ArgumentList.Add("--game");info.ArgumentList.Add(doc.RootElement.GetProperty("root").GetString()!);info.ArgumentList.Add(doc.RootElement.GetProperty("mode").GetString()!);var child=Process.Start(info)!;_ = child.Handle;children.Add(child);}Thread.Sleep(50);}}finally{foreach(var child in children){if(!child.HasExited){using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop();child.WaitForExit();}child.Dispose();}}}
+ public static void Launcher(string root){using var self=Process.GetCurrentProcess();Oracle.SetIo(self,1);Oracle.SetMemory(self,2);File.WriteAllText(Path.Combine(root,"launcher-ready.json"),JsonSerializer.Serialize(new{pid=self.Id}));var children=new List<Process>();Directory.CreateDirectory(Path.Combine(root,"process-receipts"));try{var until=DateTime.UtcNow.AddMinutes(10);while(!File.Exists(Path.Combine(root,"stop-launcher"))&&DateTime.UtcNow<until){var path=Path.Combine(root,"launch.json");if(File.Exists(path)){using var doc=JsonDocument.Parse(File.ReadAllText(path));File.Delete(path);var named=doc.RootElement.TryGetProperty("exe",out var exe)?exe.GetString()!:"RooIndustriesLaunchPolicyProbe.exe";var info=new ProcessStartInfo(Path.IsPathRooted(named)?named:Path.Combine(Path.GetDirectoryName(typeof(Fixtures).Assembly.Location)!,named)){UseShellExecute=false,CreateNoWindow=true};info.ArgumentList.Add("--game");info.ArgumentList.Add(doc.RootElement.GetProperty("root").GetString()!);info.ArgumentList.Add(doc.RootElement.GetProperty("mode").GetString()!);var child=Process.Start(info)!;_ = child.Handle;children.Add(child);}Thread.Sleep(50);}}finally{FixtureScope.Finish(children.Select(child=>(Action)(()=>{try{if(!child.HasExited){using var owned=FixtureProcess.Started(child,Path.Combine(root,"process-receipts"));owned.Stop();if(!child.WaitForExit(10000))throw new TimeoutException("A game the launcher fixture started ("+RooIndustriesJobChild.Ended(child)+")");}}finally{child.Dispose();}})).ToArray());}}
  // "reset-priority" sets its own CPU priority back to Normal a few seconds in, as Counter-Strike 2 does.
  public static void Game(string root,string mode){using var self=Process.GetCurrentProcess();using var gpu=mode=="gpu"?new GpuWorkload(0x1002,0x7550,16384,256):null;DateTime? reset=mode=="reset-priority"?DateTime.UtcNow.AddSeconds(3):null;OperationFiles.Write(Path.Combine(root,"ready.json"),new{pid=self.Id,creationTimeFileTimeUtc=FixtureProcess.Created(self).ToString(),administrator=true,adapter=gpu?.Adapter});var until=DateTime.UtcNow.AddMinutes(8);while(!File.Exists(Path.Combine(root,"stop"))&&DateTime.UtcNow<until){gpu?.Run(1);if(reset is {} at&&DateTime.UtcNow>=at){var before=self.PriorityClass.ToString();self.PriorityClass=ProcessPriorityClass.Normal;File.WriteAllText(Path.Combine(root,"priority-reset.json"),JsonSerializer.Serialize(new{before,after="Normal"}));reset=null;}Thread.Sleep(10);}if(gpu is not null)File.WriteAllText(Path.Combine(root,"gpu-result.json"),JsonSerializer.Serialize(new{gpu.Adapter,gpu.Dispatches,verified=gpu.VerifyOutput()}));}
 }

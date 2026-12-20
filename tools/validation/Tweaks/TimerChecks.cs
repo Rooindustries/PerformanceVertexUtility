@@ -60,7 +60,7 @@ static class TimerChecks
                 foreach (var argument in new[] { "--timer-job-start", root, endsOnClose ? "ends-on-close" : "keeps-processes" }) start.ArgumentList.Add(argument);
                 using var child = Process.Start(start)!;
                 var output = child.StandardOutput.ReadToEndAsync(); var error = child.StandardError.ReadToEndAsync();
-                if (!child.WaitForExit(60000)) { child.Kill(true); throw new TimeoutException("The job-restricted timer start did not finish."); }
+                if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { child.Kill(true); throw new TimeoutException("The job-restricted timer start did not finish within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (child.WaitForExit(10000) ? "exited " + child.ExitCode : "was still running 10 s after it was ended") + ": " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
                 Thread.Sleep(1500);
                 var store = new WindowsControlStore(); var read = store.Read(address);
                 check(child.ExitCode == 0 && read.Value.GetBoolean() && !read.LostLease,
@@ -108,7 +108,7 @@ static class TimerChecks
             check(!store.Read(address).Value.GetBoolean() && !File.Exists(Path.Combine(root, "timer", "session.json")), "Stopping releases the identified worker request and removes its session record");
             ControlExecution.Apply(plan, store, _ => { });
             state = OperationFiles.Read<TimerWorkerState>(Path.Combine(root, "timer", "session.json"));
-            using (var process = Process.GetProcessById(state.ProcessId)) { process.Kill(); process.WaitForExit(); }
+            using (var process = Process.GetProcessById(state.ProcessId)) { process.Kill(); if (!process.WaitForExit(10000)) throw new TimeoutException("The timer worker " + state.ProcessId + " was still running 10 s after it was ended"); }
             var lost = store.Read(address);
             check(!lost.Value.GetBoolean() && lost.LostLease, "An exited timer worker is detected as a lost request instead of reporting active");
             store.Write(lost, ControlValues.From(false));

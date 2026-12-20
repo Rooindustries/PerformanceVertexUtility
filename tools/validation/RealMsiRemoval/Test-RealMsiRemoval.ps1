@@ -5,6 +5,8 @@ param(
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 New-Item -ItemType Directory -Force $ArtifactDir | Out-Null
+. (Join-Path $RepoRoot 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $scripts=Join-Path $RepoRoot 'backend\scripts'
 $folder=Join-Path $env:ProgramFiles '7-Zip'
 $result=[ordered]@{startedAtUtc=(Get-Date).ToUniversalTime().ToString('o');machine=$env:COMPUTERNAME;status='failed'}

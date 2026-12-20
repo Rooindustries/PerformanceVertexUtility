@@ -5,7 +5,7 @@ using RooIndustries.Optimizer;
 
 var before = Environment.GetEnvironmentVariable("USERPROFILE");
 var beforeVariables = new[] { "USERPROFILE", "LOCALAPPDATA", "windir", "SystemRoot", "ComSpec", "PATH", "PATHEXT", "APPDATA", "TEMP", "TMP" }.ToDictionary(name => name, Environment.GetEnvironmentVariable);
-using var overlay = new RooIndustriesClaimsHive(args[0], args[1]);
+using var overlay = new RooIndustriesClaimsHive(args[0], args[1], args[2]);
 var controls = typeof(RuntimeEnvironment).Assembly.GetType("RooIndustries.Optimizer.PowerShellControls", true)!;
 var launcher = controls.GetMethod("Start", BindingFlags.Static | BindingFlags.NonPublic)!;
 using var process = (Process)launcher.Invoke(null, new object[] { new { action = "read", address = new ControlAddress("filesystem", "ntfs", "last-access") } })!;

@@ -10,6 +10,8 @@ param(
 # through the launcher has them. TurnOff: the app opens, turns the settings off and removes its sign-in start.
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,System.Windows.Forms
 Add-Type @'
 using System; using System.Runtime.InteropServices;

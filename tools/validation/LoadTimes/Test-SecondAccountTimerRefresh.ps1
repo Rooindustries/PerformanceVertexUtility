@@ -17,6 +17,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (-not $Source) { $Source = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent }
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 $FailureModes = @(
     'Preflight exits nonzero or lacks its matching result JSON, or another runner phase has no named PASS: retain the runner result and fail.',

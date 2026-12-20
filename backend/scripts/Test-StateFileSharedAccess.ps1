@@ -268,7 +268,6 @@ try {
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Write-SectionTime 'governor build'
     $hookedExe = Build-OptimizerCoreFlavor 'hooks' '-p:GovernorTestHooks=true'
-    $plainExe = Build-OptimizerCoreFlavor 'plain'
     Write-SectionTime 'OptimizerCore builds'
     Test-SharedPublication
     Write-SectionTime 'shared baseline accounts'

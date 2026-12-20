@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
+#if GOVERNOR_TEST_HOOKS
+var machineKeys = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is not { Length: > 0 } && PolicyRootSecurity.Elevated() ? MachineKeyBaseline.Snapshot() : null;
+var markerKey = @"Software\RooIndustriesCoreFixture-" + Guid.NewGuid().ToString("N");
+using var markerFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.LocalMachine, markerKey);
+using var receiptFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.CurrentUser, markerKey);
+if (markerFixture is not null) Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", markerKey);
+#endif
 try
 {
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
@@ -88,12 +95,8 @@ if (args is ["--governor-records", var uiExecutable])
             UseShellExecute = false, ArgumentList = { "governor-records", recordsRoot }
         };
         using var ui = Process.Start(launch) ?? throw new IOException("Governor records check did not start.");
-        if (!ui.WaitForExit(60000))
-        {
-            ui.Kill(true);
-            if (!ui.WaitForExit(5000)) throw new TimeoutException("Governor records check did not exit.");
-            throw new TimeoutException("Governor records check timed out.");
-        }
+        if (!ui.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            throw new TimeoutException("Governor records check did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(ui) + ").");
         Check(ui.ExitCode == 0, "The protected governor records render correctly");
     }
     finally { if (Directory.Exists(recordsRoot)) Directory.Delete(recordsRoot, true); }
@@ -224,6 +227,7 @@ foreach (var missing in new[] { "{\"stateMask\":1}", "{\"controlMask\":0}", "{}"
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-core-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 Process? probe = null;
+Exception? failure = null;
 try
 {
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
@@ -331,10 +335,13 @@ try
     File.WriteAllText(malformed, "{\"kind\":\"windowsDefault\",\"kind\":\"logical\"}");
     Reject(() => OperationFiles.Read<CpuSelection>(malformed), "Duplicate JSON fields are rejected at the saved-operation boundary");
 }
+catch (Exception error) { failure = error; throw; }
 finally
 {
-    if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit."); probe.Dispose(); }
-    Directory.Delete(root, true);
+    var leftovers = new List<Exception>();
+    try { if (probe is not null) try { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ")."); } finally { probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+    try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+    if (leftovers.Count != 0) throw new AggregateException("Core validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
 }
 Check(!Directory.Exists(root), "Core validation removes its process and operation files");
 if (processOnly) return;
@@ -379,6 +386,18 @@ catch (Exception error)
     Console.Error.WriteLine(error);
     Environment.ExitCode = 1;
 }
+#if GOVERNOR_TEST_HOOKS
+finally
+{
+    if (machineKeys is not null)
+    {
+        var same = MachineKeyBaseline.Snapshot() == machineKeys;
+        Console.WriteLine((same ? "PASS" : "FAIL") + " The run leaves the real GovernorRoots and SuspendedForMove keys exactly as it found them");
+        if (!same) Environment.ExitCode = 1;
+    }
+}
+#endif
+
 static class Oracle
 {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessHandleCount(IntPtr process, out uint count);

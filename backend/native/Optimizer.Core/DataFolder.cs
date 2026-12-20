@@ -131,16 +131,29 @@ public static class DataFolder
         catch (JsonException) { return null; }
     }
 
-    private static void Save(string marker, Suspended record)
+    private static void Save(string marker, Suspended record) => Suspending(() =>
     {
         using var key = Registry.LocalMachine.CreateSubKey(SuspendKey, true);
         key.SetValue(marker, JsonSerializer.Serialize(record, Json), RegistryValueKind.String);
-    }
+    });
 
-    private static void Forget(string marker)
+    private static void Forget(string marker) => Suspending(() =>
     {
-        using var key = Registry.LocalMachine.OpenSubKey(SuspendKey, true);
-        key?.DeleteValue(marker, false);
+        using (var key = Registry.LocalMachine.OpenSubKey(SuspendKey, true))
+        {
+            key?.DeleteValue(marker, false);
+            if (key is null || key.ValueCount != 0 || key.SubKeyCount != 0) return;
+        }
+        Registry.LocalMachine.DeleteSubKey(SuspendKey, false);
+    });
+
+    private static void Suspending(Action change)
+    {
+        using var gate = new Mutex(false, @"Global\RooIndustriesSuspendedForMove");
+        bool held;
+        try { held = gate.WaitOne(TimeSpan.FromSeconds(30)); } catch (AbandonedMutexException) { held = true; }
+        if (!held) throw new IOException("Another app is moving a data folder. Try again in a moment.");
+        try { change(); } finally { gate.ReleaseMutex(); }
     }
 
     private static Action? Quiesce(string root)

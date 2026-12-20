@@ -10,6 +10,8 @@ if($env:COMPUTERNAME -ine $ExpectedMachine){throw 'Wrong governor capture machin
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'tools\validation\LoadTimes\LauncherChecks.Common.ps1')
 . (Join-Path $Source 'tools\validation\LoadTimes\LoadTimesHandoff.Common.ps1')
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 Assert-HandoffProtected $RunRoot
 Assert-HandoffProtected (Split-Path $OutDir -Parent)
 if(Test-Path -LiteralPath $OutDir){throw 'Existing governor capture retained'}

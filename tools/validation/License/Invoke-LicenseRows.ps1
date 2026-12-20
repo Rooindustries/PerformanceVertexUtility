@@ -6,6 +6,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1'))
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1'))
+Assert-RooIndustriesDisposableMachine
 $nonce = Initialize-HarnessInvocation 'license-rows' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes

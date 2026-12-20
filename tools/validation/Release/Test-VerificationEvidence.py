@@ -2,6 +2,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -107,12 +109,12 @@ suite_cases['suite-redaction-long-backslash-run'] = ('recovery-redaction', long_
 
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:
-    env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'ProgramFiles')}
+    env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'PROGRAMFILES' if os.name == 'nt' else 'ProgramFiles')}
     for name, (content, expected) in cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
         if content is not None:
-            (evidence / 'setup-fallbacks.log').write_text(content)
+            (evidence / 'setup-fallbacks.log').write_text(content, newline='\n')
         result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'summary', '-Evidence', str(evidence), '-Expect', 'setup-fallbacks'], env=env, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         passed = result.returncode == expected
@@ -122,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
     for name, (content, expected) in summary_cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
-        (evidence / 'validators.log').write_text(content)
+        (evidence / 'validators.log').write_text(content, newline='\n')
         result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'summary', '-Evidence', str(evidence), '-Expect', 'validators'], env=env, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         shown = f'SKIP phase validators ran the check: optimizer-core exit 0 :: optimizer-core exit 0 in 208 s' in result.stdout and core_skip in result.stdout
@@ -166,8 +168,9 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         print(f'{"PASS" if passed else "FAIL"} {name}: outcome={outcome} expected={expected}')
         if not passed:
             failures.append(name)
-    baseline = {'backupFormat': 2, 'appFolder': False, 'uninstallEntries': [], 'localSiblings': [], 'tasks': [], 'productKeys': [], 'enableTransparency': '<absent>', 'ifeoProbeKey': False, 'downloadBlockerFolder': False, 'userEnvironmentNames': [], 'tweakStateKey': '<absent>', 'rooHklmFingerprint': '<absent>', 'hypervisorlaunchtype': '', 'vbsStatus': '', 'vbsRunning': '', 'rebootPendingCbs': False, 'rebootRequiredUpdate': False, 'pendingFileRenames': ''}
-    for name, state in [('missing-baseline', None), ('historical-baseline', baseline | {'backupFormat': 1}), ('foreign-installation', baseline | {'appFolder': True, 'uninstallEntries': ['existing_is1']}), ('incomplete-baseline', {'backupFormat': 2}), ('missing-original-backup', baseline | {'localSiblings': ['RooIndustriesOptimizationSuite']})]:
+    baseline = {'backupFormat': 3, 'appFolder': False, 'uninstallEntries': [], 'localSiblings': [], 'tasks': [], 'productKeys': [], 'enableTransparency': '<absent>', 'ifeoProbeKey': False, 'downloadBlockerFolder': False, 'userEnvironmentNames': [], 'tweakStateKey': '<absent>', 'rooHklmFingerprint': '<absent>', 'hypervisorlaunchtype': '', 'vbsStatus': '', 'vbsRunning': '', 'rebootPendingCbs': False, 'rebootRequiredUpdate': False, 'pendingFileRenames': '', 'machineKeys': '[]'}
+    hosted = env | {'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted'}
+    for name, state, refusal in [('missing-baseline', None, 'No baseline machine-state.json'), ('historical-baseline', baseline | {'backupFormat': 1}, 'Historical backup format requires'), ('foreign-installation', baseline | {'appFolder': True, 'uninstallEntries': ['existing_is1']}, 'The as-found installation has no verified rollback source'), ('incomplete-baseline', {'backupFormat': 3}, 'The baseline is incomplete'), ('missing-original-backup', baseline | {'localSiblings': ['RooIndustriesOptimizationSuite']}, 'The backup of RooIndustriesOptimizationSuite is missing')]:
         evidence = Path(scratch) / name
         backup = Path(scratch) / (name + '-backup')
         backup.mkdir()
@@ -175,9 +178,9 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
             (backup / 'machine-state.json').write_text(json.dumps(state))
         sentinel = backup / 'keep-original.txt'
         sentinel.write_text('original bytes')
-        result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'cleanup', '-Evidence', str(evidence), '-BackupRoot', str(backup)], env=env, text=True, capture_output=True)
+        result = subprocess.run([args.pwsh, '-NoProfile', '-File', str(runner), '-Phase', 'cleanup', '-Evidence', str(evidence), '-BackupRoot', str(backup)], env=hosted, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
-        passed = result.returncode == 1 and sentinel.read_text() == 'original bytes' and 'FAIL unhandled exception' in result.stdout
+        passed = result.returncode == 1 and sentinel.read_text() == 'original bytes' and 'FAIL unhandled exception' in result.stdout and refusal in result.stdout
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} original preserved={sentinel.exists()}')
         if not passed:
             failures.append(name)
@@ -196,15 +199,20 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
         if not passed:
             failures.append(name)
     driver = runner.with_name('Run-FinalVerification.sh')
+    git = Path(os.environ.get('ProgramFiles', '')) / 'Git'
+    if os.name == 'nt' and not (git / 'bin' / 'bash.exe').is_file():
+        raise SystemExit('Git Bash is missing from %ProgramFiles%\\Git; the driver cases need it.')
+    bash_env = {'PATH': os.pathsep.join((str(git / 'usr' / 'bin'), env['PATH']))} if os.name == 'nt' else {}
+    bash = str(git / 'bin' / 'bash.exe') if bash_env else 'bash'
     adapter = Path(scratch) / 'python-adapter'
-    adapter.write_text('#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec python3 "$@"\n')
+    adapter.write_text(f'#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n', newline='\n')
     adapter.chmod(0o700)
     for name, command, expected, extra in [('transport-failure', ['phase', 'summary'], 1, {}), ('unknown-start-phase', ['all'], 2, {'FROM': 'unknown'})]:
         out = Path(scratch) / name
         out.mkdir()
         (out / 'stage.json').write_text(json.dumps({'machine': 'FIXTURE-ONLY', 'stagingPath': 'C:\\fixture\\source', 'runRoot': 'C:\\fixture', 'manifestSha256': '0' * 64, 'frameId': '0' * 32}))
         mark = out / 'transport-reached'
-        result = subprocess.run(['bash', str(driver), *command], env=env | extra | {'OUT': str(out), 'HOST': 'fixture-only', 'MACHINE': 'FIXTURE-ONLY', 'PY': str(adapter), 'TRANSPORT_MARK': str(mark)}, text=True, capture_output=True)
+        result = subprocess.run([bash, driver.as_posix(), *command], env=env | bash_env | extra | {'OUT': out.as_posix(), 'HOST': 'fixture-only', 'MACHINE': 'FIXTURE-ONLY', 'PY': adapter.as_posix(), 'TRANSPORT_MARK': mark.as_posix()}, text=True, capture_output=True)
         (args.out / (name + '.txt')).write_text(result.stdout + result.stderr)
         passed = result.returncode == expected and mark.exists() == (name == 'transport-failure')
         print(f'{"PASS" if passed else "FAIL"} {name}: exit={result.returncode} expected={expected}')

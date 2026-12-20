@@ -17,6 +17,7 @@ sealed class FixtureScope
     readonly Dictionary<string, (RegistryValueKind Kind, object Value)> owned = [];
     internal FixtureScope(string root, string evidenceFolder)
     {
+        if (!PolicyRootSecurity.MarkerKey.Contains("Fixture-", StringComparison.Ordinal)) throw new InvalidOperationException("Run these checks through Test-ProtectedGameSessions.ps1 or Test-FixtureCleanup.ps1, which give them their own marker key.");
         Root = Path.GetFullPath(root); evidence = Path.Combine(evidenceFolder, "cleanup-" + Guid.NewGuid().ToString("N") + ".json");
         marker = PolicyRootSecurity.MarkerName(Root); using var identity = WindowsIdentity.GetCurrent(); sid = identity.User!.Value;
         using var key = Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey);
@@ -85,7 +86,7 @@ sealed class FixtureScope
                     {
                         var saved = OperationFiles.Read<ProtectedWatchReady>(watch).Watcher;
                         using var process = FixtureProcess.Identity(saved, ["watch", Path.Combine(Path.GetDirectoryName(path)!, "watch-request.json")], true, Path.GetDirectoryName(evidence)!);
-                        if (process is not null && !process.Wait(20000)) throw new TimeoutException("Fixture recovery watcher is still running.");
+                        if (process is not null && !process.Wait(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("Fixture recovery watcher " + saved.ProcessId + " is still running after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
                     }
                 }
             }
@@ -119,7 +120,7 @@ sealed class FixtureScope
         var watch=Path.Combine(folder,"watch.json");if(!File.Exists(watch))return;
         var identity=OperationFiles.Read<ProtectedWatchReady>(watch).Watcher;
         using var process=FixtureProcess.Identity(identity,["watch",Path.Combine(folder,"watch-request.json")],true,evidence);
-        if(process is not null && !process.Wait(20000))throw new TimeoutException("Fixture recovery watcher remains live; evidence retained.");
+        if(process is not null && !process.Wait(RooIndustriesJobChild.ChildDeadline))throw new TimeoutException("Fixture recovery watcher "+identity.ProcessId+" is still running after "+RooIndustriesJobChild.ChildDeadline/1000+" s; evidence retained.");
     }
     internal static void Finish(params Action[] steps)
     {
@@ -296,7 +297,7 @@ static class StandardFixtureHolder
     {
         if((File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Holder directory changed; retained.");var path=Path.Combine(directory,"holder-stop");if(File.Exists(path))return;using var signal=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read);
     }
-    internal static FixtureProcess Start(string dotnet, string dll, string path, string directory, string evidence, int seconds = 30, bool probeRead = false)
+    internal static FixtureProcess Start(string dotnet, string dll, string path, string directory, string evidence, int seconds = RooIndustriesJobChild.ChildDeadline / 1000, bool probeRead = false)
     {
         if(Directory.Exists(directory) || File.Exists(directory))throw new InvalidOperationException("Holder directory collision; preserved " + directory);
         Directory.CreateDirectory(directory);using(var identity=WindowsIdentity.GetCurrent()){var acl=new DirectoryInfo(directory).GetAccessControl();acl.AddAccessRule(new FileSystemAccessRule(identity.User!,FileSystemRights.Modify,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));new DirectoryInfo(directory).SetAccessControl(acl);}
@@ -305,7 +306,7 @@ static class StandardFixtureHolder
         File.WriteAllText(script, probe+"@\"" + dotnet + "\" \"" + dll + "\" --hold-lock \"" + path + "\" \"" + ready + "\" \"" + stop + "\"\r\n");
         var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, Arguments = "/trustlevel:0x20000 \"cmd.exe /d /c \"" + script + "\"\"" };
         using var starter = Process.Start(info) ?? throw new InvalidOperationException("runas did not start"); using var owned = Owned(); var output = starter.StandardOutput.ReadToEndAsync(); var errors = starter.StandardError.ReadToEndAsync();
-        var watch = Stopwatch.StartNew(); try { while (!File.Exists(ready)) { if (watch.Elapsed.TotalSeconds >= seconds) throw new TimeoutException("The standard-token lock holder did not start; runas " + (starter.HasExited ? "exit " + starter.ExitCode + " " + output.GetAwaiter().GetResult() + errors.GetAwaiter().GetResult() : "is still running")); Thread.Sleep(100); } return FixtureProcess.Ready(ready, dotnet, [dll, "--hold-lock", path, ready, stop], false, evidence); }
+        var watch = Stopwatch.StartNew(); try { while (!File.Exists(ready)) { if (watch.Elapsed.TotalSeconds >= seconds) throw new TimeoutException("The standard-token lock holder did not start within " + seconds + " s; runas " + (starter.HasExited ? "exit " + starter.ExitCode + " " + (Task.WaitAll([output, errors], 10000) ? output.Result + errors.Result : "its output stayed open for 10 s") : "is still running")); Thread.Sleep(100); } return FixtureProcess.Ready(ready, dotnet, [dll, "--hold-lock", path, ready, stop], false, evidence); }
         catch { FixtureScope.Finish(()=>owned?.Stop(),()=>SignalStop(directory));throw; }
         finally { owned?.Stop(); }
         FixtureProcess? Owned() { try { return FixtureProcess.Started(starter, evidence); } catch (FixtureExitedException) { return null; } }
