@@ -128,7 +128,7 @@ try{
     }
     $outIdentity=New-RooIndustriesOwnedFolder $out $adminOnly
     if($recorded){[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity)}
-    Complete-Journal
+    if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
     if($owned){Complete-Runs}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
@@ -172,7 +172,7 @@ try{
                         if((Test-Path -LiteralPath $marker -PathType Leaf) -and [IO.File]::ReadAllText($marker) -ceq $id){[IO.File]::Delete($marker)}
                         if($planted -and (Get-RooIndustriesItemIdentity $suite)){if($plantedIdentity -and (Get-RooIndustriesItemIdentity $suite) -ceq $plantedIdentity){[IO.Directory]::Delete($suite)}else{$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}}
                     }catch{$problems.Add($_.Exception.Message)}
-                }
+                }else{$problems.Add('This run lost the step, so the next start removes what the kill test left.')}
             }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }
