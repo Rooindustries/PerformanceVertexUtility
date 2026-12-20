@@ -271,9 +271,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $out=Join-Path $Folder ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
         foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll','limited-helper.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
         $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out
+        Save-Claimed -Open
         if(-not$Account){Register-ScheduledTask -TaskName $taskName -Action (New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments) -Principal $Principal|Out-Null}
         $tree=[ordered]@{};$process=$null
-        Save-Claimed -Open
         try{
             if($Account){
                 $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),$arguments)
