@@ -41,7 +41,7 @@ function Assert-Journal([string]$Path=$journal){
     $acl=Get-Acl -LiteralPath $Path
     if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544','S-1-5-18' -or @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'}).Count){throw ($Path+' is not owned by and open only to administrators and SYSTEM, so the check did not trust it and changed nothing. Delete it, then try again.')}
 }
-function Read-Lines([string]$Path){if(Test-Path -LiteralPath $Path){[IO.File]::ReadAllText($Path) -split "`n"}}
+function Read-Lines([string]$Path){$final=if(Test-Path -LiteralPath $Path){[IO.File]::ReadAllText($Path)};$next=if(Test-Path -LiteralPath ($Path+'.next') -PathType Leaf){[IO.File]::ReadAllText($Path+'.next')};if($null -ne $next -and $next.StartsWith([string]$final,[StringComparison]::Ordinal)){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Assert-PlainSuite{if((Get-RooIndustriesItemIdentity $suite) -and ([IO.File]::GetAttributes($suite) -band [IO.FileAttributes]'Directory,ReparsePoint') -ne [IO.FileAttributes]::Directory){throw ($suite+' is not a plain folder, so the check changed nothing.')}}
 function Assert-Aside{
     Assert-PlainSuite
@@ -104,8 +104,13 @@ function Complete-Runs{
     if(-not(Test-Path -LiteralPath $record)){return}
     Assert-Journal $record
     Assert-PlainSuite
+    foreach($next in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object {$_.Name -cmatch '^[0-9a-f]{32}\.next$'})){
+        $final=Join-Path $record $next.BaseName
+        $written=[IO.File]::ReadAllText($next.FullName)
+        $prior=if(Test-Path -LiteralPath $final -PathType Leaf){[IO.File]::ReadAllText($final)}else{''}
+        if($next.BaseName -cne $id -and $next.BaseName -cne $Keep -and $written.StartsWith($prior,[StringComparison]::Ordinal)){Save-RooIndustriesFile $final $written}else{$next.Delete()}
+    }
     foreach($file in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object {$_.Name -cne $id -and $_.Name -cne $Keep})){
-        if($file.Name -cmatch '^[0-9a-f]{32}\.next$'){$file.Delete();continue}
         if($file.Name -cnotmatch '^[0-9a-f]{32}$'){throw ($file.FullName+' is not a run record, so the check changed nothing. Delete it, then try again.')}
         $lines=@(Read-Lines $file.FullName)
         Remove-RunOut $file.Name $lines[0] $file.FullName

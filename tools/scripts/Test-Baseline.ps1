@@ -289,7 +289,7 @@ foreach ($test in $testScripts) {
     if ($timedOut) { $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes (New-BaselineDeadline 30)) }
     $recovered = $null
     $canRecover = $false
-    if ($timedOut) { try { $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover') } catch { $testNotes.Add('The recovery after the timeout could not be started: ' + $_.Exception.Message) } }
+    if ($timedOut) { try { $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover') } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout could not be started: ' + $_.Exception.Message) } }
     if ($canRecover) {
         $recovered = $false
         try {
@@ -304,10 +304,10 @@ foreach ($test in $testScripts) {
             $recovery = [RooIndustriesJobChild]::Start($recoverStart, $true)
             try {
                 $recovered = $recovery.TryFinish(300000) -and $recovery.HasExited -and $recovery.ExitCode -eq 0
-                $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + ($recovery.Output + ' ' + $recovery.Error).Trim())
             } finally {
                 try { $recovery.Dispose() } finally { $recovery.Release() }
             }
+            $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + ($recovery.Output + ' ' + $recovery.Error).Trim())
         } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout failed: ' + $_.Exception.Message) }
     }
     $watch.Stop()

@@ -18,7 +18,7 @@ $shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$nu
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
 function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join-Path $Journal $Name) ($Lines -join "`n")}
-function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
+function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $next -and $next.StartsWith([string]$final,[StringComparison]::Ordinal)){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=-not $Recover -and $entry[2] -ceq 'started'
@@ -79,7 +79,7 @@ function Get-AccountProcesses([string]$Sid){
 }
 function Verdict($Run){if($Run.refused -ceq $refusal){'refused'}elseif($Run.exit -eq 0 -and $Run.temp -eq $shared){'accepted'}else{'neither'}}
 function Remove-Run{
-    $runs={@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($task)})}
+    $runs={@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine.Contains($task) -or $_.CommandLine.Contains($work))})}
     try{
         foreach($scheduled in @(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq $taskName)){
             if(@($scheduled.Actions|Where-Object {-not($_.Arguments -and $_.Arguments.Contains((Join-Path $task 'both.ps1')))}).Count){Check $false 'The check removed its scheduled task' ($taskName+' does not run '+(Join-Path $task 'both.ps1')+', so the check kept it')}
@@ -90,6 +90,7 @@ function Remove-Run{
     $entry=@(Read-Entry 'account');$sid=$null;$user=$null
     try{
         if($entry.Count){
+            if($entry.Count -eq 1){$entry+=@(Get-LocalUser|Where-Object {$_.Name -ceq $entry[0]}|ForEach-Object {$_.SID.Value})}
             if($entry[1] -cmatch '^S-1-5-21(-\d+){4}$'){$sid=$entry[1];$user=@(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid})[0]}
             $foreign=@(Get-LocalUser|Where-Object {$_.Name -eq $entry[0] -and $_.SID.Value -ne $sid})
             if($foreign.Count){Check $false 'The check removed its standard account' ($entry[0]+' is the account '+$foreign[0].SID.Value+', not one this run created'+$(if($sid){' ('+$sid+')'})+', so the check left it alone')}
@@ -119,15 +120,15 @@ function Remove-Run{
             elseif($user){Remove-LocalUser -SID $user.SID}
         }catch{Check $false 'The check removed its standard account' $_.Exception.Message}
     }
-    try{
+    if($stopped){try{
         $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($registryRoot)
         if($key){
             try{$mark=$key.GetValue('RooIndustriesFixtureRun')}finally{$key.Dispose()}
             if($mark -ceq $id){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)}
             else{Check $false 'The check removed its registry key' ('HKLM\'+$registryRoot+' does not carry this run''s mark, so the check kept it')}
         }
-    }catch{Check $false 'The check removed its registry key' $_.Exception.Message}
-    if(-not $stopped){Check $false 'The check removed its shared folder, data folder and task folder' ('processes it started are still running, so the check kept those folders and '+$Journal+'.')}
+    }catch{Check $false 'The check removed its registry key' $_.Exception.Message}}
+    if(-not $stopped){Check $false 'The check removed its registry key, shared folder, data folder and task folder' ('processes it started are still running, so the check kept those folders, the registry key and '+$Journal+'.')}
     else{
         try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
         try{Remove-Owned 'fixture' $fixture 'data folder'}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
