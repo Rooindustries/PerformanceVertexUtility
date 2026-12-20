@@ -189,7 +189,7 @@ static class GpuMeasurement
         gpu.Run(1); gpu.Run(1);
         var beforeDispatches = gpu.Dispatches; var beforePolls = gpu.Polls;
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-ready.json" : "background-ready.json"), new Ready(Identity(process), gpu.Adapter));
-        while (!start.WaitOne(50)) if (parent.HasExited) return;
+        while (!start.WaitOne(50)) if (parent.HasExited) throw new InvalidOperationException("The parent exited before it signalled start.");
         if (exit.WaitOne(0)) return;
         var clock = Stopwatch.StartNew();
         var samples = new List<GpuSample>();

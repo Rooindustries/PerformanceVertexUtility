@@ -263,7 +263,7 @@ static class CpuContention
         var warmup = Stopwatch.StartNew();
         while (warmup.Elapsed < TimeSpan.FromSeconds(1)) checksum = Mix(checksum, request.Iterations);
         File.WriteAllText(Path.Combine(request.Directory, foreground ? "foreground-ready" : "background-ready"), process.Id.ToString());
-        while (!start.WaitOne(50)) if (parent.HasExited) return;
+        while (!start.WaitOne(50)) if (parent.HasExited) throw new InvalidOperationException("The parent exited before it signalled start.");
         if (exit.WaitOne(0)) return;
         checksum = 1;
         var clock = Stopwatch.StartNew();
