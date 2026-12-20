@@ -200,7 +200,9 @@ with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch
             failures.append(name)
     driver = runner.with_name('Run-FinalVerification.sh')
     git = Path(os.environ.get('ProgramFiles', '')) / 'Git'
-    bash_env = {'PATH': os.pathsep.join((str(git / 'usr' / 'bin'), env['PATH']))} if os.name == 'nt' and (git / 'bin' / 'bash.exe').is_file() else {}
+    if os.name == 'nt' and not (git / 'bin' / 'bash.exe').is_file():
+        raise SystemExit('Git Bash is missing from %ProgramFiles%\\Git; the driver cases need it.')
+    bash_env = {'PATH': os.pathsep.join((str(git / 'usr' / 'bin'), env['PATH']))} if os.name == 'nt' else {}
     bash = str(git / 'bin' / 'bash.exe') if bash_env else 'bash'
     adapter = Path(scratch) / 'python-adapter'
     adapter.write_text(f'#!/bin/sh\ncase "$1" in */windows_ssh.py) touch "$TRANSPORT_MARK"; exit 1;; esac\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n', newline='\n')
