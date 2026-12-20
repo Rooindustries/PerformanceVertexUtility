@@ -87,7 +87,7 @@ Write-RooIndustriesOperationJson @{ writer = $Slot } $path
                     Add-LocalGroupMember -SID $users -Member $account
                 }
                 $login = [Management.Automation.PSCredential]::new(('.\' + $name), $password)
-                $arguments = '-NoProfile -NonInteractive -File "' + $worker + '" ' + $slot
+                $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $worker + '" ' + $slot
                 $writers += Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments `
                     -WorkingDirectory $directory -Credential $login -PassThru
             } finally { $password.Dispose() }
@@ -214,7 +214,7 @@ catch { $result = $_.Exception.GetBaseException().GetType().FullName }
                 Add-LocalGroupMember -SID $users -Member $account
             }
             $login = [Management.Automation.PSCredential]::new(('.\' + $name), $password)
-            $arguments = '-NoProfile -NonInteractive -File "' + $worker + '" "' + $root + '"'
+            $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $worker + '" "' + $root + '"'
             $run = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments `
                 -WorkingDirectory $directory -Credential $login -PassThru
         } finally { $password.Dispose() }
@@ -267,7 +267,7 @@ try {
         if ($tasks -eq 0) { $setups = 'setups' }
     } catch { Write-Output ('SKIP setup writers: the scheduled task list could not be read: ' + $_.Exception.Message) }
     Write-SectionTime 'governor build'
-    $hookedExe = Build-OptimizerCoreFlavor 'hooks' '-p:GovernorTestHooks=true'
+    $hookedExe = Build-OptimizerCoreFlavor 'hooks' @('-p:GovernorTestHooks=true', '--use-current-runtime', '--self-contained')
     Write-SectionTime 'OptimizerCore builds'
     Test-SharedPublication
     Write-SectionTime 'shared baseline accounts'
@@ -307,11 +307,11 @@ try {
         Check ($kind -eq "$users, recorded $users") ("$($format[0]): a folder on a volume with no permissions is recorded as shared by Users, never as one account's lock: " + ($kind -split ':')[0])
         Write-SectionTime ($format[0] + ' setup record and classify')
     }
-    $share = 'pvu-state-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    $shareName = 'pvu-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $shared = Join-Path $root 'share'
     New-Item -ItemType Directory -Path $shared | Out-Null
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    New-SmbShare -Name $share -Path $shared -FullAccess $user | Out-Null
+    $share = (New-SmbShare -Name $shareName -Path $shared -FullAccess $user -Temporary).Name
     Write-SectionTime 'network share'
     Test-Writers 'Network share' ("\\localhost\$share\state") $false
     $ast = [Management.Automation.Language.Parser]::ParseFile(
