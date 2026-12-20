@@ -48,7 +48,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             return saved;
         }
         var resuming = saved?.Entries.Any(entry => entry.Status is "deleteIntent" or "deleted") == true;
-        if (saved is not null && (resuming ? saved.Entries.Any(entry => entry.Status is not ("backedUp" or "deleteIntent" or "deleted")) : !DropBackups(saved)))
+        if (saved is not null && (resuming ? saved.Entries.Any(entry => entry.Status is not ("backedUp" or "deleteIntent" or "deleted")) : !DropBackups(journalPath, saved)))
         {
             Save(journalPath, saved);
             return saved;
@@ -150,7 +150,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             foreach (var entry in journal.Entries) entry.Error = null;
             var active = at ?? savingIntent ?? journal.Entries.FirstOrDefault(entry => entry.Status is "deleteIntent" or "pending") ?? journal.Entries.First();
             active.Error = at is null ? error.Message : Named(at, error);
-            if (savingIntent is null) DropBackups(journal, held);
+            if (savingIntent is null) DropBackups(journalPath, journal, held);
             Save(journalPath, journal);
         }
         finally { foreach (var source in held.Values) source.Dispose(); }
@@ -162,24 +162,25 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         using var lease = OperationFiles.Lock(journalPath);
         var journal = ReadJournal(journalPath);
         currentAuthority().Verify(journal.Preview.AppId, journal.Preview.ProviderIdentityHash);
-        var retirementOnly = journal.Status == "restored" && (journal.VerificationCopies is not null || Preparing(journal));
+        var preparing = Preparing(journal.Entries);
+        var retirementOnly = journal.Status == "restored" && (journal.VerificationCopies is not null || preparing);
         var retired = RetireVerificationCopies(journalPath, journal);
         if (retirementOnly)
         {
             if (retired) Save(journalPath, journal);
             return journal;
         }
-        if (Preparing(journal))
+        if (preparing)
         {
             var started = retired || journal.VerificationCopies is not null ||
                 journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null);
-            var complete = DropBackups(journal, restoring: true);
+            var complete = DropBackups(journalPath, journal, restoring: true);
             if (complete && !started) return journal;
             journal.Status = complete && journal.VerificationCopies is null ? "restored" : "needsReconciliation";
             Save(journalPath, journal);
             return journal;
         }
-        var conflicts = false;
+        var conflicts = !DropBackups(journalPath, journal, restoring: true);
         var directories = new Dictionary<string, FileIdentity>(StringComparer.OrdinalIgnoreCase);
         var emptied = ParentsOfDeletedEntries(journal);
         var parents = journal.Entries.Where(entry => entry.Original.Directory)
@@ -390,16 +391,30 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static string Named(FileBackupEntry entry, Exception error) =>
         new[] { ChangedAfterReview, RecheckFailed, KeptAtRestore, StoppedAt }.Any(prefix => error.Message.StartsWith(prefix, StringComparison.Ordinal)) ? error.Message : StoppedAt + entry.Original.Path + ": " + Plain(error);
 
-    private static bool Preparing(FileCleanupJournal journal) =>
-        journal.Entries.All(entry => entry.Status is "pending" or "backedUp" or "retiring");
+    private static bool Preparing(IEnumerable<FileBackupEntry> entries) =>
+        entries.All(entry => entry.Status is "pending" or "backedUp" or "retiring");
 
-    private static bool DropBackups(FileCleanupJournal journal, Dictionary<string, FileLease>? held = null, bool restoring = false)
+    private static bool DropBackups(string journalPath, FileCleanupJournal journal, Dictionary<string, FileLease>? held = null, bool restoring = false)
     {
-        if (!Preparing(journal)) return false;
-        var complete = true;
-        foreach (var entry in journal.Entries)
+        IEnumerable<FileBackupEntry> entries = journal.Entries;
+        if (!Preparing(entries))
         {
+            if (!restoring) return false;
+            if (!entries.Any(entry => entry.Status is "backedUp" or "retiring")) return true;
+            entries = entries.GroupBy(entry => journal.Preview.Roots.First(root => Within(entry.Original.Path, root)))
+                .Where(Preparing).SelectMany(group => group);
+        }
+        var complete = true;
+        foreach (var entry in entries)
+        {
+            var retiring = entry.Status == "retiring";
+            if (retiring && NativeFiles.Probe(entry.BackupPath) == NativeFiles.Presence.Missing)
+            {
+                Retired(entry);
+                continue;
+            }
             var checkingOriginal = entry.Status == "backedUp";
+            var saving = false;
             try
             {
                 var path = entry.Original.Path;
@@ -414,10 +429,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     if (!restoring) complete = false;
                     continue;
                 }
-                checkingOriginal = false;
+                if (checkingOriginal)
+                {
+                    entry.Status = "retiring";
+                    saving = true;
+                    Save(journalPath, journal);
+                    saving = false;
+                    checkingOriginal = false;
+                }
                 FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash);
             }
-            catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
+            catch (Exception error) when (!saving && error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException)
             {
                 complete = false;
                 if (checkingOriginal)
@@ -426,17 +448,22 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     continue;
                 }
                 var reason = StoppedAt + entry.BackupPath + ": " + Plain(error);
-                entry.Error = entry.Status != "retiring" && entry.Error is not null ? entry.Error + Environment.NewLine + reason : reason;
+                entry.Error = !retiring && entry.Error is not null ? entry.Error + Environment.NewLine + reason : reason;
                 entry.Status = "retiring";
                 continue;
             }
-            if (held is null || entry.Status == "retiring") entry.Error = null;
-            entry.BackupIdentity = null;
-            entry.BackupHash = null;
-            entry.Status = "pending";
+            Retired(entry, held is not null && !retiring);
         }
         if (!complete) journal.Status = "needsReconciliation";
         return complete;
+    }
+
+    private static void Retired(FileBackupEntry entry, bool keepError = false)
+    {
+        if (!keepError) entry.Error = null;
+        entry.BackupIdentity = null;
+        entry.BackupHash = null;
+        entry.Status = "pending";
     }
 
     private static bool StillPending(string path)

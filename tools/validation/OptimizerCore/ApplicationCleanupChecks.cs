@@ -56,6 +56,60 @@ static class ApplicationCleanupChecks
             using (var key = hive.OpenSubKey(registryPath))
                 check(restored.Status == "restored" && key?.GetValue("Setting") as string == "original registry" && File.ReadAllText(Path.Combine(source, "settings.txt")) == "original settings", "Combined recovery restores independent original file and registry data");
             check(engine.Apply(reviewPath, hash, journalPath).Status == "restored" && Directory.Exists(source), "A duplicate apply cannot restart deletion after restoration begins");
+#if GOVERNOR_TEST_HOOKS
+            var target = Path.Combine(root, "settings.txt");
+            context = context with { Application = application with { InstallLocation = target } };
+            foreach (var cut in new[] { "before retirement", "after retirement", "edited", "removed", "unchanged" })
+            {
+                var first = cut is "before retirement" or "after retirement";
+                File.WriteAllText(target, "reviewed");
+                var items = engine.Scan(CancellationToken.None).Candidates.Where(item => item.Target == target || !first && item.Target == source);
+                var review = Path.Combine(operation, cut + ".json");
+                var journal = Path.Combine(records ?? operation, cut + "-journal.json");
+                var files = engine.Preview(review, items.Select(item => item.ItemId).ToArray(), true, true).Files!;
+                FileCleanupJournal Saved() => OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+                FileBackupEntry Target(FileCleanupJournal state) => state.Entries.Single(entry => entry.Original.Path == target);
+                var refused = false;
+                var stopped = false;
+                OperationFiles.Writing = (path, bytes) =>
+                {
+                    if (path != files.JournalPath) return;
+                    var status = Target(OperationFiles.Deserialize<FileCleanupJournal>(bytes)).Status;
+                    if (!refused && status == "deleteIntent") refused = true;
+                    else if (!stopped && first && refused && status is "retiring" or "pending" && (cut == "before retirement" || status == "pending")) stopped = true;
+                    else return;
+                    throw new UnauthorizedAccessException("Access is denied.");
+                };
+                FileBackupEntry backup;
+                bool interrupted;
+                try
+                {
+                    var result = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                    backup = Target(Saved());
+                    interrupted = refused && result.Status == "needsReconciliation" && backup.Status == "backedUp" && Directory.Exists(source) == first;
+                    if (first)
+                    {
+                        var blocked = engine.Restore(journal);
+                        var saved = Saved();
+                        interrupted &= stopped && blocked.Status == "needsReconciliation" && saved.SchemaVersion == 2 &&
+                            Target(saved).Status == (cut == "before retirement" ? "backedUp" : "retiring") && File.Exists(backup.BackupPath) == (cut == "before retirement");
+                    }
+                }
+                finally { OperationFiles.Writing = null; }
+                if (cut == "removed") File.Delete(target);
+                else if (cut != "unchanged") File.WriteAllText(target, "new data");
+                var undo = engine.Restore(journal);
+                var final = Saved();
+                var entry = Target(final);
+                var kept = cut is not ("unchanged" or "after retirement");
+                check(interrupted && undo.Status == "restored" && File.ReadAllText(Path.Combine(source, "settings.txt")) == "original settings" &&
+                    (cut == "removed" ? !File.Exists(target) : File.ReadAllText(target) == (cut == "unchanged" ? "reviewed" : "new data")) &&
+                    final.SchemaVersion == (cut == "before retirement" ? 2 : 1) && (kept ? entry.Status == "backedUp" && entry.BackupPath == backup.BackupPath &&
+                        File.Exists(entry.BackupPath) && OperationFiles.HashFile(entry.BackupPath) == backup.BackupHash && undo.Errors.Contains(FileCleanupEngine.KeptAtRestore + target + " was kept, and its backup stays for recovery.")
+                        : entry.Status == "pending" && entry.BackupHash is null && !File.Exists(backup.BackupPath) && undo.Errors.Count == 0),
+                    $"Undo after a refused intent ({cut}) preserves the independent file and accounts for its backup. Interrupted {interrupted}, undo {undo.Status}, file {entry.Status}, {string.Join("; ", undo.Errors)}");
+            }
+#endif
         }
         finally
         {
