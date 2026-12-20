@@ -14,7 +14,8 @@ function Get-CacheSize { $file = Get-Item -LiteralPath $cacheFile -Force -ErrorA
 $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
 $folderRoot = Join-Path ($env:SystemDrive + '\') ('roo-industries-app-folder-' + [Guid]::NewGuid().ToString('N'))
 $deepLevels = 400
-if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
+try { $governorTasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' -or $_.TaskName -eq 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' }) } catch { throw ('This check could not list the scheduled tasks, so it cannot rule out existing governor tasks: ' + $_.Exception.Message) }
+if ($governorTasks.Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
 try {
     [IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp')) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $work 'governor-app')) | Out-Null
