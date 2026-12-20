@@ -93,7 +93,7 @@ function Complete-Journal{
                 }
             }
             $marker=Join-Path $suite $asideMarker
-            if((Test-Path -LiteralPath $marker -PathType Leaf) -and $run.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker);[IO.File]::Delete($marker+'.next')}
+            foreach($pending in $marker,($marker+'.next')){if((Test-Path -LiteralPath $pending -PathType Leaf) -and $run.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){[IO.File]::Delete($pending)}}
         }
         if($left){throw $left}
         if($run -ne $id){Remove-RunOut $run @(Read-Lines (Join-Path $journal 'out'))[0] $journal}
@@ -110,9 +110,10 @@ function Complete-Runs{
         $lines=@(Read-Lines $file.FullName)
         Remove-RunOut $file.Name $lines[0] $file.FullName
         $runMarker=Join-Path $suite ('wide-temp-check-'+$file.Name+'.marker')
-        if(Test-Path -LiteralPath $runMarker){
-            if(-not(Test-Path -LiteralPath $runMarker -PathType Leaf) -or -not $file.Name.StartsWith([IO.File]::ReadAllText($runMarker),[StringComparison]::Ordinal)){throw ($runMarker+' is not the marker run '+$file.Name+' wrote, so the check kept it and '+$file.FullName+'.')}
-            [IO.File]::Delete($runMarker);[IO.File]::Delete($runMarker+'.next')
+        foreach($pending in $runMarker,($runMarker+'.next')){
+            if(-not(Test-Path -LiteralPath $pending)){continue}
+            if(-not(Test-Path -LiteralPath $pending -PathType Leaf) -or -not $file.Name.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){throw ($pending+' is not the marker run '+$file.Name+' wrote, so the check kept it and '+$file.FullName+'.')}
+            [IO.File]::Delete($pending)
         }
         $now=Get-RooIndustriesItemIdentity $suite
         if($lines[1] -ceq 'planted' -and $now){
@@ -182,7 +183,7 @@ try{
                     $user=if($accountEntry.Count -gt 1 -and $accountEntry[1]){@(Get-LocalUser|Where-Object {$_.SID.Value -eq $accountEntry[1]})[0]}
                     $profiles=if($user){"SID='"+$user.SID.Value+"'"}
                     $claimedEntry=@(Read-Lines (Join-Path $journal 'claimed'))
-                    $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or ($point -ceq 'helper' -and $claimedEntry[1]) -or ($point -ceq 'task' -and $claimedEntry[1] -cne (Get-RooIndustriesItemIdentity $suite))){'the journal does not show the run stopped in the step it had open for the shared helper folder'}),$(if(-not(Get-RooIndustriesItemIdentity $suite)){'no shared helper folder the app made'}),$(if($accountEntry.Count -and -not $user){'no standard account with the SID the journal names'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
+                    $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or $claimedEntry[1] -cne (Get-RooIndustriesItemIdentity $suite)){'the journal does not show the run stopped in the step it had open for the shared helper folder'}),$(if(-not(Get-RooIndustriesItemIdentity $suite)){'no shared helper folder the app made'}),$(if($accountEntry.Count -and -not $user){'no standard account with the SID the journal names'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
                     $recoverStart=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -Recover -Keep '+$id))
                     $recoverStart.UseShellExecute=$false;$recoverStart.CreateNoWindow=$true;$recoverStart.RedirectStandardOutput=$true;$recoverStart.RedirectStandardError=$true
                     $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE']=$DotNetPath;foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$recoverStart.EnvironmentVariables.Remove($name)}
@@ -197,7 +198,7 @@ try{
                     if($stepOwned){
                         try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
                         try{
-                            if((Test-Path -LiteralPath $marker -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker);[IO.File]::Delete($marker+'.next')}
+                            foreach($pending in $marker,($marker+'.next')){if((Test-Path -LiteralPath $pending -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){[IO.File]::Delete($pending)}}
                             if($planted -and (Get-RooIndustriesItemIdentity $suite)){
                                 if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
                                 else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}

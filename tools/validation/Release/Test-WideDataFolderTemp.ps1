@@ -21,11 +21,11 @@ function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
-    $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
+    $entry=@(Read-Entry 'claimed');$stepOpen=-not $Recover -and $entry[2] -ceq 'started'
     $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or ($stepOpen -and ($entry[1] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
+    if(-not $now -or ($stepOpen -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
     $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
-    if(-not $nowTemp -or ($stepOpen -and ($entry[3] -eq '' -or -not $Recover) -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
+    if(-not $nowTemp -or ($stepOpen -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
     Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''}),$keptTemp
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
@@ -35,7 +35,7 @@ function Invoke-Helper($Case){
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     Save-Claimed -Open
     try{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot;$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
-    finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;if($env:ROO_INDUSTRIES_WIDE_TEMP_HALT_AT -ceq 'helper'){[IO.File]::WriteAllText($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$id);[IO.File]::Move($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$env:ROO_INDUSTRIES_WIDE_TEMP_HALT);Start-Sleep -Seconds 3600;[Environment]::Exit(1)};Save-Claimed}
+    finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;Save-Claimed -Open;if($env:ROO_INDUSTRIES_WIDE_TEMP_HALT_AT -ceq 'helper'){[IO.File]::WriteAllText($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$id);[IO.File]::Move($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$env:ROO_INDUSTRIES_WIDE_TEMP_HALT);Start-Sleep -Seconds 3600;[Environment]::Exit(1)};Save-Claimed}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
     return [pscustomobject]@{crash=$text}
 }
@@ -95,6 +95,7 @@ function Remove-Run{
             if($foreign.Count){Check $false 'The check removed its standard account' ($entry[0]+' is the account '+$foreign[0].SID.Value+', not one this run created'+$(if($sid){' ('+$sid+')'})+', so the check left it alone')}
         }
     }catch{Check $false 'The check found its standard account' $_.Exception.Message}
+    $stopped=$false
     try{
         $until=[DateTime]::UtcNow.AddSeconds(30)
         do{
@@ -102,6 +103,7 @@ function Remove-Run{
             foreach($process in $found){Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.ProcessId)|Where-Object CreationDate -eq $process.CreationDate|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}
             if($found.Count){Start-Sleep -Milliseconds 500}
         }while($found.Count -and [DateTime]::UtcNow -lt $until)
+        $stopped=-not(@(& $runs).Count -or ($sid -and @(Get-AccountProcesses $sid).Count))
     }catch{Check $false 'The check ended its processes' $_.Exception.Message}
     if($sid){
         $filter="SID='"+$sid+"'"
@@ -125,9 +127,12 @@ function Remove-Run{
             else{Check $false 'The check removed its registry key' ('HKLM\'+$registryRoot+' does not carry this run''s mark, so the check kept it')}
         }
     }catch{Check $false 'The check removed its registry key' $_.Exception.Message}
-    try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
-    try{Remove-Owned 'fixture' $fixture 'data folder'}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
-    try{Remove-Owned 'task' $task 'task folder'}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
+    if(-not $stopped){Check $false 'The check removed its shared folder, data folder and task folder' ('processes it started are still running, so the check kept those folders and '+$Journal+'.')}
+    else{
+        try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
+        try{Remove-Owned 'fixture' $fixture 'data folder'}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
+        try{Remove-Owned 'task' $task 'task folder'}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
+    }
     try{
         $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Get-RooIndustriesItemIdentity $sharedRoot)){'shared folder'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq $taskName).Count){'scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if($sid -and @(Get-AccountProcesses $sid).Count){'processes of '+$sid}),$(if($sid -and @(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid}).Count){'standard account '+$sid}),$(if($sid -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$sid}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}),$(if((& $runs).Count){'processes of its scheduled task'}))|Where-Object {$_}
         Check (-not $left.Count) 'The check removed its data folder, registry key, scheduled task, shared folder and any standard account, its processes and its profile' ($left -join ', ')

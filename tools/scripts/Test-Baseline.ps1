@@ -308,7 +308,7 @@ foreach ($test in $testScripts) {
             } finally {
                 try { $recovery.Dispose() } finally { $recovery.Release() }
             }
-        } catch { $testNotes.Add('The recovery after the timeout failed: ' + $_.Exception.Message) }
+        } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout failed: ' + $_.Exception.Message) }
     }
     $watch.Stop()
     $fired = $true
