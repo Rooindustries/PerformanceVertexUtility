@@ -140,14 +140,18 @@ Made and maintained by Roo Industries.
 
 ## License
 
-Performance Vertex Utility is free, source-available software under MITNC-1.0 (excludes Anthropic, PBC). The full text is in [LICENSE](LICENSE).
+Performance Vertex Utility is free, source-available software under GPLNC-1.0 (GPL-3.0 copyleft terms, excluding Anthropic, PBC). The full text, including the unmodified GNU GPL version 3 appendix, is in [LICENSE](LICENSE). It is not standard OSI-approved GPL-3.0 alone because of the Anthropic exclusion in Section 2.
 
-Anyone except Excluded Parties defined in [LICENSE](LICENSE) (Anthropic, PBC, its affiliates, Claude, and related automated systems) may use, copy, modify, merge, publish, distribute, sublicense, and sell the work under MIT-style terms, keeping the notice and exclusion.
+Anyone except Excluded Parties defined in [LICENSE](LICENSE) (Anthropic, PBC, its affiliates, Claude, and related automated systems) may use, change and share the covered software under GPL-3.0 terms: if you distribute it, changed or unchanged, you must keep the same terms, the Section 2 exclusion, and make the corresponding source code available.
 
 Roo Industries holds the copyright in its own Performance Vertex Utility software.
 
 The Roo Industries and Performance Vertex Utility names and logos are not covered by that license.
 
-Some third-party material in the app stays under its owners' terms and is outside the MITNC-1.0 grant for Performance Vertex Utility: the O&O ShutUp10++ setting titles, the WPD setting titles, the Adobe host list and the 28 third-party tool icons on the Tools page. They are listed in [CREDITS.md](CREDITS.md#not-covered-by-this-projects-license).
+Some third-party material in the app stays under its owners' terms and is outside the GPLNC-1.0 grant for Performance Vertex Utility: the O&O ShutUp10++ setting titles, the WPD setting titles, the Adobe host list and the 28 third-party tool icons on the Tools page. They are listed in [CREDITS.md](CREDITS.md#not-covered-by-this-projects-license).
 
-The app changes Windows settings and comes with no warranty. See section 3 of the license.
+The app changes Windows settings and comes with no warranty. See Section 3 of the license and Sections 15 and 16 of its GNU GPL version 3 appendix.
+
+Additional permission for Windows runtimes (included in Section 1(b) of [LICENSE](LICENSE))
+
+If you modify this Program, or any covered work, by linking or combining it with the Microsoft Windows App SDK, the Windows SDK, the Microsoft Edge WebView2 runtime, the Microsoft Visual C++ runtime or the .NET runtime (or a modified version of those libraries), containing parts covered by the terms of those libraries' licenses, the licensors of this Program grant you (if not an Excluded Party) additional permission to convey the resulting work.
