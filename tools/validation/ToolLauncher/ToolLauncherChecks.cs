@@ -65,7 +65,7 @@ static class ToolLauncherChecks
             var launchedPid = File.Exists(calls) ? int.Parse(File.ReadLines(launchedReport).First(line => line.StartsWith("#PID=", StringComparison.Ordinal))[5..]) : 0;
             foreach (var launched in System.Diagnostics.Process.GetProcessesByName("SCEWIN64"))
                 using (launched)
-                    if (launched.Id == launchedPid && !launched.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(launched) + ")");
+                    if (launched.Id == launchedPid && StartedBefore(launched, File.GetLastWriteTimeUtc(launchedReport)) && !launched.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(launched) + ")");
         }
         catch (Exception error) { failure = error; throw; }
         finally
@@ -86,6 +86,12 @@ static class ToolLauncherChecks
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "Tool launcher verification removes its executable, cache and package fixture");
         PlainErrors(check);
         UtilitiesFallback(check, fixture);
+    }
+
+    private static bool StartedBefore(System.Diagnostics.Process process, DateTime reportWrittenUtc)
+    {
+        try { _ = process.SafeHandle; return process.StartTime.ToUniversalTime() <= reportWrittenUtc; }
+        catch (InvalidOperationException) { return false; }
     }
 
     private static void PlainErrors(Action<bool, string> check)

@@ -186,7 +186,7 @@ static class GpuMeasurement
         gpu.Run(1); gpu.Run(1);
         var beforeDispatches = gpu.Dispatches; var beforePolls = gpu.Polls;
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-ready.json" : "background-ready.json"), new Ready(Identity(process), gpu.Adapter));
-        if (!start.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("GPU fixture start signal did not arrive.");
+        if (!start.WaitOne(TimeSpan.FromMilliseconds(3 * RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("GPU fixture start signal did not arrive.");
         if (exit.WaitOne(0)) return;
         var clock = Stopwatch.StartNew();
         var samples = new List<GpuSample>();
@@ -219,7 +219,7 @@ static class GpuMeasurement
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-result.json" : "background-result.json"),
             new WorkResult(Identity(process), gpu.Adapter, gpu.Elements, gpu.Iterations, gpu.Dispatches - beforeDispatches,
                 observedSeconds, totalGpu, gpu.Polls - beforePolls, verified, samples.ToArray()));
-        if (!exit.WaitOne(TimeSpan.FromMinutes(1))) throw new TimeoutException("GPU fixture exit signal did not arrive.");
+        if (!exit.WaitOne(TimeSpan.FromMilliseconds(3 * RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("GPU fixture exit signal did not arrive.");
     }
 
     static RunningProcess Identity(Process process) { using var target = new ProcessTarget(process.Id); return target.Identity(); }

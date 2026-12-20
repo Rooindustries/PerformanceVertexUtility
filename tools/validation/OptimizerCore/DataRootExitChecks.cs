@@ -63,7 +63,7 @@ static partial class DataFolderChecks
                     try { migrated = PolicyRootSecurity.Secure(root, DataFolder.Kind); } catch (Exception error) { failure = error; }
                     check(failure is null && migrated && H.Read(Path.Combine(operations, "journal.json")) == "journal bytes", "The first migration completes when the old timer state holds " + item.Label + ": " + failure?.Message);
                     check(!probe.HasExited, "No program is ended because of " + item.Label);
-                    if (item.EndsWorker) check(fake.WaitForExit(RooIndustriesJobChild.ChildDeadline), "A timer worker identified by the old state, its executable and its command line is ended before its folder is moved" + (fake.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(fake) + ")"));
+                    if (item.EndsWorker) check(fake.HasExited, "A timer worker identified by the old state, its executable and its command line is ended before its folder is moved" + (fake.HasExited ? "" : " (" + RooIndustriesJobChild.Ended(fake) + ")"));
                     else check(!fake.HasExited && !lookalike.HasExited, "The timer worker of another case keeps running");
                     check(!lookalike.HasExited, "A program whose command line only contains --timer-worker inside a longer argument is never ended");
                 }

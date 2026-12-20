@@ -121,7 +121,7 @@ static class Fixture
         if (restricted) Affinity.DenyControlForCurrentProcess();
         using var target = new ProcessTarget(Environment.ProcessId);
         OperationFiles.Write(resultPath, new ChildState(target.Identity(), Affinity.Read(Environment.ProcessId), restricted));
-        if (!exit.WaitOne(TimeSpan.FromMinutes(2))) throw new TimeoutException("Inheritance fixture was not released.");
+        if (!exit.WaitOne(TimeSpan.FromMilliseconds(3 * RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("Inheritance fixture was not released.");
     }
 
     static RooIndustriesJobChild Start(params string[] arguments)

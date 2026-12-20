@@ -183,6 +183,7 @@ static class GameSessionChecks
         {
             try
             {
+                Exception? sessionError = null;
                 try
                 {
                     if (review is not null && Directory.Exists(review.SessionRoot))
@@ -192,6 +193,7 @@ static class GameSessionChecks
                         else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
                     }
                 }
+                catch (Exception error) { sessionError = error; throw; }
                 finally
                 {
                     var stuck = "";
@@ -202,7 +204,7 @@ static class GameSessionChecks
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
                     try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0) { stuck += " Removing the launcher copy failed: " + error.Message; }
-                    if (stuck.Length != 0) throw new TimeoutException(stuck.Trim());
+                    if (stuck.Length != 0) throw sessionError is null ? new TimeoutException(stuck.Trim()) : new AggregateException(sessionError, new TimeoutException(stuck.Trim()));
                 }
                 if (review is not null && Directory.Exists(review.SessionRoot))
                 {
@@ -212,7 +214,7 @@ static class GameSessionChecks
                         var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
                         bool gone;
                         try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
-                        catch (ArgumentException) { gone = true; }
+                        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { gone = true; }
                         if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
                     }
                 }
