@@ -380,8 +380,8 @@ static class ProcessUndoChecks
             foreach (var fixture in fixtures)
                 using (fixture)
                     try { if (!fixture.HasExited) { fixture.Kill(); if (!fixture.WaitForExit(10000)) stuck += " " + fixture.Id; } }
-                    catch (Exception error) { leftovers.Add(error); }
-            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The PING fixtures" + stuck + " were still running 10 s after they were ended, so " + root + " was left"));
+                    catch (Exception error) { leftovers.Add(error); stuck += " " + fixture.Id; }
+            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The PING fixtures" + stuck + " could not be confirmed ended, so " + root + " was left"));
             else
                 try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The native process policy undo checks failed and their cleanup was not complete.", leftovers.Prepend(failure));

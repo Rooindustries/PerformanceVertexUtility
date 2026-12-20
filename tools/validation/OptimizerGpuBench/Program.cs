@@ -42,6 +42,7 @@ static class GpuMeasurement
         OperationFiles.Write(output, new { status = "running", binaries, blocks, seconds, vendorId, deviceId, trials });
         Directory.CreateDirectory(root);
         var leftovers = new List<Exception>();
+        var kept = false;
         Exception? failure = null;
         try
         {
@@ -149,9 +150,9 @@ static class GpuMeasurement
                         if (worker is not null && !worker.HasExited)
                             try { store.RequestStop(); } catch (Exception error) { errors.Add(error); }
                         exit.Set(); start.Set();
-                        try { End(worker, workerErrors); } catch (Exception error) { errors.Add(error); }
+                        try { End(worker, ref kept, workerErrors); } catch (Exception error) { errors.Add(error); }
                         foreach (var process in new[] { foreground, background })
-                            try { End(process); } catch (Exception error) { errors.Add(error); }
+                            try { End(process, ref kept); } catch (Exception error) { errors.Add(error); }
                         if (trialFailure is not null && errors.Count != 0) throw new AggregateException("The GPU trial failed and its fixture shutdown was not clean.", errors.Prepend(trialFailure));
                     }
                     if (errors.Count != 0) throw new AggregateException("GPU fixture shutdown was not clean.", errors);
@@ -161,7 +162,8 @@ static class GpuMeasurement
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (kept) leftovers.Add(new InvalidOperationException("A GPU fixture process could not be confirmed ended, so " + root + " was kept."));
+            else try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The GPU measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("GPU measurement cleanup was not complete.", leftovers);
@@ -239,19 +241,26 @@ static class GpuMeasurement
         errors ??= process.StandardError.ReadToEndAsync();
         throw new InvalidOperationException(Path.GetFileName(process.StartInfo.FileName) + " exited early: " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s"));
     }
-    static void End(Process? process, Task<string>? errors = null)
+    static void End(Process? process, ref bool kept, Task<string>? errors = null)
     {
         if (process is null) return;
-        using (process)
+        var alive = true;
+        try
         {
-            var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
-            if (running) process.Kill(true);
-            if (!running && process.ExitCode == 0) return;
-            var state = !process.WaitForExit(10000) ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
-            errors ??= process.StandardError.ReadToEndAsync();
-            var message = "GPU fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s");
-            throw running ? new TimeoutException(message) : new InvalidOperationException(message);
+            using (process)
+            {
+                var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+                if (running) process.Kill(true);
+                if (!running && process.ExitCode == 0) { alive = false; return; }
+                var exited = process.WaitForExit(10000);
+                alive = !exited;
+                var state = !exited ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
+                errors ??= process.StandardError.ReadToEndAsync();
+                var message = "GPU fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s");
+                throw running ? new TimeoutException(message) : new InvalidOperationException(message);
+            }
         }
+        finally { if (alive) kept = true; }
     }
     static object[] Controllers() => Process.GetProcessesByName("ProcessGovernor").Concat(Process.GetProcessesByName("ProcessLasso")).Select(process =>
     {

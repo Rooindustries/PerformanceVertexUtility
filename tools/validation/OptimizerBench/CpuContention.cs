@@ -64,6 +64,7 @@ static class CpuContention
         var externalBefore = Controllers();
         OperationFiles.Write(output, new { status = "running", startedAtUtc = DateTime.UtcNow, binaries, blocks, seconds, trials });
         var leftovers = new List<Exception>();
+        var kept = false;
         Exception? failure = null;
         try
         {
@@ -185,7 +186,7 @@ static class CpuContention
                         }
                         if (reference is not null)
                         {
-                            ReferenceGovernor.Stop(reference);
+                            ReferenceGovernor.Stop(reference, ref kept);
                             reference = null;
                             background.PriorityClass = original;
                         }
@@ -200,7 +201,7 @@ static class CpuContention
                     catch (Exception error) { trialFailure = error; throw; }
                     finally
                     {
-                        try { ReferenceGovernor.Stop(reference); } catch (Exception error) { failures.Add(error); }
+                        try { ReferenceGovernor.Stop(reference, ref kept); } catch (Exception error) { failures.Add(error); }
                         if (worker is not null && !worker.HasExited)
                         {
                             try { store.RequestStop(); }
@@ -208,9 +209,9 @@ static class CpuContention
                         }
                         exitEvent.Set();
                         startEvent.Set();
-                        try { End(worker, workerErrors); } catch (Exception error) { failures.Add(error); }
+                        try { End(worker, ref kept, workerErrors); } catch (Exception error) { failures.Add(error); }
                         foreach (var process in new[] { foreground, background })
-                            try { End(process); } catch (Exception error) { failures.Add(error); }
+                            try { End(process, ref kept); } catch (Exception error) { failures.Add(error); }
                         if (trialFailure is not null && failures.Count != 0) throw new AggregateException("The trial failed and its fixture shutdown was not clean.", failures.Prepend(trialFailure));
                     }
                     if (failures.Count != 0) throw new AggregateException("Fixture shutdown was not clean.", failures);
@@ -238,13 +239,13 @@ static class CpuContention
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            try
+            if (kept) leftovers.Add(new InvalidOperationException("A CPU fixture process could not be confirmed ended, so " + root + " was kept."));
+            else
             {
-                if (foregroundCreated) File.Delete(foregroundExe);
-                if (backgroundCreated) File.Delete(backgroundExe);
-                if (Directory.Exists(root)) Directory.Delete(root, true);
+                try { if (foregroundCreated) File.Delete(foregroundExe); } catch (Exception error) { leftovers.Add(error); }
+                try { if (backgroundCreated) File.Delete(backgroundExe); } catch (Exception error) { leftovers.Add(error); }
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             }
-            catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The CPU measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("CPU measurement cleanup was not complete.", leftovers);
@@ -347,19 +348,26 @@ static class CpuContention
     {
         if (result.ProcessId != process.Id || result.CreationTime != process.StartTime.ToUniversalTime().ToString("o")) throw new InvalidDataException("A result belongs to another fixture instance.");
     }
-    static void End(Process? process, Task<string>? errors = null)
+    static void End(Process? process, ref bool kept, Task<string>? errors = null)
     {
         if (process is null) return;
-        using (process)
+        var alive = true;
+        try
         {
-            var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
-            if (running) process.Kill(true);
-            if (!running && process.ExitCode == 0) return;
-            var state = !process.WaitForExit(10000) ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
-            errors ??= process.StandardError.ReadToEndAsync();
-            var message = "Fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s");
-            throw running ? new TimeoutException(message) : new InvalidOperationException(message);
+            using (process)
+            {
+                var running = !process.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+                if (running) process.Kill(true);
+                if (!running && process.ExitCode == 0) { alive = false; return; }
+                var exited = process.WaitForExit(10000);
+                alive = !exited;
+                var state = !exited ? "was still running 10 s after it was ended" : (running ? "was ended after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s, exit " : "exit ") + process.ExitCode;
+                errors ??= process.StandardError.ReadToEndAsync();
+                var message = "Fixture " + state + ": " + (errors.Wait(10000) ? errors.Result : "its error output stayed open for 10 s");
+                throw running ? new TimeoutException(message) : new InvalidOperationException(message);
+            }
         }
+        finally { if (alive) kept = true; }
     }
     static object[] Controllers() => Process.GetProcessesByName("ProcessGovernor").Concat(Process.GetProcessesByName("ProcessLasso")).Select(process =>
     {
