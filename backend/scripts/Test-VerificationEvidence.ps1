@@ -10,8 +10,13 @@ if(-not $PythonPath){
 if(-not $PythonPath){throw 'Set ROO_INDUSTRIES_PYTHON_EXE to the validation Python interpreter.'}
 $out=Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-verification-evidence-'+[Guid]::NewGuid().ToString('N'))
 try{
-    & $PythonPath -I (Join-Path $repoRoot 'tools\validation\Release\Test-VerificationEvidence.py') --pwsh (Get-Process -Id $PID).Path --out $out
-    if($LASTEXITCODE -ne 0){throw "Verification evidence checks failed with exit code $LASTEXITCODE."}
+    $lines=@(& $PythonPath -I (Join-Path $repoRoot 'tools\validation\Release\Test-VerificationEvidence.py') --pwsh (Get-Process -Id $PID).Path --out $out)
+    $code=$LASTEXITCODE
+    $lines
+    if($code -ne 0){
+        foreach($line in $lines){if($line -match '^FAIL ([^:]+):'){"--- $($Matches[1]) runner output";Get-Content -LiteralPath (Join-Path $out ($Matches[1]+'.txt')) -ErrorAction SilentlyContinue}}
+        throw "Verification evidence checks failed with exit code $code."
+    }
 } finally {
     Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
 }
