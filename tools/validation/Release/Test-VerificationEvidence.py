@@ -109,7 +109,7 @@ suite_cases['suite-redaction-long-backslash-run'] = ('recovery-redaction', long_
 
 failures = []
 with tempfile.TemporaryDirectory(prefix='roo-verification-evidence-') as scratch:
-    env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'PROGRAMFILES')}
+    env = os.environ | {name: scratch for name in ('TEMP', 'USERPROFILE', 'PROGRAMFILES' if os.name == 'nt' else 'ProgramFiles')}
     for name, (content, expected) in cases.items():
         evidence = Path(scratch) / name
         evidence.mkdir()
