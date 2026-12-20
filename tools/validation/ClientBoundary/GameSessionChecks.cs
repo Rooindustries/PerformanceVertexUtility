@@ -203,8 +203,10 @@ static class GameSessionChecks
                     catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
-                    try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0) { stuck += " Removing the launcher copy failed: " + error.Message; }
-                    if (stuck.Length != 0) throw sessionError is null ? new TimeoutException(stuck.Trim()) : new AggregateException(sessionError, new TimeoutException(stuck.Trim()));
+                    Exception? copyError = null;
+                    try { File.Delete(launcherPath); } catch (Exception error) when (stuck.Length != 0 || sessionError is not null) { copyError = error; }
+                    var cleanup = new[] { stuck.Length == 0 ? null : new TimeoutException(stuck.Trim()), copyError }.OfType<Exception>().ToArray();
+                    if (cleanup.Length != 0) throw sessionError is null && cleanup.Length == 1 ? cleanup[0] : new AggregateException(sessionError is null ? cleanup : cleanup.Prepend(sessionError));
                 }
                 if (review is not null && Directory.Exists(review.SessionRoot))
                 {
