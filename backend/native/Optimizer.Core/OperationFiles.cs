@@ -187,7 +187,6 @@ public static partial class OperationFiles
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(path);
-        Writing?.Invoke(path, bytes);
 #endif
         using var publication = OperatingSystem.IsWindows() ? new Publication(path) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -490,7 +489,7 @@ public static partial class OperationFiles
         {
             try
             {
-                if (deleteOnClose || published || replacementStarted && Missing(target)) return;
+                if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
                 else if (Ours()) File.Delete(name);
             }
@@ -500,12 +499,6 @@ public static partial class OperationFiles
         private void Owned()
         {
             if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
-        }
-
-        private static bool Missing(string path)
-        {
-            using var file = CreateFile(path, ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
-            return file.IsInvalid && Marshal.GetLastWin32Error() is 2 or 3;
         }
 
         private bool Ours()

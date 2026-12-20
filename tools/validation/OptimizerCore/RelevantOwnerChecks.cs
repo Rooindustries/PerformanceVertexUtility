@@ -508,7 +508,7 @@ static class RelevantOwnerChecks
                     denied = Path.GetDirectoryName(path)!;
                     DenyCopy(denied, true);
                 };
-                OperationFiles.Writing = (_, _) =>
+                OperationFiles.Listing = _ =>
                 {
                     if (denied is null) return;
                     DenyCopy(denied, false);
@@ -525,6 +525,7 @@ static class RelevantOwnerChecks
             {
 #if GOVERNOR_TEST_HOOKS
                 OperationFiles.Writing = null;
+                OperationFiles.Listing = null;
                 FileCleanupEngine.BackingUp = null;
 #endif
                 if (denied is not null) DenyCopy(denied, false);
