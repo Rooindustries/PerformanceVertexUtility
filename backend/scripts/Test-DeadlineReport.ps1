@@ -12,14 +12,16 @@ function Check([bool]$Condition, [string]$Message) {
     if ($Condition) { Write-Host "PASS $Message" } else { Write-Host "FAIL $Message"; $script:failures++ }
 }
 
-function Complete-Cleanup($Original, [string]$Fixture, [scriptblock[]]$Steps) {
+function Complete-Cleanup($Original, [string]$Fixture, [scriptblock[]]$Steps, [scriptblock]$Remove) {
     $problems = @(foreach ($step in $Steps) { try { $null = & $step } catch { $_.Exception.Message } })
-    if ($problems.Count -ne 0) {
-        $list = $problems -join '; '
-        if ($null -eq $Original) { throw ('The cleanup of ' + $Fixture + ' was not complete: ' + $list) }
-        throw [InvalidOperationException]::new('The deadline report checks failed (' + $Original.Exception.Message + ') and the cleanup of ' + $Fixture + ' was not complete: ' + $list, $Original.Exception)
-    }
-    if ($null -ne $Original) { throw $Original }
+    $kept = $null -ne $Remove -and ($null -ne $Original -or $problems.Count -ne 0)
+    if ($null -ne $Remove -and -not $kept) { try { $null = & $Remove } catch { $problems += $_.Exception.Message } }
+    if ($problems.Count -eq 0 -and -not $kept) { if ($null -ne $Original) { throw $Original }; return }
+    $text = 'the cleanup of ' + $Fixture + ' was not complete'
+    if ($kept) { $text = if ($problems.Count -eq 0) { $Fixture + ' was kept' } else { $text + ', so ' + $Fixture + ' was kept' } }
+    if ($problems.Count -ne 0) { $text += ': ' + ($problems -join '; ') }
+    if ($null -eq $Original) { throw ('The ' + $text.Substring(4)) }
+    throw [InvalidOperationException]::new('The deadline report checks failed (' + $Original.Exception.Message + ') and ' + $text, $Original.Exception)
 }
 
 function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied) {
@@ -63,7 +65,7 @@ function Get-Shown([string]$Folder, [string]$ErrorText) {
     return [regex]::Replace($text, '(Record length [^:]+: )\d+', '$1N')
 }
 
-$failure = $null
+$trialFailure = $null
 try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     $stdout = '0x63,0x61,0x66,0x82,0x2D,0x62,0x65,0x66,0x6F,0x72,0x65,0x0D,0x61,0x66,0x74,0x65,0x72,0x0A'
@@ -306,7 +308,7 @@ public static class RooIndustriesQueryOnlyJob {
     $textSaid = [regex]::Match($text, '(?s)Stdout \([^)]*\): (.*?)\r\nStderr \(').Groups[1].Value
     $same = $rawSaid.Length -ge 10000 -and $rawSaid -ceq $textSaid
     Check $same "The raw and text records show the same output of a child still writing ($($rawSaid.Length), $($textSaid.Length))"
-} catch { $failure = $_ } finally {
+} catch { $trialFailure = $_ } finally {
     $steps = @(foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
         {
             $acl = Get-Acl -LiteralPath $folder.FullName
@@ -314,8 +316,8 @@ public static class RooIndustriesQueryOnlyJob {
             Set-Acl -LiteralPath $folder.FullName -AclObject $acl
         }.GetNewClosure()
     })
-    $steps += { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }, { $signal.Dispose() }
-    Complete-Cleanup $failure $root $steps
+    $steps += { $signal.Dispose() }
+    Complete-Cleanup $trialFailure $root $steps { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The deadline report fixture is removed'
 if ($script:failures -ne 0) { exit 1 }
