@@ -136,10 +136,26 @@ public static class DetachedWorker {
 }
 '@
 
+$recoverFixture = @'
+param([switch]$Recover)
+$ErrorActionPreference = 'Stop'
+$left = Join-Path $PSScriptRoot 'left'
+if ($Recover) {
+    [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'recovered'), 'x')
+    [IO.Directory]::Delete($left)
+    return
+}
+[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'started'), 'x')
+[IO.Directory]::CreateDirectory($left) | Out-Null
+$ready = [Threading.EventWaitHandle]::OpenExisting('Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-Recover-ready')
+[void]$ready.Set()
+Start-Sleep -Seconds 90
+'@
+
 function Invoke-Suite([string]$Order) {
     $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
     $path = Join-Path $ResultsRoot 'suite.ps1'
-    [IO.File]::WriteAllText($path, $fixture)
+    [IO.File]::WriteAllText($path, $(if ($Order -eq 'Recover') { $recoverFixture } else { $fixture }))
     Assert-RooIndustriesValidationScript $path
     $testScripts = @(Get-Item -LiteralPath $path)
     $results = New-Object System.Collections.Generic.List[object]
@@ -230,6 +246,7 @@ function Invoke-Suite([string]$Order) {
             if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
         }
         if ($Order -eq 'Intermediate') { [void]$ready.Reset() }
+        if ($Order -eq 'Recover' -and -not $ready.WaitOne(30000)) { throw 'The check did not start.' }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -281,7 +298,16 @@ function Invoke-Suite([string]$Order) {
             throw
         }
         . $summarize
-        $forced = $Order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep','Orphan'
+        if ($Order -eq 'Recover') {
+            $err = [IO.File]::ReadAllLines($summary.tests[0].stderr)
+            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $true -or [IO.Directory]::Exists((Join-Path $ResultsRoot 'left')) -or
+                [IO.File]::ReadAllText((Join-Path $ResultsRoot 'started')) -cne 'x' -or [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or
+                -not @($err -like 'The recovery after the timeout finished*').Count -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: finished') {
+                throw "The timeout did not run the check's recovery once without starting the check again: $console $testNotes"
+            }
+            return
+        }
+        $forced =$Order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep','Orphan'
         if (-not $steps.Contains('grace') -or $graceful -eq $forced -or $forced -ne $received.WaitOne(0)) {
             throw "$Order took the wrong stop path: $steps $testNotes"
         }
@@ -366,7 +392,7 @@ function Invoke-Order([string]$Order) {
 
 if ($IsolatedOrder) { Invoke-Order $IsolatedOrder; return }
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Orphan','Breakaway','LateBreakaway','Intermediate','ReusedPid','ReusedChild','AfterSweep','Survivor') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Orphan','Breakaway','LateBreakaway','Intermediate','ReusedPid','ReusedChild','AfterSweep','Survivor','Recover') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

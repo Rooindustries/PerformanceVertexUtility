@@ -287,6 +287,27 @@ foreach ($test in $testScripts) {
         $testNotes.Add('The test process tree could not be closed: ' + $_.Exception.Message)
     }
     if ($timedOut) { $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes (New-BaselineDeadline 30)) }
+    $recovered = $null
+    if ($timedOut -and (Get-Command $test.FullName).Parameters.ContainsKey('Recover')) {
+        $recoverStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments ($arguments + '-Recover')))
+        $recoverStart.WorkingDirectory = $repoRoot
+        $recoverStart.UseShellExecute = $false
+        $recoverStart.CreateNoWindow = $true
+        $recoverStart.RedirectStandardOutput = $true
+        $recoverStart.RedirectStandardError = $true
+        $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE'] = $hostDotNet
+        $recovered = $false
+        try {
+            $recovery = [RooIndustriesJobChild]::Start($recoverStart, $true)
+            try {
+                $recovered = $recovery.TryFinish(300000) -and $recovery.ExitCode -eq 0
+                $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + ($recovery.Output + ' ' + $recovery.Error).Trim())
+            } finally {
+                $recovery.Dispose()
+                $recovery.Release()
+            }
+        } catch { $testNotes.Add('The recovery after the timeout failed: ' + $_.Exception.Message) }
+    }
     $watch.Stop()
     $fired = $true
     try { $fired = $signal.WaitOne(0) }
@@ -324,7 +345,7 @@ foreach ($test in $testScripts) {
     $missedDeadline = $fired -or $shown.Count -ne 0
     if ($timedOut) {
         $ending = if ($graceful) { 'job emptied within grace' } else { 'job did not finish within grace' }
-        Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s) $ending, forced stops: $stopCount"
+        Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s) $ending, forced stops: $stopCount$(if ($null -ne $recovered) { ', recovery: ' + $(if ($recovered) { 'finished' } else { 'failed' }) })"
         foreach ($note in $testNotes) {
             if ($note -match '^(Stopped|Surviving) PID ') { Write-Host $note }
         }
@@ -346,7 +367,7 @@ foreach ($test in $testScripts) {
         try { foreach ($line in $echoed) { Write-Host $line } }
         finally { Write-Host "::$resume::" }
     }
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
+    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; recovered=$recovered; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
 $buildExit = $null
 if ($BuildFrontend) {

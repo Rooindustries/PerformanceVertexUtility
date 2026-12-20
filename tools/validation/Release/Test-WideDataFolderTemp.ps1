@@ -136,7 +136,7 @@ function Remove-Run{
             'User profiles after cleanup: '+(@(Get-CimInstance Win32_UserProfile|Where-Object {-not $_.Special}|ForEach-Object LocalPath) -join ', ')
         }
     }catch{Check $false 'The check listed what it left behind' $_.Exception.Message}
-    $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
+    Save-RooIndustriesFile (Join-Path $OutDir 'result.json') ($rows|ConvertTo-Json -Depth 4)
 }
 if($Recover){
     $entry=@(Read-Entry 'claimed');if($entry.Count -and $entry[0]){$shared=$entry[0];$sharedRoot=Split-Path $shared;$claimed=$true}
@@ -146,7 +146,9 @@ if($Recover){
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
     exit 0
 }
+$started=$false
 try{
+    if(@('fixture','claimed','task','account'|Where-Object {Test-Path -LiteralPath (Join-Path $Journal $_)}).Count){throw ($Journal+' holds an earlier run''s entries, so the check changed nothing. Run backend\scripts\Test-WideDataFolderTemp.ps1 to put back what that run changed.')}
     if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
     if(@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'|Where-Object {Test-Path -LiteralPath (Join-Path $_ '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1')}).Count){throw 'Roo Industries Optimization Suite is installed here and can create the shared helper folder while the check runs; run the check on a PC without it.'}
     $standIn=Test-RooIndustriesStandInAccount
@@ -192,6 +194,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     $null=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') '-' $result 'path'
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
     if(Get-RooIndustriesItemIdentity $sharedRoot){throw ('The shared helper folder '+$sharedRoot+' already exists, and the check does not reuse it. Move it away, then try again.')}
+    $started=$true
     Save-Entry 'fixture' $fixture
     New-Item -ItemType Directory -Path $fixture|Out-Null
     Save-Entry 'fixture' $fixture,(Get-RooIndustriesItemIdentity $fixture)
@@ -392,5 +395,5 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     Check ($run.user -eq 'S-1-5-18' -and (Verdict $run.ps) -eq 'accepted' -and $run.cs.refused -ceq 'The app could not use this Windows user''s AppData folder settings. Choose an existing local folder on a fixed drive outside Windows and the app''s install folder.') 'A helper the PowerShell launcher starts as SYSTEM gets the shared temp folder, and the C# launcher, which no SYSTEM process uses, refuses SYSTEM''s profile before it picks a temp folder' $run.text
 }catch{
     Check $false 'The check ran to the end' $_.Exception.Message
-}finally{Remove-Run}
+}finally{if($started){Remove-Run}}
 if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}

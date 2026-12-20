@@ -1,4 +1,4 @@
-param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$Halt)
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$Halt,[switch]$Recover)
 $ErrorActionPreference='Stop'
 $env:ROO_INDUSTRIES_WIDE_TEMP_HALT=$Halt
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -71,8 +71,8 @@ function Complete-Journal{
     if($run){
         [IO.File]::Delete((Join-Path $journal 'result.json'))
         & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $journal -DotNetPath $DotNetPath -Id $run -Journal $journal -Recover
-        if($LASTEXITCODE -ne 0){throw ('The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+'.')}
-        if($run -ne $id){Remove-RunOut $run @(Read-Lines (Join-Path $journal 'out'))[0] $journal}
+        $left=if($LASTEXITCODE -ne 0){'The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+'.'}
+        if($left -and (Test-Path -LiteralPath (Join-Path $journal 'claimed'))){throw $left}
         $sddlFile=Join-Path $journal 'sddl'
         $saved=@(Read-Lines (Join-Path $journal 'aside'))[0]
         $runAside=$suite+'-wide-temp-check-'+$run
@@ -94,6 +94,8 @@ function Complete-Journal{
             $marker=Join-Path $suite $asideMarker
             if((Test-Path -LiteralPath $marker -PathType Leaf) -and $run.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker)}
         }
+        if($left){throw $left}
+        if($run -ne $id){Remove-RunOut $run @(Read-Lines (Join-Path $journal 'out'))[0] $journal}
     }
     [IO.Directory]::Delete($journal,$true)
 }
@@ -130,10 +132,11 @@ try{
     $step=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempStep')
     try{$stepOwned=$step.WaitOne(0)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
     if(-not $stepOwned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
-    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}else{Assert-Aside}
+    if(Test-Path -LiteralPath $journal){$null=Read-JournalRun}elseif(-not $Recover){Assert-Aside}
     try{$null=Test-RooIndustriesStandInAccount}catch{throw ($_.Exception.Message+$(if(Test-Path -LiteralPath $journal){' An earlier run left '+$journal+'. Run the check again on a disposable machine, or from an account Windows gives a non-elevated token, to put back what that run changed.'}))}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){Complete-Journal}
     if($owned){Complete-Runs}
+    if($Recover){return}
     Assert-Aside
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         $null=[IO.Directory]::CreateDirectory($record,$security)
@@ -211,6 +214,16 @@ try{
         $build=Join-Path $out 'build.log'
         if(Test-Path -LiteralPath $build){Get-Content -LiteralPath $build}
         $problems.Add('The wide data folder temp check failed with exit '+$exit+(Get-Reasons))
+    }
+    if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
+        $earlier=Join-Path $out 'earlier-journal';$direct=Join-Path $out 'direct'
+        $null=New-Item -ItemType Directory -Path $earlier,$direct
+        $earlierAccount='RooIndustries'+[Guid]::NewGuid().ToString('N').Substring(0,7)
+        Save-RooIndustriesFile (Join-Path $earlier 'account') $earlierAccount
+        $text=& $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $direct -DotNetPath $DotNetPath -Id ([Guid]::NewGuid().ToString('N')) -Journal $earlier|Out-String
+        $wrong=@($(if($LASTEXITCODE -eq 0){'it exited 0'}),$(if(-not $text.Contains($earlier+' holds an earlier run''s entries')){'it did not refuse the earlier journal'}),$(if(@(Get-ChildItem -LiteralPath $direct -Force).Count){'it wrote to '+$direct}),$(if(@(Get-ChildItem -LiteralPath $earlier -Force).Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $earlier 'account')) -cne $earlierAccount){'it changed the earlier journal'}))|Where-Object {$_}
+        if($wrong.Count){$problems.Add('A direct run given an earlier run''s journal did not refuse before its first change: '+($wrong -join ', ')+'. Its output: '+$text)}
+        else{'PASS A direct run given an earlier run''s journal refuses before its first change, runs no cleanup and writes no result'}
     }
 }
 catch{$problems.Add($_.Exception.Message)}
