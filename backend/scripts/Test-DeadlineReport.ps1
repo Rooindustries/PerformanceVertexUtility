@@ -12,6 +12,16 @@ function Check([bool]$Condition, [string]$Message) {
     if ($Condition) { Write-Host "PASS $Message" } else { Write-Host "FAIL $Message"; $script:failures++ }
 }
 
+function Complete-Cleanup($Original, [string]$Fixture, [scriptblock[]]$Steps) {
+    $problems = @(foreach ($step in $Steps) { try { $null = & $step } catch { $_.Exception.Message } })
+    if ($problems.Count -ne 0) {
+        $list = $problems -join '; '
+        if ($null -eq $Original) { throw ('The cleanup of ' + $Fixture + ' was not complete: ' + $list) }
+        throw [InvalidOperationException]::new('The deadline report checks failed (' + $Original.Exception.Message + ') and the cleanup of ' + $Fixture + ' was not complete: ' + $list, $Original.Exception)
+    }
+    if ($null -ne $Original) { throw $Original }
+}
+
 function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied) {
     [IO.Directory]::CreateDirectory($Folder) | Out-Null
     if ($Denied) {
@@ -29,13 +39,15 @@ function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $Folder 'fixture.deadline'
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $token
     $run = [RooIndustriesJobChild]::Start($start)
-    try { $run.Finish(120000, 'The deadline report fixture') } finally {
-        $run.Dispose()
-        if ($Denied) {
-            $acl = Get-Acl -LiteralPath $Folder
-            $null = $acl.RemoveAccessRule($deny)
-            Set-Acl -LiteralPath $Folder -AclObject $acl
-        }
+    $failure = $null
+    try { $run.Finish(120000, 'The deadline report fixture') } catch { $failure = $_ } finally {
+        Complete-Cleanup $failure $Folder @({ $run.Dispose() }, {
+            if ($Denied) {
+                $acl = Get-Acl -LiteralPath $Folder
+                $null = $acl.RemoveAccessRule($deny)
+                Set-Acl -LiteralPath $Folder -AclObject $acl
+            }
+        })
     }
     Check $signal.WaitOne(0) "The fixture's deadline raised the run signal ($Folder)"
     return $run.Error
@@ -51,6 +63,7 @@ function Get-Shown([string]$Folder, [string]$ErrorText) {
     return [regex]::Replace($text, '(Record length [^:]+: )\d+', '$1N')
 }
 
+$failure = $null
 try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     $stdout = '0x63,0x61,0x66,0x82,0x2D,0x62,0x65,0x66,0x6F,0x72,0x65,0x0D,0x61,0x66,0x74,0x65,0x72,0x0A'
@@ -293,14 +306,16 @@ public static class RooIndustriesQueryOnlyJob {
     $textSaid = [regex]::Match($text, '(?s)Stdout \([^)]*\): (.*?)\r\nStderr \(').Groups[1].Value
     $same = $rawSaid.Length -ge 10000 -and $rawSaid -ceq $textSaid
     Check $same "The raw and text records show the same output of a child still writing ($($rawSaid.Length), $($textSaid.Length))"
-} finally {
-    foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
-        $acl = Get-Acl -LiteralPath $folder.FullName
-        $null = $acl.RemoveAccessRule($deny)
-        Set-Acl -LiteralPath $folder.FullName -AclObject $acl
-    }
-    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
-    $signal.Dispose()
+} catch { $failure = $_ } finally {
+    $steps = @(foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+        {
+            $acl = Get-Acl -LiteralPath $folder.FullName
+            $null = $acl.RemoveAccessRule($deny)
+            Set-Acl -LiteralPath $folder.FullName -AclObject $acl
+        }.GetNewClosure()
+    })
+    $steps += { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }, { $signal.Dispose() }
+    Complete-Cleanup $failure $root $steps
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The deadline report fixture is removed'
 if ($script:failures -ne 0) { exit 1 }

@@ -34,16 +34,20 @@ sealed class ChildEnv : IDisposable
     public static void Run(Action<bool, string> check, string mode, IReadOnlyDictionary<string, string>? overrides, Action<ChildEnv> body)
     {
         var env = Begin(mode, overrides);
+        Exception? failure = null;
         try { body(env); }
-        finally { env.Dispose(); }
+        catch (Exception error) { failure = error; throw; }
+        finally { env.End(failure); }
         check(env.RestoredAndRemoved(), "The marker folder is removed and every changed variable is restored");
     }
 
     public static async Task RunAsync(Action<bool, string> check, string mode, IReadOnlyDictionary<string, string>? overrides, Func<ChildEnv, Task> body)
     {
         var env = Begin(mode, overrides);
+        Exception? failure = null;
         try { await body(env); }
-        finally { env.Dispose(); }
+        catch (Exception error) { failure = error; throw; }
+        finally { env.End(failure); }
         check(env.RestoredAndRemoved(), "The marker folder is removed and every changed variable is restored");
     }
 
@@ -87,24 +91,28 @@ sealed class ChildEnv : IDisposable
 
         Token = Guid.NewGuid().ToString("N");
         Folder = Path.Combine(Path.GetTempPath(), "roo-industries-envmarker-" + Token);
-        Directory.CreateDirectory(Path.Combine(Folder, "temp"));
-        var originalPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var name in Values.Keys) Mark(name, "marker-" + Token + "-" + name);
-        Mark("windir", Folder); Mark("SystemRoot", Folder);
-        Mark("PATH", Folder + ";" + originalPath);
-        Mark("ComSpec", Path.Combine(Folder, "cmd.exe"));
-        Mark("PATHEXT", ".MARK");
-        Mark("TEMP", Path.Combine(Folder, "temp")); Mark("TMP", Path.Combine(Folder, "temp"));
-        foreach (var name in Unrelated) Mark(name, "marker-" + Token + "-" + name);
-        Mark(BrandCompatibility.LegacyEnvironmentPrefix + "MARKER_TEST", "marker-" + Token + "-" + BrandCompatibility.LegacyEnvironmentPrefix + "MARKER_TEST");
-        Mark("ROO_INDUSTRIES_TEST_MARKER_TEST", "marker-" + Token + "-ROO_INDUSTRIES_TEST_MARKER_TEST");
-        Mark("DOTNET_ROOT", Folder);
-        Mark("ROO_INDUSTRIES_DOTNET_EXE", Path.Combine(Folder, "dotnet.exe"));
-        foreach (var pair in overrides ?? new Dictionary<string, string>()) Mark(pair.Key, pair.Value);
-        var block = Environment.GetEnvironmentVariables();
-        foreach (var pair in Values)
-            if (string.Equals(block[pair.Key] as string, pair.Value, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The marker for " + pair.Key + " equals the real value '" + pair.Value + "', so it could not prove anything.");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(Folder, "temp"));
+            var originalPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (var name in Values.Keys) Mark(name, "marker-" + Token + "-" + name);
+            Mark("windir", Folder); Mark("SystemRoot", Folder);
+            Mark("PATH", Folder + ";" + originalPath);
+            Mark("ComSpec", Path.Combine(Folder, "cmd.exe"));
+            Mark("PATHEXT", ".MARK");
+            Mark("TEMP", Path.Combine(Folder, "temp")); Mark("TMP", Path.Combine(Folder, "temp"));
+            foreach (var name in Unrelated) Mark(name, "marker-" + Token + "-" + name);
+            Mark(BrandCompatibility.LegacyEnvironmentPrefix + "MARKER_TEST", "marker-" + Token + "-" + BrandCompatibility.LegacyEnvironmentPrefix + "MARKER_TEST");
+            Mark("ROO_INDUSTRIES_TEST_MARKER_TEST", "marker-" + Token + "-ROO_INDUSTRIES_TEST_MARKER_TEST");
+            Mark("DOTNET_ROOT", Folder);
+            Mark("ROO_INDUSTRIES_DOTNET_EXE", Path.Combine(Folder, "dotnet.exe"));
+            foreach (var pair in overrides ?? new Dictionary<string, string>()) Mark(pair.Key, pair.Value);
+            var block = Environment.GetEnvironmentVariables();
+            foreach (var pair in Values)
+                if (string.Equals(block[pair.Key] as string, pair.Value, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The marker for " + pair.Key + " equals the real value '" + pair.Value + "', so it could not prove anything.");
+        }
+        catch (Exception error) { End(error); throw; }
     }
 
     void Mark(string name, string value)
@@ -121,6 +129,14 @@ sealed class ChildEnv : IDisposable
             try { Directory.Delete(Folder, true); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Thread.Sleep(200); }
         }
+    }
+
+    void End(Exception? failure)
+    {
+        Dispose();
+        if (!Directory.Exists(Folder)) return;
+        var kept = new IOException("The marker folder " + Folder + " could not be removed and was kept.");
+        throw failure is null ? kept : new AggregateException(failure, kept);
     }
 
     public bool RestoredAndRemoved() => !Directory.Exists(Folder) && saved.All(pair => Environment.GetEnvironmentVariable(pair.Key) == pair.Value);
