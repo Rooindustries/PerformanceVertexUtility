@@ -318,7 +318,7 @@ foreach ($test in $testScripts) {
     $shown = $report.shown
     foreach ($problem in $report.problems) {
         $outputReaderFailure = $true
-        Write-Host "The deadline records for $($test.Name) could not be read: $($problem -replace '\r?\n', ' ')"
+        Write-Host "The deadline records for $($test.Name) could not be read: $($problem -replace '[\r\n]+', ' ')"
     }
     if ($fired -and $shown.Count -eq 0) { $shown.Add('A deadline fired, but no record of it was written.') }
     $missedDeadline = $fired -or $shown.Count -ne 0
