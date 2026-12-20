@@ -81,6 +81,7 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
     try {Set-Content -LiteralPath $item -Value $Text -Encoding UTF8 -ErrorAction Stop}
     catch {if(Test-SetupTemporary $item $created $null){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue};throw}
     $written=$Text+"`r`n"
+    $hadTarget=Test-Path -LiteralPath $Path
     $started=[DateTime]::UtcNow;$wait=25;$denied=$null
     while($true){
         if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
@@ -94,7 +95,7 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
         Start-Sleep -Milliseconds $(if($left -lt $wait){$left}else{$wait})
         $wait=$wait*2;if($wait -gt 250){$wait=250}
     }
-    if((Test-Path -LiteralPath $Path) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
+    if((-not $hadTarget -or (Test-Path -LiteralPath $Path)) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
     throw ('Setup could not save '+$Path+': '+($output -join ' '))
 }
 

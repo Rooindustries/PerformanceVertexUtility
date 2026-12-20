@@ -440,13 +440,13 @@ public static partial class OperationFiles
                 if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx, [8, 0, 0, 0], 4)) Fail();
                 deleteOnClose = false;
             }
-            WhileDenied(target, () =>
+            Publication.WhileDenied(target, () =>
             {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
                 if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
             });
             if (published) return;
-            WhileDenied(target, () =>
+            Publication.WhileDenied(target, () =>
             {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0);
                 if (!published && !replace) Fail();
@@ -457,7 +457,7 @@ public static partial class OperationFiles
             held = false;
             try
             {
-                WhileDenied(target, () =>
+                Publication.WhileDenied(target, () =>
                 {
                     Owned();
                     if (File.Exists(target))
@@ -475,7 +475,7 @@ public static partial class OperationFiles
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
-                WhileDenied(target, () =>
+                Publication.WhileDenied(target, () =>
                 {
                     Owned();
                     BeforeFileMove(target);
@@ -505,19 +505,6 @@ public static partial class OperationFiles
         {
             using var file = CreateFile(name, ReadAttributes, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
             return !file.IsInvalid && Identity(file) == identity;
-        }
-    }
-
-    public static void WhileDenied(string target, Action move)
-    {
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        for (var wait = 25; ; wait = Math.Min(wait * 2, 250))
-        {
-            try { move(); return; }
-            catch (Exception error) when (error.HResult == unchecked((int)0x80070005) && timer.ElapsedMilliseconds < 5000 && new FileInfo(target) is not { Exists: true, IsReadOnly: true })
-            {
-                Thread.Sleep((int)Math.Clamp(5000 - timer.ElapsedMilliseconds, 0, wait));
-            }
         }
     }
 

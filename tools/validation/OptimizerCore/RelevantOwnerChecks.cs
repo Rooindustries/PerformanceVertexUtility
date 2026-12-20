@@ -61,6 +61,7 @@ static class RelevantOwnerChecks
         ManyApps(check, 3, failAt: "replaced");
         ManyApps(check, 3, failAt: "acl");
         ManyApps(check, 3, failAt: "swapped");
+        ManyApps(check, 3, failAt: "missing");
         ManyApps(check, 3, failAt: "gained");
         ManyApps(check, 3, failAt: "tampered");
         ManyApps(check, 3, failAt: "recreated");
@@ -415,8 +416,8 @@ static class RelevantOwnerChecks
                 var name = "Roo Industries Batch " + index;
                 var folder = Directory.CreateDirectory(Path.Combine(apps, name)).FullName;
                 File.WriteAllText(Path.Combine(folder, "settings.txt"), "fixture " + index);
-                if (failAt is "changed" or "swapped") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
-                if (failAt == "swapped") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
+                if (failAt is "changed" or "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
+                if (failAt is "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
                 if (failAt == "gained")
                 {
                     Directory.CreateDirectory(Path.Combine(folder, "data"));
@@ -544,6 +545,8 @@ static class RelevantOwnerChecks
                 File.Delete(replaced);
                 File.WriteAllText(replaced, "new data");
             }
+            var missing = failed && failAt == "missing" ? FileEntries().Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
+            if (missing is not null) File.Delete(missing);
             var swapped = failed && failAt == "swapped" ? FileEntries().Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
             if (swapped is not null)
             {
@@ -659,6 +662,14 @@ static class RelevantOwnerChecks
                     restored.Status == "needsReconciliation" && undo.Contains(replaced + " was kept") && backup && kept,
                     "R-replaced: a batch stopped after saving a delete intent, whose file is then replaced by new data, stays stopped when resumed, and Undo keeps the new file and the backup and says so: failed " +
                     failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", backup kept " + backup + ", new file kept " + kept + ", undo reason " + undo);
+                return;
+            }
+            if (failAt == "missing")
+            {
+                check(missing is not null && resumed.Status == "needsReconciliation" && (resumed.Entries[0].Error ?? "").Contains(missing) &&
+                    FileEntries().Single(entry => entry.Original.Path == missing).Status == "backedUp" && restored.Status == "restored" &&
+                    !File.Exists(missing) && Directory.GetFiles(Path.GetDirectoryName(missing)!).Length == 2 && back,
+                    "A cleanup stops when another program removes a file before its delete intent. Undo restores only the files the cleanup removed.");
                 return;
             }
             if (failAt == "swapped")

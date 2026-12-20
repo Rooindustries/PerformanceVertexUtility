@@ -19,7 +19,9 @@ static class InheritedPermissionChecks
         CheckCopy(check, hold: true);
 #endif
         RefusedCopy(check);
-        UnfilledRestoreFile(check);
+        UnfilledRestoreFile(check, "owned");
+        UnfilledRestoreFile(check, "replaced");
+        UnfilledRestoreFile(check, "unrecorded");
     }
 
     static CleanupAuthority Authority(string name) => new()
@@ -183,6 +185,13 @@ static class InheritedPermissionChecks
                     "While the planted file is still held, the next Apply of that cleanup finishes and keeps only the held check copy: apply " + again.Status + ", copies " + kept + ", reason " + string.Join("; ", again.Entries.Select(entry => entry.Error).OfType<string>()));
                 check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == "applied" && rest.Length == 0,
                     "After the holder exits, the next Apply of that cleanup removes the check copy it left: holder " + released + ", apply " + last.Status + ", left " + string.Join(", ", rest.Select(Path.GetFileName)));
+                var sibling = Path.Combine(operations, "journal-verify-" + Guid.NewGuid().ToString("N"));
+                var others = new[] { scratch, sibling }.Select(path => Path.Combine(Directory.CreateDirectory(path).FullName, "other.txt")).ToArray();
+                foreach (var path in others) File.WriteAllText(path, "other");
+                OperationFiles.Write(journal, again);
+                var retried = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                check(retried.Status == "applied" && retried.VerificationCopies is null && others.All(path => File.Exists(path) && File.ReadAllText(path) == "other"),
+                    "Retry leaves a replaced backup check folder and an unrelated folder with the same name pattern intact.");
                 check(Closed(before), "A standard account cannot open any file in operations for write before Apply when it holds a file it planted in a ProgramData folder's backup check copy: " + before);
             }
         }
@@ -223,7 +232,7 @@ static class InheritedPermissionChecks
         check(!Directory.Exists(app) && !Directory.Exists(root), "The refused check copy fixture is removed");
     }
 
-    static void UnfilledRestoreFile(Action<bool, string> check)
+    static void UnfilledRestoreFile(Action<bool, string> check, string kind)
     {
         var root = TestFixtures.InheritingRoot("unfilled-restore");
         var app = Path.Combine(root, "app");
@@ -240,14 +249,19 @@ static class InheritedPermissionChecks
             OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
             var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
             var entry = applied.Entries.Single();
-            entry.RestoreStagingPath = Path.Combine(app, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
-            File.WriteAllBytes(entry.RestoreStagingPath, []);
+            var stage = Path.Combine(app, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
+            entry.RestoreStagingPath = stage;
+            File.WriteAllBytes(stage, []);
+            if (kind != "unrecorded") entry.RestoredIdentity = FileLease.IdentityOf(stage);
+            if (kind == "replaced") File.Move(stage, Path.Combine(root, "original"));
+            if (kind != "owned") File.WriteAllText(stage, "other");
             OperationFiles.Write(journal, applied);
             var restored = engine.Restore(journal);
             var left = Directory.GetFiles(app, ".roo-industries-restore-*").Select(Path.GetFileName).ToArray();
             var back = File.Exists(file) && File.ReadAllText(file) == "kept in the backup";
-            check(applied.Status == "applied" && restored.Status == "restored" && back && left.Length == 0,
-                "Undo after a stop that left an empty restore file moves past it and puts the file back from its backup: applied " + applied.Status + ", undo " + restored.Status + ", back " + back +
+            var kept = kind == "owned" ? left.Length == 0 : left.Length == 1 && File.Exists(stage) && File.ReadAllText(stage) == "other";
+            check(applied.Status == "applied" && restored.Status == "restored" && back && kept,
+                "Undo recovers after a stop and removes only its own staging file (" + kind + "): applied " + applied.Status + ", undo " + restored.Status + ", back " + back +
                 ", left " + string.Join(", ", left) + ", undo reason " + string.Join(" | ", restored.Entries.Select(item => item.Error).OfType<string>()));
         }
         finally { Directory.Delete(root, true); }

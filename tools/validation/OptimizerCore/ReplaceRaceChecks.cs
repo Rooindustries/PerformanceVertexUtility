@@ -36,7 +36,7 @@ static class ReplaceRaceChecks
         using var open = new FileStream(Path.Combine(staging, ".complete"), FileMode.Create, FileAccess.Write, FileShare.Read);
         var denied = Move(() => Directory.Move(staging, folder));
         var closed = Task.Delay(300).ContinueWith(_ => open.Dispose());
-        var outcome = Move(() => OperationFiles.WhileDenied(folder, () => Directory.Move(staging, folder)));
+        var outcome = Move(() => RooIndustries.Storage.Publication.WhileDenied(folder, () => Directory.Move(staging, folder)));
         closed.Wait();
         check(denied.Contains(" 0x80070005") && outcome == "moved" && File.Exists(Path.Combine(folder, ".complete")),
             "A folder publish that Windows denies while a file inside it is open waits and lands once the file closes: " + denied + ", then " + outcome);
