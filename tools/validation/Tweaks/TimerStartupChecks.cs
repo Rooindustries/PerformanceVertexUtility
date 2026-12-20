@@ -242,7 +242,7 @@ static class TimerStartupChecks
             }
             try { var registration = store.Read(startup); if (registration.Value.GetBoolean() || registration.LostLease) store.Write(registration, ControlValues.From(false)); } catch (Exception error) { leftovers.Add(error); }
             Marshal.FinalReleaseComObject(scheduler);
-            try { if (Directory.Exists(root)) { if (leftovers.Count == 0) Directory.Delete(root, true); else leftovers.Add(new IOException("Startup recovery files kept at " + root + " because cleanup was not complete.")); } }
+            try { if (Directory.Exists(root)) { if (leftovers.Count == 0 && Residents(control).Length == 0) Directory.Delete(root, true); else leftovers.Add(new IOException("Startup recovery files kept at " + root + " because cleanup was not complete.")); } }
             catch (Exception error) { leftovers.Add(error); }
             if (leftovers.Count != 0) throw new AggregateException("Startup validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
         }
