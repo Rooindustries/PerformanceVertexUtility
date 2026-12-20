@@ -323,6 +323,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     public void InterruptConsoles(string helper)
     {
         if (!Running) return;
+        if (job == IntPtr.Zero) throw new InvalidOperationException("The child is still running but was already disposed, so its job is closed and its consoles cannot be interrupted.");
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(helper));
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
