@@ -58,6 +58,8 @@ static class RelevantOwnerChecks
         ReadOnlyFile(check, FileAttributes.ReadOnly, interrupted: true);
         ManyApps(check, 3, failAt: "backup");
         ManyApps(check, 3, failAt: "delete");
+        ManyApps(check, 1, failAt: "writable");
+        ManyApps(check, 1, failAt: "removed");
         ManyApps(check, 3, failAt: "child-intent");
         ManyApps(check, 1, failAt: "child-intent-undo");
         ManyApps(check, 1, failAt: "folder-backed-up");
@@ -429,6 +431,8 @@ static class RelevantOwnerChecks
         var root = TestFixtures.InheritingRoot("relevant-batch-" + count);
         var maps = Path.Combine(root, "maps");
         var apps = Directory.CreateDirectory(Path.Combine(root, "apps")).FullName;
+        var refusedIntent = failAt is "writable" or "removed";
+        var settingsPath = Path.Combine(apps, "Roo Industries Batch 0", "settings.txt");
         Microsoft.Win32.SafeHandles.SafeFileHandle? holder = null, busy = null;
         try
         {
@@ -441,7 +445,8 @@ static class RelevantOwnerChecks
                 var data = failAt == "folder-retry" ? Directory.CreateDirectory(Path.Combine(folder, "data")).FullName : folder;
                 File.WriteAllText(Path.Combine(data, "settings.txt"), "fixture " + index);
                 if (directUndo) Directory.SetLastWriteTimeUtc(data, DateTime.UtcNow.AddDays(-1));
-                if (failAt is "changed" or "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
+                if (refusedIntent) File.SetAttributes(settingsPath, FileAttributes.ReadOnly);
+                if (refusedIntent || failAt is "changed" or "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "notes.txt"), "notes " + index);
                 if (failAt is "swapped" or "missing") File.WriteAllText(Path.Combine(folder, "plans.txt"), "plans " + index);
                 if (failAt == "gained")
                 {
@@ -520,7 +525,8 @@ static class RelevantOwnerChecks
                 {
                     failed = true;
                     refusals--;
-                    throw new UnauthorizedAccessException("Access is denied.");
+                    if (failAt == "replaced" || folderIntent && status == "deleting") FileCleanupEngine.InterruptAfterDeleteIntent = true;
+                    else throw new UnauthorizedAccessException("Access is denied.");
                 }
             };
 #endif
@@ -566,6 +572,7 @@ static class RelevantOwnerChecks
                 OperationFiles.Writing = null;
                 OperationFiles.Listing = null;
                 FileCleanupEngine.BackingUp = null;
+                FileCleanupEngine.InterruptAfterDeleteIntent = false;
                 FileLease.ReadingBackup = null;
 #endif
                 if (denied is not null) DenyCopy(denied, false);
@@ -609,9 +616,12 @@ static class RelevantOwnerChecks
                 File.Delete(replaced);
                 File.WriteAllText(replaced, "new data");
             }
-            var missing = failed && failAt == "missing" ? FileEntries().Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
-            if (missing is not null) File.Delete(missing);
-            var swapped = failed && failAt == "swapped" ? FileEntries().Single(entry => entry.Status == "backedUp" && !entry.Original.Directory).Original.Path : null;
+            var sibling = Path.Combine(apps, "Roo Industries Batch 0", "notes.txt");
+            var refusedState = refusedIntent ? FileEntries().Single(entry => entry.Original.Path == settingsPath).Status : null;
+            var untouched = refusedIntent && applied.Status == "needsReconciliation" && !File.Exists(sibling) && File.GetAttributes(settingsPath) == FileAttributes.ReadOnly;
+            if (refusedIntent) File.SetAttributes(settingsPath, FileAttributes.Normal);
+            if (failed && failAt is "missing" or "removed") File.Delete(settingsPath);
+            var swapped = failed && failAt == "swapped" ? settingsPath : null;
             if (swapped is not null)
             {
                 File.WriteAllText(swapped + ".new", "new data");
@@ -734,12 +744,14 @@ static class RelevantOwnerChecks
                     failed + ", resumed " + resumed.Status + ", undo " + restored.Status + ", backup kept " + backup + ", new file kept " + kept + ", undo reason " + undo);
                 return;
             }
-            if (failAt == "missing")
+            if (failAt == "missing" || refusedIntent)
             {
-                check(missing is not null && resumed.Status == "needsReconciliation" && (resumed.Entries[0].Error ?? "").Contains(missing) &&
-                    FileEntries().Single(entry => entry.Original.Path == missing).Status == "backedUp" && restored.Status == "restored" &&
-                    !File.Exists(missing) && Directory.GetFiles(Path.GetDirectoryName(missing)!).Length == 2 && back,
-                    "A cleanup stops when another program removes a file before its delete intent. Undo restores only the files the cleanup removed.");
+                var saved = FileEntries().Single(entry => entry.Original.Path == settingsPath).Status;
+                var kept = failAt == "writable" ? File.GetAttributes(settingsPath) == FileAttributes.Normal : !File.Exists(settingsPath);
+                check(failed && resumed.Status == "needsReconciliation" && (resumed.Entries[0].Error ?? "").Contains(settingsPath) && saved == "backedUp" &&
+                    restored.Status == "restored" && kept && back && Directory.GetFiles(Path.GetDirectoryName(settingsPath)!).Length == (failAt == "removed" ? 1 : 2) &&
+                    (!refusedIntent || untouched && refusedState == "backedUp" && File.ReadAllText(sibling) == "notes 0"),
+                    $"After a refused delete intent, retry and Undo keep the user's file {failAt} and restore only deleted siblings. Saved {refusedState ?? saved}, retry {resumed.Status}, undo {restored.Status}, kept {kept}");
                 return;
             }
             if (failAt == "swapped")
@@ -884,6 +896,7 @@ static class RelevantOwnerChecks
         {
             holder?.Dispose();
             busy?.Dispose();
+            if (refusedIntent && File.Exists(settingsPath)) File.SetAttributes(settingsPath, FileAttributes.Normal);
             Directory.Delete(root, true);
         }
     }

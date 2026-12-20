@@ -13,6 +13,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then Restore this cleanup again.";
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? BackingUp { get; set; }
+    internal static bool InterruptAfterDeleteIntent { get; set; }
     internal static Action<string>? Verifying { get; set; }
 #endif
     public FileCleanupPreview Preview(string appId, string providerIdentityHash, string[] roots, bool ownershipReviewed)
@@ -64,6 +65,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         };
         var held = new Dictionary<string, FileLease>(StringComparer.OrdinalIgnoreCase);
         FileBackupEntry? at = null;
+        FileBackupEntry? savingIntent = null;
         void Commit() { at = null; Save(journalPath, journal); }
         try
         {
@@ -123,9 +125,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         throw open is null ? new InvalidDataException(ChangedAfterReview + entry.Original.Path) : DeletePending(open.Original.Path);
                     }
                 }
-                entry.Status = "deleteIntent";
-                Commit();
-                at = entry;
+                if (entry.Status != "deleteIntent")
+                {
+                    savingIntent = entry;
+                    entry.Status = "deleteIntent";
+                    Commit();
+                    savingIntent = null;
+                    at = entry;
+                }
+#if GOVERNOR_TEST_HOOKS
+                if (InterruptAfterDeleteIntent)
+                {
+                    InterruptAfterDeleteIntent = false;
+                    throw new IOException("Interrupted after saving the delete intent.");
+                }
+#endif
                 DeleteAndVerify(source);
                 held.Remove(entry.Original.Path);
                 entry.Status = "deleted";
@@ -136,11 +150,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
         catch (Exception error)
         {
+            if (savingIntent is not null) savingIntent.Status = "backedUp";
             journal.Status = "needsReconciliation";
             foreach (var entry in journal.Entries) entry.Error = null;
-            var active = at ?? journal.Entries.FirstOrDefault(entry => entry.Status is "deleteIntent" or "pending") ?? journal.Entries.First();
+            var active = at ?? savingIntent ?? journal.Entries.FirstOrDefault(entry => entry.Status is "deleteIntent" or "pending") ?? journal.Entries.First();
             active.Error = at is null ? error.Message : Named(at, error);
-            DropBackups(journal, held);
+            if (savingIntent is null) DropBackups(journal, held);
             Save(journalPath, journal);
         }
         finally { foreach (var source in held.Values) source.Dispose(); }
