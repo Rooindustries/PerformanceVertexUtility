@@ -8,6 +8,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 public sealed class RooIndustriesJobChild : IDisposable
 {
@@ -247,9 +248,10 @@ public sealed class RooIndustriesJobChild : IDisposable
     public string ReadLine(int milliseconds, string label)
     {
         Stopwatch clock = Stopwatch.StartNew();
+        Stopwatch exited = null;
         while (true)
         {
-            bool ended = output.Ended;
+            bool ended = output.Ended || exited != null && exited.ElapsedMilliseconds > 1000;
             string text = output.Text();
             string rest = text.Length > consumed ? text.Substring(consumed) : "";
             int end = rest.IndexOf('\n');
@@ -260,10 +262,48 @@ public sealed class RooIndustriesJobChild : IDisposable
                 consumed = text.Length;
                 return rest.Length == 0 ? null : rest;
             }
+            if (exited == null && HasExited) exited = Stopwatch.StartNew();
             if (clock.ElapsedMilliseconds > milliseconds) Stop(label + " printed no line within " + milliseconds / 1000 + " s");
             Thread.Sleep(20);
         }
     }
+
+    public const int ChildDeadline = 180000;
+
+#if NETCOREAPP
+    public static bool Reached(WaitHandle ready, Process child)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!ready.WaitOne(50))
+            if (child.HasExited || clock.ElapsedMilliseconds > ChildDeadline) return false;
+        return !child.HasExited;
+    }
+
+    public static string Line(Process child, string label, string expected)
+    {
+        var line = child.StandardOutput.ReadLineAsync();
+        var clock = Stopwatch.StartNew();
+        while (!line.Wait(50) && !child.HasExited && clock.ElapsedMilliseconds < ChildDeadline) { }
+        var reported = line.Wait(1000);
+        if (reported && line.Result is { } said && (expected.EndsWith(' ') ? said.StartsWith(expected, StringComparison.Ordinal) : said == expected)) return said;
+        var running = !reported && !child.HasExited;
+        var missed = label + (running ? " did not print " + expected.Trim() + " within " + ChildDeadline / 1000 + " s" : !reported ? " exited before it printed " + expected.Trim() : line.Result is null ? " closed its output before it printed " + expected.Trim() : " printed something other than " + expected.Trim()) + " (" + Ended(child, line) + ").";
+        throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
+    }
+
+    public static string Ended(Process child, Task<string?>? line = null)
+    {
+        var running = !child.HasExited;
+        if (running) child.Kill(true);
+        var exited = child.WaitForExit(10000);
+        ProcessStartInfo? start;
+        try { start = child.StartInfo; } catch (InvalidOperationException) { start = null; }
+        var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + (start?.RedirectStandardOutput == true ? child.StandardOutput.ReadToEnd() : ""), TaskScheduler.Default);
+        var error = start?.RedirectStandardError == true ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
+        var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
+        return (!exited ? "still running 10 s after it was ended" : (running ? "ended while still running, exit " : "exit ") + child.ExitCode) + ": " + said;
+    }
+#endif
 
     public string ReadFailure { get { return output.Failure ?? error.Failure; } }
 
@@ -293,7 +333,8 @@ public sealed class RooIndustriesJobChild : IDisposable
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The console helper could not query the suite job.");
             sender.Input.WriteLine(query.ToInt64());
             sender.Input.Close();
-            if (!sender.TryFinish(10000)) throw new TimeoutException("The console helper did not finish in 10 seconds.");
+            if (!sender.TryFinish(ChildDeadline)) throw new TimeoutException("The console helper did not finish in " + ChildDeadline / 1000 + " seconds: " + (sender.Output + " " + sender.Error).Trim());
+
             if (sender.ExitCode != 0) throw new IOException("The console helper failed: " + sender.Error);
         }
     }

@@ -5,9 +5,8 @@ better.
 
 ## License
 
-Contributions come in under the GNU General Public License version 3 only, with the additional
-permission in the [README's License section](README.md#license). Copyright stays with whoever
-already holds it.
+Contributions come in under MITNC-1.0 ([LICENSE](LICENSE); source-available, excludes Anthropic,
+PBC). Copyright stays with whoever already holds it.
 
 By opening a pull request, you confirm that you're allowed to license your contribution under those
 terms.

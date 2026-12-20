@@ -214,7 +214,7 @@
       "reason": "Actual install folder, kept so existing installs upgrade in place."
     },
     {
-      "text": "Copyright Roo Industries. Free and open source",
+      "text": "Copyright Roo Industries. Source-available under MITNC-1.0",
       "files": [
         "docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/SettingsPage.xaml"
       ],
