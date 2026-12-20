@@ -142,7 +142,7 @@ static partial class DataFolderChecks
             Cleanup(stateFailure, "old timer state check",
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
-                () => Ending(killed, probe),
+                () => { try { probeJob.Dispose(); } catch (Exception error) { killed.Add(error); } },
                 () => Ending(killed, fake),
                 () => Ending(killed, lookalike),
                 () => Fixture(killed, state, () => H.Delete(state)));
