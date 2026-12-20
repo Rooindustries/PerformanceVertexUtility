@@ -1078,7 +1078,7 @@ static partial class DataFolderChecks
             H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
             if (running)
             {
-                var kept = new TimeoutException("The migration child was still running 10 s after it was ended, so the fixture is kept: " + id + " (" + state + ")");
+                var kept = new TimeoutException("The migration child did not stop, so the fixture is kept: " + id + " (" + state + ")");
                 throw failure is null ? kept : new AggregateException("The suspend and resume check failed and its migration child did not stop.", failure, kept);
             }
             File.Delete(xml); H.Forget(root); H.Delete(root); H.Sweep(id);
