@@ -311,7 +311,8 @@ function Invoke-Suite([string]$Order) {
             $out -notcontains 'before timeout: output' -or $err -notcontains 'before timeout: error') {
             throw "$Order lost output: $out $err"
         }
-        if ($console -cnotmatch '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL before timeout\n::error::x\n##\[add-mask\]y\n::\1::$') {
+        $block = [regex]::Match($console, '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL before timeout\n::error::x\n##\[add-mask\]y\n::\1::$')
+        if (-not $block.Success -or $console.Remove($block.Index, $block.Length) -cmatch 'FAIL before timeout|::error::x|##\[add-mask\]y') {
             throw "$Order printed the failed check outside a stop-commands block: $console"
         }
         $roles = if ($detached -or $Order -in 'DuringGrace','Separate','Orphan') { 'top','nested' } else { 'top' }
