@@ -1,6 +1,7 @@
-param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$Halt,[switch]$Recover)
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$Halt,[string]$HaltAt,[switch]$Recover,[string]$Keep)
 $ErrorActionPreference='Stop'
 $env:ROO_INDUSTRIES_WIDE_TEMP_HALT=$Halt
+$env:ROO_INDUSTRIES_WIDE_TEMP_HALT_AT=$HaltAt
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $root 'tools\validation\Shared\RegistryRedirect.ps1')
@@ -71,11 +72,11 @@ function Complete-Journal{
     if($run){
         [IO.File]::Delete((Join-Path $journal 'result.json'))
         & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $inner -Source $root -OutDir $journal -DotNetPath $DotNetPath -Id $run -Journal $journal -Recover
-        $left=if($LASTEXITCODE -ne 0){'The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+' and any shared helper folder moved aside, at '+$suite+'-wide-temp-check-'+$run+'.'}
+        $runAside=$suite+'-wide-temp-check-'+$run
+        $left=if($LASTEXITCODE -ne 0){'The check did not remove what run '+$run+' left behind'+(Get-Reasons $journal)+', so it kept '+$journal+' and any shared helper folder moved aside, at '+$runAside+'.'}
         if($left -and (Test-Path -LiteralPath (Join-Path $journal 'claimed'))){throw $left}
         $sddlFile=Join-Path $journal 'sddl'
         $saved=@(Read-Lines (Join-Path $journal 'aside'))[0]
-        $runAside=$suite+'-wide-temp-check-'+$run
         $asideMarker='wide-temp-check-'+$run+'.aside'
         if(Get-RooIndustriesItemIdentity $runAside){
             $found=Join-Path $runAside $asideMarker
@@ -103,7 +104,7 @@ function Complete-Runs{
     if(-not(Test-Path -LiteralPath $record)){return}
     Assert-Journal $record
     Assert-PlainSuite
-    foreach($file in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object Name -cne $id)){
+    foreach($file in @(Get-ChildItem -LiteralPath $record -File -Force|Where-Object {$_.Name -cne $id -and $_.Name -cne $Keep})){
         if($file.Name -cmatch '^[0-9a-f]{32}\.next$'){$file.Delete();continue}
         if($file.Name -cnotmatch '^[0-9a-f]{32}$'){throw ($file.FullName+' is not a run record, so the check changed nothing. Delete it, then try again.')}
         $lines=@(Read-Lines $file.FullName)
@@ -148,52 +149,61 @@ try{
     if($recorded){Save-RooIndustriesFile (Join-Path $record $id) $outIdentity}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
-            Assert-Aside
-            $planted=-not(Get-RooIndustriesItemIdentity $suite)
-            if($planted){$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly}
-            $beforeIdentity=Get-RooIndustriesItemIdentity $suite;$beforeSddl=if($beforeIdentity){(Get-Acl -LiteralPath $suite).Sddl}
-            try{
-                $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
-                Save-RooIndustriesFile $marker $id
-                $halt=Join-Path $out 'halt'
-                $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'" -Halt "'+$halt+'"'))
-                $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-                foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$start.EnvironmentVariables.Remove($name)}
-                $stepOwned=$false;$step.ReleaseMutex()
-                $child=[Diagnostics.Process]::Start($start)
+            foreach($point in 'task','helper'){
+                if(-not $stepOwned){break}
+                Assert-Aside
+                $planted=-not(Get-RooIndustriesItemIdentity $suite)
+                Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+$(if($planted){"`nplanted"}))
+                if($planted){$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted`n"+$plantedIdentity)}
+                $beforeIdentity=Get-RooIndustriesItemIdentity $suite;$beforeSddl=if($beforeIdentity){(Get-Acl -LiteralPath $suite).Sddl}
                 try{
-                    $text=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
-                    $until=[DateTime]::UtcNow.AddSeconds(300)
-                    while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
-                    $null=cmd /c ("taskkill /PID "+$child.Id+" /T /F >nul 2>&1")
-                    if(-not $child.WaitForExit(30000)){throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
-                    try{$stepOwned=$step.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
-                    if(-not $stepOwned){throw 'Another wide data folder temp check took the step the kill test stopped.'}
-                }finally{$child.Dispose()}
-                if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
-                $killed=[IO.File]::ReadAllText($halt)
-                if($killed -cnotmatch '^[0-9a-f]{32}$'){throw ('The run the kill test stops wrote no run id: '+$killed)}
-                $claimedEntry=@(Read-Lines (Join-Path $journal 'claimed'))
-                $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or $claimedEntry[1]){'the journal does not show the run stopped while the app made the shared helper folder'}),$(if(-not(Get-RooIndustriesItemIdentity $suite)){'no shared helper folder the app made'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
-                $recoverStart=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -Recover'))
-                $recoverStart.UseShellExecute=$false;$recoverStart.CreateNoWindow=$true;$recoverStart.RedirectStandardOutput=$true;$recoverStart.RedirectStandardError=$true
-                $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE']=$DotNetPath
-                $recovery=[Diagnostics.Process]::Start($recoverStart)
-                try{$recoveryOut=$recovery.StandardOutput.ReadToEndAsync();$recoveryErrors=$recovery.StandardError.ReadToEndAsync();if(-not $recovery.WaitForExit(300000)){$recovery.Kill()};$recoveryText=$recoveryOut.Result+$recoveryErrors.Result;$recoveryExit=$recovery.ExitCode}finally{$recovery.Dispose()}
-                $wrong+=@(@($(if($recoveryExit -ne 0){'the recovery exited '+$recoveryExit}),$(if($recoveryText -cmatch '(?m)^(PASS|FAIL|SKIP) (?!The check (removed|ended|listed))'){'the recovery ran a check besides its cleanup'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if((Get-RooIndustriesItemIdentity $suite) -cne $beforeIdentity -or (Get-Acl -LiteralPath $suite).Sddl -cne $beforeSddl){'the shared helper folder was not put back with its identity and permissions'}),$(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $suite 'temp')){'the claimed shared temp folder'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if(Test-Path -LiteralPath ('HKLM:\Software\RooIndustriesWideTempFixture-'+$killed)){'the registry key'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq ('RooIndustriesWideTempFixture-'+$killed)).Count){'the scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-task-'+$killed))){'the task folder'}),$(if(Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$killed))){'the data folder'}))|Where-Object {$_})
-                if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
-                'PASS A new process given -Recover after a run was killed once the app had made the shared helper folder puts that folder back with its identity and permissions, removes the journal and runs no other check'
-            }finally{
-                if($stepOwned){
-                    try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
+                    $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
+                    Save-RooIndustriesFile $marker $id
+                    $halt=Join-Path $out ('halt-'+$point)
+                    $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'" -Halt "'+$halt+'" -HaltAt '+$point))
+                    $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+                    foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$start.EnvironmentVariables.Remove($name)}
+                    $stepOwned=$false;$step.ReleaseMutex()
+                    $child=[Diagnostics.Process]::Start($start)
                     try{
-                        if((Test-Path -LiteralPath $marker -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker);[IO.File]::Delete($marker+'.next')}
-                        if($planted -and (Get-RooIndustriesItemIdentity $suite)){
-                            if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
-                            else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}
-                        }
-                    }catch{$problems.Add($_.Exception.Message)}
-                }else{$problems.Add('This run could not take the step back from the halt run, so the next start removes what the kill test left once the halt run ends.')}
+                        $text=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
+                        $until=[DateTime]::UtcNow.AddSeconds(300)
+                        while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
+                        $null=cmd /c ("taskkill /PID "+$child.Id+" /T /F >nul 2>&1")
+                        if(-not $child.WaitForExit(30000)){throw 'The run the kill test stops was still running 30 seconds after taskkill.'}
+                        try{$stepOwned=$step.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}
+                        if(-not $stepOwned){throw 'Another wide data folder temp check took the step the kill test stopped.'}
+                    }finally{$child.Dispose()}
+                    if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
+                    $killed=[IO.File]::ReadAllText($halt)
+                    if($killed -cnotmatch '^[0-9a-f]{32}$'){throw ('The run the kill test stops wrote no run id: '+$killed)}
+                    $accountEntry=@(Read-Lines (Join-Path $journal 'account'))
+                    $user=if($accountEntry.Count -gt 1 -and $accountEntry[1]){@(Get-LocalUser|Where-Object {$_.SID.Value -eq $accountEntry[1]})[0]}
+                    $profiles=if($user){"SID='"+$user.SID.Value+"'"}
+                    $claimedEntry=@(Read-Lines (Join-Path $journal 'claimed'))
+                    $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if($claimedEntry[2] -cne 'started' -or ($point -ceq 'helper' -and $claimedEntry[1]) -or ($point -ceq 'task' -and $claimedEntry[1] -cne (Get-RooIndustriesItemIdentity $suite))){'the journal does not show the run stopped in the step it had open for the shared helper folder'}),$(if(-not(Get-RooIndustriesItemIdentity $suite)){'no shared helper folder the app made'}),$(if($accountEntry.Count -and -not $user){'no standard account with the SID the journal names'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
+                    $recoverStart=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -Recover -Keep '+$id))
+                    $recoverStart.UseShellExecute=$false;$recoverStart.CreateNoWindow=$true;$recoverStart.RedirectStandardOutput=$true;$recoverStart.RedirectStandardError=$true
+                    $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE']=$DotNetPath
+                    $stepOwned=$false;$step.ReleaseMutex();$owned=$false;$lock.ReleaseMutex()
+                    $recovery=[Diagnostics.Process]::Start($recoverStart)
+                    try{$recoveryOut=$recovery.StandardOutput.ReadToEndAsync();$recoveryErrors=$recovery.StandardError.ReadToEndAsync();if(-not $recovery.WaitForExit(300000)){$null=cmd /c ("taskkill /PID "+$recovery.Id+" /T /F >nul 2>&1")};$recoveryText=$(if($recoveryOut.Wait(10000)){$recoveryOut.Result})+$(if($recoveryErrors.Wait(10000)){$recoveryErrors.Result});$recoveryExit=$recovery.ExitCode}finally{$recovery.Dispose();try{$owned=$lock.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$owned=$true};try{$stepOwned=$step.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$stepOwned=$true}}
+                    if(-not($owned -and $stepOwned)){throw 'Another wide data folder temp check took the lock or the step while the recovery ran, so the kill test stopped.'}
+                    $wrong+=@(@($(if($recoveryExit -ne 0){'the recovery exited '+$recoveryExit}),$(if($recoveryText -cmatch '(?m)^(PASS|FAIL|SKIP) (?!The check (removed|ended|listed))'){'the recovery ran a check besides its cleanup'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if((Get-RooIndustriesItemIdentity $suite) -cne $beforeIdentity -or (Get-Acl -LiteralPath $suite).Sddl -cne $beforeSddl){'the shared helper folder was not put back with its identity and permissions'}),$(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $suite 'temp')){'the claimed shared temp folder'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if(Test-Path -LiteralPath ('HKLM:\Software\RooIndustriesWideTempFixture-'+$killed)){'the registry key'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq ('RooIndustriesWideTempFixture-'+$killed)).Count){'the scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-task-'+$killed))){'the task folder'}),$(if(Test-Path -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-wide-temp-'+$killed))){'the data folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))|Where-Object {$_})
+                    if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
+                    'PASS A new process given -Recover after a run was killed at the '+$(if($point -ceq 'task'){'SYSTEM task'}else{'shared helper folder'})+' halt puts back what that run changed, the shared helper folder with its identity and permissions included, and runs no other check'
+                }finally{
+                    if($stepOwned){
+                        try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
+                        try{
+                            if((Test-Path -LiteralPath $marker -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($marker),[StringComparison]::Ordinal)){[IO.File]::Delete($marker);[IO.File]::Delete($marker+'.next')}
+                            if($planted -and (Get-RooIndustriesItemIdentity $suite)){
+                                if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
+                                else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}
+                            }
+                        }catch{$problems.Add($_.Exception.Message)}
+                    }else{$problems.Add('This run could not take the step back from the halt run, so the next start removes what the kill test left once the halt run ends.')}
+                }
             }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }
@@ -214,7 +224,7 @@ try{
     $exit=$LASTEXITCODE
     if($exit -ne 0){
         $build=Join-Path $out 'build.log'
-        if(Test-Path -LiteralPath $build){Get-Content -LiteralPath $build}
+        if(Test-Path -LiteralPath $build){[IO.File]::ReadAllText($build)}
         $problems.Add('The wide data folder temp check failed with exit '+$exit+(Get-Reasons))
     }
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
