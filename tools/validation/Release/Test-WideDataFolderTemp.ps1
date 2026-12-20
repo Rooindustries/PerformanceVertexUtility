@@ -36,12 +36,12 @@ function Clear-Shared{
     foreach($path in $shared,$sharedRoot){
         $item=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
         if(-not$item){continue}
-        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($path)}elseif($item.PSIsContainer){Remove-Item -LiteralPath $path -Recurse -Force}else{Remove-Item -LiteralPath $path -Force}
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($path)}elseif($item.PSIsContainer -and $path -eq $shared){Remove-Item -LiteralPath $path -Recurse -Force}elseif($item.PSIsContainer){[IO.Directory]::Delete($path)}else{Remove-Item -LiteralPath $path -Force}
     }
 }
 function Verdict($Run){if($Run.refused -ceq $refusal){'refused'}elseif($Run.exit -eq 0 -and $Run.temp -eq $shared){'accepted'}else{'neither'}}
 function Remove-Run{
-    try{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}catch{Check $false 'The check removed its scheduled task' $_.Exception.Message}
+    try{Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}catch{Check $false 'The check removed its scheduled task' $_.Exception.Message}
     if($password){$password.Dispose()}
     if($account){
         $filter="SID='"+$account.SID.Value+"'"
@@ -53,7 +53,8 @@ function Remove-Run{
             while(@(Get-CimInstance Win32_UserProfile -Filter $filter|Where-Object Loaded).Count -and $clock.Elapsed.TotalSeconds -lt 90){Start-Sleep -Milliseconds 500}
             Get-CimInstance Win32_UserProfile -Filter $filter|Remove-CimInstance
         }catch{Check $false 'The check removed its standard account''s profile' $_.Exception.Message}
-        try{Remove-LocalUser -SID $account.SID}catch{Check $false 'The check removed its standard account' $_.Exception.Message}
+        if(@(Get-CimInstance Win32_UserProfile -Filter $filter).Count){Check $false 'The check removed its standard account' 'its profile is still there, so the account was kept for the next start to remove'}
+        else{try{Remove-LocalUser -SID $account.SID}catch{Check $false 'The check removed its standard account' $_.Exception.Message}}
     }
     try{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)}catch{Check $false 'The check removed its registry key' $_.Exception.Message}
     try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
@@ -70,7 +71,7 @@ function Remove-Run{
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }
 if($Recover){
-    if(Test-Path -LiteralPath $claimedFile){$shared=[IO.File]::ReadAllText($claimedFile);$sharedRoot=Split-Path $shared;$claimed=$true}
+    if(Test-Path -LiteralPath $claimedFile){$shared=[IO.File]::ReadAllText($claimedFile);if($shared){$sharedRoot=Split-Path $shared;$claimed=$true}}
     $account=@(Get-LocalUser|Where-Object Name -eq $accountName)[0];$made=[datetime]::MinValue
     Remove-Run
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}

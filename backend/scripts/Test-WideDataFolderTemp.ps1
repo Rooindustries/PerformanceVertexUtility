@@ -16,6 +16,7 @@ $security.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)
 $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $inner=Join-Path $root 'tools\validation\Release\Test-WideDataFolderTemp.ps1'
 $journaled=$false
+$owned=$false
 $problems=[Collections.Generic.List[string]]::new()
 function Get-Reasons{
     $result=Join-Path $out 'result.json'
@@ -55,6 +56,11 @@ function Complete-Journal{
     Remove-Item -LiteralPath $journal -Recurse -Force
 }
 try{
+    if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
+        $lock=[Threading.Mutex]::new($false,'Global\RooIndustriesWideDataFolderTempCheck')
+        try{$owned=$lock.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
+        if(-not $owned){throw 'Another wide data folder temp check is running, so this one changed nothing.'}
+    }
     $null=[IO.Directory]::CreateDirectory($out,$security)
     Complete-Journal
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
@@ -70,23 +76,29 @@ try{
             foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$start.EnvironmentVariables.Remove($name)}
             $child=[Diagnostics.Process]::Start($start)
             try{
-                $text=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
-                $until=[DateTime]::UtcNow.AddSeconds(300)
-                while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
-                $null=taskkill /PID $child.Id /T /F 2>&1
-                $null=$child.WaitForExit(30000)
-            }finally{$child.Dispose()}
-            if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
-            $killed=[IO.File]::ReadAllText($halt)
-            $user=@(Get-LocalUser|Where-Object Name -eq ('RooIndustries'+$killed.Substring(0,7)))[0]
-            $profiles=if($user){"SID='"+$user.SID.Value+"'"}
-            $wrong=@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))
-            Complete-Journal
-            $wrong+=@($(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))
-            if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
-            Remove-Item -LiteralPath $marker -Force
-            if($planted){[IO.Directory]::Delete($suite)}
-            'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){' and created the standard account '+$user.Name})
+                try{
+                    $text=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync()
+                    $until=[DateTime]::UtcNow.AddSeconds(300)
+                    while(-not(Test-Path -LiteralPath $halt) -and -not $child.HasExited -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 200}
+                    $null=cmd /c ("taskkill /PID "+$child.Id+" /T /F >nul 2>&1")
+                    $null=$child.WaitForExit(30000)
+                }finally{$child.Dispose()}
+                if(-not(Test-Path -LiteralPath $halt)){throw ('The run the kill test stops did not reach the end of the check: '+$(if($text.Wait(10000)){$text.Result})+$(if($errors.Wait(10000)){$errors.Result}))}
+                $killed=[IO.File]::ReadAllText($halt)
+                $user=@(Get-LocalUser|Where-Object Name -eq ('RooIndustries'+$killed.Substring(0,7)))[0]
+                $profiles=if($user){"SID='"+$user.SID.Value+"'"}
+                $wrong=@(@($(if(-not(Test-Path -LiteralPath (Join-Path $journal 'claimed'))){'no claimed shared folder in the journal'}),$(if(-not(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed))){'no moved-aside shared helper folder'}))|Where-Object {$_})
+                Complete-Journal
+                $wrong+=@(@($(if(-not(Test-Path -LiteralPath $marker)){'the shared helper folder was not put back'}),$(if(Test-Path -LiteralPath $journal){'the journal'}),$(if(Test-Path -LiteralPath ($suite+'-wide-temp-check-'+$killed)){'the moved-aside copy'}),$(if(Test-Path -LiteralPath (Join-Path $drive ('roo-industries-wide-temp-check-'+$killed))){'the killed run''s check folder'}),$(if($user -and @(Get-LocalUser|Where-Object {$_.SID -eq $user.SID}).Count){'the standard account '+$user.Name}),$(if($user -and @(Get-CimInstance Win32_UserProfile -Filter $profiles).Count){'the profile of '+$user.SID.Value}))|Where-Object {$_})
+                if($wrong.Count){throw ('The kill test failed: '+($wrong -join ', '))}
+                'PASS The next start puts back a run killed after it moved the shared helper folder aside, claimed the shared temp folder'+$(if($user){' and created the standard account '+$user.Name})
+            }finally{
+                try{
+                    Complete-Journal
+                    if(Test-Path -LiteralPath $marker){Remove-Item -LiteralPath $marker -Force}
+                    if($planted -and (Test-Path -LiteralPath $suite)){[IO.Directory]::Delete($suite)}
+                }catch{$problems.Add($_.Exception.Message)}
+            }
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
     }
     $null=[IO.Directory]::CreateDirectory($journal,$security)
@@ -111,5 +123,6 @@ catch{$problems.Add($_.Exception.Message)}
 finally{
     if($journaled){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
     try{if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Recurse -Force}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
+    if($owned){$lock.ReleaseMutex()}
     if($problems.Count){throw ($problems -join ' ')}
 }
