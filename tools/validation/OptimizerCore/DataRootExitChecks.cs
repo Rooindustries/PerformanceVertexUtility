@@ -1063,13 +1063,12 @@ static partial class DataFolderChecks
             var running = child is { HasExited: false };
             child?.Dispose();
             H.Run("schtasks.exe", "/Delete /TN \"" + task + "\" /F");
-            File.Delete(xml);
             if (running)
             {
                 var kept = new TimeoutException("The migration child was still running 10 s after it was ended, so the fixture is kept: " + id + " (" + state + ")");
                 throw failure is null ? kept : new AggregateException("The suspend and resume check failed and its migration child did not stop.", failure, kept);
             }
-            H.Forget(root); H.Delete(root); H.Sweep(id);
+            File.Delete(xml); H.Forget(root); H.Delete(root); H.Sweep(id);
         }
     }
 

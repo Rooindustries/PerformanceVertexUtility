@@ -8,7 +8,7 @@ using RooIndustries.Optimizer;
 
 static class CpuContention
 {
-    sealed record Request(string Directory, string EventPrefix, ulong Affinity, int DurationSeconds, int Iterations);
+    sealed record Request(string Directory, string EventPrefix, ulong Affinity, int DurationSeconds, int Iterations, RunningProcess Parent);
     sealed record Sample(double ScheduledMs, double WakeMs, double FinishedMs);
     sealed record WorkResult(int ProcessId, string CreationTime, long Operations, uint Checksum, double Seconds, Sample[] Samples);
 
@@ -84,7 +84,7 @@ static class CpuContention
                     var enabled = controller != "normal";
                     var trial = Path.Combine(root, "trial-" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(trial);
-                    var request = new Request(trial, "Local\\RooIndustriesCpuMeasure-" + Guid.NewGuid().ToString("N"), 1ul << cpu.Index, seconds, 500000);
+                    var request = new Request(trial, "Local\\RooIndustriesCpuMeasure-" + Guid.NewGuid().ToString("N"), 1ul << cpu.Index, seconds, 500000, self.Identity());
                     using var startEvent = new EventWaitHandle(false, EventResetMode.ManualReset, request.EventPrefix + "-start");
                     using var exitEvent = new EventWaitHandle(false, EventResetMode.ManualReset, request.EventPrefix + "-exit");
                     var path = Path.Combine(trial, "request.json");
@@ -252,6 +252,8 @@ static class CpuContention
     static void Work(Request request, bool foreground)
     {
         using var process = Process.GetCurrentProcess();
+        using var parent = new ProcessTarget(request.Parent.ProcessId);
+        request.Parent.Verify(parent.Identity());
         process.ProcessorAffinity = (IntPtr)unchecked((long)request.Affinity);
         process.PriorityClass = ProcessPriorityClass.Normal;
         process.PriorityBoostEnabled = false;
@@ -261,7 +263,7 @@ static class CpuContention
         var warmup = Stopwatch.StartNew();
         while (warmup.Elapsed < TimeSpan.FromSeconds(1)) checksum = Mix(checksum, request.Iterations);
         File.WriteAllText(Path.Combine(request.Directory, foreground ? "foreground-ready" : "background-ready"), process.Id.ToString());
-        if (!start.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("The measurement start signal did not arrive.");
+        while (!start.WaitOne(50)) if (parent.HasExited) return;
         if (exit.WaitOne(0)) return;
         checksum = 1;
         var clock = Stopwatch.StartNew();
@@ -308,7 +310,7 @@ static class CpuContention
         }
         var result = new WorkResult(process.Id, process.StartTime.ToUniversalTime().ToString("o"), operations, checksum, clock.Elapsed.TotalSeconds, samples.ToArray());
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-result.json" : "background-result.json"), result);
-        if (!exit.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("The fixture exit signal did not arrive.");
+        while (!exit.WaitOne(50) && !parent.HasExited) { }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

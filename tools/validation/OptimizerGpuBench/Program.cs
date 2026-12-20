@@ -18,7 +18,7 @@ try
 }
 catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
 
-sealed record WorkRequest(string Directory, string EventPrefix, int Seconds, uint VendorId, uint DeviceId);
+sealed record WorkRequest(string Directory, string EventPrefix, int Seconds, uint VendorId, uint DeviceId, RunningProcess Parent);
 sealed record Ready(RunningProcess Identity, AdapterIdentity Adapter);
 sealed record GpuSample(double ScheduledMs, double SubmittedMs, double CompletedMs, double GpuMs);
 sealed record WorkResult(RunningProcess Identity, AdapterIdentity Adapter, int Elements, int Iterations, long Dispatches,
@@ -29,6 +29,7 @@ static class GpuMeasurement
     public static void Run(string repository, string dotnet, string output, int blocks, int seconds, uint vendorId, uint deviceId)
     {
         using var lease = OperationFiles.Lock(Path.Combine(Path.GetTempPath(), "roo-industries-gpu-measure"));
+        using var self = new ProcessTarget(Environment.ProcessId);
         if (File.Exists(output)) throw new IOException("Choose a new output file for this experiment.");
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-gpu-measure-" + Guid.NewGuid().ToString("N"));
         var hostPath = Path.Combine(repository, "backend", "bin", "optimizer", "Optimizer.Host.dll");
@@ -55,7 +56,7 @@ static class GpuMeasurement
                 foreach (var enabled in random.Next(2) == 0 ? new[] { false, true } : new[] { true, false })
                 {
                     var directory = Path.Combine(root, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
-                    var request = new WorkRequest(directory, "Local\\RooIndustriesGpu-" + Guid.NewGuid().ToString("N"), seconds, vendorId, deviceId);
+                    var request = new WorkRequest(directory, "Local\\RooIndustriesGpu-" + Guid.NewGuid().ToString("N"), seconds, vendorId, deviceId, self.Identity());
                     var path = Path.Combine(directory, "request.json"); OperationFiles.Write(path, request);
                     using var start = new EventWaitHandle(false, EventResetMode.ManualReset, request.EventPrefix + "-start");
                     using var exit = new EventWaitHandle(false, EventResetMode.ManualReset, request.EventPrefix + "-exit");
@@ -179,6 +180,8 @@ static class GpuMeasurement
     public static void Work(WorkRequest request, bool foreground)
     {
         using var process = Process.GetCurrentProcess();
+        using var parent = new ProcessTarget(request.Parent.ProcessId);
+        request.Parent.Verify(parent.Identity());
         process.PriorityClass = ProcessPriorityClass.Normal; process.PriorityBoostEnabled = false;
         using var start = EventWaitHandle.OpenExisting(request.EventPrefix + "-start");
         using var exit = EventWaitHandle.OpenExisting(request.EventPrefix + "-exit");
@@ -186,7 +189,7 @@ static class GpuMeasurement
         gpu.Run(1); gpu.Run(1);
         var beforeDispatches = gpu.Dispatches; var beforePolls = gpu.Polls;
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-ready.json" : "background-ready.json"), new Ready(Identity(process), gpu.Adapter));
-        if (!start.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("GPU fixture start signal did not arrive.");
+        while (!start.WaitOne(50)) if (parent.HasExited) return;
         if (exit.WaitOne(0)) return;
         var clock = Stopwatch.StartNew();
         var samples = new List<GpuSample>();
@@ -219,7 +222,7 @@ static class GpuMeasurement
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-result.json" : "background-result.json"),
             new WorkResult(Identity(process), gpu.Adapter, gpu.Elements, gpu.Iterations, gpu.Dispatches - beforeDispatches,
                 observedSeconds, totalGpu, gpu.Polls - beforePolls, verified, samples.ToArray()));
-        if (!exit.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("GPU fixture exit signal did not arrive.");
+        while (!exit.WaitOne(50) && !parent.HasExited) { }
     }
 
     static RunningProcess Identity(Process process) { using var target = new ProcessTarget(process.Id); return target.Identity(); }
