@@ -166,17 +166,21 @@ finally
     }
     if (worker is not null)
     {
-        if (!worker.HasExited)
+        try
         {
-            try { store.RequestStop(); } catch (Exception error) { leftovers.Add(error); }
-            if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            if (!worker.HasExited)
             {
-                try { worker.Kill(true); } catch (Exception error) { leftovers.Add(error); }
-                var ended = worker.WaitForExit(10000);
-                kept |= !ended;
-                leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (ended ? "was ended." : "was still running 10 s after it was ended, so the fixture is kept: " + root + ", " + probePath)));
+                try { store.RequestStop(); } catch (Exception error) { leftovers.Add(error); }
+                if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+                {
+                    try { worker.Kill(true); } catch (Exception error) { leftovers.Add(error); }
+                    var ended = worker.WaitForExit(10000);
+                    kept |= !ended;
+                    leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (ended ? "was ended." : "was still running 10 s after it was ended, so the fixture is kept: " + root + ", " + probePath)));
+                }
             }
         }
+        catch (Exception error) { kept = true; leftovers.Add(new InvalidOperationException("The measured worker could not be confirmed ended, so the fixture is kept: " + root + ", " + probePath, error)); }
         worker.Dispose();
     }
     try { if (!kept && File.Exists(probePath)) File.Delete(probePath); } catch (Exception error) { leftovers.Add(error); }

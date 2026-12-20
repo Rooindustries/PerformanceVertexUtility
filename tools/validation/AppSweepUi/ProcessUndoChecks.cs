@@ -156,9 +156,11 @@ static class ProcessUndoChecks
             App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null; App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
             App.Operations.CpuPointer = null;
             App.Operations.CpuApplyError = null;
-            try { if (!probe.HasExited) { probe.Kill(); if (!probe.WaitForExit(10000)) leftovers.Add(new TimeoutException("The PING fixture " + probe.Id + " was still running 10 s after it was ended")); } }
-            catch (Exception error) { leftovers.Add(error); }
-            try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            var probeStuck = false;
+            try { if (!probe.HasExited) { probe.Kill(); probeStuck = !probe.WaitForExit(10000); } }
+            catch (Exception error) { leftovers.Add(error); probeStuck = true; }
+            if (probeStuck) leftovers.Add(new TimeoutException("The PING fixture " + probe.Id + " could not be confirmed ended, so " + root + " was left"));
+            else try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The temporary-record checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("Temporary-record cleanup was not complete.", leftovers);

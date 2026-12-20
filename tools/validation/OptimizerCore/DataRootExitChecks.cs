@@ -49,7 +49,7 @@ static partial class DataFolderChecks
 
     private static void Fixture(List<Exception> killed, string name, params Action[] steps)
     {
-        if (killed.Count != 0) throw new InvalidOperationException("The child could not be ended, so the fixture is kept: " + Path.GetFileName(name), killed.Count == 1 ? killed[0] : new AggregateException(killed));
+        if (killed.Count != 0) throw new InvalidOperationException("The child could not be ended, so the fixture is kept: " + name, killed.Count == 1 ? killed[0] : new AggregateException(killed));
         Cleanup(null, "fixture " + name, steps);
     }
 

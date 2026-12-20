@@ -1651,7 +1651,7 @@ static class BugReportChecks
         File.WriteAllLines(script, lines);
         using var run = Process.Start(new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"") { RedirectStandardOutput = true, UseShellExecute = false })!;
         var output = run.StandardOutput.ReadToEndAsync();
-        if (!run.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { run.Kill(true); var ended = run.WaitForExit(10000); kept |= !ended; throw new TimeoutException("diskpart " + (ended ? "was ended" : "was still running 10 s after it was ended, so " + folder + " is kept") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s")); }
+        if (!run.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { var ended = false; Exception? killError = null; try { run.Kill(true); ended = run.WaitForExit(10000); } catch (Exception error) { killError = error; } kept |= !ended; throw new TimeoutException("diskpart " + (ended ? "was ended" : "could not be confirmed ended, so " + folder + " is kept,") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (output.Wait(10000) ? output.Result.ReplaceLineEndings(" ") : "its output stayed open for 10 s"), killError); }
         if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.Result.ReplaceLineEndings(" "));
     }
 

@@ -94,7 +94,7 @@ static class StorageMeasurement
                                 worker.RequireAlive(); Thread.Sleep(20);
                             }
                             if (IoPriority.Read(background.Process) != priority) throw new InvalidOperationException("The I/O rule was not independently observed.");
-                            store.RequestStop(); worker.Finish(); worker.Dispose(); worker = null;
+                            store.RequestStop(); worker.Finish(); try { worker.Dispose(); } catch { disposeFailed = true; throw; } finally { worker = null; }
                             if (IoPriority.Read(background.Process) != 2 || store.Status().State?.Status != "stopped")
                                 throw new InvalidOperationException("The live I/O fixture did not restore its original priority.");
                             worker = new CapturedProcess(dotnet, [hostPath, "policy-run", request]);

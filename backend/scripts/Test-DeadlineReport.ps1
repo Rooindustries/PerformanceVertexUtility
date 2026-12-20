@@ -239,7 +239,7 @@ public static class RooIndustriesQueryOnlyJob {
         $stuck.Dispose()
     }
     Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
-    Check $runningAfterDispose 'A child that Dispose could not end still reads as running after Dispose'
+    Check $runningAfterDispose 'A child still running at Dispose reads as running after Dispose'
     Check $exitSeenAfterDispose 'A child killed after Dispose reads as exited once it ends'
 
     $stopFolder = Join-Path $root 'undying'

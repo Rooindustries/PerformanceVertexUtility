@@ -186,8 +186,7 @@ static class CpuContention
                         }
                         if (reference is not null)
                         {
-                            ReferenceGovernor.Stop(reference, ref kept);
-                            reference = null;
+                            try { ReferenceGovernor.Stop(reference, ref kept); } finally { reference = null; }
                             background.PriorityClass = original;
                         }
                         if (Priority(background) != original || Priority(foreground) != ProcessPriorityClass.Normal)
@@ -239,7 +238,7 @@ static class CpuContention
         catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (kept) leftovers.Add(new InvalidOperationException("A CPU fixture process could not be confirmed ended, so " + root + " was kept."));
+            if (kept) leftovers.Add(new InvalidOperationException("A CPU fixture process could not be confirmed ended, so " + root + ", " + foregroundExe + " and " + backgroundExe + " were kept."));
             else
             {
                 try { if (foregroundCreated) File.Delete(foregroundExe); } catch (Exception error) { leftovers.Add(error); }

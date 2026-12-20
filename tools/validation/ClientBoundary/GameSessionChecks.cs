@@ -195,7 +195,7 @@ static class GameSessionChecks
                         else if (status.State is not null && !GameSessionDisplay.Restored(status)) await service.RecoverGameSessionAsync(review.SessionRoot);
                     }
                 }
-                catch (Exception error) { sessionError = error; throw; }
+                catch (Exception error) { sessionError = error; }
                 finally
                 {
                     var stuck = "";
@@ -208,12 +208,8 @@ static class GameSessionChecks
                     Exception? copyError = null;
                     keepRoot = stuck.Length != 0;
                     try { if (!keepRoot) File.Delete(launcherPath); } catch (Exception error) { copyError = error; }
-                    var cleanup = new[] { keepRoot ? new TimeoutException(stuck.Trim() + " The fixture folder " + root + " was kept.") : null, copyError }.OfType<Exception>().ToArray();
-                    if (cleanup.Length != 0)
-                    {
-                        cleanupError = sessionError is null && cleanup.Length == 1 ? cleanup[0] : new AggregateException(sessionError is null ? cleanup : cleanup.Prepend(sessionError));
-                        if (sessionError is not null) throw cleanupError;
-                    }
+                    var cleanup = new[] { sessionError, keepRoot ? new TimeoutException(stuck.Trim() + " The fixture folder " + root + " was kept.") : null, copyError }.OfType<Exception>().ToArray();
+                    if (cleanup.Length != 0) cleanupError = cleanup.Length == 1 ? cleanup[0] : new AggregateException(cleanup);
                 }
                 try
                 {
@@ -228,7 +224,7 @@ static class GameSessionChecks
                             try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
                             catch (Exception error) when (error is ArgumentException or InvalidOperationException || (error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited)) { gone = true; }
                             finally { watcher?.Dispose(); }
-                            if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
+                            if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s. The fixture folder " + root + " was kept.");
                         }
                     }
                     if (!keepRoot) Directory.Delete(root, true);
