@@ -291,16 +291,16 @@ foreach ($test in $testScripts) {
     $canRecover = $false
     if ($timedOut) { try { $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover') } catch { $testNotes.Add('The recovery after the timeout could not be started: ' + $_.Exception.Message) } }
     if ($canRecover) {
-        $recoverStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments ($arguments + '-Recover')))
-        $recoverStart.WorkingDirectory = $repoRoot
-        $recoverStart.UseShellExecute = $false
-        $recoverStart.CreateNoWindow = $true
-        $recoverStart.RedirectStandardOutput = $true
-        $recoverStart.RedirectStandardError = $true
-        $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE'] = $hostDotNet
-        foreach ($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL') { $recoverStart.EnvironmentVariables.Remove($name) }
         $recovered = $false
         try {
+            $recoverStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments ($arguments + '-Recover')))
+            $recoverStart.WorkingDirectory = $repoRoot
+            $recoverStart.UseShellExecute = $false
+            $recoverStart.CreateNoWindow = $true
+            $recoverStart.RedirectStandardOutput = $true
+            $recoverStart.RedirectStandardError = $true
+            $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE'] = $hostDotNet
+            foreach ($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL') { $recoverStart.EnvironmentVariables.Remove($name) }
             $recovery = [RooIndustriesJobChild]::Start($recoverStart, $true)
             try {
                 $recovered = $recovery.TryFinish(300000) -and $recovery.HasExited -and $recovery.ExitCode -eq 0
