@@ -340,6 +340,7 @@ foreach ($test in $testScripts) {
         $echoed.Add("DEADLINE $($test.Name) missed a child deadline:")
         $echoed.AddRange($shown)
     }
+    # Captured child text may start with "::"; stop-commands keeps the runner from executing it as a workflow command.
     if ($echoed.Count) {
         $resume = [Guid]::NewGuid().ToString('N')
         Write-Host "::stop-commands::$resume"
