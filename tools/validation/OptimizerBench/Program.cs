@@ -162,6 +162,7 @@ finally
         catch (Exception error) { leftovers.Add(error); }
         process.Dispose();
     }
+    var kept = false;
     if (worker is not null)
     {
         if (!worker.HasExited)
@@ -170,15 +171,17 @@ finally
             if (!worker.WaitForExit(RooIndustriesJobChild.ChildDeadline))
             {
                 try { worker.Kill(true); } catch (Exception error) { leftovers.Add(error); }
-                leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (worker.WaitForExit(10000) ? "was ended." : "was still running 10 s after it was ended.")));
+                var ended = worker.WaitForExit(10000);
+                kept = !ended;
+                leftovers.Add(new TimeoutException("The measured worker did not stop in " + RooIndustriesJobChild.ChildDeadline / 1000 + " s and " + (ended ? "was ended." : "was still running 10 s after it was ended, so the fixture is kept: " + root + ", " + probePath)));
             }
         }
         worker.Dispose();
     }
     try
     {
-        if (File.Exists(probePath)) File.Delete(probePath);
-        if (Directory.Exists(root)) Directory.Delete(root, true);
+        if (!kept && File.Exists(probePath)) File.Delete(probePath);
+        if (!kept && Directory.Exists(root)) Directory.Delete(root, true);
     }
     catch (Exception error) { leftovers.Add(error); }
     if (failure is not null && leftovers.Count != 0) throw new AggregateException("The measurement failed and its cleanup was not complete.", leftovers.Prepend(failure));
