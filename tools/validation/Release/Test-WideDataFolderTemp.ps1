@@ -14,9 +14,12 @@ $registryRoot='Software\RooIndustriesWideTempFixture-'+$id
 $taskName='RooIndustriesWideTempFixture-'+$id
 $work=Join-Path $OutDir 'runner'
 $result=Join-Path $OutDir 'helper.json'
-$shared=$null;$sharedRoot=$null;$claimed=$false;$account=$null;$password=$null;$profilePath=$null
+$shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$null
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
+function Save-Entry([string]$Name,[string[]]$Lines){[IO.File]::WriteAllText((Join-Path $Journal $Name),($Lines -join "`n"))}
+function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file) -split "`n"}}
+function Save-Claimed{Save-Entry 'claimed' $shared,(Get-RooIndustriesItemIdentity $sharedRoot)}
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
 function Invoke-Helper($Case){
     if(Test-Path -LiteralPath $result){Remove-Item -LiteralPath $result -Force}
@@ -25,54 +28,91 @@ function Invoke-Helper($Case){
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     try{$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
-    finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null}
+    finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;Save-Claimed}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
     return [pscustomobject]@{crash=$text}
 }
-function New-Level([string]$Path,[string]$Sddl){$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);$null=[IO.Directory]::CreateDirectory($Path,$security)}
+function New-Level([string]$Path,[string]$Sddl){if(Get-RooIndustriesItemIdentity $Path){throw ($Path+' already exists, so the check did not adopt it.')};$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);$null=[IO.Directory]::CreateDirectory($Path,$security)}
 function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scripting.FileSystemObject;try{$fso.GetFolder($A).ShortPath -eq $fso.GetFolder($B).ShortPath}catch{$false}}
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function Clear-Shared{
-    foreach($path in $shared,$sharedRoot){
-        $item=Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-        if(-not$item){continue}
-        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($path)}elseif($item.PSIsContainer -and $path -eq $shared){Remove-Item -LiteralPath $path -Recurse -Force}elseif($item.PSIsContainer){[IO.Directory]::Delete($path)}else{Remove-Item -LiteralPath $path -Force}
+    $now=Get-RooIndustriesItemIdentity $sharedRoot
+    if($now -cne @(Read-Entry 'claimed')[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
+    if($now){
+        $attributes=[IO.File]::GetAttributes($sharedRoot)
+        if(-not($attributes -band [IO.FileAttributes]::Directory)){[IO.File]::Delete($sharedRoot)}elseif($attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($sharedRoot)}else{[IO.Directory]::Delete($sharedRoot,$true)}
+    }
+    Save-Claimed
+}
+function Remove-Owned([string]$Name,[string]$Path,[string]$Label){
+    $entry=@(Read-Entry $Name)
+    $now=Get-RooIndustriesItemIdentity $Path
+    if(-not $now){return}
+    if($entry[0] -cne $Path -or -not $entry[1] -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name));return}
+    [IO.Directory]::Delete($Path,$true)
+}
+function Get-AccountProcesses([string]$Sid){
+    foreach($process in @(Get-CimInstance Win32_Process|Where-Object ProcessId -gt 4)){
+        try{$owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid}
+        catch{if(@(Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.ProcessId)|Where-Object CreationDate -eq $process.CreationDate).Count){throw};continue}
+        if($owner.ReturnValue -eq 0 -and $owner.Sid -eq $Sid){$process}
     }
 }
 function Verdict($Run){if($Run.refused -ceq $refusal){'refused'}elseif($Run.exit -eq 0 -and $Run.temp -eq $shared){'accepted'}else{'neither'}}
 function Remove-Run{
+    $runs={@(Get-CimInstance Win32_Process|Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($task)})}
     try{
-        $tree=@(Get-CimInstance Win32_Process|Where-Object ProcessId -ne $PID)
-        $doomed=@($tree|Where-Object {$_.CommandLine -and $_.CommandLine.Contains($task)})
-        for($n=0;$n -lt $doomed.Count;$n++){$parent=$doomed[$n];$doomed+=@($tree|Where-Object {$_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $doomed.ProcessId -notcontains $_.ProcessId})}
-    }catch{$doomed=@();Check $false 'The check listed its scheduled task''s processes' $_.Exception.Message}
-    try{Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue;Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue}catch{Check $false 'The check removed its scheduled task' $_.Exception.Message}
-    try{$doomed|ForEach-Object {$d=$_;Get-CimInstance Win32_Process -Filter ('ProcessId='+$d.ProcessId)|Where-Object CreationDate -eq $d.CreationDate|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}}catch{Check $false 'The check ended its scheduled task''s processes' $_.Exception.Message}
-    $taskLeft={@(Get-CimInstance Win32_Process|Where-Object {$p=$_;$p.ProcessId -ne $PID -and (($p.CommandLine -and $p.CommandLine.Contains($task)) -or @($doomed|Where-Object {$_.ProcessId -eq $p.ProcessId -and $_.CreationDate -eq $p.CreationDate}).Count)})}
+        foreach($scheduled in @(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq $taskName)){
+            if(@($scheduled.Actions|Where-Object {-not($_.Arguments -and $_.Arguments.Contains((Join-Path $task 'both.ps1')))}).Count){Check $false 'The check removed its scheduled task' ($taskName+' does not run '+(Join-Path $task 'both.ps1')+', so the check kept it')}
+            else{Stop-ScheduledTask -InputObject $scheduled;Unregister-ScheduledTask -InputObject $scheduled -Confirm:$false}
+        }
+    }catch{Check $false 'The check removed its scheduled task' ('it could not confirm no leftover scheduled task: '+$_.Exception.Message)}
     if($password){$password.Dispose()}
-    if($account){
-        $filter="SID='"+$account.SID.Value+"'"
-        $owned={@(Get-CimInstance Win32_Process|Where-Object {$_.CreationDate -ge $made -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid -eq $account.SID.Value})}
-        try{& $owned|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}catch{Check $false 'The check ended its standard account''s processes' $_.Exception.Message}
+    $entry=@(Read-Entry 'account');$sid=$null;$user=$null
+    try{
+        if($entry.Count){
+            if($entry[1] -cmatch '^S-1-5-21(-\d+){4}$'){$sid=$entry[1];$user=@(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid})[0]}
+            $foreign=@(Get-LocalUser|Where-Object {$_.Name -eq $entry[0] -and $_.SID.Value -ne $sid})
+            if($foreign.Count){Check $false 'The check removed its standard account' ($entry[0]+' is the account '+$foreign[0].SID.Value+', not one this run created'+$(if($sid){' ('+$sid+')'})+', so the check left it alone')}
+        }
+    }catch{Check $false 'The check found its standard account' $_.Exception.Message}
+    try{
+        $until=[DateTime]::UtcNow.AddSeconds(30)
+        do{
+            $found=@(& $runs)+@(if($sid){Get-AccountProcesses $sid})
+            foreach($process in $found){Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.ProcessId)|Where-Object CreationDate -eq $process.CreationDate|ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}}
+            if($found.Count){Start-Sleep -Milliseconds 500}
+        }while($found.Count -and [DateTime]::UtcNow -lt $until)
+    }catch{Check $false 'The check ended its processes' $_.Exception.Message}
+    if($sid){
+        $filter="SID='"+$sid+"'"
         try{
-            $profilePath=@(Get-CimInstance Win32_UserProfile -Filter $filter|ForEach-Object LocalPath)[0]
+            $profilePath=[string]@(Get-CimInstance Win32_UserProfile -Filter $filter|ForEach-Object LocalPath)[0]
+            if(-not $profilePath){$profilePath=$entry[2]}
             $clock=[Diagnostics.Stopwatch]::StartNew()
             while(@(Get-CimInstance Win32_UserProfile -Filter $filter|Where-Object Loaded).Count -and $clock.Elapsed.TotalSeconds -lt 90){Start-Sleep -Milliseconds 500}
             Get-CimInstance Win32_UserProfile -Filter $filter|Remove-CimInstance
         }catch{Check $false 'The check removed its standard account''s profile' $_.Exception.Message}
         try{
             if(@(Get-CimInstance Win32_UserProfile -Filter $filter).Count){Check $false 'The check removed its standard account' 'its profile is still there, so the account was kept for the next start to remove'}
-            else{Remove-LocalUser -SID $account.SID}
+            elseif($user){Remove-LocalUser -SID $user.SID}
         }catch{Check $false 'The check removed its standard account' $_.Exception.Message}
     }
-    try{[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)}catch{Check $false 'The check removed its registry key' $_.Exception.Message}
-    try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
-    try{if(Test-Path -LiteralPath $fixture){Remove-Item -LiteralPath $fixture -Recurse -Force}}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
-    try{if(Test-Path -LiteralPath $task){Remove-Item -LiteralPath $task -Recurse -Force}}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
     try{
-        $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(if(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue){'scheduled task'}),$(if($account -and (& $owned).Count){'processes of '+$account.Name}),$(if($account -and @(Get-LocalUser|Where-Object {$_.SID -eq $account.SID}).Count){'standard account '+$account.Name}),$(if($account -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$account.SID.Value}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}),$(if((& $taskLeft).Count){'processes of its scheduled task'}))|Where-Object {$_}
+        $key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($registryRoot)
+        if($key){
+            try{$mark=$key.GetValue('RooIndustriesFixtureRun')}finally{$key.Dispose()}
+            if($mark -ceq $id){[Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($registryRoot,$false)}
+            else{Check $false 'The check removed its registry key' ('HKLM\'+$registryRoot+' does not carry this run''s mark, so the check kept it')}
+        }
+    }catch{Check $false 'The check removed its registry key' $_.Exception.Message}
+    try{if($claimed){Clear-Shared;[IO.File]::Delete($claimedFile)}}catch{Check $false 'The check removed its shared folder' $_.Exception.Message}
+    try{Remove-Owned 'fixture' $fixture 'data folder'}catch{Check $false 'The check removed its data folder' $_.Exception.Message}
+    try{Remove-Owned 'task' $task 'task folder'}catch{Check $false 'The check removed its task folder' $_.Exception.Message}
+    try{
+        $left=@($(if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){'registry key'}),$(if(Test-Path -LiteralPath $fixture){'data folder'}),$(if(Test-Path -LiteralPath $task){'task folder'}),$(if($claimed -and (Test-Path -LiteralPath $sharedRoot)){'shared folder'}),$(try{if(@(Get-ScheduledTask -ErrorAction Stop|Where-Object TaskName -eq $taskName).Count){'scheduled task'}}catch{'a scheduled task it could not rule out: '+$_.Exception.Message}),$(if($sid -and @(Get-AccountProcesses $sid).Count){'processes of '+$sid}),$(if($sid -and @(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid}).Count){'standard account '+$sid}),$(if($sid -and @(Get-CimInstance Win32_UserProfile -Filter $filter).Count){'profile of '+$sid}),$(if($profilePath -and (Test-Path -LiteralPath $profilePath)){'profile folder '+$profilePath}),$(if((& $runs).Count){'processes of its scheduled task'}))|Where-Object {$_}
         Check (-not $left.Count) 'The check removed its data folder, registry key, scheduled task, shared folder and any standard account, its processes and its profile' ($left -join ', ')
-        if($account){
+        if($entry.Count){
             'Local accounts after cleanup: '+(@(Get-LocalUser|ForEach-Object Name) -join ', ')
             'User profiles after cleanup: '+(@(Get-CimInstance Win32_UserProfile|Where-Object {-not $_.Special}|ForEach-Object LocalPath) -join ', ')
         }
@@ -80,17 +120,17 @@ function Remove-Run{
     $rows|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutDir 'result.json') -Encoding UTF8
 }
 if($Recover){
-    if(Test-Path -LiteralPath $claimedFile){$shared=[IO.File]::ReadAllText($claimedFile);if($shared){$sharedRoot=Split-Path $shared;$claimed=$true}}
-    $fixtureFile=Join-Path $Journal 'fixture'
-    if(Test-Path -LiteralPath $fixtureFile){$fixture=[IO.File]::ReadAllText($fixtureFile);if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id,[StringComparison]::Ordinal)){throw ($fixtureFile+' does not name this run''s data folder, so the check changed nothing.')}}
-    $account=@(Get-LocalUser|Where-Object Name -eq $accountName)[0];$made=[datetime]::MinValue
+    $entry=@(Read-Entry 'claimed');if($entry.Count -and $entry[0]){$shared=$entry[0];$sharedRoot=Split-Path $shared;$claimed=$true}
+    $entry=@(Read-Entry 'fixture')
+    if($entry.Count){$fixture=$entry[0];if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id,[StringComparison]::Ordinal)){throw ((Join-Path $Journal 'fixture')+' does not name this run''s data folder, so the check changed nothing.')}}
     Remove-Run
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
     exit 0
 }
 if([Text.Encoding]::Default.GetString([Text.Encoding]::Default.GetBytes($wideName)) -ceq $wideName){throw 'The language Windows uses for non-Unicode programs can spell the data folder name, so this PC cannot show the failure.'}
-[IO.File]::WriteAllText((Join-Path $Journal 'fixture'),$fixture)
+Save-Entry 'fixture' $fixture
 New-Item -ItemType Directory -Path $work,$fixture|Out-Null
+Save-Entry 'fixture' $fixture,(Get-RooIndustriesItemIdentity $fixture)
 [IO.File]::WriteAllText((Join-Path $fixture 'roo-industries-fixture.marker'),$id)
 try{
     [IO.File]::WriteAllText((Join-Path $work 'WideDataFolderTemp.csproj'),'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><ProjectReference Include="'+(Join-Path $Source 'backend\native\Optimizer.Core\Optimizer.Core.csproj')+'" /></ItemGroup></Project>')
@@ -131,9 +171,11 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     $null=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') '-' $result 'path'
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
-    if(@(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue|Where-Object {$_.PSChildName -eq '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1'}).Count){throw 'Roo Industries Optimization Suite is installed here and can create the shared helper folder while the check runs; run the check on a PC without it.'}
-    if(Test-Path -LiteralPath $sharedRoot){throw 'The shared helper folder already exists; the check does not reuse it.'}
-    [IO.File]::WriteAllText($claimedFile,$shared);$claimed=$true
+    if(@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'|Where-Object {Test-Path -LiteralPath (Join-Path $_ '{746C4DD8-B7BA-48CD-9FFA-0C378F19368A}_is1')}).Count){throw 'Roo Industries Optimization Suite is installed here and can create the shared helper folder while the check runs; run the check on a PC without it.'}
+    if(Get-RooIndustriesItemIdentity $sharedRoot){throw 'The shared helper folder already exists; the check does not reuse it.'}
+    Save-Entry 'claimed' $shared,'';$claimed=$true
+    if(Test-Path -LiteralPath ('HKLM:\'+$registryRoot)){throw ('HKLM\'+$registryRoot+' already exists, so the check did not adopt it.')}
+    $key=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($registryRoot);try{$key.SetValue('RooIndustriesFixtureRun',$id)}finally{$key.Dispose()}
     foreach($case in $cases){
         $run=Invoke-Helper $case
         $text=$run|ConvertTo-Json -Compress -Depth 4
@@ -144,9 +186,11 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
         Check ($run.first.temp -eq $shared -and $run.first.made -and $madeSd.AreAccessRulesProtected -and $madeSd.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544' -and -not $others.Count) ('With the '+$case.name+' data folder, that helper gets the shared temp folder, owned by Administrators and open only to administrators and SYSTEM') $text
         Check ($run.second.refused -ceq ('Another account created or can change '+$shared+', so the app did not use it for its helpers'' temporary files. Delete that folder, then try again.')) ('With the '+$case.name+' data folder, once standard users can change the shared temp folder, the same app refuses its next helper with a plain message') $text
         Check ((Get-Acl -LiteralPath $shared).Sddl -match ';;;BU\)') ('With the '+$case.name+' data folder, the app leaves that folder as it found it')
-        Remove-Item -LiteralPath $shared -Recurse -Force
+        [IO.Directory]::Delete($shared,$true)
     }
-    New-Level $task 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)'
+    Save-Entry 'task' $task
+    Save-Entry 'task' $task,(New-RooIndustriesOwnedFolder $task 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
+    $null=Get-RooIndustriesLimitedHelper $task
     Copy-Item -LiteralPath (Join-Path $work 'bin') -Destination (Join-Path $task 'bin') -Recurse
     Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $task
     Copy-Item -LiteralPath (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') -Destination $task
@@ -165,6 +209,8 @@ try{
 '@)
     [IO.File]::WriteAllText((Join-Path $task 'both.ps1'),@'
 param($DotNet,$Out)
+Add-Type -Path (Join-Path $PSScriptRoot 'limited-helper.dll')
+[RooIndustriesJobChild]::ContainSelf()
 $ps=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'launch.ps1') (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') ($Out+'.child') 2>&1|Out-String
 $null=& $DotNet (Join-Path $PSScriptRoot 'bin\WideDataFolderTemp.dll') (Join-Path $PSScriptRoot 'quiet.ps1') ($Out+'.cs') 'launch' 2>&1
 $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|ConvertFrom-Json).first}
@@ -198,12 +244,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             $null=[RooIndustries.Optimization.ProcessOutput.ProcessStop]::Open([int]$row.ProcessId,(ConvertTo-RooIndustriesFileTime $row.CreationDate),10,[string]$row.ExecutablePath,[ref]$pin,[ref]$code)
             $Tree[$key]=[pscustomobject]@{processId=$row.ProcessId;created=$row.CreationDate;precision=10;image=$row.ExecutablePath;pin=$pin;ended=$false}}}
         foreach($row in $all){if($row.CommandLine -and $row.CommandLine.Contains($Out)){& $add $row}}
-        for($i=0;$i -lt $Tree.Count;$i++){
-            $parent=$Tree[$i]
-            if($live[$parent.processId] -ne $parent.created){$parent.ended=$true}
-            if($parent.ended -and -not$parent.pin){continue}
-            foreach($row in $all){if($row.ParentProcessId -eq $parent.processId -and $row.CreationDate -gt $parent.created){& $add $row}}
-        }
+        foreach($entry in @($Tree.Values)){if($live[$entry.processId] -ne $entry.created){$entry.ended=$true}}
         @($Tree.Values|Where-Object {-not$_.ended})
     }
     function Stop-TaskProcesses($Out,$Tree){
@@ -221,9 +262,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     }
     function Invoke-AsTask($Principal,[string]$Folder,[string]$Account,[Security.SecureString]$Password){
         $out=Join-Path $Folder ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
-        foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
+        foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll','limited-helper.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
         $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out
-        if(-not$Account){Register-ScheduledTask -TaskName $taskName -Action (New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments) -Principal $Principal -Force|Out-Null}
+        if(-not$Account){Register-ScheduledTask -TaskName $taskName -Action (New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments) -Principal $Principal|Out-Null}
         $tree=[ordered]@{};$process=$null
         try{
             if($Account){
@@ -234,8 +275,10 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             $until=[DateTime]::UtcNow.AddSeconds(180)
             while(-not(Test-Path -LiteralPath $out) -and [DateTime]::UtcNow -lt $until){$null=Get-TaskProcesses $out $tree;Start-Sleep -Milliseconds 500}
         }finally{
-            if($Account){try{Stop-TaskProcesses $out $tree}finally{if($process){$process.Dispose()}}}
-            else{try{try{Stop-ScheduledTask -TaskName $taskName}finally{Stop-TaskProcesses $out $tree}}finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}}
+            try{
+                if($Account){try{Stop-TaskProcesses $out $tree}finally{if($process){$process.Dispose()}}}
+                else{try{try{Stop-ScheduledTask -TaskName $taskName}finally{Stop-TaskProcesses $out $tree}}finally{Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}}
+            }finally{Save-Claimed}
         }
         if(-not(Test-Path -LiteralPath $out)){return @{ps=$null;cs=$null;temp=$null;user=$null;text='the task wrote no result in 180 s'}}
         $run=[IO.File]::ReadAllText($out)|ConvertFrom-Json
@@ -274,7 +317,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     )
     foreach($level in $levels){
         Clear-Shared
-        & $level.prepare
+        try{& $level.prepare}finally{Save-Claimed}
         $raw=if($level.raw){[bool](& $level.raw)}else{$true}
         $run=Invoke-Launchers
         $ps=Verdict $run.ps;$cs=Verdict $run.cs
@@ -285,8 +328,14 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     $run=Invoke-Launchers
     Check ($run.ps.temp -eq $shared -and $run.cs.temp -eq $shared -and -not @(Get-ChildItem -LiteralPath $decoy -Force).Count) 'Both launchers resolve the shared temp folder to the same path, from ProgramData in the profile list rather than the environment, and leave the environment''s ProgramData empty' $run.text
     Clear-Shared
+    $canary=Join-Path $fixture 'canary'
+    New-Item -ItemType Directory -Path $canary|Out-Null
+    [IO.File]::WriteAllText((Join-Path $canary 'kept'),$id)
+    try{New-Level $shared $adminOnly;$null=cmd /c mklink /J (Join-Path $shared 'link') $canary;$linked=$LASTEXITCODE -eq 0}finally{Save-Claimed}
+    Clear-Shared
+    Check ($linked -and (Test-Path -LiteralPath (Join-Path $canary 'kept')) -and -not(Test-Path -LiteralPath $sharedRoot)) 'The check deletes a junction inside the shared temp folder without following it'
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $policy=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue
+    $policy=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me;$guard=$null
     if($policy.EnableLUA -eq 0 -or ($me.EndsWith('-500') -and $policy.FilterAdministratorToken -ne 1)){
@@ -298,9 +347,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             try{$rng.GetBytes($random)}finally{$rng.Dispose()}
             $password=ConvertTo-SecureString ('Wt!3'+[Convert]::ToBase64String($random)) -AsPlainText -Force
             [Array]::Clear($random,0,$random.Length)
-            $made=Get-Date
-            [IO.File]::WriteAllText((Join-Path $Journal 'account'),$accountName)
+            Save-Entry 'account' $accountName
             $account=New-LocalUser -Name $accountName -Password $password
+            Save-Entry 'account' $accountName,$account.SID.Value
             $users=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
             if(-not(Get-LocalGroupMember -SID $users|Where-Object {$_.SID -eq $account.SID})){Add-LocalGroupMember -SID $users -Member $account}
             $who=$account.SID.Value
@@ -312,7 +361,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
             $userOut=Join-Path $task 'standard-account'
             New-Level $userOut ('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;'+$who+')')
             $run=Invoke-AsTask $null $userOut $accountName $password
-            $ownTemp=Join-Path ([string]@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$who+"'")|ForEach-Object LocalPath)[0]) 'AppData\Local\Temp'
+            $userProfile=[string]@(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$who+"'")|ForEach-Object LocalPath)[0]
+            Save-Entry 'account' $accountName,$who,$userProfile
+            $ownTemp=Join-Path $userProfile 'AppData\Local\Temp'
             $own=Test-SameFolder $run.temp $ownTemp
             $run.text+=' profileTemp='+$ownTemp
         }else{$run=Invoke-AsTask (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited) $fixture;$own=$true}

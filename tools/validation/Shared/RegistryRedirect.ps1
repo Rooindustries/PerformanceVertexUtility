@@ -106,3 +106,71 @@ function Assert-RooIndustriesHostReadsRedirect([string]$HostDirectory,[string]$D
         if(-not $text.Contains('does not name an existing run-owned fixture key')){throw ('The host in '+$folder+' does not read the test registry file, so it would write the real Roo Industries machine keys. Pass a host published with GovernorTestHooks=true.')}
     }
 }
+
+function Use-RooIndustriesOwnedItem {
+    if('RooIndustriesOwnedItem' -as [type]){return}
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class RooIndustriesOwnedItem
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdInfo { public ulong Volume; public ulong Low; public ulong High; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes { public int Length; public IntPtr Descriptor; public bool Inherit; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(IntPtr file, int kind, out FileIdInfo info, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateDirectoryW(string path, ref SecurityAttributes security);
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+    public static string Of(string path)
+    {
+        IntPtr file = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (file == new IntPtr(-1))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error == 2 || error == 3) return "";
+            throw new Win32Exception(error, path);
+        }
+        try
+        {
+            FileIdInfo info;
+            if (!GetFileInformationByHandleEx(file, 18, out info, (uint)Marshal.SizeOf(typeof(FileIdInfo))))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), path);
+            return info.Volume.ToString("x16") + "-" + info.High.ToString("x16") + info.Low.ToString("x16");
+        }
+        finally { CloseHandle(file); }
+    }
+    public static string Create(string path, byte[] descriptor)
+    {
+        GCHandle pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+        try
+        {
+            SecurityAttributes security = new SecurityAttributes();
+            security.Length = Marshal.SizeOf(typeof(SecurityAttributes));
+            security.Descriptor = pinned.AddrOfPinnedObject();
+            if (!CreateDirectoryW(path, ref security)) throw new Win32Exception(Marshal.GetLastWin32Error(), path);
+        }
+        finally { pinned.Free(); }
+        return Of(path);
+    }
+}
+'@
+}
+
+function Get-RooIndustriesItemIdentity([string]$Path) {
+    Use-RooIndustriesOwnedItem
+    [RooIndustriesOwnedItem]::Of($Path)
+}
+
+function New-RooIndustriesOwnedFolder([string]$Path,[string]$Sddl) {
+    Use-RooIndustriesOwnedItem
+    $descriptor=[Security.AccessControl.RawSecurityDescriptor]::new($Sddl)
+    $bytes=[byte[]]::new($descriptor.BinaryLength)
+    $descriptor.GetBinaryForm($bytes,0)
+    [RooIndustriesOwnedItem]::Create($Path,$bytes)
+}
