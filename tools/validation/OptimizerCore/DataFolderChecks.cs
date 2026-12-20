@@ -15,7 +15,7 @@ static partial class DataFolderChecks
         if (!PolicyRootSecurity.Elevated()) throw new InvalidOperationException("The data folder scenarios need an administrator session.");
         var scenarios = new List<(string Name, Action<Action<bool, string>> Run)>
         {
-            ("core-migration", CoreMigration), ("junction-timer", JunctionTimer), ("timer-conversion", TimerConversion), ("timer-state", TimerState), ("exits", Exits), ("unreadable", Unreadable), ("suspend-resume", SuspendResume), ("root-resolution", RootResolution),
+            ("core-migration", CoreMigration), ("junction-timer", JunctionTimer), ("timer-conversion", TimerConversion), ("timer-state", TimerState), ("exits", Exits), ("unreadable", Unreadable), ("suspend-resume", SuspendResume), ("root-resolution", RootResolution), ("cleanup-order", CleanupOrder),
         };
         RegisterNew(scenarios);
         foreach (var name in names) if (!scenarios.Any(item => item.Name == name)) throw new ArgumentException("Unknown data folder scenario: " + name + ". Known: " + string.Join(", ", scenarios.Select(item => item.Name)));

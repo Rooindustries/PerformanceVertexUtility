@@ -37,7 +37,7 @@ if (args is ["--installer-handoff", var installedApp, var appPid, var installer,
         start.FileName, start.Arguments, start.WorkingDirectory, start.UseShellExecute,
         runtimeEnvironmentAssembly = installedCore.Location, environmentKeys = start.Environment.Keys.Order().ToArray(),
         appPid = app.Id, appCreationTimeFileTimeUtc = app.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(), actualHash });
-    if (!app.WaitForExit(60000)) throw new InvalidOperationException("Installed app did not exit cleanly within 60 seconds");
+    if (!app.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new InvalidOperationException("Installed app was still running " + RooIndustriesJobChild.ChildDeadline / 1000 + " s after the installer started");
     return;
 }
 if (args is ["--resources", var resourceAssembly, var resourceOutput])

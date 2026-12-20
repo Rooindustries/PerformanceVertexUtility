@@ -12,6 +12,18 @@ function Check([bool]$Condition, [string]$Message) {
     if ($Condition) { Write-Host "PASS $Message" } else { Write-Host "FAIL $Message"; $script:failures++ }
 }
 
+function Complete-Cleanup($Original, [string]$Fixture, [scriptblock[]]$Steps, [scriptblock]$Remove) {
+    $problems = @(foreach ($step in $Steps) { try { $null = & $step } catch { $_.Exception.Message } })
+    $kept = $null -ne $Remove -and ($null -ne $Original -or $problems.Count -ne 0)
+    if ($null -ne $Remove -and -not $kept) { try { $null = & $Remove } catch { $problems += $_.Exception.Message } }
+    if ($problems.Count -eq 0 -and -not $kept) { if ($null -ne $Original) { throw $Original }; return }
+    $text = 'the cleanup of ' + $Fixture + ' was not complete'
+    if ($kept) { $text = if ($problems.Count -eq 0) { $Fixture + ' was kept' } else { $text + ', so ' + $Fixture + ' was kept' } }
+    if ($problems.Count -ne 0) { $text += ': ' + ($problems -join '; ') }
+    if ($null -eq $Original) { throw ('The ' + $text.Substring(4)) }
+    throw [InvalidOperationException]::new('The deadline report checks failed (' + $Original.Exception.Message + ') and ' + $text, $Original.Exception)
+}
+
 function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied) {
     [IO.Directory]::CreateDirectory($Folder) | Out-Null
     if ($Denied) {
@@ -29,13 +41,15 @@ function Invoke-Fixture([string]$Folder, [Text.Encoding]$Encoding, [bool]$Denied
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $Folder 'fixture.deadline'
     $start.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $token
     $run = [RooIndustriesJobChild]::Start($start)
-    try { $run.Finish(120000, 'The deadline report fixture') } finally {
-        $run.Dispose()
-        if ($Denied) {
-            $acl = Get-Acl -LiteralPath $Folder
-            $null = $acl.RemoveAccessRule($deny)
-            Set-Acl -LiteralPath $Folder -AclObject $acl
-        }
+    $failure = $null
+    try { $run.Finish(120000, 'The deadline report fixture') } catch { $failure = $_ } finally {
+        Complete-Cleanup $failure $Folder @({ $run.Dispose() }, {
+            if ($Denied) {
+                $acl = Get-Acl -LiteralPath $Folder
+                $null = $acl.RemoveAccessRule($deny)
+                Set-Acl -LiteralPath $Folder -AclObject $acl
+            }
+        })
     }
     Check $signal.WaitOne(0) "The fixture's deadline raised the run signal ($Folder)"
     return $run.Error
@@ -51,6 +65,7 @@ function Get-Shown([string]$Folder, [string]$ErrorText) {
     return [regex]::Replace($text, '(Record length [^:]+: )\d+', '$1N')
 }
 
+$trialFailure = $null
 try {
     [IO.Directory]::CreateDirectory($root) | Out-Null
     $stdout = '0x63,0x61,0x66,0x82,0x2D,0x62,0x65,0x66,0x6F,0x72,0x65,0x0D,0x61,0x66,0x74,0x65,0x72,0x0A'
@@ -142,6 +157,7 @@ try {
     [IO.File]::WriteAllBytes($data, [byte[]]::new(8192))
     $holder = [IO.FileStream]::new($data, 'Open', 'ReadWrite', 'ReadWrite')
     $reading = $null
+    $holderFailure = $null
     try {
         $holder.Lock(4096, 4096)
         $reading = [IO.FileStream]::new($data, 'Open', 'Read', 'ReadWrite', 4096, $true)
@@ -162,9 +178,8 @@ try {
         $lineFailure = $null
         try { $null = $reader.ReadLine(1000, 'The failed reader') } catch { $lineFailure = $_.Exception.GetBaseException() }
         Check ($lineFailure -is [IO.IOException]) 'A line read after a failed read reports the failure, not the end of the output'
-    } finally {
-        if ($reading) { $reading.Dispose() }
-        $holder.Dispose()
+    } catch { $holderFailure = $_ } finally {
+        Complete-Cleanup $holderFailure $data @({ if ($reading) { $reading.Dispose() } }, { $holder.Dispose() })
     }
 
     $pidFile = Join-Path $root 'breakaway.pid'
@@ -187,13 +202,14 @@ try {
     $runnerStart.RedirectStandardOutput = $true
     $runnerStart.RedirectStandardError = $true
     $runner = [RooIndustriesJobChild]::Start($runnerStart)
+    $runnerFailure = $null
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while (-not (Test-Path -LiteralPath $pidFile) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 50 }
         $ping = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText($pidFile))
         $runner.Process.Kill()
         Check $ping.WaitForExit(15000) 'A job that allows breakaway still ends its processes when its owner is killed'
-    } finally { $runner.Dispose() }
+    } catch { $runnerFailure = $_ } finally { Complete-Cleanup $runnerFailure 'the breakaway job fixture' @({ $runner.Dispose() }) }
 
     $queryOnly = Join-Path $root 'query-only.cs'
     [IO.File]::WriteAllText($queryOnly, @'
@@ -223,15 +239,23 @@ public static class RooIndustriesQueryOnlyJob {
     $full = $field.GetValue($stuck)
     $narrowed = [RooIndustriesQueryOnlyJob]::Narrow($full)
     $refused = ''
+    $runningAfterDispose = $false
+    $exitSeenAfterDispose = $false
+    $stuckFailure = $null
     try {
         $field.SetValue($stuck, $narrowed)
         try { $stuck.Kill() } catch { $refused = $_.Exception.InnerException.Message }
-    } finally {
-        $field.SetValue($stuck, $full)
-        $null = [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)
+        $field.SetValue($stuck, [IntPtr]::Zero)
         $stuck.Dispose()
+        $runningAfterDispose = -not $stuck.HasExited -and -not $stuck.WaitForExit(0)
+        if (-not $stuck.HasExited) { $stuck.Process.Kill() }
+        $exitSeenAfterDispose = $stuck.WaitForExit(15000) -and $stuck.HasExited
+    } catch { $stuckFailure = $_ } finally {
+        Complete-Cleanup $stuckFailure 'the narrowed job fixture' @({ $field.SetValue($stuck, $full) }, { if (-not [RooIndustriesQueryOnlyJob]::CloseHandle($narrowed)) { throw 'The narrowed job handle could not be closed' } }, { $stuck.Dispose() })
     }
     Check ($refused -like '*still running*') "A job that cannot be ended is reported, not ignored: $refused"
+    Check $runningAfterDispose 'A child still running at Dispose reads as running after Dispose'
+    Check $exitSeenAfterDispose 'A child killed after Dispose reads as exited once it ends'
 
     $stopFolder = Join-Path $root 'undying'
     [IO.Directory]::CreateDirectory($stopFolder) | Out-Null
@@ -268,7 +292,8 @@ public static class RooIndustriesQueryOnlyJob {
     $stopStart.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_RECORDS'] = Join-Path $stopFolder 'fixture.deadline'
     $stopStart.EnvironmentVariables['ROO_INDUSTRIES_DEADLINE_SIGNAL'] = $token
     $stopRun = [RooIndustriesJobChild]::Start($stopStart)
-    try { $stopRun.Finish(120000, 'The undying child fixture') } finally { $stopRun.Dispose() }
+    $stopFailure = $null
+    try { $stopRun.Finish(120000, 'The undying child fixture') } catch { $stopFailure = $_ } finally { Complete-Cleanup $stopFailure $stopFolder @({ $stopRun.Dispose() }) }
     Check $signal.WaitOne(0) 'Stopping a job that cannot be ended still raises the run signal'
     $ended = 'The undying child did not end (the child could not be ended: '
     $textRecord = @(Get-ChildItem -LiteralPath $stopFolder -Filter '*.txt')
@@ -284,14 +309,16 @@ public static class RooIndustriesQueryOnlyJob {
     $textSaid = [regex]::Match($text, '(?s)Stdout \([^)]*\): (.*?)\r\nStderr \(').Groups[1].Value
     $same = $rawSaid.Length -ge 10000 -and $rawSaid -ceq $textSaid
     Check $same "The raw and text records show the same output of a child still writing ($($rawSaid.Length), $($textSaid.Length))"
-} finally {
-    foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
-        $acl = Get-Acl -LiteralPath $folder.FullName
-        $null = $acl.RemoveAccessRule($deny)
-        Set-Acl -LiteralPath $folder.FullName -AclObject $acl
-    }
-    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
-    $signal.Dispose()
+} catch { $trialFailure = $_ } finally {
+    $steps = @(foreach ($folder in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {
+        {
+            $acl = Get-Acl -LiteralPath $folder.FullName
+            $null = $acl.RemoveAccessRule($deny)
+            Set-Acl -LiteralPath $folder.FullName -AclObject $acl
+        }.GetNewClosure()
+    })
+    $steps += { $signal.Dispose() }
+    Complete-Cleanup $trialFailure $root $steps { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The deadline report fixture is removed'
 if ($script:failures -ne 0) { exit 1 }

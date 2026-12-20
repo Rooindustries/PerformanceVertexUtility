@@ -798,7 +798,7 @@ static class FreshnessChecks
         start.Environment["ROO_INDUSTRIES_CONTROL_REQUEST"] = Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { action = "read", address }, OperationFiles.Json));
         using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("Could not start the fixture control helper.");
         var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        if (!await Task.Run(() => process.WaitForExit(RooIndustriesJobChild.ChildDeadline))) { process.Kill(true); throw new TimeoutException("The broken Defender control helper " + (process.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, errors], 10000) ? output.Result + " " + errors.Result : "its output stayed open for 10 s")); }
         if (process.ExitCode != 0) throw new IOException(await errors);
         using var result = System.Text.Json.JsonDocument.Parse(await output);
         return result.RootElement.TryGetProperty("error", out var error) ? error.GetString() ?? "" : "read";

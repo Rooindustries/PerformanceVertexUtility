@@ -21,6 +21,8 @@ static class ToolLauncherChecks
         var tool = new ToolDefinition(id, "File fixture", "File-only CLI", "Diagnostics", "https://example.invalid/", relative, [], "open", null);
         var authority = Path.Combine(fixture, "fixture-authority.txt");
         if (!File.Exists(authority) || File.ReadAllText(authority) != "roo-industries-firmware-cli-fixture/v1") throw new InvalidDataException("Tool launch requires the disposable CLI fixture.");
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "vendor"));
@@ -55,18 +57,25 @@ static class ToolLauncherChecks
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", Path.Combine(root, "absent"));
             service.OpenAsync(tool).GetAwaiter().GetResult();
             var calls = Path.Combine(cache, "Utilities", "Other", "Fixture", "calls.log");
-            var until = DateTime.UtcNow.AddSeconds(10);
+            var until = DateTime.UtcNow.AddMilliseconds(RooIndustriesJobChild.ChildDeadline);
             while (!File.Exists(calls) && DateTime.UtcNow < until) Thread.Sleep(50);
             check(File.Exists(calls) && File.Exists(Path.Combine(cache, "Utilities", "Other", "Fixture", "dependency.txt")), "Open launches the disposable executable with its companion files after extraction completes");
             check(!service.Resolve(tool).FromArchive && service.Resolve(tool).Action == "Open", "A completely extracted portable tool is reused without a download");
-            Thread.Sleep(150);
+            var launchedReport = Path.Combine(cache, "Utilities", "Other", "Fixture", "env-report.txt");
+            var launchedPid = File.Exists(calls) ? int.Parse(File.ReadLines(launchedReport).First(line => line.StartsWith("#PID=", StringComparison.Ordinal))[5..]) : 0;
+            foreach (var launched in System.Diagnostics.Process.GetProcessesByName("SCEWIN64"))
+                using (launched)
+                    if (launched.Id == launchedPid && StartedBefore(launched, File.GetLastWriteTimeUtc(launchedReport)) && !launched.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The launched tool fixture did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(launched) + ")");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
-            if (Directory.Exists(cacheRoot)) Directory.Delete(cacheRoot, recursive: true);
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            foreach (var folder in new[] { cacheRoot, root })
+                try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The tool launcher checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Tool launcher cleanup was not complete.", leftovers);
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "Tool launcher verification removes its executable, cache and package fixture");
         PlainErrors(check);
         HeldMove(check, fixture);
@@ -143,6 +152,13 @@ static class ToolLauncherChecks
         check(!Directory.Exists(cacheRoot) && !Directory.Exists(root), "The held tool folder check removes its cache and package fixture");
     }
 
+    private static bool StartedBefore(System.Diagnostics.Process process, DateTime reportWrittenUtc)
+    {
+        try { _ = process.SafeHandle; return process.StartTime.ToUniversalTime() <= reportWrittenUtc; }
+        catch (InvalidOperationException) { return false; }
+        catch (System.ComponentModel.Win32Exception) when (process.HasExited) { return false; }
+    }
+
     private static void PlainErrors(Action<bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-tool-words-" + Guid.NewGuid().ToString("N"));
@@ -163,6 +179,8 @@ static class ToolLauncherChecks
                 && !shown.Contains(tool.Id, StringComparison.Ordinal) && !shown.Contains("Utilities.zip", StringComparison.Ordinal),
                 label + " (" + error.GetType().Name + ") shows \"" + shown + "\" instead of the raw error");
         }
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             Directory.CreateDirectory(Path.Combine(root, "vendor"));
@@ -214,11 +232,14 @@ static class ToolLauncherChecks
             var unknown = new NotSupportedException("Fixture raw failure text");
             Plain(ToolLauncherService.Explain(tool, unknown), unknown, "Couldn't open Fixture Tool. Details are in the app log (Settings, Open logs folder).", "Any other tool failure");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The plain error checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Plain error check cleanup was not complete.", leftovers);
         check(!Directory.Exists(root), "The plain error check removes its tool pack, cache and package fixture");
     }
 
@@ -263,7 +284,7 @@ static class ToolLauncherChecks
                 lines.Add("route: " + service.Resolve(tool).Path + " (user-writable fallback folder, no shipped archive)");
                 Exception? refused = null;
                 try { service.OpenAsync(tool).GetAwaiter().GetResult(); } catch (InvalidOperationException error) { refused = error; }
-                var until = DateTime.UtcNow.AddSeconds(shell ? 20 : 3);
+                var until = DateTime.UtcNow.AddMilliseconds(shell ? RooIndustriesJobChild.ChildDeadline : 3000);
                 while (!File.Exists(report) && DateTime.UtcNow < until) Thread.Sleep(50);
                 var text = File.Exists(report) ? File.ReadAllText(report).TrimEnd() : "";
                 lines.Add(text.Length > 0 ? "probe report:" : "probe report: none (the probe never ran)");

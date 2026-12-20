@@ -28,12 +28,14 @@ void Check(bool condition, string message, params object?[] read)
     checks++;
     Console.WriteLine("PASS " + message);
 }
-async Task WaitFor(string path)
+async Task WaitFor(string path, Task<LiveDataResult<string>> script)
 {
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-    while (!File.Exists(path))
+    for (var clock = System.Diagnostics.Stopwatch.StartNew(); ; await Task.Delay(25))
     {
-        await Task.Delay(25, timeout.Token);
+        var ended = script.IsCompleted;
+        if (File.Exists(path)) return;
+        if (ended) throw new InvalidOperationException(Path.GetFileName(path) + " was not written before its script ended: " + (script.IsCompletedSuccessfully ? script.Result.Error : script.Exception?.GetBaseException().Message));
+        if (clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException(Path.GetFileName(path) + " was not written within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s");
     }
 }
 int Counter(string name)
@@ -87,7 +89,7 @@ try
         "A successful command clears the prior operation error", success, service.LastError);
 
     var firstApply = service.ApplyProcessProfileResultAsync();
-    await WaitFor(Path.Combine(root, "process-apply-started"));
+    await WaitFor(Path.Combine(root, "process-apply-started"), firstApply);
     var rejectedApply = await reopened.ApplyProcessProfileResultAsync();
     Check(rejectedApply.Value is null && rejectedApply.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true && Counter("process-apply-count.txt") == 1,
         "A second process apply loses the cross-instance lease without starting its script", rejectedApply);
@@ -107,7 +109,7 @@ try
 
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_PROCESS_RESTORE", "1");
     var restore = reopened.RestoreProcessProfileResultAsync(firstProcess!);
-    await WaitFor(Path.Combine(root, "process-restore-started"));
+    await WaitFor(Path.Combine(root, "process-restore-started"), restore);
     var applyDuringRestore = await service.ApplyProcessProfileResultAsync();
     Check(applyDuringRestore.Value is null
             && applyDuringRestore.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true
@@ -227,7 +229,7 @@ try
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", recoveryDirectory);
 
     var firstNvidiaApply = service.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
-    await WaitFor(Path.Combine(root, "nvidia-apply-started"));
+    await WaitFor(Path.Combine(root, "nvidia-apply-started"), firstNvidiaApply);
     var rejectedNvidiaApply = await reopened.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Check(rejectedNvidiaApply.Value is null && rejectedNvidiaApply.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true && Counter("nvidia-apply-count.txt") == 1,
         "A second NVIDIA apply loses the cross-instance lease without starting its script", rejectedNvidiaApply);
@@ -250,7 +252,7 @@ try
 
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_NVIDIA_RESTORE", "1");
     var nvidiaRestore = reopened.RestoreNvidiaProfileResultAsync(secondNvidia!, true);
-    await WaitFor(Path.Combine(root, "nvidia-restore-started"));
+    await WaitFor(Path.Combine(root, "nvidia-restore-started"), nvidiaRestore);
     var nvidiaApplyDuringRestore = await service.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     Check(nvidiaApplyDuringRestore.Value is null && nvidiaApplyDuringRestore.Error?.Contains("already in progress", StringComparison.OrdinalIgnoreCase) == true && Counter("nvidia-apply-count.txt") == 2,
         "NVIDIA apply cannot start while another instance is restoring", nvidiaApplyDuringRestore);

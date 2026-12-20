@@ -18,6 +18,8 @@ static class ProcessUndoChecks
         Directory.CreateDirectory(root);
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
             ?? throw new InvalidOperationException("The fixture did not start.");
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             probe.PriorityClass = ProcessPriorityClass.Normal;
@@ -148,14 +150,20 @@ static class ProcessUndoChecks
                 "A CPU selection that failed with its record under a temporary name keeps Restore | got: " + failed.CanRestore);
             check(failures.Count == 0, "Every temporary-record case on Processes and the CPU panel holds" + string.Concat(failures.Select(item => "\n    " + item)));
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null; App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
             App.Operations.CpuPointer = null;
             App.Operations.CpuApplyError = null;
-            if (!probe.HasExited) { probe.Kill(); probe.WaitForExit(); }
-            Directory.Delete(root, true);
+            var probeStuck = false;
+            try { if (!probe.HasExited) { probe.Kill(); probeStuck = !probe.WaitForExit(10000); } }
+            catch (Exception error) { leftovers.Add(error); probeStuck = true; }
+            if (probeStuck) leftovers.Add(new TimeoutException("The PING fixture " + probe.Id + " could not be confirmed ended, so " + root + " was left"));
+            else try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The temporary-record checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Temporary-record cleanup was not complete.", leftovers);
     }
 
     public static void WithoutBasePriority(string[] args)
@@ -184,6 +192,7 @@ static class ProcessUndoChecks
         var fixtures = new List<Process>();
         var retry = App.Operations.RetryRestore;
         var failures = new List<string>();
+        var stuck = "";
         void Row(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
@@ -209,10 +218,19 @@ static class ProcessUndoChecks
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
             var error = child.StandardError.ReadToEndAsync();
-            if (!child.WaitForExit(120000)) { child.Kill(); throw new TimeoutException(Path.GetFileName(file) + " did not finish."); }
-            return output.Result + error.Result;
+            var ended = false;
+            try
+            {
+                if (child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { ended = true; return output.Result + error.Result; }
+                child.Kill(true);
+                ended = child.WaitForExit(10000);
+                throw new TimeoutException(Path.GetFileName(file) + " " + (ended ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s"));
+            }
+            finally { if (!ended) stuck += " " + child.Id; }
         }
         string Child(params string[] args) => Run(Environment.ProcessPath!, ["without-base-priority", .. args]);
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             var governed = Start("roo-industries-governed-" + Guid.NewGuid().ToString("N")[..8]);
@@ -361,16 +379,24 @@ static class ProcessUndoChecks
             Row(!store.Paused() && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
                 "A governor pass and Restore preserve the damaged backup and pointer, name the missing start time and keep Undo"
                 + " | kept after pass " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
+            check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             App.Operations.GovernorRead = null; App.Operations.RetryRestore = retry; App.Operations.Review = null; App.Operations.Applies = null; App.Operations.Restores = null;
             App.Operations.ProcessSnapshot = null; App.Operations.ProcessPointer = null;
             App.Live.ProcessRestore = null; App.Live.ProcessProfileRecovery = null; App.Live.Classification = null;
-            foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); fixture.WaitForExit(); }
-            Directory.Delete(root, true);
+            foreach (var fixture in fixtures)
+                using (fixture)
+                    try { if (!fixture.HasExited) { fixture.Kill(); if (!fixture.WaitForExit(10000)) stuck += " " + fixture.Id; } }
+                    catch (Exception error) { leftovers.Add(error); stuck += " " + fixture.Id; }
+            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The PING fixtures or helpers" + stuck + " could not be confirmed ended, so " + root + " was left"));
+            else
+                try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The native process policy undo checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
+            if (leftovers.Count != 0) throw new AggregateException("Native process policy undo cleanup was not complete.", leftovers);
         }
-        check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
     }
 
     private static bool SameFile(string left, string right) => string.Equals(Path.GetFileName(left), Path.GetFileName(right), StringComparison.OrdinalIgnoreCase);
