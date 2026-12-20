@@ -261,7 +261,7 @@ static class CpuContention
         var warmup = Stopwatch.StartNew();
         while (warmup.Elapsed < TimeSpan.FromSeconds(1)) checksum = Mix(checksum, request.Iterations);
         File.WriteAllText(Path.Combine(request.Directory, foreground ? "foreground-ready" : "background-ready"), process.Id.ToString());
-        if (!start.WaitOne(TimeSpan.FromMilliseconds(3 * RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("The measurement start signal did not arrive.");
+        if (!start.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("The measurement start signal did not arrive.");
         if (exit.WaitOne(0)) return;
         checksum = 1;
         var clock = Stopwatch.StartNew();
@@ -308,7 +308,7 @@ static class CpuContention
         }
         var result = new WorkResult(process.Id, process.StartTime.ToUniversalTime().ToString("o"), operations, checksum, clock.Elapsed.TotalSeconds, samples.ToArray());
         OperationFiles.Write(Path.Combine(request.Directory, foreground ? "foreground-result.json" : "background-result.json"), result);
-        if (!exit.WaitOne(TimeSpan.FromMilliseconds(3 * RooIndustriesJobChild.ChildDeadline))) throw new TimeoutException("The fixture exit signal did not arrive.");
+        if (!exit.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("The fixture exit signal did not arrive.");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

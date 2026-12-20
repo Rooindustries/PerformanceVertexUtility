@@ -269,6 +269,7 @@ public sealed class RooIndustriesJobChild : IDisposable
     }
 
     public const int ChildDeadline = 180000;
+    public const int ParentSignalDeadline = 3 * ChildDeadline;
 
 #if NETCOREAPP
     public static bool Reached(WaitHandle ready, Process child)
