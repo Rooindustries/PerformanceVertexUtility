@@ -213,8 +213,10 @@ static class GameSessionChecks
                     {
                         var watch = OperationFiles.Read<ProtectedWatchReady>(watchPath);
                         bool gone;
-                        try { using var watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
-                        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { gone = true; }
+                        Process? watcher = null;
+                        try { watcher = Process.GetProcessById(watch.Watcher.ProcessId); gone = watcher.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() != watch.Watcher.CreationTimeFileTimeUtc || watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline); }
+                        catch (Exception error) when (error is ArgumentException or InvalidOperationException || error is System.ComponentModel.Win32Exception && watcher is not null && watcher.HasExited) { gone = true; }
+                        finally { watcher?.Dispose(); }
                         if (!gone) throw new InvalidOperationException("Recovery watcher " + watch.Watcher.ProcessId + " remains active after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s.");
                     }
                 }

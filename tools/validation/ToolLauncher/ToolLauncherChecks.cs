@@ -92,6 +92,7 @@ static class ToolLauncherChecks
     {
         try { _ = process.SafeHandle; return process.StartTime.ToUniversalTime() <= reportWrittenUtc; }
         catch (InvalidOperationException) { return false; }
+        catch (System.ComponentModel.Win32Exception) when (process.HasExited) { return false; }
     }
 
     private static void PlainErrors(Action<bool, string> check)
