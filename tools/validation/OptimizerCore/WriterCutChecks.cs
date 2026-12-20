@@ -314,7 +314,6 @@ static class WriterCutChecks
             var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 0, hold: true), () =>
             {
                 moving = Until(() => Moving(path), 120);
-                clock.Restart();
                 Until(() => !Moving(path), 30);
                 holder!.Release();
             });

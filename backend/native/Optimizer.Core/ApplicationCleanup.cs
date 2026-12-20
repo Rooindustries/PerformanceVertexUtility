@@ -229,11 +229,9 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             {
                 journal.FileStatus = "applying";
                 Save(journalPath, journal);
-                var result = new FileCleanupEngine(Authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath);
-                journal.FileStatus = result.Status;
-                if (result.Status != "applied") throw new InvalidOperationException(string.Join(Environment.NewLine, result.Entries.Where(entry => entry.Error is not null).Select(entry => entry.Error)));
+                RecordFiles(journal, files, new FileCleanupEngine(Authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath));
             }
-            journal.Status = "applied";
+            journal.Status = journal.Errors.Count == 0 ? "applied" : "needsReconciliation";
         }
         catch (Exception error) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
         Save(journalPath, journal);
@@ -256,14 +254,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         {
             try
             {
-                var result = new FileCleanupEngine(Authority).Restore(files.JournalPath);
-                journal.FileStatus = result.Status;
-                var removed = result.Entries.Any(entry => entry.Status is not ("pending" or "backedUp"));
-                if (result.Status != "restored" && removed)
-                {
-                    journal.Errors.Add("File restoration requires reconciliation: " + result.Status);
-                    journal.Errors.AddRange(result.Entries.Where(entry => entry.Error is not null).Select(entry => entry.Error!));
-                }
+                RecordFiles(journal, files, new FileCleanupEngine(Authority).Restore(files.JournalPath));
             }
             catch (Exception error) { journal.Errors.Add(error.Message); }
             Save(journalPath, journal);
@@ -285,6 +276,27 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         journal.Status = journal.Errors.Count == 0 ? "restored" : "needsReconciliation";
         Save(journalPath, journal);
         return journal;
+    }
+
+    private static void RecordFiles(ApplicationCleanupJournal journal, CleanupPart files, FileCleanupJournal result)
+    {
+        journal.FileStatus = result.Status;
+        var incomplete = journal.RestoreStarted
+            ? result.Status != "restored" && result.Entries.Any(entry => entry.Status is not ("pending" or "backedUp"))
+            : result.Status != "applied";
+        if (incomplete)
+        {
+            if (journal.RestoreStarted) journal.Errors.Add("File restoration requires reconciliation: " + result.Status);
+            journal.Errors.AddRange(result.Entries.Select(entry => entry.Error).OfType<string>());
+            if (journal.Errors.Count == 0) journal.Errors.Add("File cleanup requires recovery: " + result.Status);
+        }
+        if (result.VerificationCopies is not { } copies) return;
+        foreach (var id in copies.Keys)
+        {
+            var path = FileCleanupEngine.VerificationPath(files.JournalPath, id);
+            if (!journal.Errors.Any(error => error.Contains(path, StringComparison.OrdinalIgnoreCase)))
+                journal.Errors.Add(FileCleanupEngine.StoppedAt + path + ": Windows couldn't remove this backup check copy. Close any program using it and try again.");
+        }
     }
 
     private LeftoverDiscoveryResult Scan(CleanupContext context, CancellationToken cancellationToken)

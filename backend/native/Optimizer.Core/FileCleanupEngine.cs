@@ -147,8 +147,9 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         using var lease = OperationFiles.Lock(journalPath);
         var journal = ReadJournal(journalPath);
         currentAuthority().Verify(journal.Preview.AppId, journal.Preview.ProviderIdentityHash);
+        var retirementOnly = journal.Status == "restored" && journal.VerificationCopies is not null;
         var retired = RetireVerificationCopies(journalPath, journal);
-        if (journal.Entries.All(entry => entry.Status is "pending" or "backedUp"))
+        if (retirementOnly || journal.Entries.All(entry => entry.Status is "pending" or "backedUp"))
         {
             if (retired) Save(journalPath, journal);
             return journal;
@@ -365,7 +366,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (current.Identity != placed || !entry.Original.SameRestorableData(current)) throw new InvalidDataException("Restored file data or permissions differ from the backup.");
     }
 
-    private static string VerificationPath(string journalPath, Guid id) => Path.ChangeExtension(journalPath, null) + "-verify-" + id.ToString("N");
+    internal static string VerificationPath(string journalPath, Guid id) => Path.ChangeExtension(journalPath, null) + "-verify-" + id.ToString("N");
 
     private static bool RetireVerificationCopies(string journalPath, FileCleanupJournal journal)
     {

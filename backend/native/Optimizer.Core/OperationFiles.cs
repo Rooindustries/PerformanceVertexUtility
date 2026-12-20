@@ -311,7 +311,15 @@ public static partial class OperationFiles
                 if (age is { } minimum && DateTime.UtcNow - File.GetLastWriteTimeUtc(stream.SafeFileHandle) < minimum) throw new OperationStillFinishingException();
                 checkLength?.Invoke(stream.Length);
                 if (AcceptedBytes(stream, accept) is not { } bytes) continue;
-                if (publish && !Rename(stream.SafeFileHandle, path, RenameInfo, 0)) throw new OperationStillFinishingException();
+                if (publish)
+                {
+                    Publication.WhileDenied(path, () =>
+                    {
+                        if (Rename(stream.SafeFileHandle, path, RenameInfo, 0)) return;
+                        var error = Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
+                        throw new OperationStillFinishingException(path, error);
+                    });
+                }
                 return bytes;
             }
             return null;

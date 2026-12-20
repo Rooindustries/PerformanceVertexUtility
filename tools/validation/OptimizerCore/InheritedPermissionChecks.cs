@@ -17,6 +17,7 @@ static class InheritedPermissionChecks
 #if GOVERNOR_TEST_HOOKS
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
+        CheckCopy(check, hold: true, restore: true);
 #endif
         RefusedCopy(check);
         UnfilledRestoreFile(check, "owned");
@@ -117,16 +118,18 @@ static class InheritedPermissionChecks
     }
 
 #if GOVERNOR_TEST_HOOKS
-    static void CheckCopy(Action<bool, string> check, bool hold)
+    static void CheckCopy(Action<bool, string> check, bool hold, bool restore = false)
     {
-        var name = hold ? "held" : "planted";
+        var name = restore ? "restore" : hold ? "held" : "planted";
         var root = TestFixtures.InheritingRoot("check-copy-" + name);
         var app = Path.Combine(Location(root, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)), "RooIndustriesCheckCopyFixture-" + Guid.NewGuid().ToString("N"));
         var file = Path.Combine(app, "settings.txt");
         var target = Path.Combine(root, "target");
         var signal = Path.Combine(DataRootHarness.Local, "RooIndustriesDataFix-hold-" + Guid.NewGuid().ToString("N"));
         var authority = Authority("check-copy-" + name);
-        var engine = new FileCleanupEngine(() => authority);
+        var product = new CleanupApplication { AppId = authority.AppId, DisplayName = name, Publisher = null, InstallLocation = app, PackageFamilyName = null };
+        var engine = new ApplicationCleanup(() => new(Path.Combine(root, "queue.json"), authority, product, [], true), [], []);
+        var batch = new CleanupBatch((_, _) => engine);
         Task<string>? holder = null;
         try
         {
@@ -137,7 +140,11 @@ static class InheritedPermissionChecks
             File.WriteAllText(Path.Combine(target, "kept.txt"), "kept");
             var review = Path.Combine(operations, "review.json");
             var journal = Path.Combine(operations, "journal.json");
-            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
+            var files = engine.Preview(review, [engine.Scan(CancellationToken.None).Candidates.Single().ItemId], true, true).Files!;
+            var plan = Path.Combine(operations, "batch.json");
+            CleanupBatch.Preview(plan, [new(review, OperationFiles.HashFile(review), Path.Combine(operations, "app.json"))]);
+            var hash = OperationFiles.HashFile(plan);
+            CleanupBatchJournal Retry() => restore ? batch.Restore(journal) : batch.Apply(plan, hash, journal);
             var before = DataRootHarness.Standard("open-write", operations);
             string scratch = "", planted = "not run", late = "not run";
             FileCleanupEngine.Verifying = path =>
@@ -155,7 +162,7 @@ static class InheritedPermissionChecks
                 }
                 else if (!hold && path == scratch && late == "not run") late = DataRootHarness.Standard("plant", path, "late.txt|late");
             };
-            var applied = engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var applied = batch.Apply(plan, hash, journal);
             FileCleanupEngine.Verifying = null;
             var reason = string.Join("; ", applied.Entries.Select(entry => entry.Error).OfType<string>());
             var left = Directory.GetFileSystemEntries(operations, "*verify-*");
@@ -173,25 +180,32 @@ static class InheritedPermissionChecks
             else
             {
                 var untouched = File.Exists(file) && File.ReadAllText(file) == name;
-                var again = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                var again = Retry();
+                var pending = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
                 var kept = Directory.GetFileSystemEntries(operations, "*verify-*").Length;
+                var expected = restore ? File.ReadAllText(file) == name : pending.Status == "applied" && !Directory.Exists(app);
+                check(expected && kept == 1 && again.Status == "needsReconciliation" && CleanupBatch.HasRestorableEntries(again) &&
+                    again.Entries.Single().Error?.Contains(scratch, StringComparison.OrdinalIgnoreCase) == true,
+                    $"The {name} cleanup names the held copy and remains retryable after {(restore ? "Restore leaves the app intact" : "Apply removes the app")}: {again.Status}, copies {kept}, {again.Entries.Single().Error}");
                 File.WriteAllText(signal + ".release", "");
                 var released = holder?.Wait(60000) == true ? holder.Result : "not released";
-                var last = engine.Apply(review, OperationFiles.HashFile(review), journal);
+                var last = Retry();
                 var rest = Directory.GetFileSystemEntries(operations, "*verify-*");
                 check(planted == "HELD" && applied.Status == "needsReconciliation" && scratch.Length > 0 && reason.Contains(scratch, StringComparison.OrdinalIgnoreCase) && untouched,
                     "A standard account that plants a file in a ProgramData folder's backup check copy and holds it open without delete sharing makes Apply fail and name the copy, and the app is untouched: held " + planted + ", apply " + applied.Status + ", reason " + reason + ", copy " + scratch + ", left " + leftNames + ", app untouched " + untouched);
-                check(again.Status == "applied" && kept == 1 && !Directory.Exists(app),
-                    "While the planted file is still held, the next Apply of that cleanup finishes and keeps only the held check copy: apply " + again.Status + ", copies " + kept + ", reason " + string.Join("; ", again.Entries.Select(entry => entry.Error).OfType<string>()));
-                check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == "applied" && rest.Length == 0,
-                    "After the holder exits, the next Apply of that cleanup removes the check copy it left: holder " + released + ", apply " + last.Status + ", left " + string.Join(", ", rest.Select(Path.GetFileName)));
-                var sibling = Path.Combine(operations, "journal-verify-" + Guid.NewGuid().ToString("N"));
-                var others = new[] { scratch, sibling }.Select(path => Path.Combine(Directory.CreateDirectory(path).FullName, "other.txt")).ToArray();
-                foreach (var path in others) File.WriteAllText(path, "other");
-                OperationFiles.Write(journal, again);
-                var retried = engine.Apply(review, OperationFiles.HashFile(review), journal);
-                check(retried.Status == "applied" && retried.VerificationCopies is null && others.All(path => File.Exists(path) && File.ReadAllText(path) == "other"),
-                    "Retry leaves a replaced backup check folder and an unrelated folder with the same name pattern intact.");
+                check(released.Contains("RELEASED", StringComparison.Ordinal) && last.Status == (restore ? "restored" : "applied") && rest.Length == 0 &&
+                    (restore ? File.ReadAllText(file) == name && !CleanupBatch.HasRestorableEntries(last) : !Directory.Exists(app)),
+                    $"After release the {name} cleanup removes its check copy through the batch: {released}, {last.Status}, left {string.Join(", ", rest.Select(Path.GetFileName))}");
+                if (!restore)
+                {
+                    var sibling = Path.ChangeExtension(files.JournalPath, null) + "-verify-" + Guid.NewGuid().ToString("N");
+                    var others = new[] { scratch, sibling }.Select(path => Path.Combine(Directory.CreateDirectory(path).FullName, "other.txt")).ToArray();
+                    foreach (var path in others) File.WriteAllText(path, "other");
+                    OperationFiles.Write(files.JournalPath, pending);
+                    var retried = batch.Restore(journal);
+                    check(retried.Status == "restored" && OperationFiles.Read<FileCleanupJournal>(files.JournalPath).VerificationCopies is null && others.All(path => File.Exists(path) && File.ReadAllText(path) == "other"),
+                        "Retry leaves a replaced backup check folder and an unrelated folder with the same name pattern intact.");
+                }
                 check(Closed(before), "A standard account cannot open any file in operations for write before Apply when it holds a file it planted in a ProgramData folder's backup check copy: " + before);
             }
         }

@@ -672,7 +672,7 @@ namespace RooIndustries.Storage
                         stream.Flush(true);
                     }
                 }
-                try { File.Move(temporary, path); }
+                try { WhileDenied(path, delegate { File.Move(temporary, path); }); }
                 catch (IOException) { if (!File.Exists(path)) throw; }
             }
             finally
