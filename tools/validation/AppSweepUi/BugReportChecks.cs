@@ -1665,7 +1665,7 @@ static class BugReportChecks
             var state = ended ? "was ended" : "could not be confirmed ended, so " + folder + " is kept,";
             throw new TimeoutException("diskpart " + state + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + shown + (killError is null ? "" : " Ending it failed: " + killError.Message), killError);
         }
-        if (run.ExitCode != 0) { kept = true; throw new InvalidOperationException("diskpart failed, so " + folder + " is kept: " + output.Result.ReplaceLineEndings(" ")); }
+        if (run.ExitCode != 0) throw new InvalidOperationException("diskpart failed: " + output.Result.ReplaceLineEndings(" "));
     }
 
     private static void GovernorRotation(Action<bool, string> check, string root, ref bool kept)
@@ -2100,13 +2100,20 @@ static class BugReportChecks
             foreach (var disk in disks)
             {
                 try { DiskPart(fixture, ref kept, "select vdisk file=\"" + disk + "\"", "detach vdisk"); }
-                catch (Exception error) { rows.Add((false, "The governor rotation fixture detaches " + Path.GetFileName(disk) + " (" + error.Message + ")")); }
+                catch (Exception error)
+                {
+                    kept = true;
+                    rows.Add((false, "The governor rotation fixture detaches " + Path.GetFileName(disk) + ", so " + fixture + " is kept (" + error.Message + ")"));
+                }
             }
         if (report?.Exception is { } late) rows.Add((false, "A governor bug report that outlived its row failed: " + late.GetBaseException().Message));
-        foreach (var (passed, message) in rows) if (!passed) Console.WriteLine("FAIL " + message);
-        if (!kept) Directory.Delete(fixture, true);
-        check(!live, "The governor rotation fixture is removed only after every bug report over it ended");
-        foreach (var (passed, message) in rows) check(passed, message);
+        rows.Add((!live, "The governor rotation fixture is removed only after every bug report over it ended" + (live ? ", so " + fixture + " is kept" : "")));
+        if (!kept)
+            try { Directory.Delete(fixture, true); }
+            catch (Exception error) { rows.Add((false, "The governor rotation fixture " + fixture + " is removed (" + error.Message + ")")); }
+        foreach (var (passed, message) in rows) if (passed) check(true, message); else Console.WriteLine("FAIL " + message);
+        var failed = rows.Where(row => !row.Passed).Select(row => row.Message).ToList();
+        check(failed.Count == 0, "Every governor rotation row holds" + string.Concat(failed.Select(item => "\n    " + item)));
     }
 
     private static void GovernorBoundedSteps(Action<bool, string> check)

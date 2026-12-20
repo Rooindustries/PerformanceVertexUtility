@@ -171,12 +171,16 @@ static class GameSessionChecks
         catch (Exception error)
         {
             failure = error;
-            if (review is not null && Directory.Exists(review.SessionRoot))
+            try
             {
-                var evidence = Path.Combine(repo, "artifacts", "validation", "game-session-client-failure");
-                Directory.CreateDirectory(evidence);
-                foreach (var file in Directory.EnumerateFiles(review.SessionRoot, "*.json")) File.Copy(file, Path.Combine(evidence, Path.GetFileName(file)), true);
+                if (review is not null && Directory.Exists(review.SessionRoot))
+                {
+                    var evidence = Path.Combine(repo, "artifacts", "validation", "game-session-client-failure");
+                    Directory.CreateDirectory(evidence);
+                    foreach (var file in Directory.EnumerateFiles(review.SessionRoot, "*.json")) File.Copy(file, Path.Combine(evidence, Path.GetFileName(file)), true);
+                }
             }
+            catch (Exception evidenceError) { failure = new AggregateException(error, evidenceError); throw failure; }
             throw;
         }
         finally
@@ -205,6 +209,8 @@ static class GameSessionChecks
                     Exception? stopError = null;
                     try { if (launcher is not null && !launcher.HasExited) { try { File.WriteAllText(Path.Combine(root, "stop-launcher"), ""); launcher.WaitForExit(15000); } catch (Exception error) { stopError = error; } if (!launcher.HasExited) { launcher.Kill(); if (!launcher.WaitForExit(10000)) stuck += " The launcher fixture did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")."; } } }
                     catch (Exception error) { stuck += " Ending the launcher fixture failed: " + error.Message; }
+                    try { if (game is null && launcher is not null && launcher.HasExited && launcher.ExitCode != 0) stuck += " The launcher fixture did not end cleanly, so a game it started may still be running (" + RooIndustriesJobChild.Ended(launcher) + ")."; }
+                    catch (Exception error) { stuck += " Checking how the launcher fixture ended failed: " + error.Message; }
                     game?.Dispose(); launcher?.Dispose();
                     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previous);
                     Exception? copyError = null;

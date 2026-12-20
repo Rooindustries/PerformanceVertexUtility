@@ -192,6 +192,7 @@ static class ProcessUndoChecks
         var fixtures = new List<Process>();
         var retry = App.Operations.RetryRestore;
         var failures = new List<string>();
+        var stuck = "";
         void Row(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
@@ -217,11 +218,16 @@ static class ProcessUndoChecks
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
             var error = child.StandardError.ReadToEndAsync();
-            if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { child.Kill(true); throw new TimeoutException(Path.GetFileName(file) + " " + (child.WaitForExit(10000) ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s")); }
+            if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            {
+                var ended = false;
+                try { child.Kill(true); ended = child.WaitForExit(10000); }
+                finally { if (!ended) stuck += " " + child.Id; }
+                throw new TimeoutException(Path.GetFileName(file) + " " + (ended ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s"));
+            }
             return output.Result + error.Result;
         }
         string Child(params string[] args) => Run(Environment.ProcessPath!, ["without-base-priority", .. args]);
-        var stuck = "";
         var leftovers = new List<Exception>();
         Exception? failure = null;
         try
@@ -372,6 +378,7 @@ static class ProcessUndoChecks
             Row(!store.Paused() && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
                 "A governor pass and Restore preserve the damaged backup and pointer, name the missing start time and keep Undo"
                 + " | kept after pass " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
+            check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
         }
         catch (Exception error) { failure = error; throw; }
         finally
@@ -383,13 +390,12 @@ static class ProcessUndoChecks
                 using (fixture)
                     try { if (!fixture.HasExited) { fixture.Kill(); if (!fixture.WaitForExit(10000)) stuck += " " + fixture.Id; } }
                     catch (Exception error) { leftovers.Add(error); stuck += " " + fixture.Id; }
-            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The PING fixtures" + stuck + " could not be confirmed ended, so " + root + " was left"));
+            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The PING fixtures or helpers" + stuck + " could not be confirmed ended, so " + root + " was left"));
             else
                 try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The native process policy undo checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
             if (leftovers.Count != 0) throw new AggregateException("Native process policy undo cleanup was not complete.", leftovers);
         }
-        check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
     }
 
     private static bool SameFile(string left, string right) => string.Equals(Path.GetFileName(left), Path.GetFileName(right), StringComparison.OrdinalIgnoreCase);
