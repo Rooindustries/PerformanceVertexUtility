@@ -185,9 +185,9 @@ function Get-RooIndustriesItemIdentity([string]$Path) {
     [RooIndustriesOwnedItem]::Of($Path)
 }
 
-function Get-RooIndustriesItemOwner([string]$Path) {
+function Test-RooIndustriesTrustedOwner([string]$Path) {
     Use-RooIndustriesOwnedItem
-    [RooIndustriesOwnedItem]::Owner($Path)
+    [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 }
 
 function New-RooIndustriesOwnedFolder([string]$Path,[string]$Sddl) {

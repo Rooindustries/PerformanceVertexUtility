@@ -1,5 +1,6 @@
-param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE)
+param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[string]$Halt)
 $ErrorActionPreference='Stop'
+$env:ROO_INDUSTRIES_WIDE_TEMP_HALT=$Halt
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1')
 . (Join-Path $root 'tools\validation\Shared\RegistryRedirect.ps1')
@@ -45,7 +46,7 @@ function Assert-Aside{
     Assert-PlainSuite
     if(Test-Path -LiteralPath $suite){
         try{Assert-RooIndustriesDisposableMachine}catch{throw ('The shared helper folder '+$suite+' already exists. The check moves it aside only on a GitHub-hosted runner, a Depot runner or a booked test VM, so it changed nothing here.')}
-        if((Get-RooIndustriesItemOwner $suite) -notin 'S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw ('The shared helper folder '+$suite+' is not owned by administrators, SYSTEM or this account, so the check did not move it aside and changed nothing.')}
+        if(-not(Test-RooIndustriesTrustedOwner $suite)){throw ('The shared helper folder '+$suite+' is not owned by administrators, SYSTEM or this account, so the check did not move it aside and changed nothing.')}
         if(Test-Path -LiteralPath $aside){throw ('The shared helper folder '+$suite+' was not moved aside, because '+$aside+' already exists.')}
     }
 }
@@ -131,16 +132,15 @@ try{
     if($owned){Complete-Runs}
     if(-not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){
         if($(try{Assert-RooIndustriesDisposableMachine;$true}catch{$false})){
-            Assert-PlainSuite
+            Assert-Aside
             $planted=-not(Get-RooIndustriesItemIdentity $suite)
             if($planted){[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity+"`nplanted");$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;[IO.File]::WriteAllText((Join-Path $record $id),$outIdentity+"`nplanted`n"+$plantedIdentity)}
             try{
                 $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
                 [IO.File]::WriteAllText($marker,$id)
                 $halt=Join-Path $out 'halt'
-                $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'"'))
+                $start=[Diagnostics.ProcessStartInfo]::new($shell,('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$PSCommandPath+'" -DotNetPath "'+$DotNetPath+'" -Halt "'+$halt+'"'))
                 $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
-                $start.EnvironmentVariables['ROO_INDUSTRIES_WIDE_TEMP_HALT']=$halt
                 foreach($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL'){$start.EnvironmentVariables.Remove($name)}
                 $stepOwned=$false;$step.ReleaseMutex()
                 $child=[Diagnostics.Process]::Start($start)
