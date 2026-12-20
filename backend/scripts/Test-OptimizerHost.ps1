@@ -165,7 +165,7 @@ if($Scenario -eq 'RequestFiles'){
         $policySid=[Security.Principal.WindowsIdentity]::GetCurrent().User
         $keyPath='SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
         $policyMarkers=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($keyPath,$true)
-        if($null -ne $policyMarkers.GetValue($marker)){throw 'The disposable policy marker already exists.'}
+        if($policyMarkers.GetValueNames() -contains $marker){throw 'The disposable policy marker already exists.'}
         $policyMarkers.SetValue($marker,$policySid.Value,[Microsoft.Win32.RegistryValueKind]::String)
         $policyMarkerName=$marker
         $absentFile=Join-Path $policyRoot 'worker-request.json'

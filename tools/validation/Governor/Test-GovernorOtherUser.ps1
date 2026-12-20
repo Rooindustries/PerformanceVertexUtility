@@ -1,6 +1,8 @@
 param([Parameter(Mandatory=$true)][ValidateSet('setup','after-upgrade','restart','after-uninstall','cleanup')][string]$Phase,[ValidateSet('','account-created')][string]$InterruptAfter='')
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $app='C:\Program Files\Roo Industries\Optimization Suite'
 $hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe'
 if(Test-Path -LiteralPath (Join-Path $app 'backend\scripts\BrandCompatibility.Common.ps1')){. (Join-Path $app 'backend\scripts\BrandCompatibility.Common.ps1')}
@@ -9,6 +11,7 @@ $work=Join-Path $env:ProgramData 'RooIndustriesGovernorTest'
 $probeExe=Join-Path $work 'RooIndustriesGovernorProbe.exe'
 $statePath=Join-Path $work 'state.json'
 $ownerPath=Join-Path $work 'fixture-owner.txt'
+$keysPath=Join-Path $work 'machine-keys.txt'
 $tasks=@('RooIndustriesGovernorOtherSetup','RooIndustriesGovernorOtherProbe','RooIndustriesGovernorOtherWorker')
 $out=[ordered]@{phase=$Phase;atUtc=[DateTime]::UtcNow.ToString('o');checks=@()}
 function Check([bool]$Condition,[string]$Message){$script:out.checks+=[ordered]@{passed=$Condition;check=$Message};if($Condition){"PASS $Message"}else{"FAIL $Message"}}
@@ -32,10 +35,18 @@ function Read-Probe{
 function Wait-Until([scriptblock]$Condition,[double]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();while($true){$met=$false;try{$met=[bool](& $Condition)}catch{};if($met){return [Math]::Round($clock.Elapsed.TotalSeconds,2)};if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null};Start-Sleep -Milliseconds 250}}
 function Governor-Task([string]$Sid){@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue|Where-Object {([string]$_.Description -split ' \| ')[1] -eq $Sid})}
 function Worker-Of([string]$Sid){@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {[string]$_.CommandLine -match 'policy-run' -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $Sid})}
+function Remove-RecordedMarkers([string]$Sid){
+    $markers=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
+    try {$owned=@(if($markers){$markers.GetValueNames()|Where-Object {$markers.GetValue($_) -ceq $sid}})} finally {if($markers){$markers.Dispose()}}
+    $created=[ordered]@{'SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots key'=$null};foreach($n in $owned){$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"'"]={param($value) $value -ceq $sid};$created["SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots value '"+$n+"|protected-at'"]={param($value) Test-RooIndustriesProtectedAtValue $value}}
+    try {foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $keysBefore $app $created)){Check $row.Passed $row.Row}}
+    catch {Check $false $_.Exception.Message}
+}
 $state=if(Test-Path -LiteralPath $statePath){Get-Content -Raw -LiteralPath $statePath|ConvertFrom-Json}else{$null}
 $createdGovernorRoots=@()
 if($Phase -eq 'cleanup' -and $state -and $state.createdGovernorRoots){$createdGovernorRoots=@($state.createdGovernorRoots)}
 
+$keysBefore=if($Phase -eq 'cleanup' -and (Test-Path -LiteralPath $keysPath)){[IO.File]::ReadAllText($keysPath)}
 switch($Phase){
     'setup' {
         $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
@@ -47,6 +58,7 @@ switch($Phase){
         foreach($name in $tasks){if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){throw ('The test task already exists and was not created by this test: '+$name)}}
         [IO.Directory]::CreateDirectory($work,$acl)|Out-Null
         Set-Content -LiteralPath $ownerPath -Value 'pending' -Encoding ASCII
+        [IO.File]::WriteAllText($keysPath,(Get-RooIndustriesMachineKeySnapshot))
         Add-Type -TypeDefinition 'public static class RooIndustriesGovernorProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly $probeExe -OutputType ConsoleApplication
         $password='Rg'+[Guid]::NewGuid().ToString('N').Substring(0,20)+'!7'
         Set-Content -LiteralPath $ownerPath -Value 'creating' -Encoding ASCII
@@ -146,7 +158,7 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         Start-Sleep -Seconds 3
         try {
             if($sid){
-                Remove-RooIndustriesGovernorRootMarkersForSid $sid
+                if($null -ne $keysBefore){Remove-RecordedMarkers $sid}else{Remove-RooIndustriesGovernorRootMarkersForSid $sid}
                 for($attempt=0;$attempt -lt 24 -and @(Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")).Count -gt 0;$attempt++){try{Get-CimInstance Win32_UserProfile -Filter ("SID='"+$sid+"'")|Remove-CimInstance -ErrorAction Stop}catch{Start-Sleep -Seconds 3}}
             }
         } finally {
@@ -164,4 +176,9 @@ $sync=(@(& (Join-Path $app 'backend\scripts\Invoke-ProcessPolicyWorker.ps1') -Ac
         Check ($keptTasks.Count -eq 0) ('Cleanup removed only the test tasks that run as the test account'+$(if($keptTasks.Count){'; kept tasks it did not create: '+($keptTasks -join ', ')}else{''}))
     }
 }
+if($Phase -eq 'cleanup'){
+    $keyRows=@(if($null -ne $keysBefore){Compare-RooIndustriesMachineKeySnapshot $keysBefore (Get-RooIndustriesMachineKeySnapshot)})
+    Check ($null -ne $keysBefore -and $keyRows.Count -eq 0) ('The real GovernorRoots and SuspendedForMove keys are exactly as before setup'+$(if($null -eq $keysBefore){': setup left no record of them'}elseif($keyRows.Count){': '+($keyRows -join '; ')}))
+}
 $out|ConvertTo-Json -Depth 8
+if(@($out.checks|Where-Object {-not $_.passed}).Count){exit 1}

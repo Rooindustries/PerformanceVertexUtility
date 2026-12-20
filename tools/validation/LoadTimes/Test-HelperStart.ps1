@@ -4,6 +4,8 @@
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [switch]$Before
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
@@ -102,14 +104,14 @@ function Nav([string]$name) {
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     Wait-RooIndustriesWindow
 }
 function Start-SuspendedRooIndustriesApp {
     Stop-RooIndustriesApp
     $id = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
     $script:App = Get-Process -Id $id
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     return $id
 }
 function Wait-RooIndustriesWindow {

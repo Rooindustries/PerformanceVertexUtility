@@ -676,7 +676,7 @@ static class GovernorRestoreChecks
             H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
-            using var stop = Registry.LocalMachine.CreateSubKey(PolicyRootSecurity.StopKey);
+            using var stop = Registry.LocalMachine.CreateSubKey(fixture + @"\GovernorStop");
             foreach (var (name, value, kind) in foreign)
             {
                 var message = "A machine stop value " + name + " is ignored: the governor keeps running and its change, and logs it once";
@@ -734,7 +734,7 @@ static class GovernorRestoreChecks
                         try
                         {
                             using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-                            using var key = machine.OpenSubKey(PolicyRootSecurity.StopKey, true);
+                            using var key = machine.OpenSubKey(fixture + @"\GovernorStop", true);
                             change(key!);
                             return "changed";
                         }

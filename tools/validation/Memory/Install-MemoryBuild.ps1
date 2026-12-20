@@ -1,6 +1,8 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$Installer,[Parameter(Mandatory)][string]$ExpectedVersion,[Parameter(Mandatory)][string]$Sha256)
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Memory\Memory.Common.ps1'))
+. (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1'))
+Assert-RooIndustriesDisposableMachine
 $nonce=Initialize-HarnessInvocation 'memory-install' $OutRoot
 Ensure-HarnessOutputDirectory $OutRoot
 $exe='C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'

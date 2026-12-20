@@ -40,7 +40,13 @@ static class PathSpellingChecks
                 CleanupApplication PeerAt(string location) => application with { AppId = "fixture:spelling-peer", DisplayName = Peer, InstallLocation = location };
                 var queue = Path.Combine(root, "queue.json");
 
-                (LeftoverCandidate[] Found, LeftoverCandidate Key, bool Refused, bool Intact) Case(string name, string? peerLocation, Action<RegistryKey> write)
+                string? Refuse(ApplicationCleanup engine, string name, string id)
+                {
+                    try { engine.Preview(Path.Combine(root, name, "review.json"), [id], true, true); return null; }
+                    catch (InvalidDataException error) { return error.Message; }
+                }
+
+                (LeftoverCandidate[] Found, LeftoverCandidate Key, string? Refused, bool Intact) Case(string name, string? peerLocation, Action<RegistryKey> write)
                 {
                     var scope = registryRoot + "\\" + name;
                     using (var created = hive.CreateSubKey(scope + "\\" + App)) write(created);
@@ -49,10 +55,7 @@ static class PathSpellingChecks
                     var engine = new ApplicationCleanup(() => context, [], [new("CurrentUser", "Registry64", scope, "key", null)]);
                     var found = engine.Scan(CancellationToken.None).Candidates;
                     var key = found.Single(item => item.Kind == "registryKey");
-                    var refused = false;
-                    try { engine.Preview(Path.Combine(root, "review-" + name, "review.json"), [key.ItemId], true, true); }
-                    catch (InvalidDataException) { refused = true; }
-                    return (found, key, refused, Snapshot(hive, scope + "\\" + App) == before);
+                    return (found, key, Refuse(engine, "review-" + name, key.ItemId), Snapshot(hive, scope + "\\" + App) == before);
                 }
 
                 var dll = Path.Combine(peer, "peer.dll");
@@ -74,7 +77,7 @@ static class PathSpellingChecks
                 {
                     var result = Case(item.Name, item.Peer, item.Write);
                     Console.WriteLine("MEASURE pathSpelling " + JsonSerializer.Serialize(new { Scenario = item.Name, result.Key.SharedOwners, result.Refused, result.Intact }));
-                    check(result.Key.SharedOwners.Contains(Peer) && result.Refused && result.Intact, item.Name + ": the key keeps its shared owner, whole-key preview is refused and its values stay intact");
+                    check(result.Key.SharedOwners.Contains(Peer) && result.Refused == Refusal + result.Key.Target && result.Intact, item.Name + ": the key keeps its shared owner, whole-key preview is refused and its values stay intact");
                 }
 
                 var distinct = Case("prefix-only", peer, key =>
@@ -84,7 +87,7 @@ static class PathSpellingChecks
                     key.SetValue("Comma", "\"" + peer + ", Inc\\peer.dll\"");
                     key.SetValue("ShortPrefix", peerShort + "X\\peer.dll");
                 });
-                check(distinct.Key.SharedOwners.Count == 0 && !distinct.Refused && distinct.Intact,
+                check(distinct.Key.SharedOwners.Count == 0 && distinct.Refused is null && distinct.Intact,
                     "Paths that only share the peer's prefix, including a folder name with a comma, are not shared and the key stays previewable: " + string.Join(", ", distinct.Key.SharedOwners));
 
                 var named = Case("app-short-value", null, key => key.SetValue("Launcher", "\"" + Path.Combine(installShort, "app.exe") + "\" --start"));
@@ -95,10 +98,7 @@ static class PathSpellingChecks
                 var fileContext = new CleanupContext(queue, authority, application, [pluginPeer], true);
                 var fileEngine = new ApplicationCleanup(() => fileContext, [], []);
                 var folder = fileEngine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == install);
-                var folderRefused = false;
-                try { fileEngine.Preview(Path.Combine(root, "review-folder", "review.json"), [folder.ItemId], true, true); }
-                catch (InvalidDataException) { folderRefused = true; }
-                check(folder.SharedOwners.Contains(Peer) && folderRefused && File.ReadAllText(settings) == "fixture",
+                check(folder.SharedOwners.Contains(Peer) && Refuse(fileEngine, "review-folder", folder.ItemId) == Refusal + folder.Target && File.ReadAllText(settings) == "fixture",
                     "A peer recorded at a missing folder inside the app folder's short path keeps the folder shared and refuses its preview");
 
                 var appearScope = registryRoot + "\\appear";
@@ -107,17 +107,15 @@ static class PathSpellingChecks
                 var appearBefore = Snapshot(hive, appearKey);
                 var appearContext = new CleanupContext(queue, authority, application, [], true);
                 var appearEngine = new ApplicationCleanup(() => appearContext, [], [new("CurrentUser", "Registry64", appearScope, "key", null)]);
-                var selection = appearEngine.Scan(CancellationToken.None).Candidates.Where(item => item.Kind == "registryKey" || item.Target == install).Select(item => item.ItemId).ToArray();
+                var selected = appearEngine.Scan(CancellationToken.None).Candidates.Where(item => item.Kind == "registryKey" || item.Target == install).ToArray();
+                var selection = selected.Select(item => item.ItemId).ToArray();
                 var reviewPath = Path.Combine(root, "review-appear", "review.json");
                 reviews.Add(appearEngine.Preview(reviewPath, selection, true, true));
                 appearContext = appearContext with { Peers = [PeerAt(Path.Combine(installShort, "Shared Plugin"))] };
                 var applied = appearEngine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), Path.Combine(root, "review-appear", "journal.json"));
                 check(selection.Length == 2 && applied.Status == "needsReconciliation" && Snapshot(hive, appearKey) == appearBefore && File.ReadAllText(settings) == "fixture",
                     "A peer that appears through a short path after review stops cleanup before any registry or file deletion");
-                var again = false;
-                try { appearEngine.Preview(Path.Combine(root, "review-appear-again", "review.json"), selection, true, true); }
-                catch (InvalidDataException) { again = true; }
-                check(again && Snapshot(hive, appearKey) == appearBefore, "A fresh review with that peer installed refuses both the key and the folder");
+                check(selected.Length == 2 && selected.All(item => Refuse(appearEngine, "review-appear-again-" + item.Kind, item.ItemId) == Refusal + item.Target) && Snapshot(hive, appearKey) == appearBefore, "A fresh review with that peer installed refuses both the key and the folder");
 
                 var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
                 var windowsFolder = new[] { "Windows NT", "Windows Defender", "Windows Mail", "Windows Photo Viewer" }.Select(name => Path.Combine(programFiles, name)).FirstOrDefault(Directory.Exists);

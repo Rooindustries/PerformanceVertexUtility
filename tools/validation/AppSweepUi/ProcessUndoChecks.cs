@@ -14,7 +14,6 @@ static class ProcessUndoChecks
 {
     public static async Task RunAsync(Action<bool, string> check)
     {
-        await NativePolicyAsync(check);
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-process-undo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
@@ -185,12 +184,12 @@ static class ProcessUndoChecks
 
     public static async Task NativePolicyAsync(Action<bool, string> check)
     {
+        check(PolicyRootSecurity.MarkerKey.StartsWith(@"Software\RooIndustriesSweepFixture-", StringComparison.Ordinal), "The native policy undo check keeps its root markers under its run's own fixture key");
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-native-policy-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var fixtures = new List<Process>();
         var retry = App.Operations.RetryRestore;
         var failures = new List<string>();
-        string? secured = null;
         void Row(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
@@ -232,7 +231,6 @@ static class ProcessUndoChecks
             if (governed.PriorityClass != ProcessPriorityClass.RealTime) { Console.WriteLine("SKIP Realtime priority rows need an administrator token"); return; }
             var policyRoot = Path.Combine(root, "process-rules");
             Directory.CreateDirectory(policyRoot);
-            secured = policyRoot;
             PolicyRootSecurity.Secure(policyRoot);
             var store = new ProcessPolicyStore(policyRoot);
             var ruleId = Guid.NewGuid().ToString("N");
@@ -359,9 +357,9 @@ static class ProcessUndoChecks
 
             Host().Tick();
             var kept = Kept();
-            var scripts = AppContext.BaseDirectory;
-            while (!File.Exists(Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(scripts))!;
-            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
+            var scripts = new DirectoryInfo(AppContext.BaseDirectory);
+            while (!File.Exists(Path.Combine(scripts.FullName, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = scripts.Parent ?? throw new DirectoryNotFoundException("backend\\scripts\\Restore-ProcessProfileBackup.ps1 not found above " + AppContext.BaseDirectory);
+            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts.FullName, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
             App.Live.ProcessProfileRecovery = new(backup, "legacy");
             App.Live.Classification = new() { Processes = [new ProcessItem { Pid = legacy.Id, Name = "roo-industries-legacy-snapshot", Category = "backgroundApp", WorkingSetBytes = 1024 }] };
             var profiles = new PerformanceProfilesViewModel();
@@ -386,14 +384,6 @@ static class ProcessUndoChecks
             if (stuck.Length != 0) leftovers.Add(new TimeoutException("The PING fixtures" + stuck + " were still running 10 s after they were ended, so " + root + " was left"));
             else
                 try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
-            if (secured is not null)
-                try
-                {
-                    using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-                    markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured), false);
-                    markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured) + PolicyRootSecurity.ProtectedAtSuffix, false);
-                }
-                catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The native process policy undo checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
             if (leftovers.Count != 0) throw new AggregateException("Native process policy undo cleanup was not complete.", leftovers);
         }

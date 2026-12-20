@@ -73,13 +73,6 @@ static class ToolLauncherChecks
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
             foreach (var folder in new[] { cacheRoot, root })
                 try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); } catch (Exception error) { leftovers.Add(error); }
-            try
-            {
-                using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
-                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
-                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
-            }
-            catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The tool launcher checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("Tool launcher cleanup was not complete.", leftovers);
@@ -173,13 +166,6 @@ static class ToolLauncherChecks
         {
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT", oldRoot);
             try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch (Exception error) { leftovers.Add(error); }
-            try
-            {
-                using var markers = Registry.LocalMachine.OpenSubKey(RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey, true);
-                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot), false);
-                markers?.DeleteValue(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(cacheRoot) + RooIndustries.Optimizer.PolicyRootSecurity.ProtectedAtSuffix, false);
-            }
-            catch (Exception error) { leftovers.Add(error); }
             if (failure is not null && leftovers.Count != 0) throw new AggregateException("The plain error checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
         if (leftovers.Count != 0) throw new AggregateException("Plain error check cleanup was not complete.", leftovers);

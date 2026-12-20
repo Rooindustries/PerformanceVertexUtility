@@ -1,4 +1,6 @@
 ﻿param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,[Parameter(Mandatory)][string]$ExpectedVersion,[int]$HoldSeconds=4,[ValidateSet('A','B','C')][string[]]$Passes=@('A','B','C'))
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 . (Get-HarnessToolPath (Join-Path $Source 'tools\validation\Memory\Memory.Common.ps1'))
 $nonce=Initialize-HarnessInvocation 'app-tour' $OutRoot
