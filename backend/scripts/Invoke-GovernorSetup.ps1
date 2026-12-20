@@ -52,6 +52,13 @@ function Save-SetupFile([string]$Path,[string]$Text){
     try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
 }
 
+function Set-AdministratorsRecord([string]$Folder){
+    if(-not $script:SetupCommonLoaded){return}
+    if(-not (Test-Path -LiteralPath $Folder)){$null=New-Item -ItemType Directory -Path $Folder -Force}
+    Import-RooIndustriesTemporaryFile
+    [RooIndustries.Storage.Publication]::Record($Folder,[Security.Principal.SecurityIdentifier]::new([Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid,$null))
+}
+
 function Test-SetupTemporary($Item,$Created,$Text){
     $now=Get-Item -LiteralPath $Item -Force -ErrorAction SilentlyContinue
     if(-not $now -or $now.PSIsContainer -or $now.CreationTimeUtc -ne $Created){return $false}
@@ -322,7 +329,10 @@ function Test-GovernorRootMarker([string]$Root,[string]$Sid){
     if(-not $Root -or -not (Test-Path -LiteralPath $Root -PathType Container)){return $false}
     if($full -and $script:SetupCommonLoaded){
         $key=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' -ErrorAction SilentlyContinue
-        return $null -ne $key -and $key.GetValue((Get-RooIndustriesDataRootMarkerName $Root),$null,'DoNotExpandEnvironmentNames') -ceq $Sid
+        if($null -eq $key){return $false}
+        $name=Get-RooIndustriesDataRootMarkerName $Root
+        $value=$key.GetValue($name,$null,'DoNotExpandEnvironmentNames')
+        return $value -is [string] -and $value -ceq $Sid -and $key.GetValueKind($name) -eq 'String'
     }
     $marker=Get-RawRegistryValue 'HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots' ((Get-Item -LiteralPath $Root -Force).FullName.ToUpperInvariant())
     return $marker.present -and $marker.kind -eq 'REG_SZ' -and $marker.value -ceq $Sid
@@ -342,7 +352,7 @@ function Get-GovernorTasks {
             else {
                 $paused=$false;try {$paused=(Test-Path -LiteralPath (Join-Path $root 'governor.json')) -and [bool](Read-SetupJson (Join-Path $root 'governor.json')).paused} catch {$paused=$true}
                 $hasRules=@(Get-ChildItem -LiteralPath (Join-Path $root 'rules') -Filter '*.json' -File -ErrorAction SilentlyContinue).Count -gt 0
-                $enabled=$enabled -or (-not $paused -and $hasRules)
+                if($sid -eq $me -or $script:SchedulerOnly){$enabled=$enabled -or (-not $paused -and $hasRules)}
             }
             @{taskName=$task.taskName;taskPath=$task.taskPath;description=[string]$task.description;userSid=$sid;policyRoot=$root;enabled=$enabled;disabled=[bool]$task.disabled;trusted=(-not $problem)}
         } catch {Write-Log ('Ignoring a task that could not be read: '+$task.taskName+' ('+$_.Exception.Message+')')}
@@ -395,6 +405,7 @@ $script:RooIndustriesInstallRoot=$appRootPath
 if($full){
     $common=Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
     if(Test-Path -LiteralPath $common -PathType Leaf){. $common;$script:SetupCommonLoaded=$true;$localAppData=Get-RooIndustriesLocalAppData}else{$script:SchedulerOnly=$true;$localAppData=Get-UserLocalFolder $me;if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}}
+    if($script:SetupCommonLoaded -and $StatePath){Set-AdministratorsRecord (Split-Path $StatePath -Parent)}
 }else{
     $localAppData=Get-UserLocalFolder $me
     if(-not $localAppData){throw "The app could not use this Windows user's AppData folder settings."}
@@ -617,15 +628,21 @@ function Stop-Governor($Task){
         $state=if(Test-Path -LiteralPath $statePath){Read-SetupJson $statePath}else{$null}
         if(-not $state -or -not (Test-Alive $state.host $Task.userSid)){Write-Log ('Governor of Windows user '+$Task.userSid+' was not running');return [pscustomobject]@{wasRunning=$false;state=$state}}
         $request=[ordered]@{owner=[ordered]@{machine=[string]$state.owner.machine;userSid=[string]$state.owner.userSid};host=$state.host}
-        Save-SetupFile (Join-Path $Task.policyRoot 'stop.request') ($request|ConvertTo-Json -Depth 5)
-        $clock=[Diagnostics.Stopwatch]::StartNew()
-        while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
-        if(Test-Alive $state.host $Task.userSid){
-            $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=[int]$state.host.processId;created=$state.host.creationTimeFileTimeUtc;precision=1;image=[string]$state.host.executablePath}) 10000)[0]
-            if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
-            elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
+        $stopKey='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorStop'
+        try {
+            if(-not (Test-Path -LiteralPath $stopKey)){$null=New-Item -Path $stopKey -Force}
+            $null=New-ItemProperty -LiteralPath $stopKey -Name ([string]$Task.userSid) -Value ($request|ConvertTo-Json -Depth 5 -Compress) -PropertyType String -Force
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while((Test-Alive $state.host $Task.userSid) -and $clock.Elapsed.TotalSeconds -lt 30){Start-Sleep -Milliseconds 200}
+            if(Test-Alive $state.host $Task.userSid){
+                $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=[int]$state.host.processId;created=$state.host.creationTimeFileTimeUtc;precision=1;image=[string]$state.host.executablePath}) 10000)[0]
+                if($attempt.result -eq 'Stopped'){Write-Log ('Governor of Windows user '+$Task.userSid+' did not stop in time; ended it. Its apps keep the rule settings until they close or the governor starts again')}
+                elseif($attempt.result -ne 'Gone' -and (Test-Alive $state.host $Task.userSid)){if($attempt.failure){throw $attempt.failure};throw 'The governor did not stop and its process identity could not be confirmed for termination.'}
+            }
+            else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
+        } finally {
+            Remove-ItemProperty -LiteralPath $stopKey -Name ([string]$Task.userSid) -ErrorAction SilentlyContinue
         }
-        else {Write-Log ('Governor of Windows user '+$Task.userSid+' stopped and restored settings for '+$Task.policyRoot)}
         return [pscustomobject]@{wasRunning=$true;state=$state}
     }
     if(-not (Test-Path -LiteralPath $hostExe)){Write-Log ('No installed helper; ending task '+$Task.taskName);Stop-ScheduledTask -TaskName $Task.taskName -TaskPath $Task.taskPath -ErrorAction SilentlyContinue;return $null}
@@ -643,8 +660,6 @@ function Stop-Governor($Task){
 
 function Register-OtherGovernor($Record){
     $request=Join-Path $Record.policyRoot 'worker-request.json'
-    Invoke-Host 'policy-secure' $Record.policyRoot @{userSid=$Record.userSid}|Out-Null
-    Save-SetupFile $request (@{schemaVersion=1;repoRoot=$AppRoot;policyRoot=$Record.policyRoot;confirm=$true}|ConvertTo-Json)
     $settingsPath=Join-Path $Record.policyRoot 'governor.json'
     $paused=(Test-Path -LiteralPath $settingsPath) -and [bool](Read-SetupJson $settingsPath).paused
     . (Join-Path $AppRoot 'backend\scripts\BrandCompatibility.Common.ps1')
@@ -656,7 +671,25 @@ function Register-OtherGovernor($Record){
     $logon=New-ScheduledTaskTrigger -AtLogOn -User $Record.userSid
     $logon.Repetition=$clock.Repetition
     Register-ScheduledTask -TaskName $Record.taskName -TaskPath $Record.taskPath -Description $Record.description -Action $execute -Principal $principal -Settings $settings -Trigger @($logon,$clock) -Force|Out-Null
-    Write-Log ('Registered the governor of Windows user '+$Record.userSid+' again: enabled='+$settings.Enabled+' paused='+$paused)
+    Write-Log ('Registered the governor of Windows user '+$Record.userSid+
+        ' again: enabled='+$settings.Enabled+' paused='+$paused)
+    $problems=@()
+    if(-not (Test-Path -LiteralPath $request -PathType Leaf -ErrorAction SilentlyContinue)){
+        $problems+='worker-request.json is missing or inaccessible'
+    }
+    try {
+        if(-not (Test-GovernorRootMarker $Record.policyRoot $Record.userSid)){
+            $problems+='the protection record is missing, damaged or belongs to another account'
+        }
+    } catch {
+        $problems+='the protection record could not be checked: '+$_.Exception.Message
+    }
+    if($problems.Count){
+        Write-Log ('Governor resume incomplete for Windows user '+$Record.userSid+': '+($problems -join ' and ')+
+            '. Sign in to that account and open the app as an administrator to repair its rules.')
+        return $false
+    }
+    return $true
 }
 
 switch($Action){
@@ -697,6 +730,7 @@ switch($Action){
             }
         }
         $failures=0
+        $repairs=0
         try {
             $dataRoot=Get-RooIndustriesLocalDataRoot
             foreach($root in @(Join-Path $dataRoot 'process-rules')){
@@ -724,7 +758,7 @@ switch($Action){
                         Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
                     }
                 } elseif($record.taskName -and (Test-Path -LiteralPath $hostExe) -and ([IO.File]::ReadAllText($workerScript) -match "'Sync'")){
-                    Register-OtherGovernor $record
+                    if(-not (Register-OtherGovernor $record)){$repairs++}
                 } elseif($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){
                     Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null
                     Write-Log ('Re-enabled the governor task of another Windows user '+$record.userSid)
@@ -736,9 +770,11 @@ switch($Action){
             }
         }
         Update-TimerStartup 'timer-refresh-installed'
-        Write-Log ('Resumed '+$records.Count+' governor tasks with '+$failures+' failures')
+        $total=$failures+$repairs
+        Write-Log ('Resumed '+$records.Count+' governor tasks with '+$total+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
         Remove-Watchdog
+        if($repairs -gt 0){exit 2}
     }
     'Remove' {
         Remove-Watchdog

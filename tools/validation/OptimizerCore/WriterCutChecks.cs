@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.Optimizer;
+using RooIndustries.Storage;
 
 static class WriterCutChecks
 {
@@ -14,10 +15,32 @@ static class WriterCutChecks
     private const uint Continue = 0x00010002, NotHandled = 0x80010001;
     private const int ContextControl = 0x00100003, ContextSize = 0x4D0, FilePosition = 14;
     private static readonly byte[] Planted = Encoding.UTF8.GetBytes("another program's file");
+    private static readonly byte[] SetupMoveSeed = Encoding.UTF8.GetBytes("{\"generation\":2,\"check\":2}");
+    private const string SetupMoveName = "123456789.tmp";
+    private const string Displaced = "The replacement failed after displacing its target.";
+    private const string FirstSaveRefused = "The first save was refused before moving its temporary file.";
     private static readonly string[] Calls = ["NtWriteFile", "NtFlushBuffersFile", "NtSetInformationFile"];
 
     public static void Child(string path, bool bytes)
     {
+        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_SINGLE_WRITE") == "1")
+        {
+            Console.WriteLine("ready " + GetCurrentThreadId());
+            Console.ReadLine();
+            try
+            {
+                Write(path, 2, bytes);
+                Console.WriteLine("done");
+            }
+            catch (Exception error)
+            {
+                var messages = new List<string>();
+                for (var inner = error; inner is not null; inner = inner.InnerException) messages.Add(inner.Message);
+                Console.WriteLine("threw " + string.Join(" | ", messages).ReplaceLineEndings(" "));
+            }
+            Console.ReadLine();
+            return;
+        }
         Write(path, 1, bytes);
         Console.WriteLine("ready " + GetCurrentThreadId());
         Console.ReadLine();
@@ -34,6 +57,8 @@ static class WriterCutChecks
 
     public static void Run(Action<bool, string> check, string directory, string label, string scripts, string governor, bool setups)
     {
+        Directory.CreateDirectory(directory);
+        Publication.Record(directory, Publication.Classify(directory));
         var local = Path.Combine(Path.GetTempPath(), "roo-industries-cut-setup-" + Guid.NewGuid().ToString("N"));
         try { Run(check, directory, label, scripts, governor, setups, local); }
         finally { if (Directory.Exists(local)) Directory.Delete(local, true); }
@@ -44,8 +69,11 @@ static class WriterCutChecks
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var common = RooIndustriesPowerShellText.Literal(Path.Combine(scripts, "OperationState.Common.ps1"));
         var harness = RooIndustriesPowerShellText.Literal(Path.GetFullPath(Path.Combine(scripts, "..", "..", "LeanClientOptimizer.ps1")));
-        var extract = "[Management.Automation.Language.Parser]::ParseFile(" + harness + ",[ref]$null,[ref]$null).Find({param($a) "
-            + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Write-JsonFile'},$true).Extent.Text";
+        var extract = ". " + common + "; $ast=[Management.Automation.Language.Parser]::ParseFile("
+            + harness + ",[ref]$null,[ref]$null); $functions=$ast.FindAll({param($a) "
+            + "$a -is [Management.Automation.Language.FunctionDefinitionAst] -and "
+            + "$a.Name -in 'Register-DataRoot','Write-JsonFile'},$true); "
+            + ". ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine))); ";
         var method = "GetType('RooIndustriesProcessGovernor').GetMethod('WriteJsonFile',[Reflection.BindingFlags]'NonPublic,Static')";
         var alone = Path.Combine(local, "alone", "Invoke-GovernorSetup.ps1");
         var full = Path.Combine(local, "full", "Invoke-GovernorSetup.ps1");
@@ -54,7 +82,10 @@ static class WriterCutChecks
             Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
             File.Copy(Path.Combine(scripts, "Invoke-GovernorSetup.ps1"), copy);
         }
-        File.Copy(Path.Combine(scripts, "BrandCompatibility.Common.ps1"), Path.Combine(local, "full", "BrandCompatibility.Common.ps1"));
+        var publication = Path.Combine(scripts, "..", "native", "Storage", "RooIndustriesPublication.cs");
+        File.Copy(publication, Path.Combine(local, "full", Path.GetFileName(publication)));
+        const string brand = "BrandCompatibility.Common.ps1";
+        File.Copy(Path.Combine(scripts, brand), Path.Combine(local, "full", brand));
         var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
         Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
             "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
@@ -68,16 +99,22 @@ static class WriterCutChecks
             ("governor", path => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
                 "$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))"), null),
             ("pointer and manifest", path => new ProcessStartInfo(Environment.ProcessPath!) { ArgumentList = { "--cut-writer-child", path, "bytes" } }, parent),
-            ("harness", path => Script(shell, ". " + common + "; . ([scriptblock]::Create(" + extract + "))",
+            ("harness", path => Script(shell, extract
+                + "$DataRoot=" + RooIndustriesPowerShellText.Literal(Path.GetDirectoryName(path)!),
                 "Write-JsonFile @{generation=$n;check=$n} " + RooIndustriesPowerShellText.Literal(path)), parent),
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
+        var links = label is "NTFS" or "ReFS";
         var kinds = writers.ToList();
         if (setups)
             kinds.Add(("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
-                + path + ".tmp\" \"" + path + "\"& echo done& set /p end=\""),
-                path => { Seed(path, "{\"generation\":1,\"check\":1}"); File.WriteAllText(path + ".tmp", "{\"generation\":2,\"check\":2}"); }));
+                + SetupMoveTemporary(path) + "\" \"" + path + "\"& echo done& set /p end=\""),
+                path =>
+                {
+                    Seed(path, "{\"generation\":1,\"check\":1}");
+                    File.WriteAllBytes(SetupMoveTemporary(path), SetupMoveSeed);
+                }));
         var named = new List<(string Name, string Outcome)>();
         foreach (var (name, start, _) in writers.Take(3))
         {
@@ -99,6 +136,7 @@ static class WriterCutChecks
             var outcome = Saved(name, path);
             collisions.Add((name, kept && outcome == "new"));
             Console.WriteLine($"Collision {label} {name}: file at the temporary name {(planted is null ? "never planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
+            RemoveFixtureFile(planted, Planted);
         }
         var scores = new List<(string Name, int Lost, int Cuts, bool Published)>();
         foreach (var (name, start, seed) in kinds)
@@ -108,12 +146,27 @@ static class WriterCutChecks
             {
                 var path = Path.Combine(directory, name + "-" + at, "state.json");
                 seed?.Invoke(path);
-                var cut = Cut(start(path), at).Cut;
-                if (cut == "none") { Console.WriteLine($"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end"); break; }
+                var traced = Cut(start(path), at);
+                var cut = traced.Cut;
+                if (cut == "none")
+                {
+                    Console.WriteLine(
+                        $"Cut {label} {name} {at}: the write finished in {at - 1} calls, so the cuts end");
+                    if (name == "setup fallback move")
+                    {
+                        check(Saved(name, path) == "new" && !File.Exists(SetupMoveTemporary(path)),
+                            $"{label} {name}: the uncut move publishes generation 2 and leaves no source file");
+                        RemoveFixtureFile(SetupMoveTemporary(path), SetupMoveSeed);
+                    }
+                    CheckCutTemporary(check, directory, label, name, at, path, traced.Temporary, links, false);
+                    break;
+                }
                 var outcome = Saved(name, path);
-                (cuts, published) = (cuts + 1, published || cut == "rename");
+                (cuts, published) = (cuts + 1, published || cut is "rename" or "link");
                 if (outcome is not ("old" or "new")) lost++;
                 Console.WriteLine($"Cut {label} {name} {at}, before {cut}: {outcome}");
+                if (name == "setup fallback move") RemoveFixtureFile(SetupMoveTemporary(path), SetupMoveSeed);
+                CheckCutTemporary(check, directory, label, name, at, path, traced.Temporary, links, true);
             }
             published |= name == "setup fallback";
             var publish = name == "setup fallback" ? "its publish runs in cmd (setup fallback move)" : published ? "the publish was cut" : "the publish was never cut";
@@ -121,9 +174,11 @@ static class WriterCutChecks
             scores.Add((name, lost, cuts, published));
         }
         var races = new List<(string Name, string Order, bool Held)>();
-        var refusals = label == "NTFS" ? new[] { "extended rename refused with 50", "extended rename refused with 1" } : [];
+        var refusals = links ? new[] { "link refused with 50", "link refused with 1", "link refused with 87" }
+            : ["extended rename refused with 50", "extended rename refused with 1"];
+        var orders = new[] { "after", "before" }.Concat(links ? [] : new[] { "without the rename" }).Concat(refusals);
         foreach (var (name, start, seed) in writers)
-            foreach (var order in name == "setup fallback" ? new[] { "before" } : new[] { "after", "before", "without the rename" }.Concat(refusals))
+            foreach (var order in name == "setup fallback" ? new[] { "before" } : orders)
             {
                 var path = Path.Combine(directory, name + "-" + order.Replace(' ', '-'), "state.json");
                 seed?.Invoke(path);
@@ -135,12 +190,19 @@ static class WriterCutChecks
                     "after" => traced.Planted is not null,
                     "before" => traced.Cut.Contains("swapped in") || traced.Cut.Contains("blocked"),
                     "without the rename" => traced.Cut.StartsWith("rename refused, ") && (traced.Cut.Contains("swapped in") || traced.Cut.Contains("blocked")),
-                    _ => traced.Cut == "extended rename refused",
+                    _ => traced.Cut == (links ? "link refused" : "extended rename refused"),
                 };
-                var held = order is "after" || order.StartsWith("extended") ? kept && outcome == "new" : kept && outcome is "old" or "new";
+                var held = kept && (order switch
+                {
+                    "before" or "without the rename" => outcome is "old" or "new",
+                    "link refused with 87" => outcome == "old",
+                    _ when order.StartsWith("link") => outcome == "new",
+                    _ => outcome == "new",
+                });
                 races.Add((name, order, exercised && held));
                 Console.WriteLine($"Race {label} {name} {order}: {(exercised ? traced.Cut : "not exercised (" + traced.Cut + ")")}, file at the temporary name "
                     + $"{(traced.Planted is null ? "not planted" : kept ? "kept" : "changed or removed")}, saved file {outcome}");
+                RemoveFixtureFile(traced.Planted, Planted);
             }
         var bare = new List<(string Name, bool Saved)>();
         if (setups && label == "NTFS")
@@ -172,34 +234,47 @@ static class WriterCutChecks
                 "after" => $"{label}: a {name} writer leaves a file another program creates at its temporary name after the publish untouched",
                 "before" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name before the publish",
                 "without the rename" => $"{label}: a {name} writer never publishes or deletes a file another program swaps in at its temporary name when the volume refuses the rename by handle",
+                "link refused with 87" => $"{label}: a {name} writer keeps old bytes after {order}",
+                _ when order.StartsWith("link") => $"{label}: a {name} writer publishes new bytes after {order}",
                 _ => $"{label}: a {name} writer still publishes with the ordinary rename when the {order}",
             });
+        if (links)
+        {
+            var successFolder = Directory.CreateDirectory(
+                Path.Combine(directory, "disposition-info-ex-success")).FullName;
+            var successPath = Path.Combine(successFolder, "state.json");
+            var successTrace = Cut(writers[0].Start(successPath), 0, "link refused with 1");
+            var successOutcome = Saved("C#", successPath);
+            var successTemps = Directory.GetFiles(successFolder, "*.tmp").Length;
+            check(successTrace.Cut == "link refused" && successOutcome == "new" && successTemps == 0,
+                $"{label}: FileDispositionInfoEx success publishes new bytes and leaves no temporary file");
+
+            var refusalFolder = Directory.CreateDirectory(
+                Path.Combine(directory, "disposition-info-ex-refusal")).FullName;
+            var refusalPath = Path.Combine(refusalFolder, "state.json");
+            var refusalTrace = Cut(writers[0].Start(refusalPath), 0, "disposition refused");
+            var refusalOutcome = Saved("C#", refusalPath);
+            var refusalTemps = Directory.GetFiles(refusalFolder, "*.tmp").Length;
+            check(refusalTrace.Cut == "FileDispositionInfoEx refused" && refusalOutcome == "old" && refusalTemps == 0,
+                $"{label}: FileDispositionInfoEx refusal names the failure, keeps old bytes, and leaves no temp");
+        }
+        if (label == "NTFS") DisplacedTargetRows(check, shell, scripts, directory, local, method);
         foreach (var (name, saved) in bare)
             check(saved, $"{label}: {name} saves its record when given a bare file name");
         if (marked is not null)
             check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
         if (label == "NTFS") Mapped(check, shell, governor, method, directory);
+        if (label == "NTFS") ReadOnlyTarget(check, shell, governor, method, directory);
         if (setups && label == "NTFS") SetupMapped(check, suspend(alone), directory);
     }
 
-    private static void Mapped(Action<bool, string> check, string shell, string governor, string method, string directory)
+    private static void ReadOnlyTarget(Action<bool, string> check, string shell, string governor, string method, string directory)
     {
         var clock = new Stopwatch();
         ProcessStartInfo Writer(string path) => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
             "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
             + "catch{$e=$_.Exception.GetBaseException();[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8')+' '+$e.Message)}");
         void Row(Action<string> row) => ReplaceRaceChecks.InFolder(directory, "governor-mapped", folder => row(Path.Combine(folder, "state.json")));
-        Row(path =>
-        {
-            var outcome = Held(Writer(path), clock, () => ReplaceRaceChecks.Image(path, 300));
-            check(outcome == "done" && Outcome(path) == "new", $"NTFS: a governor writer waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}");
-        });
-        Row(path =>
-        {
-            var outcome = Held(Writer(path), clock, () => ReplaceRaceChecks.Image(path, 8000));
-            check(outcome?.Contains("0x80070005") == true && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, File.ReadAllBytes(Environment.ProcessPath!)),
-                $"NTFS: a governor writer that another process blocks past the wait with an image mapping fails with access denied after 5 seconds and keeps the previous file whole: {outcome} after {clock.ElapsedMilliseconds} ms");
-        });
         Row(path =>
         {
             try
@@ -222,7 +297,7 @@ static class WriterCutChecks
         {
             ReplaceRaceChecks.Holder? holder = null;
             var (moving, waiting) = (false, false);
-            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 60000), () =>
+            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 0, hold: true), () =>
             {
                 moving = Until(() => Moving(path), 120);
                 Thread.Sleep(500);
@@ -236,7 +311,7 @@ static class WriterCutChecks
         {
             ReplaceRaceChecks.Holder? holder = null;
             var moving = false;
-            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 60000), () =>
+            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 0, hold: true), () =>
             {
                 moving = Until(() => Moving(path), 120);
                 clock.Restart();
@@ -289,10 +364,291 @@ static class WriterCutChecks
         return true;
     }
 
+    private static void Mapped(Action<bool, string> check, string shell, string governor,
+        string method, string directory)
+    {
+        var clock = new Stopwatch();
+        ProcessStartInfo Writer(string path) => Script(shell,
+            "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
+            "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
+            + "catch{$e=$_.Exception.GetBaseException();"
+            + "[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8'))}");
+        foreach (var duration in new[] { 300, 8000 })
+            ReplaceRaceChecks.InFolder(directory, "governor-mapped", folder =>
+            {
+                var path = Path.Combine(folder, "state.json");
+                var start = Writer(path);
+                start.RedirectStandardInput = start.RedirectStandardOutput = true;
+                using var writer = Process.Start(start) ?? throw new InvalidOperationException("No governor writer.");
+                Exception? failure = null;
+                try
+                {
+                    string Read(string phase)
+                    {
+                        var reading = writer.StandardOutput.ReadLineAsync();
+                        if (reading.Wait(RooIndustriesJobChild.ChildDeadline) && reading.Result is { } line) return line;
+                        var exited = reading.IsCompleted;
+                        var missed = "Governor writer " + (exited ? "exited" : "did not report") + " before " + phase + " (" + RooIndustriesJobChild.Ended(writer, reading) + ")";
+                        throw exited ? new IOException(missed) : new TimeoutException(missed);
+                    }
+                    var ready = Read("ready");
+                    if (!ready.StartsWith("ready ", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Governor writer printed " + ready + " instead of ready (" + RooIndustriesJobChild.Ended(writer) + ").");
+                    string? outcome;
+                    var threadId = int.Parse(ready[6..]);
+                    using (var image = ReplaceRaceChecks.Image(path, duration, hold: true))
+                    {
+                        clock.Restart();
+                        writer.StandardInput.WriteLine();
+                        if (!SpinWait.SpinUntil(() =>
+                        {
+                            if (writer.HasExited || !Directory.EnumerateFiles(folder, "*.tmp").Any()) return false;
+                            writer.Refresh();
+                            using var thread = writer.Threads.Cast<ProcessThread>()
+                                .FirstOrDefault(t => t.Id == threadId);
+                            return thread is { ThreadState: System.Diagnostics.ThreadState.Wait,
+                                WaitReason: ThreadWaitReason.ExecutionDelay };
+                        }, 10000))
+                            throw new TimeoutException("Governor writer never reached the mapped-file retry (" + RooIndustriesJobChild.Ended(writer) + ").");
+                        image.Release();
+                        outcome = Read("the mapped-file result");
+                        clock.Stop();
+                        writer.StandardInput.Close();
+                    }
+                    if (duration == 300)
+                        check(outcome == "done" && Outcome(path) == "new",
+                            $"The governor saves once the image mapping closes: {outcome}");
+                    else
+                        check(outcome == "failed 0x80070005" && clock.Elapsed >= TimeSpan.FromSeconds(5)
+                            && File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(Environment.ProcessPath!))
+                            && !Directory.GetFiles(folder, "*.tmp").Any(),
+                            $"The governor keeps the mapped file after 5 seconds: {outcome} after {clock.Elapsed}");
+                }
+                catch (Exception error) { failure = error; throw; }
+                finally
+                {
+                    try
+                    {
+                        writer.StandardInput.Close();
+                        if (!writer.WaitForExit(10000))
+                        {
+                            writer.Kill();
+                            if (!writer.WaitForExit(5000)) throw new TimeoutException("Governor writer did not exit (" + RooIndustriesJobChild.Ended(writer) + ").");
+                        }
+                    }
+                    catch (Exception error) when (failure is not null) { throw new AggregateException("The governor writer check failed and its cleanup was not complete.", failure, error); }
+                }
+            });
+    }
+
+    private static void DisplacedTargetRows(Action<bool, string> check, string shell, string scripts,
+        string directory, string local, string method)
+    {
+        var hookedGovernor = BuildHookedGovernor(scripts, local);
+        var core = new Func<string, ProcessStartInfo>(path => new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            ArgumentList = { "--cut-writer-child", path },
+        });
+        var native = new Func<string, ProcessStartInfo>(path => GovernorSingleWriter(shell, hookedGovernor, method, path));
+        var coreResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
+            directory, "core", code, core, path => { Write(path, 2, false); return true; }, true)).ToArray();
+        var nativeResults = new[] { 1, 50, 87 }.Select(code => DisplacedFailure(
+            directory, "governor", code, native,
+            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0).Ended == "done", false)).ToArray();
+        var coreFirstSave = RefusedFirstSave(directory, "core", core, path => { Write(path, 2, false); return true; });
+        var nativeFirstSave = RefusedFirstSave(directory, "governor", native,
+            path => Cut(GovernorSingleWriter(shell, hookedGovernor, method, path), 0).Ended == "done");
+        var coreOk = coreResults.All(result => result);
+        var nativeOk = nativeResults.All(result => result);
+        var coreOld = TargetPresent(directory, "core", core);
+        var nativeOld = TargetPresent(directory, "governor", native);
+        check(coreOk, "NTFS: a displaced target keeps one copy for Core after rename errors 1, 50 and 87, then a later save publishes cleanly");
+        check(nativeOk, "NTFS: a displaced target keeps one copy for the governor after rename errors 1, 50 and 87, then a later save publishes cleanly");
+        check(coreOld, "NTFS: a displaced target that remains keeps its old bytes and Core removes its temporary copy");
+        check(nativeOld, "NTFS: a displaced target that remains keeps its old bytes and the governor removes its temporary copy");
+        check(coreFirstSave,
+            "NTFS: Core: A refused first save leaves no temporary copy and a same-path retry publishes");
+        check(nativeFirstSave,
+            "NTFS: Governor: A refused first save leaves no temporary copy and a same-path retry publishes");
+    }
+
+    private static bool DisplacedFailure(string directory, string writer, int error,
+        Func<string, ProcessStartInfo> start, Func<string, bool> retry, bool retiresTemporary)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory,
+            "displaced-" + writer + "-" + error)).FullName;
+        var path = Path.Combine(folder, "state.json");
+        var old = Encoding.UTF8.GetBytes("{\"generation\":1,\"check\":1}");
+        Seed(path, Encoding.UTF8.GetString(old));
+        try
+        {
+            var process = start(path);
+            process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "target-missing";
+            var trace = Cut(process, 0, "displaced " + error);
+            var temporary = Directory.GetFiles(folder, "*.tmp").SingleOrDefault();
+            var preserved = trace.Cut == "both renames refused" && Threw(trace.Ended) && Directory.Exists(path)
+                && !File.Exists(path) && File.Exists(path + ".displaced")
+                && File.ReadAllBytes(path + ".displaced").SequenceEqual(old)
+                && temporary is not null && Outcome(temporary) == "new";
+            if (!preserved) return false;
+            Directory.Delete(path);
+            var retried = retry(path);
+            var remaining = Directory.GetFiles(folder, "*.tmp");
+            var clean = retried && Outcome(path) == "new" && (retiresTemporary
+                ? remaining.Length == 0
+                : remaining.All(file => String.Equals(file, temporary, StringComparison.OrdinalIgnoreCase)));
+            if (temporary is not null && File.Exists(temporary)) File.Delete(temporary);
+            return clean;
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private static bool TargetPresent(string directory, string writer, Func<string, ProcessStartInfo> start)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory, "displaced-present-" + writer)).FullName;
+        var path = Path.Combine(folder, "state.json");
+        var old = Encoding.UTF8.GetBytes("{\"generation\":1,\"check\":1}");
+        Seed(path, Encoding.UTF8.GetString(old));
+        try
+        {
+            var process = start(path);
+            process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "target-present";
+            var trace = Cut(process, 0, "displaced 87");
+            return trace.Cut == "both renames refused" && Threw(trace.Ended, Displaced) && File.Exists(path)
+                && File.ReadAllBytes(path).SequenceEqual(old)
+                && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private static bool RefusedFirstSave(string directory, string writer,
+        Func<string, ProcessStartInfo> start, Func<string, bool> retry)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(directory, "first-save-" + writer)).FullName;
+        var path = Path.Combine(folder, "state.json");
+        try
+        {
+            var process = start(path);
+            process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
+            process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "first-save";
+            var trace = Cut(process, 0, "refused first save");
+            var refused = trace.Cut == "both renames refused" && Threw(trace.Ended, FirstSaveRefused) && !File.Exists(path)
+                && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
+            if (!refused) return false;
+            return retry(path) && Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    private static bool Threw(string? ended, string expected = "") =>
+        ended is not null && ended.StartsWith("threw ", StringComparison.Ordinal) && ended.Contains(expected, StringComparison.Ordinal);
+
+    private static ProcessStartInfo GovernorSingleWriter(string shell, string governor,
+        string method, string path)
+    {
+        var setup = "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor)
+            + ")." + method;
+        var write = "$null=$w.Invoke($null,@(@{generation=2;check=2},"
+            + RooIndustriesPowerShellText.Literal(path) + "))";
+        return SingleScript(shell, setup, write);
+    }
+
+    private static ProcessStartInfo SingleScript(string shell, string setup, string write)
+    {
+        var text = "$ErrorActionPreference='Stop'\n" + setup
+            + "\n[Console]::Out.WriteLine('ready '+[AppDomain]::GetCurrentThreadId())"
+            + "\n$null=[Console]::In.ReadLine()\ntry{" + write
+            + "\n[Console]::Out.WriteLine('done')}catch{$m=@();for($e=$_.Exception;$e;$e=$e.InnerException){$m+=$e.Message}"
+            + "\n[Console]::Out.WriteLine('threw '+(($m -join ' | ') -replace '\\r?\\n',' '))}\n$null=[Console]::In.ReadLine()";
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(text));
+        return new ProcessStartInfo(shell)
+        {
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded },
+        };
+    }
+
+    private static string BuildHookedGovernor(string scripts, string local)
+    {
+        var root = Path.GetFullPath(Path.Combine(scripts, "..", ".."));
+        var output = Path.Combine(local, "hooked-governor", "RooIndustriesProcessGovernor.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var compiler = Path.Combine(windows, @"Microsoft.NET\Framework64\v4.0.30319\csc.exe");
+        if (!File.Exists(compiler)) compiler = Path.Combine(windows, @"Microsoft.NET\Framework\v4.0.30319\csc.exe");
+        var publication = Path.Combine(root, "backend", "native", "Storage", "RooIndustriesPublication.cs");
+        var testPublication = Path.Combine(local, "hooked-governor", "RooIndustriesPublication.cs");
+        var source = File.ReadAllText(publication);
+        File.WriteAllText(testPublication, "#undef GOVERNOR_TEST_HOOKS" + Environment.NewLine + source,
+            new UTF8Encoding(false));
+        var start = new ProcessStartInfo(compiler)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var argument in new[]
+        {
+            "/nologo", "/optimize+", "/target:exe", "/platform:x64", "/define:GOVERNOR_TEST_HOOKS",
+            "/reference:System.Web.Extensions.dll", "/out:" + output,
+            Path.Combine(root, "backend", "native", "ProcessGovernor", "RooIndustriesProcessGovernor.cs"),
+            Path.Combine(root, "backend", "native", "Optimizer.Core", "ClaimSnapshot.cs"), testPublication,
+        }) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("The governor fixture compiler did not start.");
+        if (!process.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            throw new TimeoutException("The governor fixture compiler did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(process) + ").");
+        if (process.ExitCode != 0 || !File.Exists(output))
+            throw new InvalidOperationException("The governor fixture did not compile with its test hook.");
+        return output;
+    }
+
     private static void Seed(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, text);
+    }
+
+    private static void RemoveFixtureFile(string? path, byte[] expected)
+    {
+        if (path is not null && File.Exists(path)
+            && File.ReadAllBytes(path).SequenceEqual(expected)) File.Delete(path);
+    }
+
+    private static string SetupMoveTemporary(string path) => Path.Combine(Path.GetDirectoryName(path)!, SetupMoveName);
+
+    private static void CheckCutTemporary(Action<bool, string> check, string directory, string label, string name,
+        int at, string path, string? temporary, bool links, bool killed)
+    {
+        var row = Path.GetDirectoryName(path)!;
+        var files = Directory.Exists(row)
+            ? Directory.GetFiles(row, "*.tmp", SearchOption.AllDirectories)
+            : Array.Empty<string>();
+        if (files.Length == 0) return;
+        bool linkGated = name is "C#" or "PowerShell" or "governor"
+            or "pointer and manifest" or "harness" or "setup full";
+        bool mayRemain = killed && (name == "setup fallback" || linkGated && !links);
+        bool setupName = System.Text.RegularExpressions.Regex.IsMatch(
+            Path.GetFileName(temporary ?? ""), "^[0-9]+\\.tmp$");
+        bool productName = System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(temporary ?? ""),
+            "^[A-F0-9]{16}\\.[0-9a-f]{8}\\.tmp$");
+        bool exact = files.Length == 1 && temporary is not null
+            && string.Equals(Path.GetFullPath(files[0]), Path.GetFullPath(temporary),
+                StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetDirectoryName(Path.GetFullPath(temporary)), Path.GetFullPath(row),
+                StringComparison.OrdinalIgnoreCase)
+            && (name == "setup fallback" ? setupName : productName);
+        if (mayRemain && exact)
+        {
+            var relative = Path.GetRelativePath(directory, files[0]);
+            Console.WriteLine($"KNOWN LIMIT {label} {name} cut {at}: {files.Length} file(s): {relative}");
+            return;
+        }
+        check(false, $"{label} {name} cut {at}: only its exact non-delete-on-close temporary may remain");
+        foreach (var file in files)
+            Console.WriteLine("Unexpected cut temporary: " + Path.GetRelativePath(directory, file));
     }
 
     private static ProcessStartInfo Script(string shell, string setup, string write)
@@ -313,7 +669,7 @@ static class WriterCutChecks
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", setup, "-Action", "Suspend", "-AppRoot", app, "-StatePath", state })
             info.ArgumentList.Add(argument);
         using var run = RooIndustriesJobChild.Start(info);
-        run.Finish(120000, "Setup Suspend");
+        run.Finish(RooIndustriesJobChild.ChildDeadline, "Setup Suspend");
         var printed = run.Output;
         return (run.ExitCode, printed.Trim().Split('\n')[^1]);
     }
@@ -342,51 +698,64 @@ static class WriterCutChecks
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted) Cut(ProcessStartInfo start, int at, string mode = "")
+    private static (List<string> Labels, string Cut, string? Planted, string? Temporary, string? Ended) Cut(
+        ProcessStartInfo start, int at, string mode = "")
     {
         start.UseShellExecute = false;
         start.RedirectStandardInput = true;
         start.RedirectStandardOutput = true;
         using var child = Process.Start(start) ?? throw new InvalidOperationException("The writer did not start.");
         var attached = false;
+        Exception? failure = null;
         try
         {
-            var reading = child.StandardOutput.ReadLineAsync();
-            if (!reading.Wait(TimeSpan.FromSeconds(120))) throw new TimeoutException("The writer did not report ready within 120 seconds.");
-            var ready = reading.Result ?? throw new InvalidOperationException("The writer exited before its first write.");
-            if (!ready.StartsWith("ready ", StringComparison.Ordinal)) throw new InvalidOperationException("The writer printed: " + ready);
+            var ready = RooIndustriesJobChild.Line(child, "The writer", "ready ");
             var writer = int.Parse(ready[6..]);
             var done = new ManualResetEventSlim();
+            string? ended = null;
             var output = child.StandardOutput;
             new Thread(() =>
             {
-                try { while (output.ReadLine() is { } line) if (line == "done") done.Set(); }
+                try
+                {
+                    while (output.ReadLine() is { } line)
+                        if (line == "done" || line.StartsWith("threw ", StringComparison.Ordinal)) { ended = line; done.Set(); }
+                }
                 catch (Exception error) when (error is ObjectDisposedException or IOException) { }
             }) { IsBackground = true }.Start();
             if (!DebugActiveProcess(child.Id)) throw new Win32Exception();
             attached = true;
-            return Trace(child, writer, done, at, mode);
+            var (labels, cut, planted, temporary) = Trace(child, writer, done, at, mode);
+            return (labels, cut, planted, temporary, done.IsSet ? ended : null);
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            if (!child.HasExited)
+            try
             {
-                if (attached) DebugActiveProcessStop(child.Id);
-                child.Kill();
+                if (!child.HasExited)
+                {
+                    if (attached) DebugActiveProcessStop(child.Id);
+                    child.Kill();
+                }
+                if (!child.WaitForExit(TimeSpan.FromSeconds(30))) throw new TimeoutException("The writer was still running 30 s after it was ended (pid " + child.Id + ").");
+
             }
-            child.WaitForExit(TimeSpan.FromSeconds(30));
+            catch (Exception error) when (failure is not null) { throw new AggregateException("The writer cut check failed and its cleanup was not complete.", failure, error); }
         }
     }
 
-    private static (List<string> Labels, string Cut, string? Planted) Trace(Process child, int writer, ManualResetEventSlim done, int at, string mode)
+    private static (List<string> Labels, string Cut, string? Planted, string? Temporary) Trace(
+        Process child, int writer, ManualResetEventSlim done, int at, string mode)
     {
         var ntdll = NativeLibrary.Load("ntdll.dll");
-        var calls = mode == "" ? Calls : mode == "plant" ? Calls.Append("NtCreateFile")
+        var calls = mode is "" or "plant" ? Calls.Append("NtCreateFile")
             : Calls.Concat(["NtCreateFile", "NtOpenFile"]).Concat(mode == "before" ? ["NtCreateUserProcess"] : []);
         var (refused, skip) = (false, false);
         var traps = calls.ToDictionary(call => (long)NativeLibrary.GetExport(ntdll, call), call => (Name: call, Original: (byte)0));
         string? planted = null, temporary = null;
         var (wrote, raced, returning, returnOriginal) = (false, "never raced", 0L, (byte)0);
+        var forcedRenames = 0;
         void Swap()
         {
             if (planted is not null) return;
@@ -415,7 +784,17 @@ static class WriterCutChecks
             while (true)
             {
                 if (DateTime.UtcNow > deadline) throw new TimeoutException("The writer did not finish within 120 seconds.");
-                if (done.IsSet && !killed) { killed = true; TerminateProcess(child.Handle, 1); }
+                if (done.IsSet && !killed)
+                {
+                    if (mode == "after" && labels.Contains("link") && temporary != null && !File.Exists(temporary))
+                    {
+                        using var replacement = File.Open(temporary, FileMode.CreateNew, FileAccess.Write);
+                        replacement.Write(Planted);
+                        (planted, raced) = (temporary, "planted after the link closed");
+                    }
+                    killed = true;
+                    TerminateProcess(child.Handle, 1);
+                }
                 if (!WaitForDebugEvent(debugEvent, 100)) continue;
                 var code = BitConverter.ToInt32(debugEvent, 0);
                 var process = BitConverter.ToInt32(debugEvent, 4);
@@ -426,7 +805,7 @@ static class WriterCutChecks
                 if (code == ExitProcessEvent)
                 {
                     ContinueDebugEvent(process, thread, Continue);
-                    return (labels, mode is "" or "plant" ? cut : raced, planted);
+                    return (labels, mode is "" or "plant" ? cut : raced, planted, temporary);
                 }
                 if (code == ExceptionEvent)
                 {
@@ -482,16 +861,44 @@ static class WriterCutChecks
                                     returnOriginal = original[0];
                                     Poke(child.Handle, returning, 0xCC);
                                 }
-                                var refusal = mode.StartsWith("extended") && labels[^1] == "rename" && raced == "never raced" && InfoClass(child.Handle, stack) == 65;
-                                if (refusal || mode == "without the rename" && labels[^1] == "rename" && planted is null)
+                                var infoClass = InfoClass(child.Handle, stack);
+                                var displaced = mode.StartsWith("displaced ", StringComparison.Ordinal);
+                                var firstSave = mode == "refused first save";
+                                var displacedRefusal = displaced && forcedRenames < 2
+                                    && labels[^1] == "rename" && (infoClass == 65 || infoClass == 10);
+                                var firstSaveRefusal = firstSave && forcedRenames < 2
+                                    && labels[^1] == "rename" && (infoClass == 65 || infoClass == 10);
+                                var refusal = (mode.StartsWith("extended") && labels[^1] == "rename"
+                                    && raced == "never raced" && infoClass == 65) || displacedRefusal
+                                    || firstSaveRefusal;
+                                var linkFailure = (mode.StartsWith("link") || mode == "disposition refused"
+                                    || displaced && forcedRenames == 0 || firstSave) && labels[^1] == "link";
+                                var dispositionFailure = mode == "disposition refused" && infoClass == 64;
+                                if (linkFailure || refusal || dispositionFailure || mode == "without the rename"
+                                    && labels[^1] == "rename" && planted is null)
                                 {
                                     var back = new byte[8];
                                     if (!ReadProcessMemory(child.Handle, (IntPtr)stack, back, 8, out _)) throw new Win32Exception();
                                     Marshal.WriteInt64(context, 0xF8, BitConverter.ToInt64(back));
                                     Marshal.WriteInt64(context, 0x98, stack + 8);
-                                    Marshal.WriteInt64(context, 0x78, !refusal ? 0xC000000D : mode.EndsWith(" 50") ? 0xC00000BB : 0xC0000010);
+                                    var rejection = dispositionFailure ? 0xC000000D
+                                        : linkFailure ? (displaced || firstSave || mode.EndsWith(" 50") ? 0xC00000BB
+                                            : mode.EndsWith(" 87") ? 0xC000000D : 0xC0000010)
+                                        : mode.EndsWith(" 50") ? 0xC00000BB
+                                        : mode.EndsWith(" 1") ? 0xC0000010 : 0xC000000D;
+                                    Marshal.WriteInt64(context, 0x78, rejection);
                                     if (!SetThreadContext(handle, context)) throw new Win32Exception();
-                                    (refused, raced, skip) = (!refusal, refusal ? "extended rename refused" : "rename refused", true);
+                                    refused = !refusal && !linkFailure && !dispositionFailure;
+                                    if (displacedRefusal || firstSaveRefusal)
+                                    {
+                                        forcedRenames++;
+                                        raced = forcedRenames == 2
+                                            ? "both renames refused" : "extended rename refused";
+                                    }
+                                    else raced = dispositionFailure ? "FileDispositionInfoEx refused"
+                                        : linkFailure ? "link refused"
+                                        : refusal ? "extended rename refused" : "rename refused";
+                                    skip = true;
                                 }
                                 else if (labels.Count == at) { cut = labels[^1]; killed = true; TerminateProcess(child.Handle, 1); }
                                 else if (labels[^1] == "write" && WritesDone(child.Handle, stack)) finished = true;
@@ -537,6 +944,7 @@ static class WriterCutChecks
         {
             4 => "set-times",
             10 or 65 => "rename",
+            72 => "link",
             13 or 64 => "delete",
             var other => "set-info-" + other,
         };

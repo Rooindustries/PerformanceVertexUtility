@@ -15,8 +15,9 @@ internal readonly record struct HandleInfo(FileAttributes Attributes, long Lengt
 
 internal static class NativeFiles
 {
-    private const uint ReadData = 0x1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000, ReadControl = 0x20000, Synchronize = 0x100000, GenericRead = 0x80000000;
-    private const uint ShareAll = 0x7, OpenExisting = 3;
+    private const uint ReadData = 0x1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000, ReadControl = 0x20000, Synchronize = 0x100000, GenericRead = 0x80000000, GenericWrite = 0x40000000;
+    private const uint ShareAll = 0x7, CreateNew = 1, OpenExisting = 3;
+    private const int FileExists = 80;
     private const int DeletePending = unchecked((int)0xC0000056);
     private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, NoRecallAnonymous = 0x00100000;
     public const FileAttributes Placeholder = (FileAttributes)(0x1000 | 0x40000 | 0x400000);
@@ -64,6 +65,7 @@ internal static class NativeFiles
 #if GOVERNOR_TEST_HOOKS
     public static uint? Names(string path)
     {
+        using var publication = new RooIndustries.Storage.Publication(path);
         var flags = BackupSemantics | OpenReparsePoint;
         using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, flags, IntPtr.Zero);
         if (!handle.IsInvalid) return Info(handle).Links;
@@ -71,6 +73,31 @@ internal static class NativeFiles
     }
 
 #endif
+    public static FileStream OpenOrCreate(string path, FileAccess access, FileShare share, out bool created)
+    {
+        var rights = (access.HasFlag(FileAccess.Read) ? GenericRead : 0) | (access.HasFlag(FileAccess.Write) ? GenericWrite : 0);
+        var handle = CreateFile(Extended(path), rights | Delete, (uint)share, IntPtr.Zero, CreateNew, 0, IntPtr.Zero);
+        var error = Marshal.GetLastWin32Error();
+        created = !handle.IsInvalid;
+        if (!created && error == FileExists)
+        {
+            handle.Dispose();
+            handle = CreateFile(Extended(path), rights, (uint)share, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            error = Marshal.GetLastWin32Error();
+        }
+        if (!handle.IsInvalid) return new FileStream(handle, access, 0);
+        handle.Dispose();
+        throw Fail(error, path);
+    }
+
+    public static bool OpenedAt(FileStream file, bool created, string expected)
+    {
+        var at = false;
+        try { at = RooIndustries.Storage.Publication.OpenedAt(file.SafeFileHandle, expected); }
+        finally { if (!at && created) DeleteHandle(file.SafeFileHandle); }
+        return at;
+    }
+
     public static SafeFileHandle OpenDirectory(string path, bool forDelete = false)
         => Open(path, ReadAttributes | ReadControl | Synchronize | 0x1 | (forDelete ? Delete | WriteAttributes : 0), ShareAll, BackupSemantics | OpenReparsePoint);
 
@@ -123,13 +150,7 @@ internal static class NativeFiles
         return id.IndexOfAnyExcept((byte)0) < 0 || id.IndexOfAnyExcept((byte)0xFF) < 0 ? null : Convert.ToHexString(information);
     }
 
-    public static string? FinalPath(SafeFileHandle handle, uint flags = 0)
-    {
-        var buffer = new StringBuilder(1024);
-        var length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, flags);
-        if (length >= buffer.Capacity) { buffer = new StringBuilder((int)length + 1); length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, flags); }
-        return length == 0 || length >= buffer.Capacity ? null : buffer.ToString();
-    }
+    public static string? FinalPath(SafeFileHandle handle, uint flags = 0) => RooIndustries.Storage.Publication.FinalPath(handle, flags);
 
     public static bool Inside(string? path, string folder)
         => path is not null && path.Length > folder.Length + 1 && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && path[folder.Length] == Path.DirectorySeparatorChar;
@@ -245,6 +266,7 @@ internal static class NativeFiles
 
     public static FileStream OpenLock(string path)
     {
+        using var publication = new RooIndustries.Storage.Publication(path);
         using var directory = OpenDirectory(Path.GetDirectoryName(path)!);
         var directoryInfo = Info(directory);
         if (directoryInfo.IsLink || !directoryInfo.IsDirectory) throw new UnauthorizedAccessException("The folder for " + Path.GetFileName(path) + " is a link, so it is not trusted.");
@@ -452,8 +474,6 @@ internal static class NativeFiles
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandle information);
-    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
     [DllImport("kernel32.dll", EntryPoint = "QueryDosDeviceW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint QueryDosDevice(string name, StringBuilder target, uint length);
     [DllImport("kernel32.dll")]

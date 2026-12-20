@@ -19,8 +19,8 @@ static class PriorityChecks
 
     static Process Child(Process parent)
     {
-        var until = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < until)
+        var clock = Stopwatch.StartNew();
+        while (true)
         {
             foreach (var candidate in Process.GetProcessesByName("PING"))
             {
@@ -28,14 +28,14 @@ static class PriorityChecks
                 if (NtQueryInformationProcess(candidate.Handle, 0, ref information, Marshal.SizeOf<ProcessBasicInformation>(), out _) == 0 && information.InheritedFromUniqueProcessId.ToInt64() == parent.Id) return candidate;
                 candidate.Dispose();
             }
+            if (parent.HasExited || clock.ElapsedMilliseconds > RooIndustriesJobChild.ChildDeadline) throw new TimeoutException("The fixture child did not start (" + RooIndustriesJobChild.Ended(parent) + ")");
             Thread.Sleep(100);
         }
-        throw new TimeoutException("The fixture child did not start.");
     }
 
     static void Stop(Process process)
     {
-        try { if (!process.HasExited) { process.Kill(true); process.WaitForExit(); } }
+        try { if (!process.HasExited) { process.Kill(true); if (!process.WaitForExit(10000)) throw new TimeoutException("The fixture process " + process.Id + " was still running 10 s after it was ended"); } }
         catch (InvalidOperationException) { }
     }
 

@@ -66,19 +66,23 @@ public sealed partial class OptimizerService
         return changed;
     }
 
-    public Task<LaunchProfileEntry[]> ReadLaunchProfilesAsync() => Task.Run(() => ProfileRoots().Select(root =>
-    {
-        try { return ReadLaunchProfile(root); }
-        catch (Exception) { return null; }
-    }).OfType<LaunchProfileEntry>().ToArray());
-
-    public void RequireNoLaunchProfile(ProtectedSessionPreview plan)
+    private IEnumerable<LaunchProfileEntry> LaunchProfiles()
     {
         foreach (var root in ProfileRoots())
         {
             LaunchProfileEntry entry;
             try { entry = ReadLaunchProfile(root); }
-            catch (Exception) { continue; }
+            catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException or FileNotFoundException or DirectoryNotFoundException) { continue; }
+            yield return entry;
+        }
+    }
+
+    public Task<LaunchProfileEntry[]> ReadLaunchProfilesAsync() => Task.Run(() => LaunchProfiles().ToArray());
+
+    public void RequireNoLaunchProfile(ProtectedSessionPreview plan)
+    {
+        foreach (var entry in LaunchProfiles())
+        {
             if (entry.Profile.Enabled && (string.Equals(entry.Saved.Launcher.ExecutablePath, plan.Launcher.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(Path.GetFileName(entry.Saved.GamePath), Path.GetFileName(plan.GamePath), StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Saved launch settings already use " + entry.Title + ". Turn them off first.");
@@ -139,8 +143,7 @@ public sealed partial class OptimizerService
     {
         // Listing directly tells a missing folder (none saved) from one that can't be read; Directory.Exists says false for both.
         string[] roots;
-        try { roots = Directory.GetDirectories(_storage, "launch-profile-*"); }
-        catch (DirectoryNotFoundException) { return SavedLaunchSettings.None; }
+        try { roots = ProfileRoots(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return SavedLaunchSettings.Unknown; }
         var unknown = false;
         foreach (var root in roots)
@@ -238,10 +241,14 @@ public sealed partial class OptimizerService
             throw new InvalidDataException("These saved launch settings are damaged.");
         var saved = OperationFiles.Read<ProtectedSessionPreview>(Path.Combine(root, "reviewed-preview.json"), profile.ReviewHash);
         var state = Path.Combine(root, "state.json");
-        return new(root, profile, saved, File.Exists(state) ? OperationFiles.Read<LaunchProfileState>(state) : null);
+        return new(root, profile, saved, OperationFiles.ReadIfPresent<LaunchProfileState>(state));
     }
 
-    private string[] ProfileRoots() => Directory.Exists(_storage) ? Directory.GetDirectories(_storage, "launch-profile-*") : [];
+    private string[] ProfileRoots()
+    {
+        try { return Directory.GetDirectories(_storage, "launch-profile-*"); }
+        catch (DirectoryNotFoundException) { return []; }
+    }
 
     private async Task<bool> RearmAsync(string root)
     {
@@ -317,7 +324,7 @@ public sealed partial class OptimizerService
     private static bool Live(string? sessionRoot)
     {
         try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot).HostRunning == true; }
-        catch (Exception) { return false; }
+        catch (Exception error) when (error is not OperationStillFinishingException) { return false; }
     }
 
     private static bool Running(RunningProcess identity)

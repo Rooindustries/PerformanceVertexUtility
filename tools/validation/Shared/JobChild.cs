@@ -8,6 +8,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 public sealed class RooIndustriesJobChild : IDisposable
 {
@@ -46,6 +47,29 @@ public sealed class RooIndustriesJobChild : IDisposable
             if (!QueryInformationJobObject(job, 1, out info, (uint)Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "The child job could not be read.");
             return info.ActiveProcesses != 0;
+        }
+    }
+
+    public HashSet<int> GetProcessIds()
+    {
+        return GetProcessIds(job);
+    }
+
+    internal static HashSet<int> GetProcessIds(IntPtr job)
+    {
+        for (int capacity = 32; ; capacity = checked(capacity * 2))
+        {
+            var data = new byte[checked(8 + capacity * IntPtr.Size)];
+            if (!QueryInformationJobObject(job, 3, data, data.Length, IntPtr.Zero))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (error == 234) continue;
+                throw new Win32Exception(error);
+            }
+            var members = new HashSet<int>();
+            int count = BitConverter.ToInt32(data, 4);
+            for (int i = 0; i < count; i++) members.Add(BitConverter.ToInt32(data, 8 + i * IntPtr.Size));
+            return members;
         }
     }
 
@@ -224,9 +248,10 @@ public sealed class RooIndustriesJobChild : IDisposable
     public string ReadLine(int milliseconds, string label)
     {
         Stopwatch clock = Stopwatch.StartNew();
+        Stopwatch exited = null;
         while (true)
         {
-            bool ended = output.Ended;
+            bool ended = output.Ended || exited != null && exited.ElapsedMilliseconds > 1000;
             string text = output.Text();
             string rest = text.Length > consumed ? text.Substring(consumed) : "";
             int end = rest.IndexOf('\n');
@@ -237,10 +262,48 @@ public sealed class RooIndustriesJobChild : IDisposable
                 consumed = text.Length;
                 return rest.Length == 0 ? null : rest;
             }
+            if (exited == null && HasExited) exited = Stopwatch.StartNew();
             if (clock.ElapsedMilliseconds > milliseconds) Stop(label + " printed no line within " + milliseconds / 1000 + " s");
             Thread.Sleep(20);
         }
     }
+
+    public const int ChildDeadline = 180000;
+
+#if NETCOREAPP
+    public static bool Reached(WaitHandle ready, Process child)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!ready.WaitOne(50))
+            if (child.HasExited || clock.ElapsedMilliseconds > ChildDeadline) return false;
+        return !child.HasExited;
+    }
+
+    public static string Line(Process child, string label, string expected)
+    {
+        var line = child.StandardOutput.ReadLineAsync();
+        var clock = Stopwatch.StartNew();
+        while (!line.Wait(50) && !child.HasExited && clock.ElapsedMilliseconds < ChildDeadline) { }
+        var reported = line.Wait(1000);
+        if (reported && line.Result is { } said && (expected.EndsWith(' ') ? said.StartsWith(expected, StringComparison.Ordinal) : said == expected)) return said;
+        var running = !reported && !child.HasExited;
+        var missed = label + (running ? " did not print " + expected.Trim() + " within " + ChildDeadline / 1000 + " s" : !reported ? " exited before it printed " + expected.Trim() : line.Result is null ? " closed its output before it printed " + expected.Trim() : " printed something other than " + expected.Trim()) + " (" + Ended(child, line) + ").";
+        throw running ? new TimeoutException(missed) : new InvalidOperationException(missed);
+    }
+
+    public static string Ended(Process child, Task<string?>? line = null)
+    {
+        var running = !child.HasExited;
+        if (running) child.Kill(true);
+        var exited = child.WaitForExit(10000);
+        ProcessStartInfo? start;
+        try { start = child.StartInfo; } catch (InvalidOperationException) { start = null; }
+        var output = (line ?? Task.FromResult<string?>(null)).ContinueWith(read => read.Result + " " + (start?.RedirectStandardOutput == true ? child.StandardOutput.ReadToEnd() : ""), TaskScheduler.Default);
+        var error = start?.RedirectStandardError == true ? child.StandardError.ReadToEndAsync() : Task.FromResult("");
+        var said = Task.WaitAll([output, error], 10000) ? (output.Result + " " + error.Result).Trim() : "its output stayed open for 10 s";
+        return (!exited ? "still running 10 s after it was ended" : (running ? "ended while still running, exit " : "exit ") + child.ExitCode) + ": " + said;
+    }
+#endif
 
     public string ReadFailure { get { return output.Failure ?? error.Failure; } }
 
@@ -254,6 +317,26 @@ public sealed class RooIndustriesJobChild : IDisposable
         }
         if (ReadFailure != null) throw new IOException("The child's output could not be read in full: " + ReadFailure);
         return true;
+    }
+
+    public void InterruptConsoles(string helper)
+    {
+        if (!Running) return;
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(helper));
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        using (var sender = Start(start))
+        {
+            sender.Release();
+            IntPtr query;
+            if (!DuplicateHandle(new IntPtr(-1), job, sender.Process.Handle, out query, 4, false, 0))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The console helper could not query the suite job.");
+            sender.Input.WriteLine(query.ToInt64());
+            sender.Input.Close();
+            if (!sender.TryFinish(ChildDeadline)) throw new TimeoutException("The console helper did not finish in " + ChildDeadline / 1000 + " seconds: " + (sender.Output + " " + sender.Error).Trim());
+
+            if (sender.ExitCode != 0) throw new IOException("The console helper failed: " + sender.Error);
+        }
     }
 
     public void Release()
@@ -612,6 +695,8 @@ public sealed class RooIndustriesJobChild : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits value, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting value, uint size, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool QueryInformationJobObject(IntPtr job, int kind, byte[] data, int size, IntPtr returned);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateJobObject(IntPtr job, uint code);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr CreateNamedPipeW(string name, uint openMode, uint pipeMode, uint instances, uint outSize, uint inSize, uint timeout, IntPtr attributes);
@@ -625,4 +710,52 @@ public sealed class RooIndustriesJobChild : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CancelIoEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle, IntPtr overlapped);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+}
+
+public static class SuiteConsoles
+{
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(int id);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern int GetConsoleProcessList(int[] ids, int count);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GenerateConsoleCtrlEvent(int kind, int group);
+
+    public static void Interrupt(IntPtr job)
+    {
+        int self = Process.GetCurrentProcess().Id;
+        var sent = new HashSet<int>();
+        var failures = new List<string>();
+        if (!FreeConsole()) throw new Win32Exception();
+        foreach (int id in RooIndustriesJobChild.GetProcessIds(job))
+        {
+            if (sent.Contains(id)) continue;
+            if (!AttachConsole(id))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (error != 6 && error != 87) failures.Add(id + ": " + new Win32Exception(error).Message);
+                continue;
+            }
+            try
+            {
+                if (!SetConsoleCtrlHandler(IntPtr.Zero, true)) throw new Win32Exception();
+                int[] ids = new int[16];
+                int count;
+                while ((count = GetConsoleProcessList(ids, ids.Length)) > ids.Length) ids = new int[count];
+                if (count == 0) throw new Win32Exception();
+                var attached = new HashSet<int>(new ArraySegment<int>(ids, 0, count));
+                attached.Remove(self);
+                if (attached.Count == 0 || attached.Overlaps(sent)) continue;
+                if (!attached.IsSubsetOf(RooIndustriesJobChild.GetProcessIds(job)))
+                {
+                    failures.Add(id + ": the console includes a process outside the suite job");
+                    continue;
+                }
+                if (!GenerateConsoleCtrlEvent(0, 0)) throw new Win32Exception();
+                sent.UnionWith(attached);
+            }
+            catch (Win32Exception error) { failures.Add(id + ": " + error.Message); }
+            finally { if (!FreeConsole()) throw new Win32Exception(); }
+        }
+        if (failures.Count != 0) throw new InvalidOperationException(String.Join("; ", failures));
+    }
 }

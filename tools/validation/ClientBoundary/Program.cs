@@ -15,6 +15,7 @@ if (args is [var hostDll, var hostAction, "-"] && Path.GetFileName(hostDll) == "
 if (Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly()?.Location) == "Optimizer.Host.dll") { await HostFixture.Run(args); return; }
 if (args is [_, "--game-session-display"]) { GameSessionChecks.Display(); return; }
 if (args is [var presetRepo, "--launch-presets"]) { LaunchPresetChecks.Run(presetRepo); return; }
+if (args is [_, "--launch-preset-session" or "--game-sessions" or "--launch-profiles" or "--session-recovery" or "--cleanup-failure" or "--recovery-completion" or "--launch-profile-cleanup-fault" or "--launch-profile-setup-fault" or "--launch-profile-readiness-fault" or "--launch-profile-same-name"] && !RooIndustries.Optimizer.PolicyRootSecurity.MarkerKey.Contains("Fixture-", StringComparison.Ordinal)) throw new InvalidOperationException("Run the game-session checks through Test-GameSessionClient.ps1, which gives them their own marker key.");
 if (args is [var presetSessionRepo, "--launch-preset-session"]) { await LaunchProfileChecks.Presets(presetSessionRepo); return; }
 if (args is [var gameRepo, "--game-sessions"]) { await GameSessionChecks.Run(gameRepo); return; }
 if (args is [var profileRepo, "--launch-profiles" or "--session-recovery"]) { await LaunchProfileChecks.Run(profileRepo, args[1] == "--session-recovery"); return; }
@@ -59,6 +60,8 @@ try
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "samples"));
     Directory.CreateDirectory(Path.Combine(fixture, "backend", "profiles"));
     File.Copy(Path.Combine(repo, "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
+    const string publication = "RooIndustriesPublication.cs";
+    File.Copy(Path.Combine(repo, "backend", "native", "Storage", publication), Path.Combine(scripts, publication));
     foreach (var name in new[] { "Invoke-UninstallCleanupApplyPackage.ps1", "Restore-UninstallCleanupExecution.ps1", "UninstallCleanup.Common.ps1", "BrandCompatibility.Common.ps1", "UninstallOutcome.Common.ps1", "BulkUninstall.Common.ps1", "OperationState.Common.ps1", "AppxInventory.Common.ps1", "ProcessProfile.Common.ps1", "GovernorOwnership.Common.ps1", "Restore-StutterOptimization.ps1", "StutterOptimization.Common.ps1", "FullLanguage.Common.ps1" })
         File.Copy(Path.Combine(repo, "backend", "scripts", name), Path.Combine(scripts, name));
     File.WriteAllText(Path.Combine(scripts, "Invoke-CleanupExclusions.ps1"), "param([string]$Action,[string[]]$FileTarget)\n'{\"schemaVersion\":1,\"status\":\"completed\",\"data\":{\"allowed\":true}}'\n");
@@ -190,16 +193,20 @@ try
     var sleeperStart = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true };
     foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30" }) sleeperStart.ArgumentList.Add(argument);
     using var sleeper = Process.Start(sleeperStart)!;
+    Exception? ticketFailure = null;
     try
     {
         savedCpu.Preview.Identity.ProcessId = sleeper.Id;
         savedCpu.Preview.Identity.CreationTimeFileTimeUtc = sleeper.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();
         SaveCpu();
-        sleeper.Kill();
-        await sleeper.WaitForExitAsync();
-        Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     }
-    finally { if (!sleeper.HasExited) { sleeper.Kill(); await sleeper.WaitForExitAsync(); } }
+    catch (Exception error) { ticketFailure = error; throw; }
+    finally
+    {
+        try { sleeper.Kill(); if (!sleeper.WaitForExit(10000)) throw new TimeoutException("The CPU ticket process did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(sleeper) + ")"); }
+        catch (Exception error) when (ticketFailure is not null) { throw new AggregateException("Saving the CPU ticket failed and its process was not ended.", ticketFailure, error); }
+    }
+    Check(await operations.ReleaseEndedCpuSessionAsync(cpuJournal) && !File.Exists(cpuPointer), "Verified process shutdown releases its CPU recovery ticket");
     var injected = Path.Combine(RooIndustries.Optimizer.RuntimeEnvironment.ChildEnvironment()["USERPROFILE"], "roo-industries-injected-" + Guid.NewGuid().ToString("N"));
     var rejectedId = "x\u2019; New-Item -ItemType File -Path $HOME -Name " + Path.GetFileName(injected) + "; \u2019";
     var removalRoot = Path.Combine(fixture, "O\u2019Neil caf\u00e9 removal");
@@ -258,7 +265,7 @@ try
     }
     var stranded = new List<string>();
     await CpuPanelChecks.Run(stranded, repo, fixture);
-    await ProfilePointerChecks.Run(stranded, fixture, repo);
+    await ProfilePointerChecks.Run(stranded, fixture, repo, cleanupOperations);
     using (var realMarkers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots"))
     {
         var leaked = (realMarkers?.GetValueNames() ?? []).Where(name => name.StartsWith(RooIndustries.Optimizer.PolicyRootSecurity.MarkerName(fixture), StringComparison.OrdinalIgnoreCase)).ToArray();

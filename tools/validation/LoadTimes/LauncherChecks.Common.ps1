@@ -6,11 +6,19 @@ public static class LauncherCheckEnv {
  [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int cls, ref PBI info, int size, out int returned);
+ [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint milliseconds);
  static IntPtr Pointer(IntPtr h, IntPtr address) { var b = new byte[8]; IntPtr n; if (!ReadProcessMemory(h, address, b, (IntPtr)8, out n)) throw new System.ComponentModel.Win32Exception(); return (IntPtr)BitConverter.ToInt64(b, 0); }
  public static string[] Read(int pid) {
-  IntPtr h = OpenProcess(0x0410, false, pid);
+  IntPtr h = OpenProcess(0x100410, false, pid);
   if (h == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
   try {
+   for (var watch = System.Diagnostics.Stopwatch.StartNew(); ; System.Threading.Thread.Sleep(50)) {
+    try { return Block(h); }
+    catch (System.ComponentModel.Win32Exception error) { if (error.NativeErrorCode != 299 || watch.ElapsedMilliseconds >= 2000 || WaitForSingleObject(h, 0) != 258) throw; }
+   }
+  } finally { CloseHandle(h); }
+ }
+ static string[] Block(IntPtr h) {
    var info = new PBI(); int returned;
    if (NtQueryInformationProcess(h, 0, ref info, Marshal.SizeOf(typeof(PBI)), out returned) != 0) throw new InvalidOperationException("NtQueryInformationProcess failed");
    IntPtr parameters = Pointer(h, (IntPtr)(info.Peb.ToInt64() + 0x20));
@@ -22,7 +30,6 @@ public static class LauncherCheckEnv {
    var data = new byte[size];
    if (!ReadProcessMemory(h, environment, data, (IntPtr)size, out n)) throw new System.ComponentModel.Win32Exception();
    return System.Text.Encoding.Unicode.GetString(data).Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
-  } finally { CloseHandle(h); }
  }
 }
 '@

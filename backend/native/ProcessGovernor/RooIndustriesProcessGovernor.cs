@@ -7,19 +7,23 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
+using RooIndustries.Storage;
 
-public sealed class RooIndustriesProcessGovernor
+public sealed partial class RooIndustriesProcessGovernor
 {
     private const string ProductName = "Roo Industries Optimization Suite";
     private const string ActionId = "performance.nativeGovernor.startSession";
     private const int ProcessIoPriorityInformationClass = 33;
     private const int WriteAndDelete = 0x40010000;
     private const int DispositionInfo = 4;
+    private const int DispositionInfoEx = 21;
     private const int RenameInfo = 3;
     private const int RenameInfoEx = 22;
     private const byte ReplaceExisting = 1;
     private const byte ReplacePosix = 3;
     private static readonly int[] RenameExUnsupported = { 1, 50, 87 };
+    static partial void BeforeFileReplace(string temporary, string target);
+    static partial void BeforeFileMove(string target);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
@@ -137,6 +141,17 @@ public sealed class RooIndustriesProcessGovernor
             }
             string resolvedSessionPath = ResolveSessionJsonPath(sessionPath);
             Dictionary<string, object> session = ReadJsonDictionary(resolvedSessionPath);
+            if (session.ContainsKey("activeRestraints"))
+            {
+                object[] active = session["activeRestraints"] as object[];
+                if (active == null) throw new InvalidDataException("Invalid active restraints.");
+                foreach (object item in active)
+                {
+                    Dictionary<string, object> record = AsDictionary(item);
+                    if (record != null && record.ContainsKey("snapshot")) record = AsDictionary(record["snapshot"]);
+                    RooIndustries.Optimizer.ClaimSnapshot.Validate(record, AsString(session, "sessionId"));
+                }
+            }
             string rawStatus = AsString(session, "sessionStatus");
             if (String.IsNullOrWhiteSpace(rawStatus))
             {
@@ -196,7 +211,7 @@ public sealed class RooIndustriesProcessGovernor
                 "sessionStatus", "failed",
                 "sessionPath", sessionPath,
                 "restorable", false,
-                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_STATUS_FAILED", ex.Message, "error", true) },
+                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_STATUS_FAILED", sessionPath + ": " + ex.Message, "error", true) },
                 "warnings", new List<Dictionary<string, object>>()
             );
         }
@@ -281,11 +296,11 @@ public sealed class RooIndustriesProcessGovernor
                 "sessionStatus", "failed",
                 "completedAtUtc", UtcNow(),
                 "backupManifestPath", backupPath,
-                "restorable", false,
+                "restorable", !(ex is FileNotFoundException || ex is DirectoryNotFoundException),
                 "changedItems", new List<Dictionary<string, object>>(),
                 "skippedItems", new List<Dictionary<string, object>>(),
                 "restoredItems", new List<Dictionary<string, object>>(),
-                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_RESTORE_FAILED", ex.Message, "error", true) },
+                "errors", new List<Dictionary<string, object>> { NewIssue("NATIVE_GOVERNOR_RESTORE_FAILED", backupPath + ": " + ex.Message, "error", true) },
                 "warnings", new List<Dictionary<string, object>>()
             );
         }
@@ -545,7 +560,17 @@ public sealed class RooIndustriesProcessGovernor
 
             if (confirmApply)
             {
-                WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
+                try
+                {
+                    WriteSession(sessionPath, policy, sessionId, "running", startedAtUtc, null, pollIndex, stateRoot, sessionPath, backupPath, changedItems, skippedItems, restoredItems, active, polls);
+                }
+                catch (Exception error)
+                {
+                    if (!restoreOnExit) throw;
+                    List<string> blocked = RestoreActive(active, restoredItems);
+                    if (blocked.Count == 0) throw;
+                    throw new InvalidOperationException(error.Message + " Restore on exit was blocked for " + String.Join("; ", blocked.ToArray()) + ".", error);
+                }
             }
 
             int remainingMs = (int)Math.Round((maxDurationSeconds - timer.Elapsed.TotalSeconds) * 1000.0);
@@ -560,12 +585,7 @@ public sealed class RooIndustriesProcessGovernor
 
         if (confirmApply && restoreOnExit)
         {
-            foreach (BackupSnapshot snapshot in new List<BackupSnapshot>(active.Values))
-            {
-                Dictionary<string, object> restored = RestoreSnapshot(snapshot, restoredItems.Count + 1);
-                restoredItems.Add(restored);
-            }
-            active.Clear();
+            RestoreActive(active, restoredItems);
         }
 
         string completedAtUtc = UtcNow();
@@ -1056,6 +1076,22 @@ public sealed class RooIndustriesProcessGovernor
             changes[i]["state"] = "applied";
             checkpoint();
         }
+    }
+
+    private static List<string> RestoreActive(Dictionary<string, BackupSnapshot> active, List<Dictionary<string, object>> restoredItems)
+    {
+        List<string> blocked = new List<string>();
+        foreach (BackupSnapshot snapshot in new List<BackupSnapshot>(active.Values))
+        {
+            Dictionary<string, object> restored = RestoreSnapshot(snapshot, restoredItems.Count + 1);
+            restoredItems.Add(restored);
+            if (AsBool(restored, "blocked", false))
+            {
+                blocked.Add(snapshot.processName + " (" + snapshot.processId + "): " + AsString(restored, "reason"));
+            }
+        }
+        active.Clear();
+        return blocked;
     }
 
     private static Dictionary<string, object> RestoreSnapshot(BackupSnapshot snapshot, int restoreIndex)
@@ -1989,13 +2025,13 @@ public sealed class RooIndustriesProcessGovernor
     private static List<BackupSnapshot> BackupSnapshotsFromDictionary(Dictionary<string, object> backup)
     {
         List<BackupSnapshot> snapshots = new List<BackupSnapshot>();
-        foreach (object item in AsListObject(AsValue(backup, "snapshots")))
+        object[] records = AsValue(backup, "snapshots") as object[];
+        if (records == null) throw new InvalidDataException("Invalid snapshot list.");
+        foreach (object item in records)
         {
             Dictionary<string, object> snap = AsDictionary(item);
-            if (snap == null)
-            {
-                continue;
-            }
+            RooIndustries.Optimizer.ClaimSnapshot.Validate(snap, AsString(backup, "sessionId"));
+            if (!snap.ContainsKey("appliedControls")) throw new InvalidDataException("Missing native applied controls.");
             BackupSnapshot snapshot = new BackupSnapshot();
             snapshot.processId = AsInt(snap, "processId", 0);
             snapshot.processName = AsString(snap, "processName");
@@ -2005,15 +2041,7 @@ public sealed class RooIndustriesProcessGovernor
             snapshot.originalIoPriority = AsString(snap, "originalIoPriority");
             snapshot.originalGpuPriority = AsString(snap, "originalGpuPriority");
             snapshot.processStartTimeUtc = AsString(snap, "processStartTimeUtc");
-            snapshot.appliedControls = new List<Dictionary<string, object>>();
-            foreach (object controlItem in AsListObject(AsValue(snap, "appliedControls")))
-            {
-                Dictionary<string, object> control = AsDictionary(controlItem);
-                if (control != null)
-                {
-                    snapshot.appliedControls.Add(control);
-                }
-            }
+            snapshot.appliedControls = new List<Dictionary<string, object>>(Array.ConvertAll((object[])snap["appliedControls"], AsDictionary));
             snapshot.capturedAtUtc = AsString(snap, "capturedAtUtc");
             snapshot.policyId = AsString(snap, "policyId");
             snapshot.sessionId = AsString(snap, "sessionId");
@@ -2074,41 +2102,114 @@ public sealed class RooIndustriesProcessGovernor
         Directory.CreateDirectory(directory);
         byte[] bytes = new System.Text.UTF8Encoding(false).GetBytes(NewSerializer().Serialize(value));
         FileStream stream = null;
+        bool link = Publication.SupportsLinks(path);
         for (int attempt = 0; stream == null; attempt++)
         {
             temporary = Path.Combine(directory, TemporaryName(path));
-            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero, FileMode.CreateNew, 0, IntPtr.Zero);
+            var file = CreateFile(temporary, WriteAndDelete, FileShare.Read, IntPtr.Zero,
+                FileMode.CreateNew, link ? Publication.DeleteOnClose : 0, IntPtr.Zero);
             if (!file.IsInvalid) stream = new FileStream(file, FileAccess.Write, 1);
             else if (Marshal.GetLastWin32Error() != 80 || attempt == 15) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
         }
-        bool published = false;
+        bool published = false, replacementStarted = false;
         try
         {
+            Action rename = delegate
+            {
+                using (new Publication(path, stream.SafeFileHandle, false))
+                {
+                    published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
+                    if (published) return;
+                    identity = FileIdentity(stream.SafeFileHandle);
+                    stream.Dispose();
+                    WhileDenied(path, delegate
+                    {
+                        if (FileIdentity(temporary) != identity)
+                            throw new IOException("Another program replaced " + temporary + ".");
+                        if (File.Exists(path))
+                        {
+                            replacementStarted = true;
+                            try
+                            {
+                                BeforeFileReplace(temporary, path);
+                                File.Replace(temporary, path, null);
+                            }
+                            catch (IOException error)
+                            {
+                                int code = error.HResult & 0xffff;
+                                if ((code != 1176 && code != 1177) || File.Exists(path)) throw;
+                                BeforeFileMove(path);
+                                File.Move(temporary, path);
+                            }
+                        }
+                        else
+                        {
+                            BeforeFileMove(path);
+                            File.Move(temporary, path);
+                        }
+                    });
+                    published = true;
+                }
+            };
             stream.Write(bytes, 0, bytes.Length);
             stream.Flush(true);
             FileInfo current = new FileInfo(path);
             byte[] basic = new byte[40];
             if (current.Exists) BitConverter.GetBytes(current.CreationTimeUtc.ToFileTimeUtc()).CopyTo(basic, 0);
-            SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length);
-            published = Renamed(stream.SafeFileHandle, Path.GetFullPath(path));
-            if (published) return;
-            identity = FileIdentity(stream.SafeFileHandle);
-            stream.Dispose();
-            WhileDenied(path, delegate
+            if (!SetFileInformationByHandle(stream.SafeFileHandle, 0, basic, basic.Length) && link)
+                Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+            if (link)
             {
-                if (FileIdentity(temporary) != identity) throw new IOException("Another program replaced " + temporary + ".");
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
-            });
-            published = true;
+                Publication.Link(stream, path, delegate
+                {
+                    if (!SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfoEx,
+                        new byte[] { 8, 0, 0, 0 }, 4))
+                        Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+                    link = false;
+                    rename();
+                });
+                published = true;
+                return;
+            }
+            rename();
         }
         finally
         {
-            if (!published && identity == null) SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
-            else if (!published && FileIdentity(temporary) == identity) File.Delete(temporary);
+            if (!link && !published && identity == null)
+                SetFileInformationByHandle(stream.SafeFileHandle, DispositionInfo, new byte[] { 1 }, 1);
+            else if (!link && !published && FileIdentity(temporary) == identity
+                && !(replacementStarted && !File.Exists(path))) File.Delete(temporary);
             stream.Dispose();
         }
     }
+
+#if GOVERNOR_TEST_HOOKS
+    static partial void BeforeFileReplace(string temporary, string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        if (!String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        string backup = target + ".displaced";
+        File.Replace(temporary, target, backup);
+        File.Move(target, temporary);
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        if (mode == "target-present") File.Move(backup, target);
+        else Directory.CreateDirectory(target);
+        throw new IOException("The replacement failed after displacing its target.",
+            unchecked((int)(mode == "target-present" ? 0x80070498 : 0x80070499)));
+    }
+    static partial void BeforeFileMove(string target)
+    {
+        string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
+        string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
+        if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
+        throw new IOException("The first save was refused before moving its temporary file.",
+            unchecked((int)0x80070005));
+    }
+#endif
 
     private static string TemporaryName(string path)
     {

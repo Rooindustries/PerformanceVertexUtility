@@ -14,7 +14,6 @@ static class ProcessUndoChecks
 {
     public static async Task RunAsync(Action<bool, string> check)
     {
-        await NativePolicyAsync(check);
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-process-undo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 400 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })
@@ -90,8 +89,16 @@ static class ProcessUndoChecks
             probe.PriorityClass = ProcessPriorityClass.Idle;
             var young = App.Operations.Review!(new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("BelowNormal") });
             engine.Apply(young.PreviewPath, young.Hash, young.JournalPath);
-            var stranded = Strand(young.JournalPath, 600);
             App.Operations.ProcessPointer = young.JournalPath;
+            var intact = File.ReadAllBytes(young.JournalPath);
+            File.WriteAllText(young.JournalPath, """{"changes":[null]}""");
+            var damaged = new ProcessControlsViewModel();
+            await damaged.InitializeAsync();
+            Soft(!damaged.CanEdit && !damaged.CanPreview && !damaged.CanApply && damaged.CanRestore &&
+                damaged.Status.Contains("attention") && damaged.Detail.Contains("journal.json") && App.Operations.ProcessPointer == young.JournalPath,
+                "Opening Processes with a damaged saved change blocks direct changes and identifies the recovery record | got: " + damaged.Status + " " + damaged.Detail);
+            File.WriteAllBytes(young.JournalPath, intact);
+            var stranded = Strand(young.JournalPath, 600);
             var opened = new ProcessControlsViewModel();
             await opened.InitializeAsync();
             Soft(opened.CanRestore && !opened.CanEdit && opened.Detail == OperationFiles.Finishing,
@@ -171,12 +178,12 @@ static class ProcessUndoChecks
 
     public static async Task NativePolicyAsync(Action<bool, string> check)
     {
+        check(PolicyRootSecurity.MarkerKey.StartsWith(@"Software\RooIndustriesSweepFixture-", StringComparison.Ordinal), "The native policy undo check keeps its root markers under its run's own fixture key");
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-native-policy-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var fixtures = new List<Process>();
         var retry = App.Operations.RetryRestore;
         var failures = new List<string>();
-        string? secured = null;
         void Row(bool passed, string message)
         {
             Console.WriteLine((passed ? "PASS " : "FAIL ") + message);
@@ -215,7 +222,6 @@ static class ProcessUndoChecks
             if (governed.PriorityClass != ProcessPriorityClass.RealTime) { Console.WriteLine("SKIP Realtime priority rows need an administrator token"); return; }
             var policyRoot = Path.Combine(root, "process-rules");
             Directory.CreateDirectory(policyRoot);
-            secured = policyRoot;
             PolicyRootSecurity.Secure(policyRoot);
             var store = new ProcessPolicyStore(policyRoot);
             var ruleId = Guid.NewGuid().ToString("N");
@@ -290,11 +296,18 @@ static class ProcessUndoChecks
             var legacy = Start("roo-industries-legacy-snapshot");
             legacy.PriorityClass = ProcessPriorityClass.Normal;
             var backup = Path.Combine(root, "process-profile-backup.json");
-            OperationFiles.Write(backup, new
+            var earlier = legacy.StartTime.ToUniversalTime().AddSeconds(-1).ToString("O");
+            void WriteProfile(string? processStartTimeUtc) => OperationFiles.Write(backup, new
             {
                 actionId = "performance.applyProfile", backupId = "legacy", profileId = "legacy", dryRun = false,
-                snapshots = new[] { new { processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy), originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O") } },
+                snapshots = new[] { new
+                {
+                    processId = legacy.Id, processName = "roo-industries-legacy-snapshot", executablePath = PathOf(legacy),
+                    originalPriorityClass = "Normal", appliedPriorityClass = "BelowNormal", capturedAtUtc = earlier,
+                    processStartTimeUtc, startTimeUtc = legacy.StartTime.ToUniversalTime().ToString("O"),
+                } },
             });
+            WriteProfile(earlier);
             var pointer = Path.Combine(root, "settings", "process-profile-recovery.json");
             OperationFiles.Write(pointer, new { path = backup, id = "legacy" });
             var snapshotBytes = File.ReadAllBytes(backup);
@@ -313,26 +326,31 @@ static class ProcessUndoChecks
             catch (Exception error) { refused = error.Message; }
             var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
             Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
-                "A saved Background priorities change with no start time does not block a rule save for that app | got: " + (refused ?? saved?.ExecutablePath));
+                "A Background priorities change for an earlier process with the same ID does not block a rule save | got: " + (refused ?? saved?.ExecutablePath));
             Row(Kept(),
                 "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
             var reopened = new ProcessControlsViewModel();
             await reopened.InitializeAsync();
             Row(page.CanRestore && reopened.CanRestore, "After that rule save the page still offers Undo for the direct change | got: " + reopened.Status + " | " + reopened.Detail);
+            store.SetPaused(false);
+            Row(!store.Paused() && Kept(), "Starting the governor keeps the earlier process backup and pointer intact");
+            WriteProfile(null);
+            snapshotBytes = File.ReadAllBytes(backup);
+            refused = null;
+            try { store.Save(rule); }
+            catch (InvalidOperationException error) { refused = error.Message; }
+            Row(refused?.Contains("has no start time", StringComparison.Ordinal) == true && refused.Contains(backup, StringComparison.Ordinal) && Kept(),
+                "A missing start time blocks the rule save and identifies the unchanged backup | got: " + refused);
             await page.RestoreCommand.ExecuteAsync(null);
             legacy.Refresh();
             Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
                 "Undo refuses a value a saved Background priorities change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
 
-            string? startRefused = null;
-            try { store.SetPaused(false); }
-            catch (Exception error) { startRefused = error.Message; }
-            var started = startRefused is null && !store.Paused();
-            var kept = Kept();
             Host().Tick();
-            var scripts = AppContext.BaseDirectory;
-            while (!File.Exists(Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(scripts))!;
-            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
+            var kept = Kept();
+            var scripts = new DirectoryInfo(AppContext.BaseDirectory);
+            while (!File.Exists(Path.Combine(scripts.FullName, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"))) scripts = scripts.Parent ?? throw new DirectoryNotFoundException("backend\\scripts\\Restore-ProcessProfileBackup.ps1 not found above " + AppContext.BaseDirectory);
+            App.Live.ProcessRestore = recovery => Run("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(scripts.FullName, "backend", "scripts", "Restore-ProcessProfileBackup.ps1"), "-BackupPath", recovery.Path, "-ConfirmApply");
             App.Live.ProcessProfileRecovery = new(backup, "legacy");
             App.Live.Classification = new() { Processes = [new ProcessItem { Pid = legacy.Id, Name = "roo-industries-legacy-snapshot", Category = "backgroundApp", WorkingSetBytes = 1024 }] };
             var profiles = new PerformanceProfilesViewModel();
@@ -340,9 +358,9 @@ static class ProcessUndoChecks
             await profiles.RestoreProfileCommand.ExecuteAsync(null);
             legacy.Refresh();
             var still = Kept();
-            Row(started && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
-                "Governor start, a governor pass and a Restore while the governor runs leave that saved Background priorities change and its recovery pointer byte for byte, and that Restore refuses, names the start time and keeps Undo"
-                + " | got: " + (startRefused ?? "started " + started) + " | kept after start " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
+            Row(!store.Paused() && kept && still && profiles.RestoreAvailable && App.Live.ProcessProfileRecovery?.Path == backup && profiles.ActionDetail.Contains("start time could not be verified", StringComparison.Ordinal),
+                "A governor pass and Restore preserve the damaged backup and pointer, name the missing start time and keep Undo"
+                + " | kept after pass " + kept + " | kept after Restore " + still + " | " + legacy.PriorityClass + " | " + profiles.ActionTitle + " | " + profiles.ActionDetail);
         }
         finally
         {
@@ -351,12 +369,6 @@ static class ProcessUndoChecks
             App.Live.ProcessRestore = null; App.Live.ProcessProfileRecovery = null; App.Live.Classification = null;
             foreach (var fixture in fixtures) using (fixture) if (!fixture.HasExited) { fixture.Kill(); fixture.WaitForExit(); }
             Directory.Delete(root, true);
-            if (secured is not null)
-            {
-                using var markers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(PolicyRootSecurity.MarkerKey, true);
-                markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured), false);
-                markers?.DeleteValue(PolicyRootSecurity.MarkerName(secured) + PolicyRootSecurity.ProtectedAtSuffix, false);
-            }
         }
         check(failures.Count == 0, "Every native process policy undo row holds" + string.Concat(failures.Select(item => "\n    " + item)));
     }

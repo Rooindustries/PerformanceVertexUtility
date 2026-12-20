@@ -672,6 +672,12 @@ try {
                                 } elseif ([int]$dispatch.exitCode -ne 0) {
                                     $envelope.status = 'failed'
                                     $message = Convert-ToCleanString $dispatch.stderr
+                                    if (-not $message -and $CapabilityId -eq 'cleanup-uninstall.cleanup-deletion-plan' -and $Action -eq 'preview') {
+                                        $issue = Get-PropertyValue $dispatch.evidence 'errors' | Select-Object -First 1
+                                        if ((Get-RooIndustriesPathValue $issue 'details.step') -eq 'Read leftover scan') {
+                                            $message = "Save the leftover scan before previewing the deletion plan. $($issue.details.exceptionMessage)"
+                                        }
+                                    }
                                     if (-not $message) { $message = "Routed script exited with code $($dispatch.exitCode): $scriptRelativePath" }
                                     Add-RooIndustriesRouterError $envelope (New-RooIndustriesRouterError 'ROUTED_SCRIPT_FAILED' $message $true)
                                     $exitCode = 1

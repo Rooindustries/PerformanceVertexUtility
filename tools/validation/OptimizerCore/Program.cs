@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using RooIndustries.Optimizer;
 
+#if GOVERNOR_TEST_HOOKS
+var machineKeys = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT") is not { Length: > 0 } && PolicyRootSecurity.Elevated() ? MachineKeyBaseline.Snapshot() : null;
+var markerKey = @"Software\RooIndustriesCoreFixture-" + Guid.NewGuid().ToString("N");
+using var markerFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.LocalMachine, markerKey);
+using var receiptFixture = machineKeys is null ? null : OwnedRegistryKey.Create(Microsoft.Win32.Registry.CurrentUser, markerKey);
+if (markerFixture is not null) Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", markerKey);
+#endif
 try
 {
 if (args is ["--timer-worker", var timerLaunch]) { TimerControl.RunWorker(timerLaunch); return; }
@@ -10,12 +17,42 @@ if (args is ["--timer-autostart", var timerRoot]) { TimerControl.RunAutostart(ti
 if (args is ["--probe"] or ["--probe-ready"]) { if (args[0] == "--probe-ready") Console.WriteLine("ready"); Thread.Sleep(TimeSpan.FromMinutes(3)); return; }
 var continueOnFailure = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_SCENARIO_CONTINUE") == "1";
 var failures = 0;
-AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (failures > 0) Environment.ExitCode = 1; };
+AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (failures > 0 && Environment.ExitCode == 0) Environment.ExitCode = 1; };
 void Check(bool condition, string message)
 {
     if (!condition && continueOnFailure) { failures++; Console.WriteLine("FAIL " + message); return; }
     if (!condition) throw new InvalidOperationException(message);
     Console.WriteLine("PASS " + message);
+}
+if (args is ["--publication-access", var location, var worker])
+{
+    if (location.StartsWith(@"\\", StringComparison.Ordinal)) PublicationAccessChecks.Run(Check, location, worker);
+    else Environment.ExitCode = PublicationAppLaunch.RunAsRunner(Check, location, worker);
+    return;
+}
+if (args is ["--publication-access-launch", var control])
+{
+    Environment.ExitCode = PublicationAppLaunch.Launch(control);
+    return;
+}
+if (args is ["--publication-access-run", var runFolder, var runWorker, var runLauncher, var runToken])
+{
+#if GOVERNOR_TEST_HOOKS
+    PublicationAccessChecks.Run(Check, runFolder, runWorker, runLauncher, runToken, DataFolderChecks.EveryOrderPublication);
+#else
+    PublicationAccessChecks.Run(Check, runFolder, runWorker, runLauncher, runToken);
+#endif
+    return;
+}
+if (args is ["--publication-squat-child", var marker, var ownerSid, var readyPath])
+{
+    PublicationAccessChecks.SquatChild(marker, ownerSid, readyPath);
+    return;
+}
+if (args is ["--publication-app-save-child", string input, string path, string ready, string go, string result])
+{
+    Environment.ExitCode = PublicationAccessChecks.OwnerSaveChild(input, path, ready, go, result);
+    return;
 }
 if (args is ["--state-volume", var volumeDirectory, var volumeLabel, var volumePermissions]) { VolumeWriteChecks.Run(Check, volumeDirectory, volumeLabel, volumePermissions == "keeps-permissions"); return; }
 if (args is ["--firmware-provider", var firmwareFixture]) { FirmwareProviderChecks.Run(Check, firmwareFixture); return; }
@@ -36,12 +73,45 @@ if (args is ["--child-env", var fixtureScenario, var fixtureMode, var fixtureDir
 if (args is ["--control-reads"]) { ControlReadFaultChecks.Run(Check); MissingCommandChecks.Run(Check); return; }
 if (args is ["--mitigation-rows", var mitigationRepo, var mitigationEvidence]) { MitigationCommandChecks.RunReal(Check, mitigationRepo, mitigationEvidence); return; }
 if (args is ["--security-rows", var securityRepo, var securityEvidence]) { MissingCommandChecks.RunReal(Check, securityRepo, securityEvidence); return; }
+if (args is ["--image-holder", var imagePath, var imageMilliseconds])
+{
+    ReplaceRaceChecks.HoldImage(imagePath, int.Parse(imageMilliseconds));
+    return;
+}
 if (args is ["--killed-writer-child", var killedPath]) { KilledWriterChecks.Child(killedPath); return; }
 #if GOVERNOR_TEST_HOOKS
+if (args is ["--governor-records", var uiExecutable])
+{
+    var fixtureKey = @"Software\RooIndustriesGovernorFixture-" + Guid.NewGuid().ToString("N");
+    using var owned = OwnedRegistryKey.Create(Microsoft.Win32.Registry.LocalMachine, fixtureKey);
+    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", fixtureKey);
+    var recordsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "roo-industries-governor-records-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        PolicyRootSecurity.Secure(recordsRoot);
+        var launch = new ProcessStartInfo(uiExecutable)
+        {
+            UseShellExecute = false, ArgumentList = { "governor-records", recordsRoot }
+        };
+        using var ui = Process.Start(launch) ?? throw new IOException("Governor records check did not start.");
+        if (!ui.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            throw new TimeoutException("Governor records check did not exit within " + RooIndustriesJobChild.ChildDeadline / 1000 + " s (" + RooIndustriesJobChild.Ended(ui) + ").");
+        Check(ui.ExitCode == 0, "The protected governor records render correctly");
+    }
+    finally { if (Directory.Exists(recordsRoot)) Directory.Delete(recordsRoot, true); }
+    return;
+}
+if (args is ["--publication-child", var folder, var role]) { PublicationChecks.Child(folder, role); return; }
+if (args is ["--publication", var volume, var publicationLabel])
+{
+    PublicationChecks.Run(Check, volume, publicationLabel);
+    KilledWriterChecks.Run(Check, volume);
+    return;
+}
 if (args is [var storageMode, var storagePath] && TestStorageExitChecks.Modes.Contains(storageMode)) { TestStorageExitChecks.Child(storageMode, storagePath); return; }
 #endif
 if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }
-if (args is ["--image-holder", var imagePath, var imageMilliseconds]) { ReplaceRaceChecks.HoldImage(imagePath, int.Parse(imageMilliseconds)); return; }
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }
 #if GOVERNOR_TEST_HOOKS
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); TestStorageExitChecks.Run(Check); return; }
@@ -50,15 +120,33 @@ if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRace
 #endif
 if (args is ["--branding"]) { BrandCompatibilityChecks.Run(Check); return; }
 if (args is ["--marked-root-start", var markedParent, var markedHive, .. var markedOptions]) { DataFolderChecks.MarkedRootChild(markedParent, markedHive, markedOptions.Contains("acknowledge")); return; }
-if (args is ["--data-folder", .. var scenarios]) { DataFolderChecks.Run(Check, scenarios); return; }
+if (args is ["--data-folder", .. var scenarios])
+{
+    using var dataFolderFixture = DataRootHarness.CreateRegistryFixture();
+    DataFolderChecks.Run(Check, scenarios);
+    return;
+}
 if (args is [var child, ..] && child.StartsWith("--child-", StringComparison.Ordinal) || args is ["--timer-worker-fake", ..]) { DataRootChild.Run(args); return; }
 if (args is ["--files"]) { FileChecks.Run(Check); FileConflictChecks.Run(Check); RefusalChecks.Run(Check); return; }
 if (args is ["--registry"]) { RegistryChecks.Run(Check); RegistryConflictChecks.Run(Check); RegistryRefusalChecks.Run(Check); return; }
-if (args is ["--policies"]) { ProcessIdentityChecks.Run(Check); PolicyChecks.Run(Check); PrunedOperationChecks.Run(Check); return; }
+if (args is ["--policies"])
+{
+    using var policyFixture = DataRootHarness.CreateRegistryFixture();
+    ProcessIdentityChecks.Run(Check);
+    PolicyChecks.Run(Check);
+    PrunedOperationChecks.Run(Check);
+    return;
+}
 if (args is ["--alias-ownership-probe", var aliasRoot, var aliasPeer]) { AliasOwnershipChecks.Probe(aliasRoot, aliasPeer); return; }
 if (args is ["--alias-ownership"]) { AliasOwnershipChecks.Run(Check); return; }
 #if GOVERNOR_TEST_HOOKS
-if (args is ["--tree-delete"]) { TreeDeleteChecks.Run(Check); SealSwapChecks.Run(Check); return; }
+if (args is ["--tree-delete"])
+{
+    using var treeDeleteFixture = DataRootHarness.CreateRegistryFixture();
+    TreeDeleteChecks.Run(Check);
+    SealSwapChecks.Run(Check);
+    return;
+}
 #endif
 if (args is ["--discovery"]) { DiscoveryChecks.Run(Check); return; }
 if (args is ["--path-spelling-probe", .. var spellingPaths]) { PathSpellingChecks.ProtectedProbe(spellingPaths); return; }
@@ -67,9 +155,16 @@ if (args is ["--published-paths", .. var publishedScenarios]) { PublishedPathChe
 if (args is ["--cleanup"]) { ApplicationCleanupChecks.Run(Check); RelevantOwnerChecks.Run(Check); InheritedPermissionChecks.Run(Check); ExclusionChecks.Run(Check); return; }
 if (args is ["--batch"]) { CleanupBatchChecks.Run(Check); CleanupBatchStateChecks.Run(Check); return; }
 if (args is ["--cleanup-undo"]) { CleanupUndoChecks.Run(Check); return; }
-if (args is ["--governor-restore"]) { GovernorRestoreChecks.Run(Check); TemporaryRecordChecks.Run(Check); return; }
+if (args is ["--governor-restore"])
+{
+    using var restoreFixture = DataRootHarness.CreateRegistryFixture();
+    GovernorRestoreChecks.Run(Check);
+    TemporaryRecordChecks.Run(Check);
+    return;
+}
 var processOnly = args is ["--process-controls"];
 if (args.Length != 0 && !processOnly) throw new ArgumentException("Unknown validation area.");
+using var runFixture = processOnly ? null : DataRootHarness.CreateRegistryFixture();
 if (!processOnly)
 {
 BrandCompatibilityChecks.Run(Check);
@@ -132,6 +227,7 @@ foreach (var missing in new[] { "{\"stateMask\":1}", "{\"controlMask\":0}", "{}"
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-core-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 Process? probe = null;
+Exception? failure = null;
 try
 {
     var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
@@ -239,10 +335,13 @@ try
     File.WriteAllText(malformed, "{\"kind\":\"windowsDefault\",\"kind\":\"logical\"}");
     Reject(() => OperationFiles.Read<CpuSelection>(malformed), "Duplicate JSON fields are rejected at the saved-operation boundary");
 }
+catch (Exception error) { failure = error; throw; }
 finally
 {
-    if (probe is not null) { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit."); probe.Dispose(); }
-    Directory.Delete(root, true);
+    var leftovers = new List<Exception>();
+    try { if (probe is not null) try { if (!probe.HasExited) probe.Kill(); if (!probe.WaitForExit(10000)) throw new InvalidOperationException("Fixture did not exit (" + RooIndustriesJobChild.Ended(probe) + ")."); } finally { probe.Dispose(); } } catch (Exception error) { leftovers.Add(error); }
+    try { Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+    if (leftovers.Count != 0) throw new AggregateException("Core validation" + (failure is null ? " cleanup was not complete." : " failed and its cleanup was not complete."), failure is null ? leftovers : leftovers.Prepend(failure));
 }
 Check(!Directory.Exists(root), "Core validation removes its process and operation files");
 if (processOnly) return;
@@ -260,6 +359,7 @@ FileChecks.Run(Check);
 #if GOVERNOR_TEST_HOOKS
 TreeDeleteChecks.Run(Check);
 SealSwapChecks.Run(Check);
+LinkSwapChecks.Run(Check);
 #endif
 FileConflictChecks.Run(Check);
 RefusalChecks.Run(Check);
@@ -287,6 +387,17 @@ catch (Exception error)
     Console.Error.WriteLine(error);
     Environment.ExitCode = 1;
 }
+#if GOVERNOR_TEST_HOOKS
+finally
+{
+    if (machineKeys is not null)
+    {
+        var same = MachineKeyBaseline.Snapshot() == machineKeys;
+        Console.WriteLine((same ? "PASS" : "FAIL") + " The run leaves the real GovernorRoots and SuspendedForMove keys exactly as it found them");
+        if (!same) Environment.ExitCode = 1;
+    }
+}
+#endif
 
 static class Oracle
 {

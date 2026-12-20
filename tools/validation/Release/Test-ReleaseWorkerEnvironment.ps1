@@ -1,6 +1,8 @@
 param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][string]$OutDir)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+. (Join-Path $Source 'tools\validation\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 New-Item -ItemType Directory -Path $OutDir|Out-Null
 $checks=New-Object System.Collections.Generic.List[object]
 function Check([bool]$Passed,[string]$Name,[string]$Detail=''){
@@ -14,6 +16,7 @@ $hostFolder=Join-Path $install 'backend\bin\optimizer'
 $scripts=Join-Path $install 'backend\scripts'
 New-Item -ItemType Directory -Path $scripts -Force|Out-Null
 Copy-Item -LiteralPath (Join-Path $Source 'backend\profiles') -Destination (Join-Path $install 'backend') -Recurse
+Copy-Item -LiteralPath (Join-Path $Source 'backend\native\Storage\RooIndustriesPublication.cs') -Destination $scripts
 foreach($name in @(Get-Content -LiteralPath (Join-Path $Source 'tools\release\shipped-scripts.txt')|Where-Object {$_ -and -not $_.StartsWith('#')})){
     Copy-Item -LiteralPath (Join-Path $Source ('backend\scripts\'+$name)) -Destination $scripts
 }

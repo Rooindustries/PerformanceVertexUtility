@@ -150,7 +150,7 @@ static class NativeCoverageChecks
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) }) start.ArgumentList.Add(argument);
         using var process = RooIndustriesJobChild.Start(start);
-        process.Finish(15000, "Domain profile inspection");
+        process.Finish(RooIndustriesJobChild.ChildDeadline, "Domain profile inspection");
         if (process.ExitCode != 0) throw new InvalidDataException("Domain profile test refused: " + process.Error + process.Output);
     }
     private static void DnsRegistry(string root, Guid wifi, Action<bool, string> check)

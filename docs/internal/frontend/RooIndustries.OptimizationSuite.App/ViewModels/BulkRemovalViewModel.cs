@@ -287,6 +287,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             var result = await App.Operations.ApplyRemovalAsync(_review, DependenciesReviewed, progress);
             _removalRunning = false;
             if (result.Data is not null) UpdateProgress(result.Data);
+            if (KeptClaims(result.Warnings) is { } kept) Detail += " " + kept;
         }
         catch (InvalidOperationException error) when (error.Message == RunningChanges.Installing) { Status = "Removal didn't start."; Detail = error.Message; }
         catch (Exception error) { _phase = "needs-reconciliation"; Status = "Removal needs checking."; Detail = Plain("Press Check again to see where it got to.", error); }
@@ -317,6 +318,7 @@ public partial class BulkRemovalViewModel : ObservableObject
         {
             var result = await App.Operations.ReconcileRemovalAsync(_review.JournalPath);
             if (result.Data is not null) UpdateProgress(result.Data);
+            if (KeptClaims(result.Warnings) is { } kept) Detail += " " + kept;
         }
         catch (Exception error) { Status = "Couldn't check the list."; Detail = Plain("Press Check again in a moment.", error); }
         finally { Busy = false; }
@@ -340,9 +342,20 @@ public partial class BulkRemovalViewModel : ObservableObject
                 : "The list was cleared. Apps already removed stay removed. Pick any app to try again.";
             await LoadAppsAsync();
         }
-        catch (Exception error) when (_review is not null) { Status = "Couldn't clear this list yet."; Detail = Plain("An uninstaller may still be running, or Windows needs a restart. Let it finish or restart, then try again.", error); }
+        catch (Exception error) when (_review is not null)
+        {
+            Status = "Couldn't clear this list yet.";
+            Detail = error.Message.StartsWith("The removal claim at ", StringComparison.Ordinal) ? error.Message
+                : Plain("An uninstaller may still be running, or Windows needs a restart. Let it finish or restart, then try again.", error);
+        }
         catch (Exception error) { Status = "Couldn't refresh your apps."; Detail = Plain("Press Refresh to try again.", error); }
         finally { Busy = false; }
+    }
+
+    private static string? KeptClaims(IEnumerable<IssueModel> warnings)
+    {
+        var files = warnings.Where(warning => warning.Code == "BULK_CLAIM_UNREADABLE").Select(warning => warning.Target).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return files.Count == 0 ? null : "A saved removal record couldn't be read, so removing that app again stays blocked. The record is kept at: " + string.Join(", ", files);
     }
 
     private void UpdateProgress(BulkRemovalJournal state)

@@ -279,7 +279,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             NvidiaActionTitle = completed ? "Profile applied" : _nvidiaRecovery is not null ? "Apply needs attention" : "Apply held";
             NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Apply finished. No profile was imported.");
         }
-        catch (InvalidOperationException error) when (error.Message == RunningChanges.Installing)
+        catch (Exception error) when (error is IOException || error is InvalidOperationException && error.Message == RunningChanges.Installing)
         {
             NvidiaActionTitle = "Apply not confirmed";
             NvidiaActionDetail = error.Message;
@@ -332,7 +332,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             NvidiaActionTitle = "Profile restored";
             NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Restore finished. No profile was imported.");
         }
-        catch (InvalidOperationException error) when (error.Message == RunningChanges.Installing)
+        catch (Exception error) when (error is IOException || error is InvalidOperationException && error.Message == RunningChanges.Installing)
         {
             NvidiaActionTitle = "Restore not confirmed";
             NvidiaActionDetail = error.Message;

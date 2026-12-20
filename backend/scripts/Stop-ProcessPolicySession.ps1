@@ -138,6 +138,7 @@ try {
     }
     $resolvedBackupPath = Resolve-RooIndustriesPath $BackupPath $BackupPath
     $backup = Read-RooIndustriesJsonFile $resolvedBackupPath
+    Assert-RooIndustriesClaimBackup $backup 'Persistent policy' $resolvedBackupPath -ProcessPolicy
     $sessionIdValue = [string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
     if ($null -ne $session -and (-not (Test-RooIndustriesSameId $sessionIdValue ([string](Get-RooIndustriesPropertyValue $session 'sessionId' ''))) -or -not (Test-RooIndustriesSameId $profileId ([string](Get-RooIndustriesPropertyValue $session 'profileId' ''))))) {
@@ -308,13 +309,15 @@ try {
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
         $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
-        $session.sessionStatus = $sessionStatus
-        $session.status = $sessionStatus
-        $session.restorable = ($failed.Count -gt 0)
-        $session.activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains("$([int](Get-RooIndustriesPropertyValue $_ 'processId' 0))|$([string](Get-RooIndustriesPropertyValue $_ 'startTimeUtc' ''))") })
-        $session.restoredItems = @($restored.ToArray())
-        $session.skippedItems = @($skipped.ToArray())
-        $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $session | Add-Member -Force -NotePropertyMembers @{
+            sessionStatus = $sessionStatus
+            status = $sessionStatus
+            restorable = ($failed.Count -gt 0)
+            activeApplications = @(Get-RooIndustriesPropertyArray $session 'activeApplications' | Where-Object { $failed.Contains("$([int](Get-RooIndustriesPropertyValue $_ 'processId' 0))|$([string](Get-RooIndustriesPropertyValue $_ 'startTimeUtc' ''))") })
+            restoredItems = @($restored.ToArray())
+            skippedItems = @($skipped.ToArray())
+            completedAtUtc = Get-RooIndustriesUtcStamp
+        }
         Write-RooIndustriesProcessPolicyJsonFile $session $resolvedSessionPath
         Add-RooIndustriesProcessPolicyLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
@@ -335,7 +338,7 @@ try {
         completedAtUtc = Get-RooIndustriesUtcStamp
         sessionPath = $SessionPath
         backupManifestPath = $BackupPath
-        restorable = $false
+        restorable = ($_.Exception -is [IO.InvalidDataException])
         preview = @()
         changedItems = @()
         skippedItems = @()

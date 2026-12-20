@@ -4,8 +4,11 @@
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [switch]$Before
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 $ProgressPreference = 'SilentlyContinue'
@@ -92,31 +95,23 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
-function Invoke-Element($e) {
-    if (-not $e) { throw 'The control to use was not found.' }
-    $deadline = (Get-Date).AddSeconds(30)
-    while (-not $e.Current.IsEnabled) { if ((Get-Date) -ge $deadline) { throw ("'" + $e.Current.Name + "' (" + $e.Current.AutomationId + ') stayed disabled for 30 seconds') }; Start-Sleep -Milliseconds 100 }
-    $p = $null
-    if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
-    elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() }
-    elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
-    else { throw ("'" + $e.Current.Name + "' (" + $e.Current.AutomationId + ') offers no Invoke, SelectionItem or Toggle pattern') }
-}
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"
 }
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     Wait-RooIndustriesWindow
 }
 function Start-SuspendedRooIndustriesApp {
     Stop-RooIndustriesApp
     $id = [HelperStartEnv]::StartSuspended($Exe, (Split-Path $Exe -Parent))
     $script:App = Get-Process -Id $id
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     return $id
 }
 function Wait-RooIndustriesWindow {

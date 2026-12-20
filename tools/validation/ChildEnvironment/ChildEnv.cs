@@ -258,6 +258,7 @@ static class ProcessEnvironmentReader
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int information, ref Basic value, int length, out int returned);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int id);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr process, uint milliseconds);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsWow64Process(IntPtr process, out bool wow64);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
@@ -273,20 +274,17 @@ static class ProcessEnvironmentReader
     public static ChildObservation Read(int id)
     {
         if (!Environment.Is64BitProcess) throw new InvalidOperationException("Reading another process's environment needs a 64-bit test process.");
-        var handle = OpenProcess(0x1410, false, id);
+        var handle = OpenProcess(0x101410, false, id);
         if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not open process " + id + " to read its environment.");
         try
         {
             if (IsWow64Process(handle, out var wow) && wow) throw new InvalidOperationException("Process " + id + " is a 32-bit process; the reader supports 64-bit children only.");
-            var info = new Basic();
-            var status = NtQueryInformationProcess(handle, 0, ref info, Marshal.SizeOf<Basic>(), out _);
-            if (status != 0) throw new InvalidOperationException("NtQueryInformationProcess failed with 0x" + status.ToString("X8"));
-            var parameters = Pointer(handle, info.Peb + 0x20);
-            var environment = Pointer(handle, parameters + 0x80);
-            var size = (long)Pointer(handle, parameters + 0x3F0);
-            if (environment == IntPtr.Zero || size <= 0 || size > 16 * 1024 * 1024) throw new InvalidOperationException("Process " + id + " has no readable environment block (size " + size + ").");
-            var bytes = new byte[size];
-            if (!ReadProcessMemory(handle, environment, bytes, (IntPtr)bytes.Length, out _)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read the environment block of process " + id);
+            byte[] bytes;
+            for (var watch = Stopwatch.StartNew(); ; Thread.Sleep(50))
+            {
+                try { bytes = Block(handle, id); break; }
+                catch (Win32Exception error) when (error.NativeErrorCode == 299 && watch.ElapsedMilliseconds < 2000 && WaitForSingleObject(handle, 0) == 258) { }
+            }
             var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in Encoding.Unicode.GetString(bytes).Split('\0'))
             {
@@ -300,6 +298,20 @@ static class ProcessEnvironmentReader
             return new(name.ToString(), id, variables, "the live process environment block");
         }
         finally { CloseHandle(handle); }
+    }
+
+    static byte[] Block(IntPtr handle, int id)
+    {
+        var info = new Basic();
+        var status = NtQueryInformationProcess(handle, 0, ref info, Marshal.SizeOf<Basic>(), out _);
+        if (status != 0) throw new InvalidOperationException("NtQueryInformationProcess failed with 0x" + status.ToString("X8"));
+        var parameters = Pointer(handle, info.Peb + 0x20);
+        var environment = Pointer(handle, parameters + 0x80);
+        var size = (long)Pointer(handle, parameters + 0x3F0);
+        if (environment == IntPtr.Zero || size <= 0 || size > 16 * 1024 * 1024) throw new InvalidOperationException("Process " + id + " has no readable environment block (size " + size + ").");
+        var bytes = new byte[size];
+        if (!ReadProcessMemory(handle, environment, bytes, (IntPtr)bytes.Length, out _)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read the environment block of process " + id);
+        return bytes;
     }
 
     static IntPtr Pointer(IntPtr process, IntPtr address)

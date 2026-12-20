@@ -177,6 +177,7 @@ try {
         throw 'The process governor backup is not a confirmed backup for this session type.'
     }
     $sessionIdValue = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) 'The governor session id'
+    Assert-RooIndustriesClaimBackup $backup 'Background limits' $resolvedBackupPath
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
     if ([string]::IsNullOrWhiteSpace($profileId)) {
         throw 'The process governor backup identity is incomplete.'
@@ -387,13 +388,15 @@ try {
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
         $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
-        $session.sessionStatus = $sessionStatus
-        $session.status = $sessionStatus
-        $session.restorable = ($status -in @('partial', 'failed'))
-        $session.activeRestraints = @()
-        $session.restoredItems = @($restored.ToArray())
-        $session.skippedItems = $skippedOut
-        $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $session | Add-Member -Force -NotePropertyMembers @{
+            sessionStatus = $sessionStatus
+            status = $sessionStatus
+            restorable = ($status -in @('partial', 'failed'))
+            activeRestraints = @()
+            restoredItems = @($restored.ToArray())
+            skippedItems = $skippedOut
+            completedAtUtc = Get-RooIndustriesUtcStamp
+        }
         Write-RooIndustriesProcessGovernorJsonFile $session $resolvedSessionPath
         Add-RooIndustriesProcessGovernorLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
@@ -414,7 +417,7 @@ try {
         completedAtUtc = Get-RooIndustriesUtcStamp
         sessionPath = $SessionPath
         backupManifestPath = $BackupPath
-        restorable = $false
+        restorable = ($_.Exception -is [IO.InvalidDataException])
         preview = @()
         changedItems = @()
         skippedItems = @()

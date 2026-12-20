@@ -105,10 +105,12 @@ function Test-ScenarioClaimsDamagedBackupFile {
     Assert ((Core 'policy-summary').paused -eq $true) 'The refused resume left the governor paused'
     Assert-ClaimsMemoryHeld $path $repo $files.backup 'Game priority'
     Remove-Item -LiteralPath $files.backup
+    Assert-ClaimsRefusedWith {Core 'policy-pause' @{paused=$false;repoRoot=$repo}} $parts 'A restorable session still needs its missing backup before the governor resumes'
+    Write-ClaimsRecord $files.session (New-ClaimsSession 'game-tune-claims-damaged' 'running' $false)
     Core 'policy-pause' @{paused=$false;repoRoot=$repo}|Out-Null
-    Assert ((Core 'policy-summary').paused -eq $false) 'After the damaged file is deleted the governor resumes'
+    Assert ((Core 'policy-summary').paused -eq $false) 'A running session without any changes needs no backup'
     Save-ClaimsRule $rule $script:policyRoot $repo|Out-Null
-    Assert $true 'After the damaged file is deleted the CPU priority rule saves'
+    Assert $true 'Before the first change the CPU priority rule saves'
 }
 
 function Test-ScenarioClaimsNoRecordedOriginal {
@@ -117,11 +119,12 @@ function Test-ScenarioClaimsNoRecordedOriginal {
     $probe=Start-Probe $path
     $repo=New-ClaimsRepo
     Set-Field $probe 'cpuPriority' 'AboveNormal'
-    $text='Undo the Game priority change on ClaimsNoOriginal.exe (or close ClaimsNoOriginal.exe) first'
+    $text='Game priority'
     $files=New-ClaimsSessionFiles $repo 'game-tune-sessions' 'game-tune-claims-no-original' (New-ClaimsSession 'game-tune-claims-no-original' 'completed') ([ordered]@{sessionId='game-tune-claims-no-original';snapshots=@(New-ClaimsSnapshot $probe $path '')})
-    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($text,'CPU priority') 'A live Game priority snapshot with no recorded original counts as held'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($files.backup,$text,'CPU priority','invalid original') 'A missing Game priority original names the damaged record'
     Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-original';snapshots=@(New-ClaimsSnapshot $probe $path 'NotAPriority')})
-    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($text,'CPU priority') 'A live Game priority snapshot whose original is not restorable counts as held'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($files.backup,$text,'CPU priority','invalid original') 'An invalid Game priority original names the damaged record'
+    Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-original';snapshots=@(New-ClaimsSnapshot $probe $path)})
     Save-ClaimsAndRemove (New-Rule $path @{ioPriority=1}) $repo 'A field the snapshot did not change is not blocked'
     Remove-Item -LiteralPath $files.directory -Recurse -Force
     $pointer=Join-Path $script:policyParent 'settings\process-profile-recovery.json'
@@ -129,18 +132,22 @@ function Test-ScenarioClaimsNoRecordedOriginal {
     $profileBackup=Join-Path $script:scenarioRoot 'profile-backup.json'
     Write-ClaimsRecord $profileBackup ([ordered]@{actionId='performance.applyProfile';backupId='claims-no-original';profileId='claims-background';dryRun=$false;snapshots=@(New-ClaimsSnapshot $probe $path '')})
     Write-ClaimsRecord $pointer ([ordered]@{path=$profileBackup;id='claims-no-original';generation=[Guid]::NewGuid().ToString('N')})
-    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @('Undo the Background priorities change on ClaimsNoOriginal.exe','CPU priority') 'A live Background priorities snapshot with no recorded original counts as held'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($profileBackup,'Background priorities','CPU priority','invalid original') 'A missing Background priorities original names the damaged record'
     Remove-Item -LiteralPath $pointer
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     $limit=New-ClaimsSnapshot $probe $path '' $true 'BelowNormal'
     $limits=New-ClaimsSessionFiles $repo 'process-governor-sessions' 'process-governor-claims-no-original' (New-ClaimsSession 'process-governor-claims-no-original' 'completed' $true @([ordered]@{processId=$probe.Id;processName=$name;executablePath=$path;snapshot=$limit})) ([ordered]@{sessionId='process-governor-claims-no-original';snapshots=@($limit)})
-    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @('Undo the Background limits change on ClaimsNoOriginal.exe','CPU priority') 'A restrained app is held by Background limits although the record has no original, because only the restraint value is compared'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($limits.session,'Background limits','CPU priority','invalid original') 'A damaged active restraint names the session'
+    Write-ClaimsRecord $limits.session (New-ClaimsSession 'process-governor-claims-no-original' 'completed')
     Set-Field $probe 'cpuPriority' 'High'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($limits.backup,'Background limits','invalid original') 'An external change cannot hide the damaged backup'
+    $limit.originalPriorityClass='Normal'
+    Write-ClaimsRecord $limits.backup ([ordered]@{sessionId='process-governor-claims-no-original';snapshots=@($limit)})
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A value changed by someone else, which Background limits would preserve, does not block'
     Set-Field $probe 'cpuPriority' 'BelowNormal'
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @('Undo the Background limits change on ClaimsNoOriginal.exe') 'The restrained app is held again once it carries the restraint value'
     $probe.Kill();$probe.WaitForExit(10000)|Out-Null
-    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A record for an exited process is ignored even when it has no original'
+    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A repaired record for an exited process is ignored'
 }
 
 function Test-ScenarioClaimsSnapshotWithoutProcess {
@@ -151,10 +158,14 @@ function Test-ScenarioClaimsSnapshotWithoutProcess {
     $files=New-ClaimsSessionFiles $repo 'game-tune-sessions' 'game-tune-claims-no-process' (New-ClaimsSession 'game-tune-claims-no-process' 'completed') ([ordered]@{sessionId='game-tune-claims-no-process';snapshots=@(New-ClaimsSnapshot $probe $path 'Normal' $false)})
     $parts=@($files.backup,'delete it','Game priority','CPU priority')
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} $parts 'A Game priority snapshot that does not say which process it changed blocks the field it holds and names the file'
+    Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-process';snapshots=@(New-ClaimsSnapshot $probe $path)})
     Save-ClaimsAndRemove (New-Rule $path @{ioPriority=1}) $repo 'A field that snapshot did not change is not blocked'
     Save-ClaimsAndRemove (New-Rule (Copy-Probe 'ClaimsNoProcessOther.exe' 'other') @{memoryPriority=3}) $repo 'An unrelated rule is not blocked'
     $blocked=New-ClaimsSnapshot $probe $path 'Normal' $false
     $blocked.controlChanges=@([ordered]@{control='priorityClass';currentValue='Normal';proposedValue='AboveNormal';blocked=$true})
+    Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-process';snapshots=@($blocked)})
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} $parts 'A blocked change still requires a valid process identity'
+    $blocked.processId=$probe.Id
     Write-ClaimsRecord $files.backup ([ordered]@{sessionId='game-tune-claims-no-process';snapshots=@($blocked)})
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A snapshot whose only change was blocked holds nothing'
     Remove-Item -LiteralPath $files.directory -Recurse -Force
@@ -197,14 +208,19 @@ function Test-ScenarioClaimsJournalWithoutProcess {
     $probe=Start-Probe $path
     $repo=New-ClaimsRepo
     $choice=Get-TopologyChoice $probe
-    $apply=New-ClaimsJournalPath 'process-'
-    $journal=[ordered]@{schemaVersion=1;status='applied';changes=@([ordered]@{name='cpuPriority';status='applied'});preview=[ordered]@{identity=[ordered]@{executablePath=$path}}}
+    $apply=(Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'}).journal
+    $valid=[IO.File]::ReadAllText($apply)
+    $journal=$valid|ConvertFrom-Json
+    $journal.preview.identity.PSObject.Properties.Remove('processId')
     Write-ClaimsRecord $apply $journal
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($apply,'delete it','Apply once','CPU priority') 'An Apply once journal that does not say which process it changed blocks the field it holds and names the file'
-    Save-ClaimsAndRemove (New-Rule $path @{memoryPriority=3}) $repo 'A field that journal did not change is not blocked'
     $journal.status='restored'
     Write-ClaimsRecord $apply $journal
-    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'Once the journal says restored the same rule saves'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($apply,'Apply once','CPU priority') 'Restored status cannot hide a damaged process identity'
+    Write-ClaimsRecord $apply $valid
+    Save-ClaimsAndRemove (New-Rule $path @{memoryPriority=3}) $repo 'A field that journal did not change is not blocked'
+    Assert ((Restore-ClaimsApplyOnce $apply) -eq 'restored') 'The repaired journal restores the process'
+    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'Once the process is restored the same rule saves'
     $cpu=New-ClaimsJournalPath 'cpu-'
     Write-ClaimsRecord $cpu ([ordered]@{schemaVersion=1;kind='cpu-set-journal';status='applied';preview=[ordered]@{identity=[ordered]@{executablePath=$path}}})
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred CPUs') 'A CPU selection journal without a process ID blocks Preferred CPUs and names the file'
@@ -224,7 +240,7 @@ function Test-ScenarioClaimsGameBackupFirst {
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
     [IO.File]::WriteAllText((Join-Path $sessions 'test-pause-ms.txt'),'60000')
     $child=Start-ClaimsChild '$scriptsRoot=$hookScripts;$output=@(& (Join-Path $scriptsRoot ''Start-GameTuneSession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 1 -PollIntervalSeconds 1 -ConfirmApply) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=(New-ClaimsProfile $name 'game');stateRoot=$state;hookScripts=$hookScripts}
-    $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
+    $recorded={$file=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0];$json=(Read-RooIndustriesSharedText $file.FullName)|ConvertFrom-Json;if($json.restorable -eq $true -and $json.backupManifestPath){$json}}
     $ready=Wait-Until {$null -ne (& $recorded)} 90 100
     Note 'secondsToRecordedSession' $ready
     $cpuAtRecord=Read-Field $probe 'cpuPriority'
@@ -233,8 +249,8 @@ function Test-ScenarioClaimsGameBackupFirst {
     $sessionFile=@(Get-ChildItem -LiteralPath $sessions -Filter 'session.json' -Recurse -File)[0].FullName
     Assert ($null -ne $ready -and $child.process.HasExited) ('The session recorded itself as restorable and the PowerShell tree was then killed during the apply pause'+$(if($null -eq $ready){': '+$child.job.Output+$child.job.Error}))
     Assert ($cpuAtRecord -eq 'Normal' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'No change had landed on the probe when the session first recorded itself, nor when it was killed'
-    $session=[IO.File]::ReadAllText($sessionFile)|ConvertFrom-Json
-    $backup=[IO.File]::ReadAllText($session.backupManifestPath)|ConvertFrom-Json
+    $session=(Read-RooIndustriesSharedText $sessionFile)|ConvertFrom-Json
+    $backup=(Read-RooIndustriesSharedText $session.backupManifestPath)|ConvertFrom-Json
     $snapshot=@($backup.snapshots)[0]
     Note 'backupAfterKill' $backup
     Assert ((Test-Exact $backup.actionId 'performance.gameTune.startSession') -and $backup.dryRun -eq $false -and @($backup.snapshots).Count -eq 1 -and $snapshot.processId -eq $probe.Id -and $snapshot.originalPriorityClass -eq 'Normal' -and $snapshot.proposedPriorityClass -eq 'AboveNormal') 'backup.json holds the original CPU priority of the probe although the apply never ran'
@@ -247,6 +263,8 @@ function Test-ScenarioClaimsGameBackupFirst {
 function New-ClaimsScriptFixture([string]$Repo,[bool]$TestHooks){
     $backend=Join-Path $Repo 'backend'
     Copy-Item -LiteralPath $scriptsRoot -Destination $backend -Recurse
+    $publication=Join-Path $scriptsRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $backend 'scripts')
     New-Item -ItemType Directory -Path (Join-Path $backend 'bin')|Out-Null
     Copy-Item -LiteralPath $hostDirectory -Destination (Join-Path $backend 'bin\optimizer') -Recurse
     if($TestHooks){[IO.File]::WriteAllText((Join-Path $backend 'test-hooks.enabled'),'test hooks')}
@@ -283,7 +301,7 @@ function Test-ScenarioClaimsProductionPause {
     Note 'productionSession' @{seconds=$clock.Elapsed.TotalSeconds;status=$result.status}
     Assert ($result.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'The production session applies its real probe within the normal bound'
     $backups=@(Get-ChildItem -LiteralPath $sessions -Filter 'backup.json' -Recurse -File)
-    $backup=[IO.File]::ReadAllText($backups[0].FullName)|ConvertFrom-Json
+    $backup=(Read-RooIndustriesSharedText $backups[0].FullName)|ConvertFrom-Json
     Assert (@($backup.snapshots).Count -eq 1 -and $backup.snapshots[0].processId -eq $probe.Id -and $backup.snapshots[0].originalPriorityClass -eq 'Normal' -and $backup.snapshots[0].proposedPriorityClass -eq 'AboveNormal') 'The production proof retains the real priority backup and its exact probe identity'
     $stopped=Read-ClaimsOutput (& (Join-Path $fixtureScripts 'Stop-GameTuneSession.ps1') -SessionPath $result.sessionPath -BackupPath $result.backupManifestPath -StateRoot $state -ConfirmApply)
     Assert ($stopped.status -eq 'completed' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Undo restores the real production probe from its exact session backup'
@@ -318,8 +336,8 @@ function Test-ScenarioClaimsLinkedRecords {
     $repo=New-ClaimsRepo
     $id='game-tune-claims-linked'
     $outside=New-ClaimsSessionFiles (Join-Path $script:scenarioRoot 'outside') 'game-tune-sessions' $id (New-ClaimsSession $id) ([ordered]@{sessionId=$id;snapshots=@(New-ClaimsSnapshot $probe $path)})
-    $before=[IO.File]::ReadAllText($outside.session)+[IO.File]::ReadAllText($outside.backup)
-    $untouched={([IO.File]::ReadAllText($outside.session)+[IO.File]::ReadAllText($outside.backup)) -ceq $before}
+    $before=(Read-RooIndustriesSharedText $outside.session)+(Read-RooIndustriesSharedText $outside.backup)
+    $untouched={((Read-RooIndustriesSharedText $outside.session)+(Read-RooIndustriesSharedText $outside.backup)) -ceq $before}
     $rule={Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo}
     $sessions=Join-Path $repo 'backend\state\game-tune-sessions'
     [IO.Directory]::CreateDirectory($sessions)|Out-Null
@@ -336,9 +354,12 @@ function Test-ScenarioClaimsLinkedRecords {
     $saved=New-ClaimsSession $id
     $saved['backupManifestPath']=$outside.backup
     Write-ClaimsRecord $files.session $saved
+    Assert-ClaimsRefusedWith $rule @($files.backup,'the session backup is missing','Game priority','CPU priority') 'A restorable session requires its own backup even when its saved path points elsewhere'
+    $saved.restorable=$false
+    Write-ClaimsRecord $files.session $saved
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A session with no backup.json is not read through the full backup path it saved, which points elsewhere'
     Assert (& $untouched) 'The backup that path names is left as it was'
-    Write-ClaimsRecord $files.backup ([IO.File]::ReadAllText($outside.backup))
+    Write-ClaimsRecord $files.backup (Read-RooIndustriesSharedText $outside.backup)
     Assert-ClaimsRefusedWith $rule @('Undo the Game priority change on ClaimsLinked.exe','CPU priority') 'The same backup copied into the session folder does hold the CPU priority'
     Remove-Item -LiteralPath $files.directory -Recurse -Force
 }
@@ -397,12 +418,22 @@ function Test-ScenarioClaimsGatePolicySession {
         safety=[ordered]@{confirmedApplyChanges=@('priorityClass');continuousEnforcement=$true;runtimeService=$false;requiresExplicitApplyRoots=$true}}
     Write-ClaimsRecord $profilePath $profile
     $holder=Start-ClaimsGateHolder 12000
-    $session=Start-ClaimsChild '$output=@(& (Join-Path $scriptsRoot ''Start-ProcessPolicySession.ps1'') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 2 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n";[IO.File]::WriteAllText($resultPath,$output)' @{profilePath=$profilePath;stateRoot=$state}
+    $session=Start-ClaimsChild @'
+$bp=Set-PSBreakpoint -Command Assert-RooIndustriesClaimSnapshot -Action {
+    if ($null -ne $snapshot) { $snapshot.originalAffinityMask=0L; $snapshot.proposedAffinityMask=0L }
+}
+try {
+    $output=@(& (Join-Path $scriptsRoot 'Start-ProcessPolicySession.ps1') -ProfilePath $profilePath -StateRoot $stateRoot -MaxDurationSeconds 2 -PollIntervalSeconds 1 -ConfirmApply -IncludeCommandLine) -join "`n"
+    [IO.File]::WriteAllText($resultPath,$output)
+} finally { Remove-PSBreakpoint $bp }
+'@ @{profilePath=$profilePath;stateRoot=$state}
     $during=Watch-ClaimsDuringHold $holder $probe 'cpuPriority'
     $result=Wait-ClaimsChild $session
     Note 'policySessionGate' @{during=$during;status=$result.status;restorable=$result.restorable;changed=@($result.changedItems).Count;warnings=@($result.warnings|ForEach-Object {$_.code});error=$result.error}
     Assert ((@($during) -join ',') -eq 'Normal') 'A persistent policy session did not change the probe while a rule change held the governor gate'
     Assert ((Read-Field $probe 'cpuPriority') -eq 'BelowNormal' -and $result.restorable -eq $true) 'The persistent policy session changed the probe after the gate was released and left a restorable session'
+    $saved=((Read-RooIndustriesSharedText $result.backupManifestPath)|ConvertFrom-Json).snapshots[0]
+    Assert ($saved.originalAffinityMask -eq 0 -and $saved.proposedAffinityMask -eq 0 -and $saved.appliedControls.control -notcontains 'affinityMask') 'A priority-only policy accepts zero affinity as unowned metadata'
     $stopped=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $result.sessionPath -ConfirmApply)
     Assert ($stopped.restorable -eq $false -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'Stopping the persistent policy session put the probe back'
     Wait-ClaimsChild $holder.child|Out-Null

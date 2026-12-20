@@ -54,11 +54,8 @@ internal static class RecoverySlotChecks
 
     public static void Settings(string output)
     {
-        var path = Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "settings.json");
-        var original = File.ReadAllBytes(path);
-        var attributes = File.GetAttributes(path);
         var evidence = new List<object>();
-        try
+        SettingsFixture.Run((path, attributes) =>
         {
             foreach (var broken in new[] { "", "{\"themeId\":\"partial" })
             {
@@ -80,7 +77,6 @@ internal static class RecoverySlotChecks
                 if (store.Set("unknown", "refuse") is null) throw new InvalidOperationException("Locked settings were treated as corrupt.");
             }
             File.WriteAllText(output, JsonSerializer.Serialize(new { status = "passed", cases = evidence, lockedFileRefused = true }));
-        }
-        finally { File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly); File.WriteAllBytes(path, original); File.SetAttributes(path, attributes); }
+        });
     }
 }

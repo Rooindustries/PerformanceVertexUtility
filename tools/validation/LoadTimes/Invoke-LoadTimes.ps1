@@ -21,6 +21,8 @@ $ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
 . (Join-Path $PSScriptRoot 'LoadTimesHandoff.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $script:HandoffContext = $null
 $taskReceipt = $null
 $script:ChildCompleted = $false

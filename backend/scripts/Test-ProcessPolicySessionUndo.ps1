@@ -358,16 +358,16 @@ try {
     Write-PolicyJson $governorBackupPath $governorBackup
     $governorApplied = Get-ProbeControls $governorProbe
     $governorStop = Invoke-PolicyScript 'Stop-ProcessGovernorSession.ps1' @('-BackupPath', $governorBackupPath, '-StateRoot', (Join-Path $liveRoot 'state-Governor'), '-ConfirmApply')
-    $governorReason = @($governorStop.skippedItems | Where-Object { [string]$_.reason -eq 'Live process start time could not be verified.' })
-    Check ($governorApplied -ne $governorBefore -and (Get-ProbeControls $governorProbe) -eq $governorApplied -and $governorReason.Count -ge 1 -and $governorStop.restorable -eq $true) 'A governor stop keeps undo and names the reason when the saved start time is missing' @{ before = $governorBefore; applied = $governorApplied; after = (Get-ProbeControls $governorProbe); restorable = $governorStop.restorable; skipped = @($governorStop.skippedItems) }
+    $governorReason = @($governorStop.errors | Where-Object { $_.message.Contains($governorBackupPath) -and $_.message -like '*Live process start time could not be verified. Invalid processStartTimeUtc*' })
+    Check ($governorApplied -ne $governorBefore -and (Get-ProbeControls $governorProbe) -eq $governorApplied -and $governorReason.Count -eq 1 -and $governorStop.status -eq 'failed' -and $governorStop.changedItems.Count -eq 0 -and $governorStop.restorable -eq $true) 'A governor stop keeps undo and names the reason when the saved start time is missing' @{ before = $governorBefore; applied = $governorApplied; after = (Get-ProbeControls $governorProbe); restorable = $governorStop.restorable; skipped = @($governorStop.skippedItems) }
 
     $noStartStart = Start-PolicySession 'NoStart' @('NoStart') @{ priorityClass = 'BelowNormal' }
     $noStartBackup = Get-Content -LiteralPath ([string]$noStartStart.backupManifestPath) -Raw | ConvertFrom-Json
     @($noStartBackup.snapshots)[0].startTimeUtc = $null
     Write-PolicyJson ([string]$noStartStart.backupManifestPath) $noStartBackup
     $noStartStop = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', [string]$noStartStart.sessionPath, '-ConfirmApply')
-    $noStartReason = [string]@($noStartStop.skippedItems)[0].reason
-    Check ($noStartReason -eq 'Live process start time could not be verified.' -and $noStartStop.restorable -eq $true) 'A start time that cannot be checked is reported as unverified, not as a different process' @{ reason = $noStartReason; restorable = $noStartStop.restorable }
+    $noStartReason = [string]$noStartStop.errors[0].message
+    Check ($noStartReason.Contains($noStartStart.backupManifestPath) -and $noStartReason -like '*Live process start time could not be verified. Invalid startTimeUtc*' -and $noStartStop.status -eq 'failed' -and $noStartStop.changedItems.Count -eq 0 -and $noStartStop.restorable -eq $true) 'A start time that cannot be checked is reported as unverified, not as a different process' @{ reason = $noStartReason; restorable = $noStartStop.restorable }
 
     $snapshotScript = Join-Path $PSScriptRoot 'ProcessPolicy.Common.ps1'
     $itemsLine = @(Select-String -LiteralPath $snapshotScript -Pattern '^\s*\$items = New-Object System\.Collections\.Generic\.List\[object\]')[0].LineNumber

@@ -358,6 +358,8 @@ try {
 
     $patched = Join-Path $root 'readback-throws'
     Copy-Item -LiteralPath $PSScriptRoot -Destination (Join-Path $patched 'scripts') -Recurse
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $patched 'scripts')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\profiles') -Destination (Join-Path $patched 'profiles') -Recurse
     $writer = Join-Path $patched 'scripts\ProcessProfile.Common.ps1'
     $readback = '        $actual = Get-RooIndustriesProcessControlReadback $Process $control'

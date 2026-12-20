@@ -250,6 +250,8 @@ public sealed partial class OptimizerService
         }
         request["schemaVersion"] = 1;
         request["repoRoot"] = root;
+        var ownedRead = !confirmed && ProcessJob.IsReadOnly(action);
+        if (ownedRead) request["ownedRead"] = true;
         var payload = JsonSerializer.SerializeToUtf8Bytes(request, OperationFiles.Json);
         var start = new ProcessStartInfo(dotnet)
         {
@@ -260,6 +262,7 @@ public sealed partial class OptimizerService
         if (!RooIndustries.Optimizer.RuntimeEnvironment.Release) start.Environment["ROO_INDUSTRIES_UI_EXE"] = Environment.ProcessPath;
         foreach (var argument in bundled ? new[] { action, "-" } : new[] { host, action, "-" }) start.ArgumentList.Add(argument);
         using var process = await Task.Run(() => Process.Start(start)).ConfigureAwait(false) ?? throw new InvalidOperationException("The optimizer helper did not start.");
+        using var readJob = ownedRead ? ProcessJob.OwnRead(process.SafeHandle) : null;
         HostPriority.Value?.Register(process);
         using var stop = new CancellationTokenSource();
         using var abandon = new CancellationTokenSource();

@@ -63,7 +63,7 @@ try {
     Start-ScheduledTask -TaskName $plainTask
     $plain = WaitFor { @(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $before -and $_.Path -ieq $Exe })[0] } 60 'the copy without administrator rights to start'
     $null = $plain.Handle
-    $receipts.Add((New-OwnedProcess $plain))
+    $receipts.Add((New-OwnedAppProcess $plain))
     WaitFor { Find-Window $plain } 120 'the window of the copy without administrator rights' | Out-Null
     if ([RooIndustriesSignInHold]::Elevated($plain.Handle)) { throw 'The copy meant to run without administrator rights started with them' }
 
@@ -72,7 +72,7 @@ try {
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE = $flag
     try { $signIn = Start-Process -FilePath $Exe -ArgumentList '--saved-settings' -PassThru }
     finally { Remove-Item Env:ROO_INDUSTRIES_TEST_HOLD_CHANGE -ErrorAction SilentlyContinue }
-    $receipts.Add((New-OwnedProcess $signIn))
+    $receipts.Add((New-OwnedAppProcess $signIn))
     $null = $signIn.Handle
     WaitFor { (Count-Log '*Started at sign-in for saved launch settings*') -gt $starts -or $signIn.HasExited } 120 'the sign-in copy to start' | Out-Null
     if ($signIn.HasExited) { throw ('The sign-in copy ended before its change was held, with exit code ' + $signIn.ExitCode) }
@@ -86,7 +86,7 @@ try {
         $plain.CloseMainWindow() | Out-Null
         if (-not ($plain.WaitForExit(20000) -and $plain.ExitCode -eq 0)) { throw 'The copy without administrator rights did not close with exit code 0' }
         $admin = Start-Process -FilePath $Exe -PassThru
-        $receipts.Add((New-OwnedProcess $admin))
+        $receipts.Add((New-OwnedAppProcess $admin))
         WaitFor { Find-Window $admin } 120 'the window of the copy with administrator rights' | Out-Null
     } finally {
         if ([RooIndustriesSignInHold]::NtResumeProcess($signIn.Handle) -ne 0) { throw 'The sign-in copy could not be resumed' }
@@ -111,6 +111,7 @@ finally {
             }
         }
         Step 'stop the copies this row started' { foreach ($receipt in $receipts) { if ($receipt -and -not $receipt.process.HasExited) { Stop-OwnedProcess $receipt } } }
+        Step 'wait for the helpers of the copies this row started' { foreach ($receipt in $receipts) { if ($receipt.tree) { $retained = $receipt.tree.Drain(60000); if ($retained.Count) { throw ('retained app helper after the 60 s drain: ' + (ConvertTo-Json -InputObject $retained -Compress)) } } } }
         Step 'remove the task that started the copy without administrator rights' { Get-ScheduledTask -TaskName $plainTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
         Step 'remove the sign-in start' { Get-SignInStart | Unregister-ScheduledTask -Confirm:$false }
         Step 'remove the saved launch settings fixture' { if (Test-Path -LiteralPath $profileRoot) { Remove-Item -LiteralPath $profileRoot -Recurse -Force } }

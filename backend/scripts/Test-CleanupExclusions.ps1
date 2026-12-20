@@ -20,6 +20,8 @@ try {
     foreach($folder in 'scripts','profiles','uninstall'){
         Copy-Item -LiteralPath (Join-Path $backend $folder) -Destination (Join-Path $source $folder) -Recurse
     }
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination (Join-Path $source 'scripts')
     $project=Join-Path $backend 'native\Optimizer.Host\Optimizer.Host.csproj'
     $hostOutput=Join-Path $source 'bin\optimizer'
     & $DotNetPath publish $project -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o $hostOutput|Out-Null
@@ -43,6 +45,26 @@ try {
     try {& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $original.data.revision -DotNetPath $DotNetPath -ConfirmApply|Out-Null}
     catch {if($_.Exception.Message -notlike '*Cleanup exclusions changed*'){throw};$stale=$true}
     Assert ($stale -and (Get-FileHash $policy).Hash -eq $ownedRevision) 'A stale public writer cannot replace the current list'
+    $temporary=New-RooIndustriesTemporaryPath $policy
+    [IO.File]::Move($policy,$temporary)
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(1))
+    $finishing=$false
+    try {& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $ownedRevision -DotNetPath $DotNetPath -ConfirmApply|Out-Null}
+    catch {if($_.Exception.Message -notlike '*still finishing*'){throw};$finishing=$true}
+    Assert ($finishing -and -not(Test-Path -LiteralPath $policy) -and (Get-FileHash $temporary).Hash -eq $ownedRevision) 'Save waits for a recent complete exclusion list without replacing it'
+    [IO.File]::SetLastWriteTimeUtc($temporary,[DateTime]::UtcNow.AddMinutes(-1))
+    $request=@{schemaVersion=1;repoRoot=(Split-Path $source -Parent);ownedRead=$true}|ConvertTo-Json -Compress
+    $reply=@($request|& $DotNetPath (Join-Path $hostOutput 'Optimizer.Host.dll') 'cleanup-exclusions-status' '-') -join "`n"
+    $recovered=($reply|ConvertFrom-Json).data
+    Assert ($recovered.revision -eq $ownedRevision -and $recovered.exclusions.paths -contains $sentinel -and
+        (Test-Path -LiteralPath $temporary) -and -not(Test-Path -LiteralPath $policy)) 'Read-only status shows the interrupted save and its revision without publishing it'
+    $additional=Join-Path $root 'retained'
+    Write-RooIndustriesOperationJson @{paths=@($sentinel,$additional);registry=@()} $exclusionInput
+    $updated=(& $command -Action Save -InputPath $exclusionInput -ExpectedRevision $recovered.revision -DotNetPath $DotNetPath -ConfirmApply)|ConvertFrom-Json
+    $current=(& $command -Action Status -DotNetPath $DotNetPath)|ConvertFrom-Json
+    Assert ($updated.data.revision -ne $ownedRevision -and $current.data.revision -eq $updated.data.revision -and
+        $current.data.exclusions.paths.Count -eq 2 -and $current.data.exclusions.paths -contains $sentinel -and
+        $current.data.exclusions.paths -contains $additional) 'A confirmed save replaces the interrupted list using the revision shown'
     $denied=$false
     try {& $command -Action Check -FileTarget @($target) -DotNetPath $DotNetPath|Out-Null}
     catch {if($_.Exception.Message -notlike '*Excluded path:*'){throw};$denied=$true}
@@ -66,6 +88,21 @@ try {
     $blocked=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @arguments)|ConvertFrom-Json
     Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*Excluded path:*' -and
         [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $arguments.RollbackManifestPath)) 'Legacy execution cannot bypass the current exclusion list'
+    $empty=Join-Path $root 'roo-industries-no-policy'
+    New-RooIndustriesFixtureFolder $empty
+    $crossed=$arguments.Clone()
+    $crossed.DataRoot=Join-Path $empty 'data'
+    $crossed.BackupRoot=Join-Path $empty 'backup'
+    $crossed.RollbackManifestPath=Join-Path $empty 'journal.json'
+    $blocked=(& (Join-Path $scripts 'Invoke-UninstallCleanupApplyPackage.ps1') @crossed)|ConvertFrom-Json
+    $destination=Join-Path $empty 'restored.txt'
+    $restorePath=Join-Path $root 'restore.json'
+    Write-RooIndustriesOperationJson @{realSystemRollback=$true;backupRoot=$target;exactTargetAllowlist=@($destination);fileBackups=@(@{source=$destination;backupPath=$sentinel;type='file';copied=$true})} $restorePath
+    $markerKey='Software\RooIndustriesExclusionFixture-'+[guid]::NewGuid().ToString('N')
+    $restore=(& (Join-Path $scripts 'Restore-UninstallCleanupExecution.ps1') -RollbackManifestPath $restorePath -AllowDisposableFixtureApply -FixtureMarkerKey $markerKey)|ConvertFrom-Json
+    Assert ($blocked.status -eq 'failed' -and $blocked.dryRun -and $blocked.errors[0].message -like '*same test fixture*' -and
+        $restore.status -eq 'failed' -and $restore.dryRun -and $restore.errors[0].message -like '*crosses into another test fixture*' -and -not(Test-Path -LiteralPath $destination) -and
+        [IO.File]::ReadAllText($sentinel) -eq 'independent legacy sentinel' -and -not(Test-Path $crossed.RollbackManifestPath)) 'Another fixture cannot bypass exclusions or receive restored files'
     $canary=Join-Path $root 'canary';New-RooIndustriesAdminCanary $canary
     $linked=Join-Path $root 'sample\linked';New-RooIndustriesJunction $linked $canary
     $other=Join-Path $root 'sample\other';[IO.Directory]::CreateDirectory($other)|Out-Null;[IO.File]::WriteAllText((Join-Path $other 'data.txt'),'other')

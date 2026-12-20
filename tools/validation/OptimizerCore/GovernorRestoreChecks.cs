@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -87,6 +88,7 @@ static class GovernorRestoreChecks
             foreach (var recheck in new[] { false, true })
                 Checking(check, store, recheck);
             Siblings(check, store);
+            Stopping(check, parent);
             foreach (var live in new[] { false, true })
                 foreach (var missing in new[] { false, true })
                     Unreadable(check, store, missing, live);
@@ -129,7 +131,7 @@ static class GovernorRestoreChecks
             => " (got " + Priority() + ": " + string.Join(", ", Mine(state).Select(Shown)) + ")";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var state = Governor().Tick();
@@ -166,7 +168,7 @@ static class GovernorRestoreChecks
             if (way == Closed)
             {
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 var closed = Mine(Governor().Tick());
                 var stays = OperationFiles.WriteStarted<ProcessControlJournal>(journal);
                 var kept = recorded ? closed.Length == 1 && closed[0].Status == "expired" && stays : closed.Length == 0;
@@ -226,7 +228,7 @@ static class GovernorRestoreChecks
             + (way is null ? "" : ", its PID given to a process the governor cannot open") + ", its record " + held.Name + ": " + Gone;
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var state = Host(store).Tick();
@@ -245,7 +247,7 @@ static class GovernorRestoreChecks
             OperationFiles.Write(store.StatePath, state);
             var entry = ProcessSnapshot.Take()[probe.Id];
             probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
             ProcessSnapshot.Taken = found =>
             {
                 if (listed) found[entry.ProcessId] = entry;
@@ -279,7 +281,7 @@ static class GovernorRestoreChecks
         var name = "A watched process found ended expires every record it has, the one the app kept changing too";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var host = Host(store);
@@ -290,7 +292,7 @@ static class GovernorRestoreChecks
             var entry = ProcessSnapshot.Take()[probe.Id];
             Thread.Sleep(2500);
             probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
             ProcessSnapshot.Taken = found => found[entry.ProcessId] = entry;
             var left = host.Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
             var ended = left.Length == 2 && left.All(item => item.Status == "expired");
@@ -317,7 +319,7 @@ static class GovernorRestoreChecks
             + (reused ? " and its PID goes to a process the governor cannot open" : "") + ": the record expires, not a conflict";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var host = Host(store);
@@ -326,7 +328,7 @@ static class GovernorRestoreChecks
             {
                 if (stage != (opened ? "opened" : "restoring")) return;
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 if (reused) ProcessPolicyStore.ReusedPid = probe.Id;
             };
             if (removal) store.Delete(rule.RuleId);
@@ -356,7 +358,7 @@ static class GovernorRestoreChecks
             : "The app closes while the governor applies its rule") + ", with the snapshot failing and its PID given to a process the governor cannot open: the record expires, not a conflict";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             if (recheck)
@@ -371,7 +373,7 @@ static class GovernorRestoreChecks
             {
                 if (stage != (recheck ? "rechecked" : "applying")) return;
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 ProcessPolicyStore.ReusedPid = probe.Id;
                 ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
             };
@@ -402,7 +404,7 @@ static class GovernorRestoreChecks
             + " and its PID given to a process the governor cannot open: both records expire";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var mine = Host(store).Tick().Instances.Where(item => item.Process.ProcessId == probe.Id).ToArray();
@@ -411,7 +413,7 @@ static class GovernorRestoreChecks
             journal.Status = "expired";
             OperationFiles.Write(mine[0].JournalPath, journal);
             probe.Kill();
-            probe.WaitForExit();
+            if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
             ProcessPolicyStore.ReusedPid = probe.Id;
             var host = Host(store);
             ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
@@ -442,7 +444,7 @@ static class GovernorRestoreChecks
             + ": the record expires, with no issue and no record for the other control, and stopping reports stopped";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             ProcessControlEngine.Reached = stage =>
@@ -452,7 +454,7 @@ static class GovernorRestoreChecks
                 else if (stage == (reconcile ? "opened" : "applying"))
                 {
                     probe.Kill();
-                    probe.WaitForExit();
+                    if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                     if (reconcile) ProcessSnapshot.Taken = _ => throw new InvalidOperationException("The process list could not be read.");
                 }
             };
@@ -490,7 +492,7 @@ static class GovernorRestoreChecks
                 : "the snapshot still listing the app: nothing is applied and the rule shows an error");
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var entry = ProcessSnapshot.Take()[probe.Id];
@@ -532,7 +534,7 @@ static class GovernorRestoreChecks
             + ", the snapshot listing that PID with another start time: nothing is applied, with no issue and no record left, and stopping reports stopped";
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var entry = ProcessSnapshot.Take()[probe.Id];
@@ -580,7 +582,7 @@ static class GovernorRestoreChecks
         FileStream? hold = null;
         try
         {
-            probeJob.ReadLine(60000, "The ready probe");
+            H.Ready(probeJob);
             probe.PriorityClass = ProcessPriorityClass.Normal;
             store.Save(rule);
             var instance = Host(store).Tick().Instances.Single(item => item.Process.ProcessId == probe.Id);
@@ -589,7 +591,7 @@ static class GovernorRestoreChecks
             if (!live)
             {
                 probe.Kill();
-                probe.WaitForExit();
+                if (!probe.WaitForExit(10000)) probeJob.Stop("The governor probe did not exit 10 s after it was ended");
                 ProcessPolicyStore.ReusedPid = probe.Id;
                 entry = entry with { CreationTimeFileTimeUtc = "1" };
             }
@@ -614,6 +616,149 @@ static class GovernorRestoreChecks
             Clean(store, probe, rule);
         }
     }
+
+    private static void Stopping(Action<bool, string> check, string parent)
+    {
+        const string Ignored = "Ignored a stop request that does not name this governor";
+        var fixture = @"Software\RooIndustriesStopFixture-" + Guid.NewGuid().ToString("N");
+        var store = new ProcessPolicyStore(Path.Combine(parent, "stop-rules"));
+        var log = Path.Combine(store.Root, "logs", "governor.log");
+        var owner = OperationOwner.Current();
+        RunningProcess self;
+        using (var target = new ProcessTarget(Environment.ProcessId)) self = target.Identity();
+        string Request(OperationOwner who, RunningProcess host) => JsonSerializer.Serialize(new PolicyStopRequest(who, host), OperationFiles.Json);
+        (string Name, object Value, RegistryValueKind Kind)[] foreign =
+        [
+            ("left by an interrupted setup for an earlier governor", Request(owner, new RunningProcess(4, "1", @"C:\Windows\System32\earlier.exe")), RegistryValueKind.String),
+            ("from another Windows account", Request(owner with { UserSid = "S-1-5-21-1-2-3-1001" }, self), RegistryValueKind.String),
+            ("that is not a stop request", "not a stop request", RegistryValueKind.String),
+            ("that is a number", 1, RegistryValueKind.DWord),
+        ];
+        var rule = Rule();
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        bool Applied()
+        {
+            probe.Refresh();
+            return probe.PriorityClass == ProcessPriorityClass.BelowNormal;
+        }
+        int Lines() => File.Exists(log) ? File.ReadLines(log).Count(line => line.Contains(Ignored)) : 0;
+        var loose = false;
+        PolicyHostState Running(Action<Task<PolicyHostState>> during)
+        {
+            using var cancel = new CancellationTokenSource();
+            var run = Task.Run(() => Host(store).Run(cancel.Token, TimeSpan.FromMinutes(2)));
+            Exception? failed = null;
+            try
+            {
+                for (var waited = 0; !Applied() && !run.IsCompleted && waited < 60000; waited += 100) Thread.Sleep(100);
+                if (!Applied()) throw new InvalidOperationException("the rule was not applied");
+                during(run);
+            }
+            catch (Exception error)
+            {
+                failed = error;
+                throw;
+            }
+            finally
+            {
+                cancel.Cancel();
+                loose = Task.WaitAny([run], 60000) < 0;
+                if (loose) throw new TimeoutException("the governor did not end" + (failed is null ? "" : " after " + failed.GetType().Name), failed);
+            }
+            return run.Result;
+        }
+        var previous = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT");
+        using var owned = OwnedRegistryKey.Create(Registry.LocalMachine, fixture);
+        try
+        {
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", fixture);
+            H.Ready(probeJob);
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            store.Save(rule);
+            using var stop = Registry.LocalMachine.CreateSubKey(fixture + @"\GovernorStop");
+            foreach (var (name, value, kind) in foreign)
+            {
+                var message = "A machine stop value " + name + " is ignored: the governor keeps running and its change, and logs it once";
+                try
+                {
+                    var before = Lines();
+                    var kept = false;
+                    Running(run =>
+                    {
+                        stop.SetValue(owner.UserSid, value, kind);
+                        Thread.Sleep(3000);
+                        kept = !run.IsCompleted && Applied();
+                    });
+                    var logged = Lines() - before;
+                    check(kept && logged == 1, message + (kept && logged == 1 ? "" : " (kept running " + kept + ", logged " + logged + ")"));
+                }
+                catch (Exception error) when (!loose)
+                {
+                    check(false, message + " (the scenario stopped: " + error.GetType().Name + ")");
+                }
+                finally { stop.DeleteValue(owner.UserSid, false); }
+            }
+            const string Own = "A machine stop value naming this governor stops it and restores its change";
+            try
+            {
+                var before = Lines();
+                var ended = false;
+                var state = Running(run =>
+                {
+                    stop.SetValue(owner.UserSid, Request(owner, self));
+                    ended = run.Wait(30000);
+                });
+                probe.Refresh();
+                var restored = probe.PriorityClass == ProcessPriorityClass.Normal && state.Status == "stopped" && Lines() == before;
+                check(ended && restored, Own + (ended && restored ? "" : " (ended " + ended + ", " + probe.PriorityClass + ", " + state.Status + ")"));
+            }
+            catch (Exception error) when (!loose)
+            {
+                check(false, Own + " (the scenario stopped: " + error.GetType().Name + ")");
+            }
+            finally { stop.DeleteValue(owner.UserSid, false); }
+            const string Standard = "A standard token can neither set nor delete a machine stop value";
+            try
+            {
+                var request = Request(owner, self);
+                stop.SetValue(owner.UserSid, request);
+                PerRunAdmin.Sweep();
+                try
+                {
+                    using var admin = PerRunAdmin.Create();
+                    using var user = PublicationAccessChecks.Logon(admin.Name, admin.Password);
+                    PublicationAppLaunch.RequireLimited(user, "per-run admin");
+                    string Attempt(Action<RegistryKey> change) => WindowsIdentity.RunImpersonated(user, () =>
+                    {
+                        try
+                        {
+                            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                            using var key = machine.OpenSubKey(fixture + @"\GovernorStop", true);
+                            change(key!);
+                            return "changed";
+                        }
+                        catch (Exception error) { return error.GetType().Name; }
+                    });
+                    var set = Attempt(key => key.SetValue("S-1-5-21-1-2-3-1001", request));
+                    var deleted = Attempt(key => key.DeleteValue(owner.UserSid));
+                    var kept = stop.GetValue(owner.UserSid) as string == request && !stop.GetValueNames().Contains("S-1-5-21-1-2-3-1001");
+                    check(set != "changed" && deleted != "changed" && kept, Standard + ": " + set + "; " + deleted);
+                }
+                finally { PerRunAdmin.Sweep(); }
+            }
+            catch (Exception error)
+            {
+                check(false, Standard + " (the scenario stopped: " + PerRunAdmin.Describe(error) + ")");
+            }
+            finally { stop.DeleteValue(owner.UserSid, false); }
+        }
+        finally
+        {
+            Clean(store, probe, rule);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REGISTRY_ROOT", previous);
+        }
+    }
 #endif
 
     private static SavedProcessRule Rule() => new()
@@ -630,11 +775,12 @@ static class GovernorRestoreChecks
     private static void Clean(ProcessPolicyStore store, Process probe, SavedProcessRule rule)
     {
         if (!probe.HasExited) probe.Kill();
-        probe.WaitForExit();
+        var exited = probe.WaitForExit(10000);
         File.Delete(store.StatePath);
         var operations = Path.Combine(store.Root, "operations");
         if (Directory.Exists(operations)) Directory.Delete(operations, true);
         store.Delete(rule.RuleId);
+        if (!exited) throw new TimeoutException("The governor probe " + probe.Id + " was still running 10 s after it was ended");
     }
 
     private static ProcessControlJournal Stage(ProcessControlJournal applied, string stage)

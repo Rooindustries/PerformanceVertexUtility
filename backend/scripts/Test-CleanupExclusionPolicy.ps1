@@ -6,6 +6,8 @@ $scripts=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-exclusion-
 try {
     New-RooIndustriesFixtureFolder $root
     [IO.Directory]::CreateDirectory($scripts)|Out-Null
+    $publication=Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    Copy-Item -LiteralPath $publication -Destination $scripts
     foreach($name in 'UninstallCleanup.Common.ps1','BrandCompatibility.Common.ps1','OperationState.Common.ps1'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts}
     $calls=Join-Path $root 'calls.log'
     [IO.File]::WriteAllText((Join-Path $scripts 'Invoke-CleanupExclusions.ps1'),"param([string]`$Action,[string[]]`$FileTarget)`n[IO.File]::AppendAllText('$([Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($calls))',(`$FileTarget -join ';')+[Environment]::NewLine)`n")
@@ -36,7 +38,7 @@ try {
     foreach($case in $cases){
         Save-Policy $case.document
         $before=Get-CheckCount
-        Assert-RooIndustriesCleanupExclusions -Targets @('C:\Cleanup\target.txt') -DataRoot $dataRoot
+        Assert-RooIndustriesCleanupExclusions -Targets @((Join-Path $root 'target.txt')) -DataRoot $dataRoot
         $checked=(Get-CheckCount) -gt $before
         Assert ($checked -eq $case.checked) ("Cleanup "+$(if($case.checked){'asks the exclusion host'}else{'skips the exclusion host'})+" for "+$case.name)
     }

@@ -24,5 +24,6 @@
     <Compile Include="../CpuSets/RooIndustriesCpuSets.cs" Link="Interop/CpuSets.cs" />
     <Compile Remove="GovernorRunRecord.cs" Condition="'$(GovernorTestHooks)' != 'true'" />
     <Compile Include="../ProcessOutput/RooIndustriesProcessStop.cs" Link="Interop/ProcessStop.cs" />
+    <Compile Include="../Storage/RooIndustriesPublication.cs" Link="Interop/Publication.cs" />
   </ItemGroup>
 </Project>

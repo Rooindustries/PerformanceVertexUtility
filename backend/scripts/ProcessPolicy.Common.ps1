@@ -939,6 +939,7 @@ function New-RooIndustriesProcessPolicyBackupMetadata {
 
 function Select-RooIndustriesProcessPolicyOwnedRestoreChanges {
     param([object]$Snapshot, [object[]]$Changes)
+    Assert-RooIndustriesClaimSnapshot $Snapshot 'Persistent policy' -ProcessPolicy
     $recorded = if ($null -ne $Snapshot.PSObject.Properties['appliedControls']) { @(Get-RooIndustriesPropertyArray $Snapshot 'appliedControls') } else { @(Get-RooIndustriesPropertyArray $Snapshot 'controlChanges') }
     foreach ($change in $Changes) {
         $control = [string]$change.control

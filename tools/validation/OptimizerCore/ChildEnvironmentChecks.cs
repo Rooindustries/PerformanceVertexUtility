@@ -205,7 +205,7 @@ static class ChildEnvironmentChecks
                 foreach (var argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ". " + RooIndustriesPowerShellText.Literal(script) + "; Expand-RooIndustriesUserVariables '%TEMP%\\x|%tmp%\\y|%LOCALAPPDATA%\\z'" }) shell.ArgumentList.Add(argument);
                 using (var child = RooIndustriesJobChild.Start(shell))
                 {
-                    child.Finish(120000, "The variable expansion script");
+                    child.Finish(RooIndustriesJobChild.ChildDeadline, "The variable expansion script");
                     if (child.ExitCode != 0) throw new InvalidOperationException("The variable expansion script failed: " + child.Output + child.Error);
                     var (answer, problem) = (child.Output.Trim(), child.Error.Trim());
                     check(answer == string.Join("|", Path.Combine(realTemp, "x"), Path.Combine(realTemp, "y"), Path.Combine(profile, "AppData", "Local", "z")), "A script the Host starts expands %TEMP% and %TMP% in uninstall data to the user's real temp folder, not its own protected temp: " + answer + " " + problem);
@@ -420,6 +420,13 @@ static class ChildEnvironmentChecks
         try
         {
             File.Copy(Path.Combine(ChildEnv.RepoRoot(), "backend", "profiles", "protected-processes.json"), Path.Combine(fixture, "backend", "profiles", "protected-processes.json"));
+            var installed = Path.Combine(fixture, "backend", "bin", "optimizer");
+            foreach (var file in Directory.EnumerateFiles(hostDirectory, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(installed, Path.GetRelativePath(hostDirectory, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            }
             var owner = OperationOwner.Current();
             var answer = JsonSerializer.Serialize(new CleanupAuthority { AppId = appId, ProviderIdentityHash = "fixture-hash", Owner = owner, ProviderQueryComplete = true, RegistrationPresent = false, RebootPending = false, RemoverRunning = false, RemovalResolved = true }, OperationFiles.Json);
             var script = Path.Combine(fixture, "backend", "scripts", "Get-CleanupAuthority.ps1");
@@ -433,11 +440,11 @@ static class ChildEnvironmentChecks
                 var started = DateTime.UtcNow.AddSeconds(-1);
                 var start = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 ForRelease(start);
-                foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) start.ArgumentList.Add(argument);
+                foreach (var argument in new[] { Path.Combine(installed, "Optimizer.Host.dll"), "cleanup-authority", "-" }) start.ArgumentList.Add(argument);
                 using var host = RooIndustriesJobChild.Start(start);
                 host.Input.Write(File.ReadAllText(request));
                 host.Input.Close();
-                host.Finish(120000, "The published Host");
+                host.Finish(RooIndustriesJobChild.ChildDeadline, "The published Host");
                 var text = host.Output;
                 check(host.ExitCode == 0 && JsonDocument.Parse(text).RootElement.GetProperty("data").GetProperty("appId").GetString() == appId, "The real Host accepted the provider script's answer through its RunScript path: " + text.Trim() + host.Error.Trim());
                 check(!File.Exists(marker), "A value with a typographic apostrophe runs no command through the Host's RunScript path");
@@ -449,11 +456,11 @@ static class ChildEnvironmentChecks
                     File.Delete(values);
                     var unsafeStart = new ProcessStartInfo(ChildEnv.DotNetMuxer()) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
                     ForRelease(unsafeStart);
-                    foreach (var argument in new[] { Path.Combine(hostDirectory, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
+                    foreach (var argument in new[] { Path.Combine(installed, "Optimizer.Host.dll"), "cleanup-authority", "-" }) unsafeStart.ArgumentList.Add(argument);
                     using var refused = RooIndustriesJobChild.Start(unsafeStart);
                     refused.Input.Write(JsonSerializer.Serialize(new { schemaVersion = 1, repoRoot = fixture, queueJournalPath = queue, appId = unsafeId }));
                     refused.Input.Close();
-                    refused.Finish(120000, "The published Host");
+                    refused.Finish(RooIndustriesJobChild.ChildDeadline, "The published Host");
                     var reply = refused.Output.Trim();
                     check(refused.ExitCode != 0 && reply.Contains("A value for the PowerShell helper contains a NUL character or is longer than one Windows environment variable can hold.", StringComparison.Ordinal) && !File.Exists(values) && !File.Exists(marker),
                         "The Host refuses an app ID with " + label + " before its PowerShell helper starts: " + (reply.Length > 300 ? reply[..300] : reply));
@@ -501,10 +508,13 @@ static class ChildEnvironmentChecks
                     runner = RooIndustriesJobChild.Start(start);
                     var watchPath = Path.Combine(session, "watch.json");
                     ProtectedWatchReady? ready = null;
-                    for (var waited = Stopwatch.StartNew(); ready is null && waited.Elapsed < TimeSpan.FromSeconds(90) && !runner.HasExited; Thread.Sleep(100))
+                    for (var waited = Stopwatch.StartNew(); ready is null && waited.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline && !runner.HasExited; Thread.Sleep(100))
                         try { if (File.Exists(watchPath)) ready = OperationFiles.Read<ProtectedWatchReady>(watchPath); }
                         catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
-                    check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (runner.HasExited ? "the " + kind + " exited " + runner.ExitCode + ": " + runner.Output + runner.Error : "no watch.json: " + runner.Output + runner.Error) + ")" : ""));
+                    var running = ready is null && !runner.HasExited;
+                    if (running) runner.Kill();
+                    check(ready is not null, "The " + kind + " session started its recovery watcher" + (ready is null ? " (" + (running ? "still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s without watch.json, ended: " : "the " + kind + " exited " + runner.ExitCode + ": ") + runner.Output + runner.Error + ")" : ""));
+                    if (ready is null) return;
                     var own = ProcessEnvironmentReader.Read(runner.Id);
                     ChildEnv.Report(check, kind + " own environment", env, own, Verify(env, own, expectedImage));
                     var seen = ProcessEnvironmentReader.Read(ready!.Watcher.ProcessId);
@@ -513,11 +523,12 @@ static class ChildEnvironmentChecks
                     ChildEnv.Report(check, kind + " session watcher child", env, seen, failures);
                     using var watcher = Process.GetProcessById(ready.Watcher.ProcessId);
                     launcher!.Kill();
-                    var ended = runner.WaitForExit(90000);
+                    var ended = runner.WaitForExit(RooIndustriesJobChild.ChildDeadline);
                     var clean = ended && runner.ExitCode == 0;
-                    check(clean, "The " + kind + " session ended with exit 0 after its launcher exited" + (clean ? "" : ": " + (ended ? "exit " + runner.ExitCode : "the 90 s wait expired") + ": " + runner.Output + runner.Error));
-                    var watcherEnded = watcher.WaitForExit(60000);
-                    check(watcherEnded, "The recovery watcher exited after the " + kind + " session ended" + (watcherEnded ? "" : ": the 60 s wait expired: " + runner.Output + runner.Error));
+                    check(clean, "The " + kind + " session ended with exit 0 after its launcher exited" + (clean ? "" : ": " + (ended ? "exit " + runner.ExitCode : "still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s") + ": " + runner.Output + runner.Error));
+                    var watcherEnded = watcher.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+                    check(watcherEnded, "The recovery watcher exited after the " + kind + " session ended" + (watcherEnded ? "" : ": still running at " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: "
+ + runner.Output + runner.Error));
                 }
                 finally
                 {
@@ -531,6 +542,7 @@ static class ChildEnvironmentChecks
             if (launcher is not null) { if (!launcher.HasExited) launcher.Kill(true); launcher.Dispose(); }
             runner?.Dispose();
             if (Directory.Exists(root)) Directory.Delete(root, true);
+            H.Forget(operations);
         }
         check(!Directory.Exists(root), "The " + kind + " watcher scenario leaves no session files behind");
     }

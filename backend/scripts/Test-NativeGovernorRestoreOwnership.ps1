@@ -14,10 +14,16 @@ try {
     if($build.status -ne 'built' -and $build.status -ne 'success'){Write-Host ($build|ConvertTo-Json -Depth 12)}
     $worker=@(Get-ChildItem $root -Recurse -Filter RooIndustriesProcessGovernor.exe)[0].FullName
     $originalAffinity=$probe.ProcessorAffinity.ToInt64()
-    $snapshot=@{processId=$probe.Id;processName=$probe.ProcessName;executablePath=$exe;processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');
+    $snapshot=@{capturedAtUtc=[DateTime]::UtcNow.ToString('o');processId=$probe.Id;processName=$probe.ProcessName;executablePath=$exe;processStartTimeUtc=$probe.StartTime.ToUniversalTime().ToString('o');
         originalPriorityClass='Normal';originalAffinityMask=$originalAffinity;originalIoPriority='Normal';originalGpuPriority='Normal';
         appliedControls=@(@{control='priorityClass';proposedValue='BelowNormal';blocked=$false})}
-    $backup=Join-Path $root 'backup.json';@{snapshots=@($snapshot)}|ConvertTo-Json -Depth 12|Set-Content $backup -Encoding UTF8
+    $backup=Join-Path $root 'backup.json'
+    $missing=Read-Result (& $worker --restore $backup)
+    Assert ($missing.status -eq 'failed' -and $missing.restorable -eq $false) 'A missing backup cannot be retried'
+    Set-Content $backup '{' -Encoding UTF8
+    $damaged=Read-Result (& $worker --restore $backup)
+    Assert ($damaged.status -eq 'failed' -and $damaged.restorable) 'A damaged backup is kept for recovery'
+    @{snapshots=@($snapshot)}|ConvertTo-Json -Depth 12|Set-Content $backup -Encoding UTF8
     $probe.PriorityClass='High'
     $lowBit=$originalAffinity -band (-$originalAffinity);$probe.ProcessorAffinity=[IntPtr]::new($lowBit)
     $result=Read-Result (& $worker --restore $backup)

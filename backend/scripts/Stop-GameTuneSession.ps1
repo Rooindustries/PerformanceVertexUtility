@@ -191,6 +191,7 @@ try {
         throw 'The Game Tune backup is not a confirmed backup for this session type.'
     }
     $sessionIdValue = Assert-RooIndustriesPathSegment ([string](Get-RooIndustriesPropertyValue $backup 'sessionId' '')) 'The Game Tune session id'
+    Assert-RooIndustriesClaimBackup $backup 'Game priority' $resolvedBackupPath
     $profileId = [string](Get-RooIndustriesPropertyValue $backup 'profileId' '')
     if ([string]::IsNullOrWhiteSpace($profileId)) {
         throw 'The Game Tune backup identity is incomplete.'
@@ -482,13 +483,15 @@ try {
 
     if ($ConfirmApply -and $resolvedSessionPath -and (Test-Path -LiteralPath $resolvedSessionPath)) {
         $session = Read-RooIndustriesSessionRecord $resolvedSessionPath $sessionIdValue
-        $session.sessionStatus = $sessionStatus
-        $session.status = $sessionStatus
-        $session.restorable = ($status -in @('partial', 'failed'))
-        $session.restoredItems = @($restored.ToArray())
-        $session.skippedItems = $skippedOut
-        $session | Add-Member -NotePropertyName leftAsSetItems -NotePropertyValue @($leftAsSetItems.ToArray()) -Force
-        $session.completedAtUtc = Get-RooIndustriesUtcStamp
+        $session | Add-Member -Force -NotePropertyMembers @{
+            sessionStatus = $sessionStatus
+            status = $sessionStatus
+            restorable = ($status -in @('partial', 'failed'))
+            restoredItems = @($restored.ToArray())
+            skippedItems = $skippedOut
+            leftAsSetItems = @($leftAsSetItems.ToArray())
+            completedAtUtc = Get-RooIndustriesUtcStamp
+        }
         Write-RooIndustriesGameTuneJsonFile $session $resolvedSessionPath
         Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events (New-RooIndustriesLog $summary)
     }
@@ -509,7 +512,7 @@ try {
         completedAtUtc = Get-RooIndustriesUtcStamp
         sessionPath = $SessionPath
         backupManifestPath = $BackupPath
-        restorable = $false
+        restorable = ($_.Exception -is [IO.InvalidDataException])
         preview = @()
         changedItems = @()
         skippedItems = @()

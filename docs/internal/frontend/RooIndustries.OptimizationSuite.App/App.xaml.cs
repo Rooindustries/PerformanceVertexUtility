@@ -17,8 +17,9 @@ public partial class App : Application
     public static SampleDataService Data { get; } = new SampleDataService(Locator);
     public static LiveDataService Live { get; } = new LiveDataService(Locator);
     public static OptimizerService Operations { get; } = new(Locator);
-    public static ThemeService Theme { get; } = new ThemeService(new SettingsStore());
-    public static UpdateService Updates { get; } = new();
+    internal static SettingsStore Settings { get; } = new();
+    public static ThemeService Theme { get; } = new(Settings);
+    public static UpdateService Updates { get; } = new(Settings);
     public static System.Threading.CancellationTokenSource Closing { get; } = new();
     public static BugReportService BugReports { get; } = new(BugReportService.ReadWebhook(typeof(App).Assembly), new DiscordWebhookSender(),
         System.IO.Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "bug-reports"), AppLog.Folder, BugRedactor.Current());
@@ -126,8 +127,11 @@ public partial class App : Application
         // Closing the window doesn't end the app while saved launch settings are on (WindowClosed decides).
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        Theme.ApplyPersistedTheme();
-        ApplyAccentResourceOverrides();
+        if (Settings.IsReady)
+        {
+            Theme.ApplyPersistedTheme();
+            ApplyAccentResourceOverrides();
+        }
 
         if (savedSettings)
         {
@@ -154,6 +158,14 @@ public partial class App : Application
         foreach (var path in waiting) ShowRedirect(path);
         Operations.WatchGameSessions(Closing.Token);
         if (!savedSettings && IsAdministrator() && Operations.HasSavedLaunchSettings()) _ = KeepSignInStartAsync();
+        if (!Settings.IsReady)
+        {
+            try { await Settings.WaitUntilReadyAsync(Closing.Token); }
+            catch (OperationCanceledException) when (Closing.IsCancellationRequested) { return; }
+            Theme.ApplyPersistedTheme();
+            if (MainWindow is null) ApplyAccentResourceOverrides();
+            Updates.RefreshAutomaticDownloads();
+        }
     }
 
     // A sign-in start that found a copy without administrator rights open takes the single-window key once that copy closes,

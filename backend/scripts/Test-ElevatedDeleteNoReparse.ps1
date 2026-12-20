@@ -77,10 +77,14 @@ try {
     Remove-RooIndustriesTree $named
     Assert (-not [IO.Directory]::Exists($named)) 'A tree whose name has accented, curly-quote and CJK characters is removed'
 
+    $helpers = @(
+        Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1'
+        Join-Path $PSScriptRoot '..\native\Storage\RooIndustriesPublication.cs'
+    )
     $install = Join-Path $tempRoot 'install'
     $bundled = Join-Path $install 'backend\bin\optimizer'
     New-Item -ItemType Directory -Path (Join-Path $install 'backend\scripts'), $bundled, (Join-Path $tempRoot 'override'), ($callerHost = Join-Path $tempRoot 'caller-host') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $install 'backend\scripts')
+    Copy-Item -LiteralPath $helpers -Destination (Join-Path $install 'backend\scripts')
     [IO.File]::WriteAllText((Join-Path $bundled 'hostpolicy.dll'), '')
     Add-Type -TypeDefinition $hostShimSource -OutputAssembly (Join-Path $bundled 'Optimizer.Host.exe') -OutputType ConsoleApplication
     $override = Join-Path $tempRoot 'override\dotnet.exe'
@@ -99,7 +103,7 @@ try {
 
     $damaged = Join-Path $tempRoot 'damaged'
     New-Item -ItemType Directory -Path (Join-Path $damaged 'backend\scripts'), (Join-Path $damaged 'backend\bin\optimizer') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $damaged 'backend\scripts')
+    Copy-Item -LiteralPath $helpers -Destination (Join-Path $damaged 'backend\scripts')
     Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe') -Destination (Join-Path $damaged 'backend\bin\optimizer')
     $damagedError = ''
     try {
@@ -115,7 +119,7 @@ try {
     $runtime = Join-Path $tempRoot 'runtime\dotnet.exe'
     New-Item -ItemType Directory -Path (Join-Path $checkout 'backend\scripts'), (Join-Path $checkout 'backend\native\Optimizer.Host'), $checkoutHost, $frameworkHost, (Split-Path $runtime -Parent) | Out-Null
     [IO.File]::WriteAllText((Join-Path $checkout 'backend\native\Optimizer.Host\Optimizer.Host.csproj'), '<Project />')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') -Destination (Join-Path $checkout 'backend\scripts')
+    Copy-Item -LiteralPath $helpers -Destination (Join-Path $checkout 'backend\scripts')
     Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe'), (Join-Path $bundled 'hostpolicy.dll') -Destination $checkoutHost
     Copy-Item -LiteralPath (Join-Path $bundled 'Optimizer.Host.exe') -Destination $runtime
     & { . (Join-Path $checkout 'backend\scripts\BrandCompatibility.Common.ps1'); Remove-RooIndustriesTree (Join-Path $tempRoot 'checkout-target') $callerHost '' }

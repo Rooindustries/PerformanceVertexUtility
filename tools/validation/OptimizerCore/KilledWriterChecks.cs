@@ -14,9 +14,10 @@ static class KilledWriterChecks
         }
     }
 
-    public static void Run(Action<bool, string> check)
+    public static void Run(Action<bool, string> check, string? folder = null)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-killed-writer-" + Guid.NewGuid().ToString("N"));
+        var name = "roo-industries-killed-writer-" + Guid.NewGuid().ToString("N");
+        var root = Path.Combine(folder ?? Path.GetTempPath(), name);
         var path = Path.Combine(root, "state.json");
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException("No writer executable.");
         var random = new Random();
@@ -39,14 +40,14 @@ static class KilledWriterChecks
                 start.ArgumentList.Add("--killed-writer-child");
                 start.ArgumentList.Add(path);
                 using var child = Process.Start(start) ?? throw new InvalidOperationException("No writer started.");
+                Exception? writerFailure = null;
                 try
                 {
-                    var ready = child.StandardOutput.ReadLineAsync();
-                    if (!ready.Wait(TimeSpan.FromSeconds(60))) throw new TimeoutException("The writer did not report ready within 60 seconds.");
-                    if (ready.Result != "ready") throw new InvalidOperationException("The writer never started.");
+                    RooIndustriesJobChild.Line(child, "The writer", "ready");
                     Thread.Sleep(random.Next(1, 60));
                 }
-                finally { child.Kill(); child.WaitForExit(); }
+                catch (Exception error) { writerFailure = error; throw; }
+                finally { try { child.Kill(); if (!child.WaitForExit(10000)) throw new TimeoutException("The killed writer did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(child) + ")"); } catch (Exception error) when (writerFailure is not null) { throw new AggregateException("The killed writer check failed and its cleanup was not complete.", writerFailure, error); } }
                 kills++;
                 try
                 {

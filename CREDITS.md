@@ -97,7 +97,7 @@ The app doesn't include these. It links to them, opens them if you already have 
 
 ## Not covered by this project's license
 
-These parts of the app belong to their owners and stay under their owners' terms. They are outside the GPL grant for Performance Vertex Utility:
+These parts of the app belong to their owners and stay under their owners' terms. They are outside the MITNC-1.0 grant for Performance Vertex Utility:
 
 - The O&O ShutUp10++ setting titles belong to O&O Software.
 - The WPD setting titles belong to the WPD team.

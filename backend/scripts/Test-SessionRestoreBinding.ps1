@@ -99,7 +99,7 @@ try {
         }
         $retry = New-SessionFixture $tempRoot $kind "$kind-retry" "$kind-retry-profile"
         $retryBackup = Get-Content -LiteralPath $retry.BackupPath -Raw | ConvertFrom-Json
-        $retryBackup.snapshots = @([pscustomobject]@{ processId=2147483646; processName='RooIndustriesAbsentSessionFixture'; executablePath=(Join-Path $tempRoot 'never-created.exe'); originalPriorityClass='Normal'; processStartTimeUtc='2000-01-01T00:00:00Z' })
+        $retryBackup.snapshots = @([pscustomobject]@{ processId=2147483646; processName='RooIndustriesAbsentSessionFixture'; executablePath=(Join-Path $tempRoot 'never-created.exe'); originalPriorityClass='Normal'; processStartTimeUtc='2000-01-01T00:00:00Z'; capturedAtUtc='2000-01-01T00:01:00Z' })
         Write-Json $retry.BackupPath $retryBackup
         $failedRestore = Invoke-Stop $script $retry.SessionId $retry.SessionPath $retry.BackupPath (Join-Path $tempRoot "$kind-incomplete.json") -Confirm
         $retrySaved = Get-Content -LiteralPath $retry.SessionPath -Raw | ConvertFrom-Json
@@ -107,13 +107,13 @@ try {
         $runner = Get-Process -Id $PID
         $unverified = New-SessionFixture $tempRoot $kind "$kind-unverified" "$kind-unverified-profile"
         $unverifiedBackup = Get-Content -LiteralPath $unverified.BackupPath -Raw | ConvertFrom-Json
-        $unverifiedBackup.snapshots = @([pscustomobject]@{ processId=$PID; processName=$runner.ProcessName; executablePath=$runner.Path; originalPriorityClass='Normal'; processStartTimeUtc='not-recorded' })
+        $unverifiedBackup.snapshots = @([pscustomobject]@{ processId=$PID; processName=$runner.ProcessName; executablePath=$runner.Path; originalPriorityClass='Normal'; processStartTimeUtc='not-recorded'; capturedAtUtc=[DateTime]::UtcNow.ToString('o') })
         Write-Json $unverified.BackupPath $unverifiedBackup
         $priorityBefore = [string]$runner.PriorityClass
         $unverifiedRestore = Invoke-Stop $script $unverified.SessionId $unverified.SessionPath $unverified.BackupPath (Join-Path $tempRoot "$kind-unverified.json") -Confirm
         $unverifiedSaved = Get-Content -LiteralPath $unverified.SessionPath -Raw | ConvertFrom-Json
         $runner.Refresh()
-        Add-Check ($unverifiedRestore.Json.result.status -eq 'failed' -and $unverifiedRestore.Json.restorable -and $unverifiedSaved.restorable -and $unverifiedRestore.Json.result.changedItems.Count -eq 0 -and [string]$runner.PriorityClass -eq $priorityBefore) "$kind incomplete restore of a running app it can't verify keeps its recovery record without changing it" "$kind incomplete restore of an unverified running app discarded recovery evidence or changed it"
+        Add-Check ($unverifiedRestore.Json.status -eq 'failed' -and $unverifiedRestore.Json.errors[0].message -like '*backup.json*' -and $unverifiedRestore.Json.restorable -and $unverifiedSaved.restorable -and $unverifiedRestore.Json.changedItems.Count -eq 0 -and [string]$runner.PriorityClass -eq $priorityBefore) "$kind incomplete restore of a running app it can't verify keeps its recovery record without changing it" "$kind incomplete restore of an unverified running app discarded recovery evidence or changed it"
         $confirmedOutput = Join-Path $tempRoot "$kind-confirmed.json"
         $confirmed = Invoke-Stop $script $a.SessionId $a.SessionPath $a.BackupPath $confirmedOutput -Confirm
         $saved = Get-Content -LiteralPath $a.SessionPath -Raw | ConvertFrom-Json

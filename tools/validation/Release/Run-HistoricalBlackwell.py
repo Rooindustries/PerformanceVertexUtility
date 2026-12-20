@@ -26,6 +26,7 @@ def prepare():
         'runner.ps1': ROOT / 'tools/validation/Release/Invoke-IntegrationVerification.ps1',
         'ownership.ps1': ROOT / 'tools/validation/LoadTimes/CleanupOwnership.Common.ps1',
         'RooIndustriesProcessStop.cs': ROOT / 'backend/native/ProcessOutput/RooIndustriesProcessStop.cs',
+        'RooIndustriesPublication.cs': ROOT / 'backend/native/Storage/RooIndustriesPublication.cs',
         'BrandCompatibility.Common.ps1': ROOT / 'backend/scripts/BrandCompatibility.Common.ps1',
     }
     for name in ('HistoricalBlackwell.Common.ps1', 'Invoke-HistoricalBlackwell.ps1', 'Test-HistoricalBlackwell.ps1', 'Probe-HistoricalBlackwell.ps1', 'Stage-HistoricalBlackwell.ps1'):
@@ -62,8 +63,19 @@ def refresh(receipt_path):
     directory = 'code-' + uuid.uuid4().hex
     script = WIN.REMOTE_GUARDS + f"\nNew-ProtectedFrame {WIN.ps_literal(frame + '/' + directory)}\n"
     files = receipt['files'].copy()
-    for name in ('HistoricalBlackwell.Common.ps1', 'Invoke-HistoricalBlackwell.ps1', 'Test-HistoricalBlackwell.ps1', 'Probe-HistoricalBlackwell.ps1', 'Stage-HistoricalBlackwell.ps1'):
-        data = (ROOT / 'tools/validation/Release' / name).read_bytes()
+    sources = {
+        'runner.ps1': ROOT / 'tools/validation/Release/Invoke-IntegrationVerification.ps1',
+    }
+    for name in (
+        'HistoricalBlackwell.Common.ps1',
+        'Invoke-HistoricalBlackwell.ps1',
+        'Test-HistoricalBlackwell.ps1',
+        'Probe-HistoricalBlackwell.ps1',
+        'Stage-HistoricalBlackwell.ps1',
+    ):
+        sources[name] = ROOT / 'tools/validation/Release' / name
+    for name, source in sources.items():
+        data = source.read_bytes()
         relative = directory + '/' + name
         encoded = base64.b64encode(data).decode()
         script += f"$b=[Convert]::FromBase64String('{encoded}');$f=[IO.File]::Open({WIN.ps_literal(frame + '/' + relative)},[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);try{{$f.Write($b,0,$b.Length);$f.Flush($true)}}finally{{$f.Dispose()}}\n"

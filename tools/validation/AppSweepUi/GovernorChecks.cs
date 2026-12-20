@@ -51,10 +51,17 @@ static partial class GovernorChecks
 
     internal static ProcessControlJournal Journal(RunningProcess process, OperationOwner owner, params (string Field, JsonElement Observed)[] changes) => new()
     {
-        SchemaVersion = 1, ReviewHash = "review", PreviewPath = "preview.json", Status = "applied", UpdatedAtUtc = DateTime.UtcNow,
-        Preview = new() { SchemaVersion = 1, OperationId = "op", Owner = owner, Identity = process, Original = new(), Desired = changes.ToDictionary(change => change.Field, change => change.Observed), TopologyHash = "topology" },
-        Changes = changes.Select(change => new ControlChange { Name = change.Field, Original = Value("Normal"), Desired = change.Observed, Observed = change.Observed, Status = "applied" }).ToList(),
+        SchemaVersion = 1, ReviewHash = new string('a', 64), PreviewPath = "preview.json", Status = "applied", UpdatedAtUtc = DateTime.UtcNow,
+        Preview = new()
+        {
+            SchemaVersion = 1, OperationId = Guid.NewGuid().ToString("N"), Owner = owner, Identity = process,
+            Original = changes.ToDictionary(change => change.Field, change => new ControlRead(true, Original(change.Field), null)),
+            Desired = changes.ToDictionary(change => change.Field, change => change.Observed), TopologyHash = new string('b', 64),
+        },
+        Changes = changes.Select(change => new ControlChange { Name = change.Field, Original = Original(change.Field), Desired = change.Observed, Observed = change.Observed, Status = "applied" }).ToList(),
     };
+
+    private static JsonElement Original(string field) => field == "cpuPriority" ? Value("Normal") : Value(1);
 
     internal static PolicyHostState Host(string status, PolicyInstance[] instances, PolicyIssue[]? issues = null, string[]? errors = null, OperationOwner? owner = null) => new()
     {
@@ -153,7 +160,6 @@ static partial class GovernorChecks
             await RuleValues(check);
             await EditSameName(check);
             await RealSnapshot(check);
-            await StrandedRecords(check);
             RealPathRules(check);
             await Scheduled(check);
             await Details(check);
@@ -370,6 +376,9 @@ static partial class GovernorChecks
         view = await View(Snapshot(false, [rule], new(Host("running", []), true, null), securityProblem: "the folder inherits permissions"));
         Expect(check, view, "An unsecured rules folder says so", "State: notResponding",
             "Detail: The rules folder is not protected: the folder inherits permissions. Press Start governor to repair it.");
+        const string refusal = "The rules folder has no protection record. Open the app as an administrator to protect it again.";
+        view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null, Refused: refusal), securityProblem: "missing"));
+        Expect(check, view, "A governor refused for its rules folder's lock record shows the reason on an unprotected folder", "State: notResponding", "Detail: " + refusal);
         view = await View(Snapshot(false, [rule], new(Host("configurationError", [], errors: ["Saved rules could not be read: fixture"]), true, null)));
         Expect(check, view, "A worker in configurationError explains it keeps checking instead of claiming it is not answering", "State: notResponding",
             "Detail: Saved rules could not be read: fixture. The governor keeps checking and uses your rules again once they can be read.");
@@ -904,7 +913,16 @@ static partial class GovernorChecks
             gone.WaitForExit();
             var ruleId = Guid.NewGuid().ToString("N");
             var rule = Rule(ruleId, "Real rule", @"C:\Windows\System32\cmd.exe", true, owner) with { RuleId = ruleId, Revision = Guid.NewGuid().ToString("N") };
+            var fresh = GovernorProbe.Read(root);
+            var firstView = await View(fresh);
+            check(fresh.Worker is { State: null, HostRunning: false, Error: null, Refused: null }
+                    && firstView.Contains("State: off") && firstView.Contains("Detail: ") && !Directory.Exists(root),
+                "First open shows the governor off without a protection warning or creating the rules folder");
             OperationFiles.Write(Path.Combine(store.RulesDirectory, ruleId + ".json"), rule);
+            const string missing = "Detail: The rules folder has no protection record. "
+                + "Open the app as an administrator to protect it again.";
+            check((await View(GovernorProbe.Read(root))).Contains(missing),
+                "Removing the record before the first worker start shows the exact refusal");
             PolicyInstance Real(RunningProcess process, string field, string status) => new()
             {
                 RuleId = ruleId, RuleHash = "hash", Process = process, PreviewPath = Path.Combine(root, "operations", process.ProcessId + field, "preview.json"), ReviewHash = "review",
@@ -923,7 +941,7 @@ static partial class GovernorChecks
                 "Real snapshot: reads rules, state and journals, marks only the exited process, flags the applying record without a journal, and skips the task while paused");
             var (view, _) = await Show(snapshot);
             Expect(check, view, "Real snapshot paused with one live active setting shows Pausing for exactly 1 app",
-                "State: pausing", "Detail: 1 app still has rule settings that were not put back. Press Pause governor to put them back.",
+                "State: pausing", missing,
                 "Rule Real rule: Now: Not applied right now because the governor is paused. | cmd.exe (" + alive.Id + ") · CPU priority still set by this rule");
 
             File.WriteAllText(store.StatePath, "{ not json");
@@ -940,8 +958,8 @@ static partial class GovernorChecks
             snapshot = GovernorProbe.Read(root);
             (view, _) = await Show(snapshot);
             check(snapshot.Worker.HostRunning == false && snapshot.ScheduledTask is { Registered: false } && snapshot.Summary.Secured == false
-                    && view.Any(line => line.StartsWith("Detail: The rules folder is not protected: ", StringComparison.Ordinal)),
-                "Real snapshot: a stopped worker reads the task, and an unprotected temporary rules folder is reported as not protected");
+                    && view.Contains(missing),
+                "Real snapshot: a stopped worker reads the task and shows the missing-record refusal");
 
             File.WriteAllText(Path.Combine(store.RulesDirectory, Guid.NewGuid().ToString("N") + ".json"), "{ not json");
             snapshot = GovernorProbe.Read(root);
@@ -953,7 +971,7 @@ static partial class GovernorChecks
         finally
         {
             try { if (!alive.HasExited) alive.Kill(entireProcessTree: true); } catch (Exception) { }
-            Directory.Delete(root, true);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
 

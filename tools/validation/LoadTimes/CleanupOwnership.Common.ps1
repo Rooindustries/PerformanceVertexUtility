@@ -3,6 +3,7 @@ Add-Type @'
 using System;
 using System.IO;
 using System.Text;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -39,8 +40,9 @@ namespace RooIndustriesValidationOwnership {
   static void Check(bool ok){if(!ok)throw new Win32Exception(Marshal.GetLastWin32Error());}
   public static long Created(IntPtr h){long c,e,k,u;Check(GetProcessTimes(h,out c,out e,out k,out u));return c;}
   public static string Path(SafeFileHandle h){StringBuilder b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,(uint)b.Capacity,0);Check(n>0&&n<b.Capacity);return b.ToString();}
-  public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
-  public static string Image(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return Canonical(b.ToString());}
+  public static string Canonical(string p){using(SafeFileHandle h=CreateFile(p,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)){Check(!h.IsInvalid);return Path(h);}}
+  public static string ImagePath(IntPtr h){StringBuilder b=new StringBuilder(32768);int n=b.Capacity;Check(QueryFullProcessImageName(h,0,b,ref n));return b.ToString();}
+  public static string Image(IntPtr h){return Canonical(ImagePath(h));}
   public static string FileId(SafeFileHandle h){Info i;Check(GetFileInformationByHandle(h,out i));if((i.attrs&0x400)!=0)throw new InvalidOperationException("Reparse probe refused");return i.volume.ToString("X8")+i.idHigh.ToString("X8")+i.idLow.ToString("X8")+":"+i.created;}
   public static void Delete(SafeFileHandle h){byte yes=1;Check(SetFileInformationByHandle(h,4,ref yes,1));}
   public static void Rename(SafeFileHandle h,string path){byte[] name=Encoding.Unicode.GetBytes(Native.Plain(path));int offset=Marshal.OffsetOf(typeof(RenameInfo),"fileName").ToInt32();byte[] data=new byte[offset+name.Length];Buffer.BlockCopy(BitConverter.GetBytes(name.Length),0,data,Marshal.OffsetOf(typeof(RenameInfo),"length").ToInt32(),4);Buffer.BlockCopy(name,0,data,offset,name.Length);Check(SetFileInformationByHandle(h,3,ref data[0],(uint)data.Length));}
@@ -48,18 +50,77 @@ namespace RooIndustriesValidationOwnership {
  public sealed class ProbeIdentity {public string path;public string id;public string hash;}
  public sealed class ProbeFile : IDisposable {
   FileStream stream; string movedPath; public ProbeIdentity Identity {get;private set;}
-  ProbeFile(string path, ProbeIdentity expected){SafeFileHandle h=Native.CreateFile(path,0x80010000,1,IntPtr.Zero,3,0x00200000,IntPtr.Zero);if(h.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());try{stream=new FileStream(h,FileAccess.Read);Identity=new ProbeIdentity{path=Native.Plain(path),id=Native.FileId(h),hash=Hash(stream)};if(expected!=null&&(Identity.id!=expected.id||Identity.hash!=expected.hash||!String.Equals(Native.Path(h),Native.Canonical(expected.path),StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Probe file identity changed; retained");}catch{if(stream!=null)stream.Dispose();else h.Dispose();throw;}}
+  ProbeFile(string path, ProbeIdentity expected,bool readOnly=false){
+   SafeFileHandle h=Native.CreateFile(path,readOnly?0x80000000u:0x80010000u,1,IntPtr.Zero,3,0x00200000,IntPtr.Zero);
+   if(h.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());
+   try{stream=new FileStream(h,FileAccess.Read);Identity=new ProbeIdentity{path=Native.Plain(path),id=Native.FileId(h),hash=Hash(stream)};if(expected!=null&&(Identity.id!=expected.id||Identity.hash!=expected.hash||!String.Equals(Native.Path(h),Native.Canonical(expected.path),StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("Probe file identity changed; retained");}catch{if(stream!=null)stream.Dispose();else h.Dispose();throw;}
+  }
   static string Hash(FileStream s){s.Position=0;using(var sha=SHA256.Create()){string h=BitConverter.ToString(sha.ComputeHash(s)).Replace("-","");s.Position=0;return h;}}
   static ProbeFile Create(byte[] bytes,string path){string id;using(var s=new FileStream(Native.Long(path),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read)){s.Write(bytes,0,bytes.Length);s.Flush(true);id=Native.FileId(s.SafeFileHandle);}string hash;using(var sha=SHA256.Create()){hash=BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");}return new ProbeFile(path,new ProbeIdentity{path=path,id=id,hash=hash});}
   public static ProbeFile Copy(string source,string path){return Create(File.ReadAllBytes(Native.Long(source)),path);}
   public static ProbeFile Text(string path,string text){return Create(new UTF8Encoding(false).GetBytes(text),path);}
   public static ProbeFile Rename(string path,string destination){var receipt=new ProbeFile(path,(ProbeIdentity)null);try{receipt.CheckIdentity();Native.Rename(receipt.stream.SafeFileHandle,destination);receipt.movedPath=Native.Plain(destination);return receipt;}catch{receipt.Dispose();throw;}}
   public static ProbeFile Open(string path,string id,string hash){return new ProbeFile(path,new ProbeIdentity{path=path,id=id,hash=hash});}
+  public static ProbeFile OpenRead(string path,string id,string hash){return new ProbeFile(path,new ProbeIdentity{path=path,id=id,hash=hash},true);}
   void CheckIdentity(){if(stream==null)throw new InvalidOperationException("Probe receipt is closed");if(Native.FileId(stream.SafeFileHandle)!=Identity.id||Hash(stream)!=Identity.hash)throw new InvalidOperationException("Probe bytes changed; retained");}
   public void Restore(){CheckIdentity();if(movedPath==null)throw new InvalidOperationException("Rename receipt absent; retained");if(!String.Equals(Native.Path(stream.SafeFileHandle),Native.Canonical(movedPath),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Disabled path identity changed; retained");Native.Rename(stream.SafeFileHandle,Identity.path);CheckIdentity();Dispose();}
   public void Remove(){CheckIdentity();if(movedPath!=null)throw new InvalidOperationException("Disabled original must be restored; retained");Native.Delete(stream.SafeFileHandle);Dispose();}
   public string ReadText(){CheckIdentity();stream.Position=0;using(var reader=new StreamReader(stream,new UTF8Encoding(false),true,4096,true)){return reader.ReadToEnd();}}
   public void Dispose(){if(stream!=null){stream.Dispose();stream=null;}}
+ }
+ public sealed class AppHelper {public int pid{get;set;}public string creationTimeFileTimeUtc{get;set;}public string imagePath{get;set;}public string commandLine{get;set;}public string commandLineError{get;set;}public string imageName{get;set;}public string error{get;set;}}
+ public sealed class AppTree {
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateJobObjectW(IntPtr security,string name);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr job,IntPtr process);
+  [StructLayout(LayoutKind.Sequential)] struct Limits {public long perProcessTime;public long perJobTime;public uint flags;public UIntPtr minimumWorkingSet;public UIntPtr maximumWorkingSet;public uint activeProcesses;public UIntPtr affinity;public uint priorityClass;public uint schedulingClass;public ulong readOperations;public ulong writeOperations;public ulong otherOperations;public ulong readBytes;public ulong writeBytes;public ulong otherBytes;public UIntPtr processMemory;public UIntPtr jobMemory;public UIntPtr peakProcessMemory;public UIntPtr peakJobMemory;}
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(IntPtr job,int kind,ref Limits info,int size);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(IntPtr job,int kind,IntPtr info,int size,IntPtr written);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool IsProcessInJob(IntPtr process,IntPtr job,out bool member);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process,int kind,IntPtr info,int size,out int needed);
+  static string CommandLine(IntPtr h){for(int size=1024;;){IntPtr info=Marshal.AllocHGlobal(size);try{int needed;int status=NtQueryInformationProcess(h,60,info,size,out needed);if(status==0)return Marshal.PtrToStringUni(Marshal.ReadIntPtr(info,IntPtr.Size),(ushort)Marshal.ReadInt16(info,0)/2);if(status!=unchecked((int)0xC0000004)||needed<=size)throw new InvalidOperationException("NtQueryInformationProcess(command line) failed with NTSTATUS 0x"+status.ToString("X8"));size=needed;}finally{Marshal.FreeHGlobal(info);}}}
+  readonly IntPtr job; readonly string root;
+  public Func<string,int,int> Refusing;
+  static Win32Exception Failure(string call,int pid,int error){return new Win32Exception(error,call+" failed for PID "+pid+" with Win32 error "+error+": "+new Win32Exception(error).Message);}
+  string Ask(string call,int pid,Action query){int error=Refusing==null?0:Refusing(call,pid);if(error==0)try{query();}catch(Win32Exception failure){error=failure.NativeErrorCode;}return error==0?null:Failure(call,pid,error).Message;}
+  static string ImageName(int pid){try{using(var process=System.Diagnostics.Process.GetProcessById(pid))return process.ProcessName;}catch(ArgumentException){return null;}catch(InvalidOperationException){return null;}}
+  public AppTree(IntPtr app,string image){string folder=image.Substring(0,image.LastIndexOf('\\'));root=folder.Substring(0,folder.LastIndexOf('\\')+1);job=CreateJobObjectW(IntPtr.Zero,null);if(job==IntPtr.Zero)throw new Win32Exception();var limits=new Limits{flags=0x800};if(!SetInformationJobObject(job,9,ref limits,Marshal.SizeOf(typeof(Limits)))||!AssignProcessToJobObject(job,app)){int error=Marshal.GetLastWin32Error();CloseHandle(job);throw new Win32Exception(error);}}
+  ~AppTree(){CloseHandle(job);}
+  int[] Members(){for(int count=64;;count*=2){int size=8+count*IntPtr.Size;IntPtr info=Marshal.AllocHGlobal(size);try{if(QueryInformationJobObject(job,3,info,size,IntPtr.Zero)){int listed=Marshal.ReadInt32(info,4);if(listed==Marshal.ReadInt32(info,0)){var ids=new int[listed];for(int i=0;i<listed;i++)ids[i]=Marshal.ReadIntPtr(info,8+i*IntPtr.Size).ToInt32();return ids;}}else{int error=Marshal.GetLastWin32Error();if(error!=234)throw new Win32Exception(error,"QueryInformationJobObject(process list) failed with Win32 error "+error+": "+new Win32Exception(error).Message);}}finally{Marshal.FreeHGlobal(info);}}}
+  public int Started(){IntPtr info=Marshal.AllocHGlobal(48);try{if(!QueryInformationJobObject(job,1,info,48,IntPtr.Zero))throw new Win32Exception();return Marshal.ReadInt32(info,36);}finally{Marshal.FreeHGlobal(info);}}
+  bool Live(IntPtr h,int pid){uint state=WaitForSingleObject(h,0);if(state==0xFFFFFFFF)throw Failure("WaitForSingleObject",pid,Marshal.GetLastWin32Error());return state!=0;}
+  public AppHelper[] Drain(int budget){
+   var clock=System.Diagnostics.Stopwatch.StartNew();
+   while(true){
+    var held=new List<KeyValuePair<IntPtr,AppHelper>>();var refused=new List<AppHelper>();
+    try{
+     foreach(int id in Members()){
+      int error=Refusing==null?0:Refusing("OpenProcess",id);IntPtr h=IntPtr.Zero;
+      if(error==0){h=OpenProcess(0x00101000,false,id);if(h==IntPtr.Zero)error=Marshal.GetLastWin32Error();}
+      if(error==87)continue;
+      if(error!=0){refused.Add(new AppHelper{pid=id,imageName=ImageName(id),error=Failure("OpenProcess",id,error).Message});continue;}
+      try{
+       bool member=false;string image=null;long created=0;
+       string refusal=Ask("IsProcessInJob",id,delegate{if(!IsProcessInJob(h,job,out member))throw new Win32Exception();});
+       if(refusal==null){if(!member||!Live(h,id))continue;refusal=Ask("QueryFullProcessImageName",id,delegate{image=Native.ImagePath(h);})??Ask("CreateFile",id,delegate{image=Native.Canonical(image);});}
+       if(refusal==null){if(!image.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;refusal=Ask("GetProcessTimes",id,delegate{created=Native.Created(h);});}
+       if(refusal!=null){if(Live(h,id))refused.Add(new AppHelper{pid=id,imageName=ImageName(id),error=refusal});continue;}
+       var helper=new AppHelper{pid=id,creationTimeFileTimeUtc=created.ToString(),imagePath=image};
+       try{helper.commandLine=CommandLine(h);}catch(Exception failure){helper.commandLineError=failure.Message;}
+       held.Add(new KeyValuePair<IntPtr,AppHelper>(h,helper));h=IntPtr.Zero;
+      }finally{if(h!=IntPtr.Zero)CloseHandle(h);}
+     }
+     if(held.Count==0&&refused.Count==0)return new AppHelper[0];
+     long left=Math.Max(0L,budget-clock.ElapsedMilliseconds);
+     if(refused.Count>0&&left>0){System.Threading.Thread.Sleep((int)Math.Min(100L,left));continue;}
+     var retained=new List<AppHelper>(refused);
+     foreach(var helper in held){uint state=WaitForSingleObject(helper.Key,(uint)Math.Max(0L,budget-clock.ElapsedMilliseconds));if(state==0xFFFFFFFF)throw Failure("WaitForSingleObject",helper.Value.pid,Marshal.GetLastWin32Error());if(state!=0)retained.Add(helper.Value);}
+     if(retained.Count>0)return retained.ToArray();
+    }finally{foreach(var helper in held)CloseHandle(helper.Key);}
+   }
+  }
  }
 }
 '@
@@ -69,6 +130,7 @@ function New-OwnedTextFile([string]$Path,[string]$Text) { [RooIndustriesValidati
 function Rename-OwnedFile([string]$Path,[string]$Destination) { [RooIndustriesValidationOwnership.ProbeFile]::Rename($Path,$Destination) }
 function Restore-OwnedFile($Receipt) { if($Receipt){$Receipt.Restore()} }
 function Open-OwnedProbe($Identity) { [RooIndustriesValidationOwnership.ProbeFile]::Open($Identity.path,$Identity.id,$Identity.hash) }
+function Open-OwnedProbeImage($Identity) { [RooIndustriesValidationOwnership.ProbeFile]::OpenRead($Identity.path,$Identity.id,$Identity.hash) }
 function Remove-OwnedProbe($Receipt) { if($Receipt){$Receipt.Remove()} }
 function New-OwnedProcess($Process) {
     if($Process.HasExited){return $null}
@@ -76,6 +138,12 @@ function New-OwnedProcess($Process) {
         $handle=$Process.Handle
         [pscustomobject]@{process=$Process;handle=$handle;Identity=[pscustomobject]@{pid=$Process.Id;creationTimeFileTimeUtc=[RooIndustriesValidationOwnership.Native]::Created($handle).ToString();imagePath=[RooIndustriesValidationOwnership.Native]::Image($handle)}}
     } catch {if($Process.HasExited){return $null};throw}
+}
+
+function New-OwnedAppProcess($Process) {
+    $receipt=New-OwnedProcess $Process
+    if($receipt){$receipt|Add-Member NoteProperty tree ([RooIndustriesValidationOwnership.AppTree]::new($receipt.handle,$receipt.Identity.imagePath))}
+    $receipt
 }
 
 function Stop-OwnedProcess($Receipt) {
@@ -184,10 +252,12 @@ function Stop-OwnedValidationApp($Process,$Receipt) {
         $Process.CloseMainWindow() | Out-Null
         if(-not $Process.WaitForExit(20000)){
             Stop-OwnedProcess $Receipt
+            if($Receipt.tree){$retained=$Receipt.tree.Drain(60000);if($retained.Count){throw ('CLEANUP NEEDED: retained app helper after the 60 s drain: '+(ConvertTo-Json -InputObject $retained -Compress))}}
             Assert-NoUnownedAppProcess
             throw 'The app was still running 20 s after its window was closed and was stopped by force'
         }
     }
+    if($Receipt.tree){$retained=$Receipt.tree.Drain(60000);if($retained.Count){throw ('CLEANUP NEEDED: retained app helper after the 60 s drain: '+(ConvertTo-Json -InputObject $retained -Compress))}}
     Assert-NoUnownedAppProcess
     if($Process){
         $Process.WaitForExit()
@@ -220,4 +290,56 @@ namespace RooIndustriesValidationOwnership {
  }
 }
 '@
+}
+function Get-CanonicalFramePath([string]$Path){
+ $pending=[Collections.Generic.Stack[string]]::new()
+ $cursor=$Path
+ if($cursor.StartsWith('\\?\',[StringComparison]::OrdinalIgnoreCase)){$cursor=[RooIndustriesValidationOwnership.Native]::Plain($cursor)}
+ $cursor=[RooIndustriesValidationOwnership.Native]::FullPath($cursor)
+ $root=[IO.Path]::GetPathRoot($cursor)
+ if($cursor.TrimEnd('\') -ine $root.TrimEnd('\')){$cursor=$cursor.TrimEnd('\')}else{$cursor=$root}
+ while($true){
+  try{$resolved=[RooIndustriesValidationOwnership.Native]::Canonical($cursor);break}
+  catch [System.ComponentModel.Win32Exception]{
+   if($_.Exception.NativeErrorCode -notin 2,3){throw}
+   $plain=[RooIndustriesValidationOwnership.Native]::Plain($cursor).TrimEnd('\')
+   if($plain -match '^\\\\[^\\]+\\[^\\]+$'){$resolved=$plain;break}
+   $leaf=[IO.Path]::GetFileName($plain)
+   $parent=[IO.Path]::GetDirectoryName($plain)
+   if(-not$parent -or -not$leaf){throw}
+   $pending.Push($leaf)
+   $cursor=$parent
+  }
+ }
+ $resolved=[RooIndustriesValidationOwnership.Native]::Plain($resolved)
+ while($pending.Count){$leaf=$pending.Pop();if($resolved.EndsWith('\')){$resolved+=$leaf}else{$resolved+='\'+$leaf}}
+ return $resolved
+}
+function New-FrameAwareDirectory([string]$Path,[string]$Purpose='',[string]$Lifetime='run',[switch]$Exclusive){
+ if($env:ROO_INDUSTRIES_HARNESS_ROOT){
+  if(-not(Get-Command New-HarnessDirectory -ErrorAction SilentlyContinue)){throw 'Harness directory ownership is unavailable.'}
+  if(-not$script:Harness -or $script:Harness.Root -ine $env:ROO_INDUSTRIES_HARNESS_ROOT -or $script:Harness.FrameId -cne $env:ROO_INDUSTRIES_HARNESS_FRAME_ID -or $script:Harness.Manifest -cne $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 -or $script:Harness.Nonce -cne $env:ROO_INDUSTRIES_HARNESS_NONCE){
+   Open-HarnessRun $env:ROO_INDUSTRIES_HARNESS_ROOT $env:ROO_INDUSTRIES_HARNESS_FRAME_ID $env:ROO_INDUSTRIES_HARNESS_MANIFEST_SHA256 $env:ROO_INDUSTRIES_HARNESS_NONCE
+  }
+  if($Exclusive){New-HarnessDirectory $Path $Purpose $Lifetime|Out-Null}else{Ensure-HarnessOutputDirectory $Path};return
+ }
+ $full=Get-CanonicalFramePath $Path
+ $root=$full
+ while($root){
+  $trimmed=$root.TrimEnd('\')
+  $leaf=[IO.Path]::GetFileName($trimmed)
+  if($leaf -match '^roo-industries-[A-Za-z0-9_-]+-[a-f0-9]{32}$'){
+   foreach($ledger in (Join-Path $trimmed 'ledger.json'),(Join-Path $trimmed 'ledger.json.previous')){
+    try{[void][IO.File]::GetAttributes($ledger);throw 'Harness directory ownership is unavailable.'}
+    catch [IO.FileNotFoundException]{}
+    catch [IO.DirectoryNotFoundException]{}
+   }
+  }
+  $pathRoot=[IO.Path]::GetPathRoot($trimmed)
+  if($trimmed -match '^\\\\[^\\]+\\[^\\]+$' -or ($pathRoot -and $trimmed -ieq $pathRoot.TrimEnd('\'))){break}
+  $parent=[IO.Path]::GetDirectoryName($trimmed)
+  if(-not$parent -or $parent -ceq $trimmed){break}
+  $root=$parent
+ }
+ [IO.Directory]::CreateDirectory($Path)|Out-Null
 }

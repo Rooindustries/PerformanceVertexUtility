@@ -5,6 +5,9 @@ if (-not $DotNetPath) { $DotNetPath = (Get-Command dotnet.exe -ErrorAction Stop)
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'ResidentSessionHost.Common.ps1')
+. (Join-Path $repoRoot 'tools\validation\Shared\RegistryRedirect.ps1')
+$machineKeys = Get-RooIndustriesMachineKeySnapshot
+$governorRedirect = $null
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
@@ -80,16 +83,6 @@ function Invoke-GovernorWorker {
     $text = @(& $worker -Action $Action -PolicyRoot $policyRoot -DotNetPath $DotNetPath `
         -HostDirectory $hostDirectory -ConfirmApply) -join "`n"
     return $text | ConvertFrom-Json
-}
-
-function Remove-GovernorMarker {
-    $markerKey = 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
-    $markers = Get-Item -LiteralPath $markerKey -ErrorAction SilentlyContinue
-    if (-not $markers) { return }
-    $leaf = '*\' + (Split-Path $tempRoot -Leaf).ToUpperInvariant() + '\*'
-    foreach ($name in @($markers.GetValueNames() | Where-Object { $_ -like $leaf })) {
-        Remove-ItemProperty -LiteralPath $markers.PSPath -Name $name
-    }
 }
 
 function Get-FixtureTaskName {
@@ -297,6 +290,7 @@ $frontendBefore = @(Get-FrontendProcessIds)
 $backendBefore = @(Get-BackendScriptHostProcesses)
 $stateBefore = Get-RooIndustriesBackendStateEntryCount $repoRoot.Path
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-resident-backend-runtime-$([guid]::NewGuid().ToString('N'))"
+$createdGovernorRoots = @()
 $cleanupDone = $false
 $governorStarted = $false
 $governor = $null
@@ -459,14 +453,17 @@ public sealed class RooIndustriesFileHold : IDisposable {
 }
 
 try {
+    $createdGovernorRoots = @(Get-RooIndustriesGovernorRootsCreatedLevels)
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     $hostDirectory = Join-Path $tempRoot 'host'
     $policyRoot = Join-Path $tempRoot 'process-rules'
     $hostExe = [IO.Path]::GetFullPath((Join-Path $hostDirectory 'Optimizer.Host.exe'))
     $hostProject = Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj'
-    & $DotNetPath publish $hostProject -c Release -r win-x64 --self-contained true -o $hostDirectory | Out-Null
+    & $DotNetPath publish $hostProject -c Release -r win-x64 --self-contained true -p:GovernorTestHooks=true -o $hostDirectory | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Governor host publish failed.' }
+    $governorRedirect = New-RooIndustriesRegistryRedirect 'Resident'
+    Add-RooIndustriesRegistryRedirectFile $governorRedirect $hostDirectory
     $probeExe = Join-Path $tempRoot 'RooIndustriesFootprintProbe.exe'
     $probeSource = 'public static class P { public static void Main() { System.Threading.Thread.Sleep(-1); } }'
     Add-Type -TypeDefinition $probeSource -OutputAssembly $probeExe -OutputType ConsoleApplication
@@ -539,13 +536,33 @@ try {
     try {
         $start = Start-Governor
         $registered = @(Get-FixtureTask).Count -gt 0
-        if ($start.sync.status -ne 'completed' -and $registered) {
+        $pending = 'The last apply is still finishing. Try again in a moment. (host.json)'
+        if ($start.sync.status -eq 'failed' -and $start.sync.errors.message -ccontains $pending -and -not $registered) {
+            Add-Pass 'A busy state file stops Sync before it registers the rules task'
+        } else {
+            Add-Failure "Sync did not report pending state before registration: status=$($start.sync.status) registered=$registered error=$($start.sync.errors.message)"
+        }
+    } finally { $hold.Dispose() }
+
+    $registration = @{ hold = $null }
+    function Register-ScheduledTask {
+        param($TaskName, $Description, $Action, $Principal, $Settings, $Trigger, [switch]$Force)
+        $registration.hold = [IO.FileStream]::new($statePath, 'Open', 'Read', 'None')
+        ScheduledTasks\Register-ScheduledTask @PSBoundParameters
+    }
+    try {
+        $start = Start-Governor
+        $registered = @(Get-FixtureTask).Count -gt 0
+        if ($start.sync.status -eq 'failed' -and $registration.hold -and $registered) {
             Add-Pass 'With the state file held open, Sync failed after registering the rules task'
         } else {
             Add-Failure "Sync did not fail after registering the task: status=$($start.sync.status) registered=$registered"
         }
         $cleanup = Remove-Governor
-    } finally { $hold.Dispose() }
+    } finally {
+        if ($registration.hold) { $registration.hold.Dispose() }
+        Remove-Item -LiteralPath Function:\Register-ScheduledTask
+    }
     $tasksLeft = @(Get-FixtureTask).Count
     $after = Get-RooIndustriesResidentGovernors $policyRoot $hostExe
     $strays = @($after.governors)
@@ -817,8 +834,8 @@ try {
     $lockedExe = Join-Path (Join-Path $tempRoot 'locked') 'Optimizer.Host.exe'
     $null = New-Item -ItemType Directory -Path (Split-Path $lockedExe -Parent) -Force
     Copy-Item -LiteralPath $probeExe -Destination $lockedExe
-    $locked = Start-Process -FilePath $lockedExe -ArgumentList $fixtureArguments -WindowStyle Hidden -PassThru
-    $decoys.Add($locked)
+    $locked = New-Object RooIndustriesSuspendedProcess -ArgumentList $lockedExe, $fixtureArguments
+    $suspended.Add($locked)
     $strangers = foreach ($start in @(@($lockedExe, ''), @($hostExe, ('policy-run "' + $lockedExe + '"')))) {
         $stranger = New-Object RooIndustriesSuspendedProcess -ArgumentList $start
         $suspended.Add($stranger)
@@ -839,6 +856,7 @@ try {
     try {
         $unreadable = $false
         try { $null = [RooIndustriesGovernorHandle]::FileKey($lockedExe) } catch { $unreadable = $true }
+        if ($locked.Exited) { throw "The locked fixture exited before cleanup (pid $($locked.Id))" }
         $unresolved = Remove-Governor
         $strangerSaid = foreach ($stranger in $strangers) {
             @((Invoke-Footprint $policyRoot $stranger.process.Id 5 $stranger.created).result.errors | ForEach-Object { $_.message }) -join ' '
@@ -851,12 +869,11 @@ try {
         $null = $fileAcl.RemoveAccessRule($fileRule)
         $lockedFile.SetAccessControl($fileAcl)
     }
-    $locked.Refresh()
     $named = @($unresolved.problems | Where-Object { $_ -like "process $($locked.Id):*" }).Count -gt 0
-    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.HasExited) {
+    if ($unreadable -and -not $unresolved.clean -and $named -and -not $locked.Exited) {
         Add-Pass 'A candidate whose program file cannot be opened is left alone and fails cleanup as unresolved'
     } else {
-        $seen = "unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.HasExited)"
+        $seen = "pid=$($locked.Id) unreadable=$unreadable clean=$($unresolved.clean) named=$named ended=$($locked.Exited)"
         Add-Failure "A candidate whose program could not be checked was treated as settled: $seen"
     }
     $strangerNamed = @($unresolved.problems | Where-Object { $_ -like "process $($strangers[1].process.Id):*" }).Count -gt 0
@@ -866,7 +883,7 @@ try {
         Add-Failure "A process that is not a governor, whose program or named request file cannot be read, gave an error: named=$strangerNamed $($strangerSaid -join ' | ')"
     }
     foreach ($stranger in $strangers) { $stranger.process.Dispose() }
-    Stop-RooIndustriesValidationProcess $locked
+    $locked.Dispose()
     Assert-Clean (Remove-Governor)
 
     $requestPath = Join-Path $policyRoot 'worker-request.json'
@@ -1209,7 +1226,7 @@ try {
         Add-Failure "backend/state is not empty or changed during resident validation: before=$stateBefore after=$stateAfter"
     }
 
-    Remove-GovernorMarker
+    Remove-RooIndustriesRegistryRedirect $governorRedirect
     $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
     $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
     if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
@@ -1232,15 +1249,18 @@ try {
     foreach ($decoy in $decoys) { try { Stop-RooIndustriesValidationProcess $decoy } catch { } }
     foreach ($item in $suspended) { $item.Dispose() }
     if (-not $cleanupDone) {
-        try { Remove-GovernorMarker } catch { Write-Host "Cleanup: $($_.Exception.Message)" }
+        try { Remove-RooIndustriesRegistryRedirect $governorRedirect } catch { Add-Failure "Registry redirect cleanup: $($_.Exception.Message)" }
         $fullTempRoot = [System.IO.Path]::GetFullPath($tempRoot)
         $systemTempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
         if ($fullTempRoot.StartsWith($systemTempRoot, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $fullTempRoot)) {
             Remove-Item -LiteralPath $fullTempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    $governorRootsCleanupProblems = Get-RooIndustriesGovernorRootsCleanupProblemCount $createdGovernorRoots
+    if ($governorRootsCleanupProblems -gt 0) { Add-Failure "GovernorRoots cleanup count=$governorRootsCleanupProblems" }
 }
 
+if ((Get-RooIndustriesMachineKeySnapshot) -ceq $machineKeys) { Add-Pass 'The real GovernorRoots and SuspendedForMove keys are exactly as before the run' } else { Add-Failure 'The run changed the real GovernorRoots or SuspendedForMove keys' }
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "PASS Resident backend runtime validation completed. $($passes.Count) checks passed."

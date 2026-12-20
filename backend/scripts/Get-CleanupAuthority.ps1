@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId,[switch]$AllowFixtureExecution)
+param([Parameter(Mandatory=$true)][string]$QueueJournalPath,[Parameter(Mandatory=$true)][string]$AppId,[switch]$AllowFixtureExecution,[switch]$QueueFromInput)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
@@ -6,7 +6,12 @@ $ErrorActionPreference = 'Stop'
 $result=[ordered]@{appId=$AppId;providerIdentityHash='';owner=(Get-RooIndustriesOperationOwner);providerQueryComplete=$false;
     registrationPresent=$null;rebootPending=$null;removerRunning=$null;removalResolved=$null;errors=@()}
 try {
-    $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
+    if ($QueueFromInput) {
+        $reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
+        try { $queue = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+    } else {
+        $queue=(Read-RooIndustriesOperationJson $QueueJournalPath).data
+    }
     if($queue.schemaVersion -ne 1 -or $queue.kind -ne 'bulk-uninstall-journal'){throw 'A versioned removal journal is required.'}
     Assert-RooIndustriesOperationOwner $queue.plan.owner
     $entries=@($queue.plan.entries|Where-Object {$_.appId -ceq $AppId})

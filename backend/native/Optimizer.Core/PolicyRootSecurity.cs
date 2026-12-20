@@ -4,12 +4,11 @@ using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.Storage;
 
 namespace RooIndustries.Optimizer;
 
@@ -34,14 +33,19 @@ public static class EarlierVersion
     public const string Refusal = Line + " The app cannot check that nobody changed it, so it needs your confirmation first.";
 }
 
-public static class PolicyRootSecurity
+public static partial class PolicyRootSecurity
 {
     public const string NotAdministrator = "Saved rules need administrator rights. Open the app as an administrator and try again.";
     public static string MarkerKey =>
 #if GOVERNOR_TEST_HOOKS
         TestStorage.RegistryRoot ??
 #endif
-        @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots";
+        Publication.MarkerKey;
+    public static string StopKey =>
+#if GOVERNOR_TEST_HOOKS
+        TestStorage.RegistryRoot is { } fixture ? fixture + @"\GovernorStop" :
+#endif
+        @"SOFTWARE\RooIndustries\OptimizationSuite\GovernorStop";
     private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");
@@ -58,12 +62,11 @@ public static class PolicyRootSecurity
     public static event Action<MigrationProgress>? Progress;
     public static MigrationReport? LastReport { get; private set; }
 
-    public static bool Secure(string root, string? userSid = null) => Secure(root, ProtectedFolder.Rules, userSid);
+    public static bool Secure(string root) => Secure(root, ProtectedFolder.Rules);
 
-    public static bool Secure(string root, ProtectedFolder kind, string? userSid = null)
-        => Secure(root, kind, userSid, repairMarked: false);
+    public static bool Secure(string root, ProtectedFolder kind) => Secure(root, kind, repairMarked: false);
 
-    internal static void RepairMarkedDataRoot(string root) => Secure(root, DataFolder.Kind, null, repairMarked: true);
+    internal static void RepairMarkedDataRoot(string root) => Secure(root, DataFolder.Kind, repairMarked: true);
 
     private sealed record RootRepair(string Owner, string Root, string? KeptAt, string Phase);
 
@@ -126,7 +129,7 @@ public static class PolicyRootSecurity
         return true;
     }
 
-    private static bool Secure(string root, ProtectedFolder kind, string? userSid, bool repairMarked)
+    private static bool Secure(string root, ProtectedFolder kind, bool repairMarked)
     {
         root = Normalize(root);
 #if GOVERNOR_TEST_HOOKS
@@ -139,37 +142,23 @@ public static class PolicyRootSecurity
         var name = Path.GetFileName(root);
         RequireElevated(kind);
         using var identity = WindowsIdentity.GetCurrent();
-        var user = userSid is null ? identity.User ?? throw new InvalidOperationException("The current Windows user SID is unavailable.") : new SecurityIdentifier(userSid);
+        var user = identity.User ?? throw new InvalidOperationException("The current Windows user SID is unavailable.");
         var marker = MarkerName(root);
-        using (var markers = Registry.LocalMachine.OpenSubKey(MarkerKey))
-            if (markers?.GetValue(marker) is { } saved && !string.Equals(saved as string, user.Value, StringComparison.Ordinal))
-                throw new UnauthorizedAccessException("The protected folder marker belongs to another Windows user.");
-        if (user != identity.User && Marked(marker))
-        {
-            using var markers = Registry.LocalMachine.OpenSubKey(MarkerKey);
-            if (markers?.GetValue(marker) is not string owner || owner != user.Value || !Directory.Exists(root) || Problem(root, kind) is not null)
-                throw new UnauthorizedAccessException("The protected folder does not belong to that Windows user or is missing or damaged.");
-            return false;
-        }
-        var local = Canonical(user == identity.User ? RuntimeEnvironment.LocalAppData : RuntimeEnvironment.UserFolder(user.Value, ProfilePath(user), false));
-        if (!Canonical(root).StartsWith(local + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        CheckOwner(marker, user);
+        if (!InUserLocalAppData(root))
             throw new UnauthorizedAccessException("The " + kind.Label + " must be inside the Windows user's local app data.");
-        using var mutex = new Mutex(false, MutexName(marker));
-        var held = false;
-        var waited = Stopwatch.StartNew();
-        while (!held && waited.Elapsed < TimeSpan.FromMinutes(30))
-        {
-            try { held = mutex.WaitOne(1000); }
-            catch (AbandonedMutexException) { held = true; }
-            if (!held) Progress?.Invoke(new("waiting", 0, 0));
-        }
-        if (!held) throw new IOException("Another app is protecting the " + kind.Label + ". Try again in a moment.");
+        using var mutex = Publication.Open(marker, user);
+        WaitForCopy(mutex, kind);
         try
         {
             LastReport = null;
-            if (repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
+            var moving = CheckOwner(marker, user);
+            if (!moving && repairMarked && Marked(marker) && RepairDataRoot(root, marker, user)) return false;
             if (Directory.Exists(parent) && Adopt(root, parent, name, kind, user)) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
-            if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Marked(marker))
+            if (moving && !Directory.Exists(root))
+                throw new IOException("The interrupted move of " + root + " has no recoverable copy.");
+            if (Directory.Exists(root) && new DirectoryInfo(root).Attributes.HasFlag(FileAttributes.ReparsePoint)
+                && !Marked(marker))
                 Directory.Move(root, Path.Combine(parent, name + ".untrusted-" + Guid.NewGuid().ToString("N")));
             if (!Directory.Exists(root))
             {
@@ -181,15 +170,22 @@ public static class PolicyRootSecurity
                 return false;
             }
             if (Problem(root, kind) is null) { Mark(marker, user); Tidy(root, parent, name, kind); return false; }
-            if (Marked(marker))
+            if (moving) VerifySource(root, marker);
+            else if (Marked(marker))
                 throw new UnauthorizedAccessException("The " + kind.Label + " was changed without administrator rights after it was protected, so it is not trusted. Delete " + root + " and " + kind.Restart + ".");
             if (!kind.KeepUntrusted) RequireMigratable(root, kind);
             var resume = kind.Quiesce?.Invoke(root);
             try
             {
+                Pause("no-record");
+                if (!moving) BeginMove(root, marker, user);
+                Pause("moving");
                 Migrate(root, parent, name, user, kind);
+                Pause("migrated");
                 Mark(marker, user);
+                Pause("marked");
                 Tidy(root, parent, name, kind);
+                Pause("tidied");
             }
             catch (Exception error)
             {
@@ -203,7 +199,36 @@ public static class PolicyRootSecurity
         finally { mutex.ReleaseMutex(); }
     }
 
-    public static string MutexName(string marker) => @"Global\RooIndustriesGovernorSecure-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(marker)))[..32];
+    private static void WaitForCopy(Publication.Gate mutex, ProtectedFolder kind)
+    {
+        var waited = Stopwatch.StartNew();
+        while (waited.Elapsed < TimeSpan.FromMinutes(30))
+        {
+            try { if (mutex.WaitOne(1000)) return; }
+            catch (AbandonedMutexException) { return; }
+            Progress?.Invoke(new("waiting", 0, 0));
+        }
+        throw new IOException("Another app is protecting the " + kind.Label + ". Try again in a moment.");
+    }
+
+#if GOVERNOR_TEST_HOOKS
+    internal static void CopyForTest(string source, string destination, Action<string> step)
+    {
+        using var mutex = Publication.Open(MarkerName(source));
+        WaitForCopy(mutex, DataFolder.Kind);
+        try
+        {
+            step("acquired");
+            using var identity = WindowsIdentity.GetCurrent();
+            var run = new Run();
+            Sync(source, destination, DataFolder.Kind, identity.User!, run, true, false);
+            if (run.NotCarried.Count != 0) throw new IOException(string.Join(", ", run.NotCarried));
+            step("copied");
+        }
+        finally { mutex.ReleaseMutex(); }
+        step("released");
+    }
+#endif
 
     private sealed record Manifest(string Id, string Source, string? Legacy, string Started, long Files = 0);
 
@@ -315,23 +340,31 @@ public static class PolicyRootSecurity
         public void Reset() { Kept.Clear(); Copied.Clear(); Retire.Clear(); DroppedFolders.Clear(); }
     }
 
-    private static void Pause(string at)
-    {
+    static partial void Pause(string at);
 #if GOVERNOR_TEST_HOOKS
+    static partial void Pause(string at)
+    {
         if (!string.Equals(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_AT") ?? "detached", at, StringComparison.OrdinalIgnoreCase) ||
             !int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_MS"), out var pause) || pause <= 0) return;
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_PAUSE_READY") is { Length: > 0 } ready && EventWaitHandle.TryOpenExisting(ready, out var reached))
             using (reached) reached.Set();
-        Thread.Sleep(Math.Min(pause, 30000));
-#endif
+        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_CONTINUE") is { Length: > 0 } signal)
+        {
+            using var resume = EventWaitHandle.OpenExisting(signal);
+            if (!resume.WaitOne(Math.Min(pause, 30000)))
+                throw new TimeoutException("The move was not released at " + at);
+        }
+        else Thread.Sleep(Math.Min(pause, 30000));
     }
+#endif
 
-    private static void StrayPause()
-    {
+    static partial void StrayPause();
 #if GOVERNOR_TEST_HOOKS
+    static partial void StrayPause()
+    {
         if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_MIGRATION_STRAY_PAUSE_MS"), out var pause) && pause > 0) Thread.Sleep(Math.Min(pause, 5000));
-#endif
     }
+#endif
 
     private static void Migrate(string root, string parent, string name, SecurityIdentifier user, ProtectedFolder kind)
     {
@@ -504,7 +537,7 @@ public static class PolicyRootSecurity
         if (legacy is not null) FileLease.DeleteTree(temporary, created, relative => relative is ".migrated" or ".migrating" || run.Kept.Contains(relative));
         WriteManifest(temporary, ".migrated", (manifest ?? new(Guid.NewGuid().ToString("N"), "", null, DateTime.UtcNow.ToString("o"))) with { Legacy = legacy, Files = run.Files });
         var building = Path.Combine(temporary, ".migrating");
-        if (File.Exists(building)) File.Delete(building);
+        OperationFiles.Retire(building);
     }
 
     private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidOperationException;
@@ -565,7 +598,7 @@ public static class PolicyRootSecurity
                         if (CarryFolder(entry.FullName, relative, destination, sourceFinal, kind, run, Skip)) pending.Push((entry.FullName, relative));
                         continue;
                     }
-                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OnlyCopy(entry)) { run.Dropped++; run.Retire.Add(relative); continue; }
+                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OperationFiles.OnlyCopy(entry)) { run.Dropped++; run.Retire.Add(relative); continue; }
                     CarryFile(entry.FullName, relative, destination, sourceFinal, kind, run, final, merge, Skip);
                 }
                 catch (Exception error) when (Recoverable(error) && kind.KeepUntrusted)
@@ -577,15 +610,6 @@ public static class PolicyRootSecurity
             }
         }
         run.Tick(true);
-    }
-
-    private static bool OnlyCopy(FileSystemInfo entry)
-    {
-        var folder = Path.GetDirectoryName(entry.FullName)!;
-        var match = System.Text.RegularExpressions.Regex.Match(entry.Name, @"^(?<target>.+)\.[0-9a-fA-F]{32}\.tmp$");
-        if (match.Success) return !Path.Exists(Path.Combine(folder, match.Groups["target"].Value));
-        if (!System.Text.RegularExpressions.Regex.IsMatch(entry.Name, @"^[0-9A-F]{16}\.[0-9a-f]{8}\.tmp$")) return false;
-        return !Directory.EnumerateFileSystemEntries(folder).Any(sibling => entry.Name.StartsWith(OperationFiles.TemporaryPrefix(sibling), StringComparison.Ordinal));
     }
 
     private static bool CarryFolder(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, Action<string, string> skip)
@@ -612,6 +636,7 @@ public static class PolicyRootSecurity
 
     private static void CarryFile(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, bool final, bool merge, Action<string, string> skip)
     {
+        using var publication = new Publication(path, null, copying: true);
         var listed = new FileInfo(path).Attributes;
         if ((listed & NativeFiles.Placeholder) != 0) { skip(relative, "it is stored in the cloud"); return; }
         if ((listed & FileAttributes.Encrypted) != 0) { skip(relative, "it is encrypted"); return; }
@@ -762,7 +787,7 @@ public static class PolicyRootSecurity
                         if (Directory.Exists(Path.Combine(root, relative))) { run.Retire.Add(relative); pending.Push((entry.FullName, relative)); }
                         continue;
                     }
-                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OnlyCopy(entry)) { run.Retire.Add(relative); continue; }
+                    if (entry.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && !OperationFiles.OnlyCopy(entry)) { run.Retire.Add(relative); continue; }
                     var target = new FileInfo(Path.Combine(root, relative));
                     var source = (FileInfo)entry;
                     if (target.Exists && target.Length == source.Length && target.LastWriteTimeUtc == source.LastWriteTimeUtc)
@@ -886,21 +911,71 @@ public static class PolicyRootSecurity
 
     public static string CanonicalPath(string path) => Canonical(path);
 
-    private static string Canonical(string path)
+    private static string Canonical(string path) => Publication.Canonical(path);
+
+    public static string MarkerName(string root) => Publication.Marker(root);
+
+    public static bool InUserLocalAppData(string root) => Canonical(root).StartsWith(Canonical(RuntimeEnvironment.LocalAppData) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    public static void RequireRecord(string root)
     {
-        var existing = Normalize(path);
-        var rest = "";
-        while (!Directory.Exists(existing) && Path.GetDirectoryName(existing) is { } parent) { rest = Path.Combine(Path.GetFileName(existing), rest); existing = parent; }
-        var buffer = new StringBuilder(1024);
-        var length = GetLongPathName(existing, buffer, (uint)buffer.Capacity);
-        var longPath = length == 0 || length >= buffer.Capacity ? existing : buffer.ToString();
-        return Normalize(rest.Length == 0 ? longPath : Path.Combine(longPath, rest));
+        var marker = MarkerName(root);
+        var recorded = Marked(marker) ? Publication.Recorded(marker) : null;
+        if (recorded is null)
+            throw Publication.Refused(LockRecordProblem.Missing, "The rules folder has no protection record. Open the app as an administrator to protect it again.");
+        using var identity = WindowsIdentity.GetCurrent();
+        if (recorded != identity.User)
+            throw Publication.Refused(LockRecordProblem.OtherAccount, "The rules folder is recorded for another Windows account (" + recorded.Value + "), so this account cannot run its rules.");
     }
 
-    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint length);
+    internal static string? MarkerOwner(object? value, string marker) =>
+        Publication.MovingOwner(value, marker) ?? value as string;
 
-    public static string MarkerName(string root) => Canonical(root).ToUpperInvariant();
+    internal static bool Moving(string marker)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        return Publication.MovingOwner(key?.GetValue(marker), marker) is not null;
+    }
+
+    private static bool CheckOwner(string marker, SecurityIdentifier user)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        var value = key?.GetValue(marker);
+        if (value is not null && MarkerOwner(value, marker) != user.Value)
+            throw new UnauthorizedAccessException("The protected folder marker belongs to another Windows user.");
+        return value is string[];
+    }
+
+    private static string[] Source(string root, string marker, string owner)
+    {
+        try
+        {
+            var identity = FileLease.IdentityOf(root);
+            return ["MOVING", owner, marker, identity.Volume.ToString(), identity.Id];
+        }
+        catch (Win32Exception error)
+        {
+            throw new IOException("The folder being moved could not be identified: " + root, error);
+        }
+    }
+
+    private static void VerifySource(string root, string marker)
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
+        if (key?.GetValue(marker) is not string[] saved || saved.Length != 5 ||
+            !saved.SequenceEqual(Source(root, marker, saved[1])) ||
+            key.GetValue(marker + ProtectedAtSuffix) is not null)
+            throw new UnauthorizedAccessException("The source of the interrupted move changed: " + root);
+    }
+
+    private static void BeginMove(string root, string marker, SecurityIdentifier user)
+    {
+        using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
+        if (key.GetValue(marker) is not null)
+            throw new UnauthorizedAccessException("The folder protection record changed before the move: " + root);
+        key.SetValue(marker, Source(root, marker, user.Value), RegistryValueKind.MultiString);
+        key.Flush();
+    }
 
     public static bool Marked(string marker)
     {
@@ -911,15 +986,27 @@ public static class PolicyRootSecurity
     private static void Mark(string marker, SecurityIdentifier user)
     {
         using var key = Registry.LocalMachine.CreateSubKey(MarkerKey, true);
-        if (key.GetValue(marker + ProtectedAtSuffix) is null) key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
-        if (key.GetValue(marker) is null) key.SetValue(marker, user.Value, RegistryValueKind.String);
+        var saved = key.GetValue(marker);
+        if (saved is not null && MarkerOwner(saved, marker) != user.Value)
+            throw new UnauthorizedAccessException("The protection record changed during the move: " + marker);
+        if (key.GetValue(marker + ProtectedAtSuffix) is null)
+        {
+            key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
+            Pause("protected-at");
+        }
+        if (saved is not string)
+        {
+            key.SetValue(marker, user.Value, RegistryValueKind.String);
+            key.Flush();
+        }
     }
 
     public static void RepairMarker(string root)
     {
         var marker = MarkerName(root);
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey, true);
-        if (key?.GetValue(marker) is not null && key.GetValue(marker + ProtectedAtSuffix) is null) key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
+        if (key?.GetValue(marker) is string && key.GetValue(marker + ProtectedAtSuffix) is null)
+            key.SetValue(marker + ProtectedAtSuffix, DateTime.UtcNow.ToFileTimeUtc(), RegistryValueKind.QWord);
     }
 
     public const string ProtectedAtSuffix = "|protected-at";
@@ -946,8 +1033,7 @@ public static class PolicyRootSecurity
     public static bool SavedBeforeProtection(string file)
     {
         var full = Normalize(file);
-        var temporaries = OperationFiles.Temporaries(full).Where(File.Exists).ToArray();
-        string[] saved = File.Exists(full) ? [full] : temporaries;
+        var saved = OperationFiles.SavedPaths(full);
         if (saved.Length == 0) return false;
         for (var directory = Path.GetDirectoryName(full); directory is not null; directory = Path.GetDirectoryName(directory))
             if (Marked(MarkerName(directory))) return saved.Any(path => !WrittenAfterProtection(path));
@@ -962,14 +1048,6 @@ public static class PolicyRootSecurity
     public static void RequireConfirmedEarlierVersion(string file, bool confirmed)
     {
         if (!confirmed && SavedBeforeProtection(file)) throw new EarlierVersionException(EarlierVersion.Refusal);
-    }
-
-    private static string ProfilePath(SecurityIdentifier user)
-    {
-        using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + user.Value);
-        var raw = key?.GetValue("ProfileImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-        var path = raw?.Replace("%SystemDrive%", Path.GetPathRoot(Environment.SystemDirectory)!.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-        return path is not null && path.Count(character => character == '%') < 2 && Path.IsPathFullyQualified(path) && Directory.Exists(path) ? path : throw new InvalidDataException("That Windows user has no profile on this PC.");
     }
 
     public static bool Elevated()

@@ -208,6 +208,8 @@ try {
                 $interrupted = [string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -ne 'running' -or (Test-RooIndustriesGameTuneOwnerEnded $state.ownerProcessId $state.ownerStartTimeUtc)
                 if ($interrupted) { break }
             }
+            $releasePoll = @{}
+            $releaseProblem = $null
             foreach ($entry in @(if ($gateMissed) { @() } else { Get-RooIndustriesPropertyArray $previewEnvelope 'preview' })) {
                 $entryControlChanges = @(Get-RooIndustriesPreviewControlChanges $entry)
                 if ($null -ne $review) { $entryControlChanges = @(Select-RooIndustriesGameTuneReviewedChanges $review $entry $entryControlChanges) }
@@ -273,7 +275,13 @@ try {
                     memoryPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'memoryPriority' $identity.currentMemoryPriority
                     gpuPriority = Get-RooIndustriesPropertyValue $identity.currentControlState 'gpuPriority' $identity.currentGpuPriority
                 }
+                $plan = Get-RooIndustriesPollControlPlan $releasePoll $identity.process $entryControlChanges
+                $entryControlChanges = $plan.changes
+                $releases = $releasePoll.lookup
+                if ($releases.failure) { $releaseProblem = $releases.failure }
+                if ($entryControlChanges.Count -eq 0) { continue }
                 if (-not $snapshotKeys.Contains($snapshotKey)) {
+                    if ($releases.failure) { continue }
                     $snapshot = [pscustomobject]@{
                         processId = [int](Get-RooIndustriesPropertyValue $entry 'processId' 0)
                         processName = [string](Get-RooIndustriesPropertyValue $entry 'processName' '')
@@ -291,6 +299,7 @@ try {
                         controlChanges = @($entryControlChanges)
                         processStartTimeUtc = $identity.processStartTimeUtc
                         capturedAtUtc = Get-RooIndustriesUtcStamp
+                        releasedControls = @()
                         profileId = $profileId
                         ruleId = [string](Get-RooIndustriesPropertyValue $entry 'ruleId' '')
                         reason = [string](Get-RooIndustriesPropertyValue $entry 'reason' '')
@@ -301,6 +310,18 @@ try {
                     $snapshotsByKey[$snapshotKey] = $snapshot
                 } else {
                     $known = $snapshotsByKey[$snapshotKey]
+                    try { Assert-RooIndustriesClaimSnapshot $known 'Game priority' $sessionId -Polling }
+                    catch { $releaseProblem = $_.Exception.Message; continue }
+                    $priorCount = $known.releasedControls.Count
+                    $entryControlChanges = @($entryControlChanges | Where-Object {
+                        $control = $_.control
+                        try { $released = Test-RooIndustriesSnapshotReleased $known $control 'Game priority' $releases }
+                        catch { $releaseProblem = $_.Exception.Message; return $false }
+                        if ($released -and $known.releasedControls -cnotcontains $control) { $known.releasedControls += $control }
+                        return -not $released
+                    })
+                    if ($known.releasedControls.Count -gt $priorCount) { Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath }
+                    if ($entryControlChanges.Count -eq 0) { continue }
                     $kept = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object {
                         $wrote = @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0
                         (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote
@@ -383,6 +404,9 @@ try {
                 if ($reviewStale) { break }
             }
 
+            if ($releaseProblem) {
+                $warnings.Add((New-RooIndustriesIssue 'GAME_TUNE_RELEASE_UNREADABLE' "Game Tune poll $pollIndex left affected settings alone. $releaseProblem" 'warning' 'performance.gameTune' $sessionId $false 'The next poll tries again.' $null)) | Out-Null
+            }
             $poll = [pscustomobject]@{
                 pollIndex = $pollIndex
                 capturedAtUtc = $pollStartedAtUtc

@@ -4,6 +4,8 @@
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe',
     [string]$InstalledEpochLease
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -50,6 +52,7 @@ $hostExe = Join-Path $install 'backend\bin\optimizer\Optimizer.Host.exe'
 $system = [Environment]::GetFolderPath('System')
 . (Join-Path $PSScriptRoot 'LauncherChecks.Common.ps1')
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 . (Join-Path $PSScriptRoot 'LoadTimesHandoff.Common.ps1')
 $handoff = if ($InstalledEpochLease) { New-HandoffContext (Split-Path $OutDir -Parent) $InstalledEpochLease }
 . (Join-Path $PSScriptRoot '..\ConstrainedRun.Common.ps1')
@@ -184,30 +187,6 @@ function WaitEnabled([string]$id, [double]$seconds, [string]$page) {
 }
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
-function Control-State($e) { "'" + $e.GetCurrentPropertyValue($A::NameProperty) + "' (id '" + $e.GetCurrentPropertyValue($A::AutomationIdProperty) + "', enabled " + $e.GetCurrentPropertyValue($A::IsEnabledProperty) + ')' }
-function Use-Control($e, [scriptblock]$act) {
-    if (-not $e) { throw 'The control to use was not found.' }
-    $seen = $null
-    try {
-        $seen = Control-State $e
-        $deadline = (Get-Date).AddSeconds(60)
-        while (-not $e.GetCurrentPropertyValue($A::IsEnabledProperty)) { if ((Get-Date) -ge $deadline) { throw 'it stayed disabled for 60 seconds' }; Start-Sleep -Milliseconds 100 }
-        & $act
-    } catch {
-        $failure = $_.Exception
-        try { $seen = Control-State $e } catch { $seen = if ($seen) { 'the control last seen as ' + $seen + ', now gone' } else { 'a control that is no longer available' } }
-        throw [InvalidOperationException]::new('Could not use ' + $seen + ': ' + $failure.Message, $failure)
-    }
-}
-function Invoke-Element($e) {
-    Use-Control $e {
-        $p = $null
-        if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
-        elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() }
-        elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
-        else { throw 'it offers no Invoke, SelectionItem or Toggle pattern' }
-    }
-}
 function Set-Toggle($e, [bool]$on) {
     Use-Control $e {
         $pattern = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
@@ -224,7 +203,9 @@ function Select-Item($e) { Use-Control $e { $e.GetCurrentPattern([Windows.Automa
 function Set-Text($e, [string]$text) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text) } }
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"
 }
 function Older-Dialog { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Saved by an older version')) }
 function Tweaks-Idle {
@@ -350,7 +331,7 @@ function Remove-AfterChanges {
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
     Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
     Pick 'ProcessRulesList' ($RuleName + '*')
-    Invoke-Element (WaitEnabled 'ProcessDeleteRule' 30 'Games > Processes')
+    Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Page 'Games > Processes' -Seconds 30
     $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
     $released = $null; try { $released = WaitFor { if ((Probe-Priority $state.probeId) -eq 'Normal') { $true } } 60 'rule released' } catch {}
     Check ($deleted -match '^Rule deleted' -and [bool]$released) 'deleting the migrated rule gives the probe its normal priority back' ($deleted + ' priority=' + (Probe-Priority $state.probeId))
@@ -370,7 +351,7 @@ function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     } else {
         Log ("$search offers a single change, so its switch alone selects it")
     }
-    Invoke-Element (WaitEnabled 'WindowsTweaksPreview' 30 'Windows tweaks'); Start-Sleep 2; Tweaks-Idle | Out-Null
+    Invoke-Element (WaitFor { ById 'WindowsTweaksPreview' } 30 'WindowsTweaksPreview') -Page 'Windows tweaks' -Seconds 30; Start-Sleep 2; Tweaks-Idle | Out-Null
 }
 function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string]$forbid = 'timer|Hypervisor|SEHOP|IPv6|Firewall|Defender', [switch]$MayBeEmpty) {
     $script:Reviewed = @()
@@ -381,7 +362,7 @@ function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string
         if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
     }
     Set-Toggle (ById 'WindowsTweaksApproval') $true
-    Invoke-Element (WaitEnabled 'WindowsTweaksApply' 30 'Windows tweaks')
+    Invoke-Element (WaitFor { ById 'WindowsTweaksApply' } 30 'WindowsTweaksApply') -Page 'Windows tweaks' -Seconds 30
     Start-Sleep 2
     Tweaks-Idle | Out-Null
 }
@@ -390,7 +371,7 @@ function Log-Since([string]$path, [long]$from) {
     $stream = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
     try { if ($stream.Length -lt $from) { $from = 0 }; $stream.Position = $from; (New-Object IO.StreamReader($stream)).ReadToEnd() } finally { $stream.Dispose() }
 }
-function Close-App { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } }
+function Close-App { Stop-OwnedValidationApp $script:App $script:AppReceipt }
 function Timer-Row([string]$current, [string]$detail) {
     $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
     Set-Text $box 'Start timer at Windows sign-in'; Start-Sleep 1
@@ -410,7 +391,7 @@ function Timer-Workers { @(Get-CimInstance Win32_Process -Filter "Name='Optimize
 function Open-App {
     if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = $null
     $deadline = (Get-Date).AddSeconds(900)
     while ((Get-Date) -lt $deadline -and -not $script:Win) {
@@ -442,8 +423,8 @@ function Remove-MigrationProbe {
     } catch { $stopped = $false; Log ('CLEANUP NEEDED: migration probe retained: ' + $_.Exception.Message) }
     if (-not $stopped) { return }
     try {
-        if ($script:MigrationFile) { Remove-OwnedProbe $script:MigrationFile }
-        elseif ($script:MigrationFileIdentity) { $file = Open-OwnedProbe $script:MigrationFileIdentity; try { Remove-OwnedProbe $file } finally { $file.Dispose() } }
+        if ($script:MigrationFile) { $script:MigrationFile.Dispose() }
+        if ($script:MigrationFileIdentity) { $file = Open-OwnedProbe $script:MigrationFileIdentity; try { Remove-OwnedProbe $file } finally { $file.Dispose() } }
     } catch { Log ('CLEANUP NEEDED: migration probe file retained: ' + $_.Exception.Message) }
 }
 
@@ -469,7 +450,7 @@ try {
         Set-Expanded $combo $true; Start-Sleep -Milliseconds 800
         $choice = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $target)) } 10 "choice $target"
         Select-Item $choice; Start-Sleep -Milliseconds 500
-        Invoke-Element (WaitEnabled 'WindowsTweaksPreview' 30 'Windows tweaks'); Start-Sleep 2; Tweaks-Idle | Out-Null
+        Invoke-Element (WaitFor { ById 'WindowsTweaksPreview' } 30 'WindowsTweaksPreview') -Page 'Windows tweaks' -Seconds 30; Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'apply'
         WaitFor { if ((Transparency) -ne $registryBefore) { $true } } 60 'registry change' | Out-Null
         $registryApplied = Transparency
@@ -485,15 +466,15 @@ try {
         Check ((Probe-Priority $probeId) -eq 'Normal') 'the probe starts at normal priority (a process started by a scheduled task inherits below normal, so it is set explicitly)' ('priority=' + (Probe-Priority $probeId))
         Start-Sleep 3
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        Invoke-Element (WaitEnabled 'ProcessRefresh' 60 'Games > Processes'); Start-Sleep 2
+        Invoke-Element (WaitFor { ById 'ProcessRefresh' } 60 'ProcessRefresh') -Page 'Games > Processes' -Seconds 60; Start-Sleep 2
         Pick 'ProcessPicker' '*RooIndustriesMigrationProbe*'
         Process-Status '^Controls for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitEnabled 'ProcessPreview' 30 'Games > Processes')
+        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Page 'Games > Processes' -Seconds 30
         Process-Status '^Review the requested controls' 60 'process review' | Out-Null
         Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
         Set-Text (WaitFor { ById 'ProcessRuleName' } 10 'rule name') $RuleName; Start-Sleep 1
-        Invoke-Element (WaitEnabled 'ProcessSaveRule' 30 'Games > Processes')
+        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Page 'Games > Processes' -Seconds 30
         $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         $enforced = $null; try { $enforced = WaitFor { if ((Probe-Priority $probeId) -eq 'BelowNormal') { $true } } 240 'rule enforced' } catch {}
@@ -720,7 +701,7 @@ try {
         if ($state.timerScriptHash -cnotmatch '\A[0-9A-F]{64}\z' -or $state.timerReceiptHash -cnotmatch '\A[0-9A-F]{64}\z' -or [string]$state.timerWorker.creationTimeFileTimeUtc -notmatch '^[1-9][0-9]*$') { throw 'The earlier timer script/receipt hashes or worker identity are missing; retained.' }
         Copy-Item -LiteralPath $StatePath -Destination (Join-Path $OutDir 'migration-state.json') -Force
         $ownership = Read-MigrationProbeOwnership $state
-        $script:MigrationFile = Open-OwnedProbe $ownership.probeFileIdentity
+        $script:MigrationFile = Open-OwnedProbeImage $ownership.probeFileIdentity
         $script:MigrationProbeIdentity = $ownership.probeIdentity
         $script:MigrationFileIdentity = $ownership.probeFileIdentity
         $probe = Get-Process -Id $state.probeId -ErrorAction SilentlyContinue
@@ -831,7 +812,7 @@ try {
 } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }
 finally {
     if ($script:AfterOpened) { try { Remove-AfterChanges } catch { $script:Failures++; Log ('CLEANUP NEEDED: the ' + $RuleName + ' rule may still be saved: ' + $_.Exception.Message) } }
-    try { if ($script:App -and -not $script:App.HasExited) { $script:App.CloseMainWindow() | Out-Null; if (-not $script:App.WaitForExit(20000)) { Stop-OwnedProcess $script:AppReceipt } } } catch { Log ('CLEANUP NEEDED: migration app retained: ' + $_.Exception.Message) }
+    try { Close-App } catch { Log ('CLEANUP NEEDED: migration app retained: ' + $_.Exception.Message) }
     if ($Phase -eq 'after' -or $script:Failures -gt 0) { Remove-MigrationProbe }
     if ($script:MigrationFile) { $script:MigrationFile.Dispose() }
     if ($Phase -eq 'before' -and $script:Failures -gt 0) { Log ('CLEANUP NEEDED: the earlier version may have left the ' + $Profile + ' profile applied and the ' + $RuleName + ' rule saved; restore the profile and delete the rule in the app') }

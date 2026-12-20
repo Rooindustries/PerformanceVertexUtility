@@ -83,6 +83,24 @@ static class BulkRemovalChecks
         await model.StartOverCommand.ExecuteAsync(null);
         check(model.CanSelect && model.Detail.Contains("can't tell whether it ran", StringComparison.Ordinal), "The unconfirmed-launch warning survives Check again before Start over");
 
+        var claim = Path.Combine(Path.GetTempPath(), "roo-industries-removal-claims", "editor.json");
+        var claimed = Journal("needs-reconciliation", ("registry:editor", "needs-reconciliation", false));
+        App.Operations.LastRemoval = Session(claimed); App.Operations.RemovalHistory = [(claimed.Status + "-journal.json", claimed)];
+        App.Operations.ReconcileRemoval = _ => Task.FromResult(new OptimizerResult<BulkRemovalJournal> { Status = claimed.Status, Data = claimed, Warnings = [new() { Code = "BULK_CLAIM_UNREADABLE", Target = claim }] });
+        App.Operations.DismissRemoval = _ => Task.FromException<OptimizerResult<BulkRemovalJournal>>(new InvalidOperationException(
+            "The removal claim at " + claim + " can't be read, so it was left in place and removing this app again stays blocked: unexpected end of data."));
+        model = await Start();
+        await model.ReconcileCommand.ExecuteAsync(null);
+        var words = model.Detail.Replace(claim, "");
+        check(model.CanStartOver && model.Detail.Contains("stays blocked. The record is kept at: " + claim, StringComparison.Ordinal)
+            && !words.Contains("delete", StringComparison.OrdinalIgnoreCase) && !words.Contains("repair", StringComparison.OrdinalIgnoreCase) && Jargon(words) is null,
+            "Check again on a list whose saved removal record can't be read says that app stays blocked and where the record is kept, without telling the user to delete or repair it");
+        await model.StartOverCommand.ExecuteAsync(null);
+        words = model.Detail.Replace(claim, "");
+        check(model.CanStartOver && model.Status == "Couldn't clear this list yet." && model.Detail.Contains(claim, StringComparison.Ordinal)
+            && !words.Contains("delete", StringComparison.OrdinalIgnoreCase) && !words.Contains("repair", StringComparison.OrdinalIgnoreCase),
+            "Start over on a list whose saved removal record can't be read is refused, names that record without telling the user to delete or repair it, and keeps the list so it can be cleared once the record is fixed");
+
         foreach (var status in new[] { "running", "canceled", "ready", "reboot-required" })
         {
             App.Operations.LastRemoval = Session(Journal(status, ("registry:editor", status == "running" ? "running" : "pending", false)));

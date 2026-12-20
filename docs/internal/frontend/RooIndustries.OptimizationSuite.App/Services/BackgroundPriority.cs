@@ -3,9 +3,38 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.OptimizationSuite.Services;
+
+internal sealed class PreloadPriorities
+{
+    private readonly HashSet<string> _foreground = new(StringComparer.Ordinal);
+    private readonly Dictionary<BackgroundPriority, string> _active = new();
+
+    public async Task<T> ReadAsync<T>(string key, bool background, Func<BackgroundPriority, Task<T>> read)
+    {
+        BackgroundPriority priority;
+        lock (_active)
+        {
+            if (!background)
+            {
+                _foreground.Add(key);
+                foreach (var (running, name) in _active)
+                    if (name == key) running.Raise();
+            }
+            if (_foreground.Contains(key)) priority = BackgroundPriority.Foreground();
+            else
+            {
+                priority = new();
+                _active.Add(priority, key);
+            }
+        }
+        try { return await read(priority).ConfigureAwait(false); }
+        finally { lock (_active) _active.Remove(priority); }
+    }
+}
 
 public sealed class BackgroundPriority
 {
@@ -15,13 +44,19 @@ public sealed class BackgroundPriority
     private readonly List<SafeProcessHandle> _roots = new();
     private bool _raised;
 
+    internal static BackgroundPriority Foreground() => new() { _raised = true };
+
     public void Register(Process process)
     {
         lock (_gate)
         {
-            if (_raised) return;
             try
             {
+                if (_raised)
+                {
+                    SetTree(process.SafeHandle, ProcessPriorityClass.Normal);
+                    return;
+                }
                 _roots.Add(Duplicate(process.SafeHandle));
                 process.PriorityClass = ProcessPriorityClass.BelowNormal;
             }

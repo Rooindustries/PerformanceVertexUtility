@@ -1,12 +1,12 @@
 import yaml
 
 RUNNERS = {"ubuntu-24.04", "windows-2025"}
-DEPOT_RUNNERS = {
-    "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'depot-ubuntu-24.04-4' }}",
+GUARDED_RUNNERS = {
+    "${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}",
     "${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}",
 }
-SAFE_DEPOT_TRIGGERS = {"push", "pull_request", "workflow_dispatch", "merge_group", "schedule"}
-ALLOWED = "use exactly ubuntu-24.04, windows-2025, an allowlisted fork-guarded Depot runner expression, or windows-2022 for the baseline cleanup-refs job"
+SAFE_GUARDED_TRIGGERS = {"push", "pull_request", "workflow_dispatch", "merge_group", "schedule"}
+ALLOWED = "use exactly ubuntu-24.04, windows-2025, an allowlisted fork-guarded runner expression, or windows-2022 for the baseline cleanup-refs job"
 PINNED = (".github/workflows/baseline.yml", "cleanup-refs")
 STRING = "tag:yaml.org,2002:str"
 
@@ -86,12 +86,12 @@ def check(root):
                     continue
                 if (relative, name) == PINNED and runs_on.value == "windows-2022":
                     continue
-                if runs_on.value in DEPOT_RUNNERS:
-                    if workflow_triggers and workflow_triggers.issubset(SAFE_DEPOT_TRIGGERS):
+                if runs_on.value in GUARDED_RUNNERS:
+                    if workflow_triggers and workflow_triggers.issubset(SAFE_GUARDED_TRIGGERS):
                         continue
                     failures.append(
-                        f"{relative}:{runs_on_key.start_mark.line + 1}: job {name} uses Depot runner with unsafe or unreadable triggers; "
-                        f"Depot runners require triggers in {sorted(SAFE_DEPOT_TRIGGERS)}"
+                        f"{relative}:{runs_on_key.start_mark.line + 1}: job {name} uses guarded runner with unsafe or unreadable triggers; "
+                        f"guarded runners require triggers in {sorted(SAFE_GUARDED_TRIGGERS)}"
                     )
                     continue
             value = " ".join(text[runs_on.start_mark.index:runs_on.end_mark.index].split())

@@ -2,8 +2,11 @@
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Exe = 'C:\Program Files\Roo Industries\Optimization Suite\app\RooIndustries.OptimizationSuite.App.exe'
 )
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'CleanupOwnership.Common.ps1')
+. (Join-Path $PSScriptRoot '..\Shared\UiClick.Common.ps1')
 $script:AppReceipt = $null
 $ProgressPreference = 'SilentlyContinue'
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -32,24 +35,16 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
     while ((Get-Date) -lt $deadline) { try { $r = & $probe } catch { $r = $null }; if ($r) { return $r }; Start-Sleep -Milliseconds 100 }
     throw "Timed out waiting for $what"
 }
-function Invoke-Element($e) {
-    if (-not $e) { throw 'The control to use was not found.' }
-    $deadline = (Get-Date).AddSeconds(30)
-    while (-not $e.Current.IsEnabled) { if ((Get-Date) -ge $deadline) { throw ("'" + $e.Current.Name + "' (" + $e.Current.AutomationId + ') stayed disabled for 30 seconds') }; Start-Sleep -Milliseconds 100 }
-    $p = $null
-    if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
-    elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select() }
-    elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
-    else { throw ("'" + $e.Current.Name + "' (" + $e.Current.AutomationId + ') offers no Invoke, SelectionItem or Toggle pattern') }
-}
 function Nav([string]$name) {
     $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
-    Invoke-Element $item; Log "nav $name"; Start-Sleep -Milliseconds 800
+    Invoke-Element $item -Page $name
+    $script:ClickPage = $name
+    Log "nav $name"; Start-Sleep -Milliseconds 800
 }
 function Start-RooIndustriesApp {
     Stop-RooIndustriesApp
     $script:App = Start-Process $Exe -PassThru
-    $script:AppReceipt = New-OwnedProcess $script:App
+    $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [HardwareCheckU32]::ShowWindow($h, 9) | Out-Null; [HardwareCheckU32]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 1000, 0x0040) | Out-Null; [HardwareCheckU32]::SetForegroundWindow($h) | Out-Null
     WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) } 60 'Home' | Out-Null
@@ -63,20 +58,35 @@ function App-Log {
     $folder = if (Test-Path (Join-Path $root ('RooIndustriesOptimizationSuite' -replace 'Industries',''))) { ('RooIndustriesOptimizationSuite' -replace 'Industries','') } else { 'RooIndustriesOptimizationSuite' }
     Join-Path $root ($folder + '\logs\app.log')
 }
-function Hardware-Reads {
+function Timing-Lines([string]$action) {
     $log = App-Log
-    if (-not (Test-Path $log)) { return 0 }
-    @(Get-Content $log | Select-String '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[timing\] Get-DriverHardwareSummary\.ps1' | Where-Object { [datetime]::ParseExact($_.Matches[0].Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', $null) -ge $script:Started }).Count
+    if (-not (Test-Path $log)) { return }
+    $pattern = '^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) \[timing\] ' + [regex]::Escape($action) + ' '
+    Get-Content $log | Select-String $pattern | Where-Object { [datetime]::ParseExact($_.Matches[0].Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', $null) -ge $script:Started } | ForEach-Object { $_.Line }
 }
+function Hardware-Reads { @(Timing-Lines 'Get-DriverHardwareSummary.ps1').Count }
 
 try {
     $script:Started = (Get-Date).AddSeconds(-2)
     $before = Hardware-Reads
+    $catalogs = @(Timing-Lines 'tweak-catalog').Count
+    $statusBefore = @(Timing-Lines 'timer-refresh-status').Count
+    $confirmedBefore = @(Timing-Lines 'timer-refresh-installed').Count
     Start-RooIndustriesApp
     Nav 'Home'
-    $first = WaitFor { $n = Hardware-Reads; if ($n -gt $before) { $n } } 60 'the first hardware summary read'
-    Log "hardware summary reads after the first Home visit: $first"
-    Nav 'Settings'; Start-Sleep 3; Nav 'Home'; Start-Sleep 5
+    $first = $before + 1
+    WaitFor { (Hardware-Reads) -ge $first } 60 'the first hardware summary read' | Out-Null
+    Check (@(Timing-Lines 'Get-DriverHardwareSummary.ps1')[$before] -match ' ms completed$') 'Home completed the first hardware summary read' ''
+    WaitFor { @(Timing-Lines 'tweak-catalog').Count -gt $catalogs } 120 'the Windows tweaks preload after sign-in refresh' | Out-Null
+    $startup = Hardware-Reads
+    $status = @(Timing-Lines 'timer-refresh-status').Count - $statusBefore
+    $confirmed = @(Timing-Lines 'timer-refresh-installed').Count - $confirmedBefore
+    Check ($startup -eq $first) 'startup without a settings change keeps the first hardware summary' "reads before=$first after=$startup timer status=$status confirmed=$confirmed"
+    Nav 'Settings'; Start-Sleep 3
+    $inventories = @(Timing-Lines 'Get-ProcessInventory.ps1').Count
+    Nav 'Home'
+    WaitFor { @(Timing-Lines 'Get-ProcessInventory.ps1').Count -gt $inventories } 60 'Home checking running processes again' | Out-Null
+    Start-Sleep 5
     $quick = Hardware-Reads
     Check ($quick -eq $first) 'a revisit to Home within 10 minutes reuses the hardware summary' ("reads before=$first after=$quick")
     Nav 'Settings'

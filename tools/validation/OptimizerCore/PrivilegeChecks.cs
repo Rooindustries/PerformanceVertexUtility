@@ -184,7 +184,7 @@ static class PrivilegeChecks
     }
 
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
-    [StructLayout(LayoutKind.Sequential)] struct PrivilegeLuid { public uint Low; public int High; }
+    [StructLayout(LayoutKind.Sequential)] internal struct PrivilegeLuid { public uint Low; public int High; }
     [StructLayout(LayoutKind.Sequential)] struct TokenPrivilege { public uint Count; public PrivilegeLuid Luid; public uint Attributes; }
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out SafeFileHandle token);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool LookupPrivilegeValue(string? system, string name, out PrivilegeLuid luid);
