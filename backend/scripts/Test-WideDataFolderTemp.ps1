@@ -110,8 +110,8 @@ function Complete-Runs{
             [IO.File]::Delete($runMarker)
         }
         $now=Get-RooIndustriesItemIdentity $suite
-        if($lines[1] -ceq 'planted' -and $now){
-            if(-not $lines[2] -or $now -cne $lines[2]){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'.')}
+        if($lines[1] -ceq 'planted' -and $lines[2] -and $now){
+            if($now -cne $lines[2]){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'.')}
             $left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name)
             if($left.Count){throw ($suite+' holds '+($left -join ', ')+', which run '+$file.Name+' did not make, so the check kept it and '+$file.FullName+'.')}
             [IO.Directory]::Delete($suite)

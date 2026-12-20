@@ -44,12 +44,14 @@ function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scrip
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function Remove-Unfollowed([string]$Path){
     $attributes=[IO.File]::GetAttributes($Path)
-    if(-not($attributes -band [IO.FileAttributes]::Directory)){[IO.File]::Delete($Path)}elseif($attributes -band [IO.FileAttributes]::ReparsePoint){[IO.Directory]::Delete($Path)}else{[IO.Directory]::Delete($Path,$true)}
+    if(-not($attributes -band [IO.FileAttributes]::Directory)){[IO.File]::Delete($Path);return}
+    if(-not($attributes -band [IO.FileAttributes]::ReparsePoint)){foreach($child in [IO.Directory]::GetFileSystemEntries($Path)){Remove-Unfollowed $child}}
+    [IO.Directory]::Delete($Path)
 }
 function Clear-Shared{
     Save-Claimed
     $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot
-    if($now -cne $entry[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'.')}
+    if($now -cne $entry[1]){throw ($sharedRoot+$(if($entry[1]){' is not the folder this run made last'}else{' was not recorded by a finished step, so delete it by hand if no app made it;'})+' the check kept it and '+$claimedFile+'.')}
     if($now -and (Test-PlainShared)){
         $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object Name -ne (Split-Path $shared -Leaf)|ForEach-Object Name)
         if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'.')}
@@ -65,7 +67,7 @@ function Remove-Owned([string]$Name,[string]$Path,[string]$Label){
     $now=Get-RooIndustriesItemIdentity $Path
     if(-not $now){return}
     if($entry[0] -cne $Path -or -not $entry[1] -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name));return}
-    [IO.Directory]::Delete($Path,$true)
+    Remove-Unfollowed $Path
 }
 function Get-AccountProcesses([string]$Sid){
     foreach($process in @(Get-CimInstance Win32_Process|Where-Object ProcessId -gt 4)){
@@ -284,9 +286,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $out=Join-Path $Folder ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
         foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll','limited-helper.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
         $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out
-        Save-Claimed -Open
         if(-not$Account){Register-ScheduledTask -TaskName $taskName -Action (New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments) -Principal $Principal|Out-Null}
         $tree=[ordered]@{};$process=$null
+        Save-Claimed -Open
         try{
             if($Account){
                 $start=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),$arguments)
