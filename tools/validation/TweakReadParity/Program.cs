@@ -269,7 +269,9 @@ switch (mode)
         var before = PowerShells();
         var run = Task.Run(Batch);
         Thread.Sleep(delay);
+        var helperClock = Stopwatch.StartNew();
         var started = PowerShells().Except(before).ToArray();
+        while (started.Length == 0 && !run.IsCompleted && helperClock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline) { Thread.Sleep(50); started = PowerShells().Except(before).ToArray(); }
         Report("control helper processes found", started.Length >= 1, string.Join(",", started));
         Dictionary<string, string> result;
         var watch = Stopwatch.StartNew();

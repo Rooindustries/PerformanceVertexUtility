@@ -37,7 +37,7 @@ static class FirmwarePageChecks
         }
         static async Task<bool> Until(Func<bool> condition)
         {
-            for (var i = 0; i < 400 && !condition(); i++) await Task.Delay(50);
+            for (var i = 0; i < RooIndustriesJobChild.ChildDeadline / 50 && !condition(); i++) await Task.Delay(50);
             return condition();
         }
         async Task<FirmwareViewModel> Revisit()
@@ -206,11 +206,17 @@ static class FirmwarePageChecks
             Console.WriteLine("BIOS page: release pending writes and remove the workspace");
             File.Delete(hold);
             File.Delete(refusal);
-            try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30)); } catch (Exception error) { failures.Add("A BIOS write did not finish: " + error.Message); }
+            var settled = true;
+            try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30)); }
+            catch (Exception error)
+            {
+                settled = pending.All(task => task.IsCompleted);
+                failures.Add("A BIOS write did not finish" + (settled ? "" : ", so " + root + " was kept") + ": " + error.Message);
+            }
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_FIRMWARE_ROOT", null);
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            if (settled && Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
-        check(!Directory.Exists(root), "BIOS page checks remove their package, sessions and exports");
         check(failures.Count == 0, "BIOS page state checks (" + failures.Count + " failed: " + string.Join("; ", failures) + ")");
+        check(!Directory.Exists(root), "BIOS page checks remove their package, sessions and exports");
     }
 }

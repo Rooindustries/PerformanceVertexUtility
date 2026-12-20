@@ -28,6 +28,7 @@ static class Fixture
         Directory.CreateDirectory(root);
         using var launcher = Start("--launcher", root, eventName);
         var released = false;
+        Exception? failure = null;
         try
         {
             WaitFor(Path.Combine(root, "launcher-ready.json"), launcher);
@@ -67,12 +68,17 @@ static class Fixture
             var after = Launch(2, false);
             Check(after.Affinity == original && Affinity.Read(after.Identity.ProcessId) == original, "A later child inherits the restored launcher affinity");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            exit.Set();
-            released = launcher.WaitForExit(10000);
-            if (!released) launcher.Kill();
-            Directory.Delete(root, true);
+            var errors = new List<Exception>();
+            try { exit.Set(); } catch (Exception error) { errors.Add(error); }
+            try { released = launcher.WaitForExit(10000); } catch (Exception error) { errors.Add(error); }
+            var ended = false;
+            try { launcher.Kill(); ended = true; }
+            catch (Exception error) { errors.Add(new InvalidOperationException("The inheritance launcher could not be ended, so " + root + " is kept.", error)); }
+            if (ended) try { Directory.Delete(root, true); } catch (Exception error) { errors.Add(error); }
+            if (errors.Count != 0) throw new AggregateException(failure is null ? "Inheritance cleanup was not complete." : "The inheritance check failed and its cleanup was not complete.", failure is null ? errors : errors.Prepend(failure));
         }
         Check(launcher.ExitCode == 0 && !Directory.Exists(root), "All owned launcher/child processes and operation files are cleaned up" + (launcher.ExitCode == 0 ? "" : ": " + (released ? "" : "did not exit within 10 s and was ended, ") + "exit " + launcher.ExitCode + ": " + launcher.Output + launcher.Error));
     }
@@ -121,7 +127,7 @@ static class Fixture
         if (restricted) Affinity.DenyControlForCurrentProcess();
         using var target = new ProcessTarget(Environment.ProcessId);
         OperationFiles.Write(resultPath, new ChildState(target.Identity(), Affinity.Read(Environment.ProcessId), restricted));
-        if (!exit.WaitOne(TimeSpan.FromMinutes(2))) throw new TimeoutException("Inheritance fixture was not released.");
+        if (!exit.WaitOne(TimeSpan.FromMilliseconds(RooIndustriesJobChild.ParentSignalDeadline))) throw new TimeoutException("Inheritance fixture was not released.");
     }
 
     static RooIndustriesJobChild Start(params string[] arguments)

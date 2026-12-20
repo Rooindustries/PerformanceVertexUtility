@@ -905,12 +905,14 @@ static partial class GovernorChecks
         var store = new ProcessPolicyStore(root);
         using var alive = System.Diagnostics.Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 60 127.0.0.1 >nul") { CreateNoWindow = true, UseShellExecute = false })!;
         using var gone = System.Diagnostics.Process.Start(new ProcessStartInfo("cmd.exe", "/c exit 0") { CreateNoWindow = true, UseShellExecute = false })!;
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         try
         {
             string Created(System.Diagnostics.Process process) => process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture);
             var running = new RunningProcess(alive.Id, Created(alive), @"C:\Windows\System32\cmd.exe");
             var ended = new RunningProcess(gone.Id, Created(gone), @"C:\Windows\System32\cmd.exe");
-            gone.WaitForExit();
+            if (!gone.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The exited-process fixture did not exit (" + RooIndustriesJobChild.Ended(gone) + ")");
             var ruleId = Guid.NewGuid().ToString("N");
             var rule = Rule(ruleId, "Real rule", @"C:\Windows\System32\cmd.exe", true, owner) with { RuleId = ruleId, Revision = Guid.NewGuid().ToString("N") };
             var fresh = GovernorProbe.Read(root);
@@ -968,11 +970,18 @@ static partial class GovernorChecks
                     && snapshot.Rules.Length == 1 && view.Contains("State: notResponding"),
                 "Real snapshot: a damaged rule file is named as unreadable while the readable rule is still listed, and the unprotected folder still needs attention");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
-            try { if (!alive.HasExited) alive.Kill(entireProcessTree: true); } catch (Exception) { }
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var stuck = false;
+            try { if (!alive.HasExited) { alive.Kill(entireProcessTree: true); stuck = !alive.WaitForExit(10000); } }
+            catch (Exception error) { leftovers.Add(error); stuck = true; }
+            if (stuck) leftovers.Add(new TimeoutException("The snapshot fixture " + alive.Id + " could not be confirmed ended, so " + root + " was left"));
+            else
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception error) { leftovers.Add(error); }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The real snapshot checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Real snapshot cleanup was not complete.", leftovers);
     }
 
     private static void RealPathRules(Action<bool, string> check)
@@ -984,6 +993,9 @@ static partial class GovernorChecks
         var started = new List<System.Diagnostics.Process>();
         var pathRunning = typeof(GovernorProbe).GetMethod("PathRunning", BindingFlags.Static | BindingFlags.NonPublic)!;
         bool? Running(string path) => (bool?)pathRunning.Invoke(null, [ProcessSnapshot.Take(), path]);
+        var stuck = "";
+        var leftovers = new List<Exception>();
+        Exception? failure = null;
         System.Diagnostics.Process Start(string path)
         {
             var process = System.Diagnostics.Process.Start(new ProcessStartInfo(path, "-n 60 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
@@ -1011,18 +1023,23 @@ static partial class GovernorChecks
             Start(own);
             check(Running(own) == true, "Real path rule: the rule's own copy reads as running while another copy also runs");
         }
+        catch (Exception error) { failure = error; throw; }
         finally
         {
             foreach (var process in started)
                 using (process)
-                {
-                    try { if (!process.HasExited) process.Kill(); process.WaitForExit(); } catch (Exception) { }
-                }
-            for (var attempt = 0; ; attempt++)
-                try { Directory.Delete(root, true); break; }
-                catch (IOException) when (attempt < 20) { Thread.Sleep(250); }
-                catch (UnauthorizedAccessException) when (attempt < 20) { Thread.Sleep(250); }
+                    try { if (!process.HasExited) { process.Kill(); if (!process.WaitForExit(10000)) stuck += " " + process.Id; } }
+                    catch (Exception error) { leftovers.Add(error); stuck += " " + process.Id; }
+            if (stuck.Length != 0) leftovers.Add(new TimeoutException("The path rule fixtures" + stuck + " could not be confirmed ended, so " + root + " was left"));
+            else
+                for (var attempt = 0; ; attempt++)
+                    try { Directory.Delete(root, true); break; }
+                    catch (IOException) when (attempt < 20) { Thread.Sleep(250); }
+                    catch (UnauthorizedAccessException) when (attempt < 20) { Thread.Sleep(250); }
+                    catch (Exception error) { leftovers.Add(error); break; }
+            if (failure is not null && leftovers.Count != 0) throw new AggregateException("The path rule checks failed and their cleanup was not complete.", leftovers.Prepend(failure));
         }
+        if (leftovers.Count != 0) throw new AggregateException("Path rule cleanup was not complete.", leftovers);
     }
 
     private static void Probe(Action<bool, string> check)
@@ -1056,7 +1073,7 @@ static partial class GovernorChecks
         using var child = System.Diagnostics.Process.Start(new ProcessStartInfo(OperatingSystem.IsWindows() ? "cmd.exe" : "sleep") { Arguments = OperatingSystem.IsWindows() ? "/c ping -n 2 127.0.0.1 >nul" : "1", CreateNoWindow = true, UseShellExecute = false })!;
         var childCreated = child.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture);
         var childId = child.Id;
-        child.WaitForExit();
+        if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The process list fixture did not exit (" + RooIndustriesJobChild.Ended(child) + ")");
         var exited = GovernorProbe.ExitedKeys([new RunningProcess(self.Id, created, "self"), new RunningProcess(self.Id, "1", "self"), new RunningProcess(childId, childCreated, "child")]);
         check(exited.SetEquals([self.Id + "|1", childId + "|" + childCreated]),
             "Process list check: the running process is live, a reused process id with another start time and an exited process count as exited");
