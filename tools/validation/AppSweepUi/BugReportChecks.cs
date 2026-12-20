@@ -2110,7 +2110,11 @@ static class BugReportChecks
         rows.Add((!live, "The governor rotation fixture is removed only after every bug report over it ended" + (live ? ", so " + fixture + " is kept" : "")));
         if (!kept)
             try { Directory.Delete(fixture, true); }
-            catch (Exception error) { rows.Add((false, "The governor rotation fixture " + fixture + " is removed (" + error.Message + ")")); }
+            catch (Exception error)
+            {
+                kept = true;
+                rows.Add((false, "The governor rotation fixture " + fixture + " is removed (" + error.Message + ")"));
+            }
         foreach (var (passed, message) in rows) if (passed) check(true, message); else Console.WriteLine("FAIL " + message);
         var failed = rows.Where(row => !row.Passed).Select(row => row.Message).ToList();
         check(failed.Count == 0, "Every governor rotation row holds" + string.Concat(failed.Select(item => "\n    " + item)));

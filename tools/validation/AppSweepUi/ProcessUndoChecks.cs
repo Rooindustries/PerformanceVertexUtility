@@ -218,14 +218,15 @@ static class ProcessUndoChecks
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
             var error = child.StandardError.ReadToEndAsync();
-            if (!child.WaitForExit(RooIndustriesJobChild.ChildDeadline))
+            var ended = false;
+            try
             {
-                var ended = false;
-                try { child.Kill(true); ended = child.WaitForExit(10000); }
-                finally { if (!ended) stuck += " " + child.Id; }
+                if (child.WaitForExit(RooIndustriesJobChild.ChildDeadline)) { ended = true; return output.Result + error.Result; }
+                child.Kill(true);
+                ended = child.WaitForExit(10000);
                 throw new TimeoutException(Path.GetFileName(file) + " " + (ended ? "was ended" : "was still running 10 s after it was ended") + " after " + RooIndustriesJobChild.ChildDeadline / 1000 + " s: " + (Task.WaitAll([output, error], 10000) ? output.Result + " " + error.Result : "its output stayed open for 10 s"));
             }
-            return output.Result + error.Result;
+            finally { if (!ended) stuck += " " + child.Id; }
         }
         string Child(params string[] args) => Run(Environment.ProcessPath!, ["without-base-priority", .. args]);
         var leftovers = new List<Exception>();
