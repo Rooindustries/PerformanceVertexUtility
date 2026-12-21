@@ -10,7 +10,7 @@ param(
     [ValidateRange(0, 63)][int]$ShardIndex = 0,
     [ValidateRange(1, 64)][int]$ScenarioShardCount = 1,
     [ValidateRange(0, 63)][int]$ScenarioShardIndex = 0,
-    [DateTimeOffset]$JobDeadline = $(if ($env:ROO_INDUSTRIES_JOB_DEADLINE) { $env:ROO_INDUSTRIES_JOB_DEADLINE } else { [DateTimeOffset]::UtcNow.AddDays(1) })
+    [DateTimeOffset]$JobDeadline = $(if ($env:ROO_INDUSTRIES_JOB_DEADLINE) { $env:ROO_INDUSTRIES_JOB_DEADLINE } elseif ($env:GITHUB_ACTIONS) { throw 'The workflow did not record the job deadline, so the runner could not fit the suites inside the job timeout.' } else { [DateTimeOffset]::UtcNow.AddDays(1) })
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
