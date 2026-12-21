@@ -129,21 +129,24 @@ static class FileChecks
             OperationFiles.Write(receipt, active with { Phase = "restoring" });
             var restoringHash = OperationFiles.HashFile(receipt);
             Directory.Move(downloads, downloads + ".moved");
-            foreach (var occupied in new[] { false, true })
+            foreach (var occupied in new[] { "vacant", "file", "folder" })
             {
-                if (occupied) Directory.CreateDirectory(downloads);
+                if (occupied == "folder") Directory.CreateDirectory(downloads);
+                if (occupied == "file") File.WriteAllText(downloads, "other");
                 bool moved = false, blocked = false;
                 try { store.Read(address); }
                 catch (TweakResourceChangedException) { moved = true; }
                 try { ControlExecution.Rollback(plan, 1, store); }
                 catch (InvalidOperationException error) when (error.Message.Contains("missing or was replaced")) { blocked = true; }
-                check(moved && blocked && OperationFiles.HashFile(receipt) == restoringHash, "Read and Undo keep the moved download folder's receipt when its name is " + (occupied ? "reused" : "vacant"));
+                check(moved && blocked && OperationFiles.HashFile(receipt) == restoringHash,
+                    "Read and Undo keep the moved download folder's receipt when its old path holds " + (occupied == "vacant" ? "nothing" : "a " + occupied));
+                if (occupied == "file") File.Delete(downloads);
             }
             Directory.Delete(downloads);
             Directory.Move(downloads + ".moved", downloads);
             ControlExecution.Rollback(plan, 1, store);
 
-            foreach (var reuse in new[] { false, true })
+            foreach (var reuse in new[] { "vacant", "file", "folder" })
             {
                 ControlExecution.Apply(plan, store, _ => { });
                 var pending = false;
@@ -159,13 +162,29 @@ static class FileChecks
                     finally { FileLease.ClassicDeletePath = null; }
                 }
                 check(pending && NativeFiles.Probe(downloads) == NativeFiles.Presence.Missing, "Undo keeps the download blocker receipt until the pending deletion finishes");
-                if (reuse) Directory.CreateDirectory(downloads);
-                byte[] Permissions() => new DirectoryInfo(downloads).GetAccessControl().GetSecurityDescriptorBinaryForm();
-                var permissions = reuse ? Permissions() : null;
+                if (reuse == "folder") Directory.CreateDirectory(downloads);
+                if (reuse == "file")
+                {
+                    File.WriteAllText(downloads, "replacement");
+                    File.SetAttributes(downloads, FileAttributes.Hidden);
+                }
+                byte[] Permissions() => reuse == "file" ? new FileInfo(downloads).GetAccessControl().GetSecurityDescriptorBinaryForm() :
+                    new DirectoryInfo(downloads).GetAccessControl().GetSecurityDescriptorBinaryForm();
+                var permissions = reuse == "vacant" ? null : Permissions();
+                var attributes = reuse == "vacant" ? 0 : File.GetAttributes(downloads);
                 ControlExecution.Rollback(plan, 1, store);
                 var after = store.Read(address);
-                check(!File.Exists(receipt) && (reuse ? !after.LostLease && !after.Value.GetBoolean() && Permissions().SequenceEqual(permissions!) : after.Unchanged(before)),
-                    reuse ? "Undo retires the receipt without changing the replacement download folder's permissions" : "Undo finishes once the download folder disappears");
+                if (reuse == "file")
+                {
+                    var refusedBlock = false;
+                    try { store.Write(after, ControlValues.From(true)); }
+                    catch (TweakResourceChangedException error) when (error.Data[ControlExecution.Unwritten] is true) { refusedBlock = true; }
+                    check(refusedBlock, "Blocking again refuses a file at the download folder path before changing it");
+                }
+                check(!File.Exists(receipt) && (reuse == "vacant" ? after.Unchanged(before) : !after.LostLease && !after.Value.GetBoolean() &&
+                    File.GetAttributes(downloads) == attributes && Permissions().SequenceEqual(permissions!) && (reuse != "file" || File.ReadAllText(downloads) == "replacement")),
+                    reuse == "vacant" ? "Undo finishes once the download folder disappears" : $"Undo retires the receipt without changing the replacement {reuse}");
+                if (reuse == "file") File.Delete(downloads);
             }
 
             foreach (var cut in new[] { "held", "reserved", "replaced" })

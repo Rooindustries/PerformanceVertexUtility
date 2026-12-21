@@ -57,9 +57,10 @@ public static class DownloadBlocker
     {
         try
         {
-            using var lease = FileLease.OpenPolicy(path); var info = lease.ReadPolicy();
-            if ((info.Attributes & 16) == 0) throw new TweakResourceChangedException("The download-folder target is a file, not a directory.");
-            return (FileAccessControl.Snapshot(address, lease), info.Attributes, false);
+            using var lease = FileLease.OpenPolicy(path);
+            var attributes = lease.Attributes;
+            var folder = (attributes & (uint)FileAttributes.Directory) != 0;
+            return (folder ? FileAccessControl.Snapshot(address, lease) : null, attributes, false);
         }
         catch (Win32Exception error) when (NativeFiles.Pending(error))
         {
@@ -119,6 +120,8 @@ public static class DownloadBlocker
             }
             if (desired.GetBoolean())
             {
+                if (current.Policy is null && current.Attributes != 0)
+                    throw ControlExecution.Refused(new TweakResourceChangedException("The download-folder target is a file, not a directory."));
                 if (receipt?.Phase == "creating" && current.Policy is not null) throw ControlExecution.Refused(new InvalidDataException("The folder exists without a confirmed creation receipt. Its contents and permissions were left intact."));
                 if (receipt is null || receipt.Phase == "retained")
                 {

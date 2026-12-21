@@ -272,6 +272,7 @@ public sealed class FileLease : IDisposable
     }
 
     public FileIdentity Identity() => Identity(_handle);
+    internal uint Attributes => Basic(_handle).FileAttributes;
 
     internal bool Gone(FileIdentity original)
     {
