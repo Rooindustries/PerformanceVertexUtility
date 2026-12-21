@@ -397,7 +397,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $at=[IO.Directory]::GetCreationTimeUtc($madeRoot);[IO.Directory]::SetCreationTimeUtc($madeTemp,$at)
         $madeId=[Guid]::NewGuid().ToString('N')
         if($When -cnotin 'replaced','recorded'){foreach($proven in $(if($When -ceq 'replacedTemp'){$madeRoot}else{$madeRoot,$madeTemp})){[IO.File]::WriteAllText((Join-Path $proven ('wide-temp-check-'+$madeId+'.made')),$(if($When -ceq 'foreign'){[Guid]::NewGuid().ToString('N')}elseif($When -ceq 'partial'){$madeId.Substring(0,16)}else{$madeId}))}}
-        Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n"+$(if($When -cin 'recorded','foreign','closed'){(Get-RooIndustriesItemIdentity $madeRoot)+"`n`n"+(Get-RooIndustriesItemIdentity $madeTemp)}else{"`nstarted`n"}))
+        Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n"+$(if($When -cin 'recorded','foreign','closed','replacedTemp'){(Get-RooIndustriesItemIdentity $madeRoot)+"`n`n"+(Get-RooIndustriesItemIdentity $madeTemp)}else{"`nstarted`n"}))
         if($When -ceq 'late'){$opened=$at.AddMinutes(-10).AddTicks(-1);$at=$at.AddMinutes(-11)}else{$opened=$at}
         Save-RooIndustriesFile (Join-Path $madeJournal 'opened') ($opened.ToString('o'))
         if($When -cne 'unrecorded'){Save-RooIndustriesFile (Join-Path $madeJournal 'absent') ($madeRoot+"`n"+$madeId+"`n"+$(if($When -ceq 'before'){$at.AddTicks(1)}else{$at}).ToString('o'))}
