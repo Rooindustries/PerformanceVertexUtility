@@ -331,10 +331,23 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         catch (Win32Exception error) when (NativeFiles.Missing(error)) { return null; }
     }
 
+    private static bool NonOrdinary(InvalidDataException error) =>
+        error.Message == "Reparse, encrypted, compressed, sparse or offline files require a separate recovery contract.";
+
+    private static FileLease? ReopenForRetirement(FileBackupEntry entry)
+    {
+        try { return OpenOriginal(entry.Original.Path); }
+        catch (InvalidDataException error) when (entry.Status == "backedUp" && NonOrdinary(error)) { return null; }
+    }
+
     private static bool Unchanged(FileSnapshot file)
     {
-        using var current = OpenOriginal(file.Path);
-        return current is not null && file.SameObjectAndContent(current.Capture());
+        try
+        {
+            using var current = OpenOriginal(file.Path);
+            return current is not null && file.SameObjectAndContent(current.Capture());
+        }
+        catch (InvalidDataException error) when (NonOrdinary(error)) { return false; }
     }
 
     private static bool MatchesReview(FileCleanupPreview preview, FileSnapshot file, FileLease? source)
@@ -471,7 +484,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 try
                 {
                     var source = held?.GetValueOrDefault(original.Path);
-                    if (verify && source is null) reopened = OpenOriginal(original.Path);
+                    if (verify && source is null) reopened = ReopenForRetirement(entry);
                     if (verify && !MatchesReview(journal.Preview, original, source ?? reopened))
                     {
                         if (entry.Status == "pending") throw new InvalidDataException(ChangedAfterReview + original.Path);

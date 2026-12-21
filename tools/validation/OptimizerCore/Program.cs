@@ -115,6 +115,7 @@ if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChec
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }
 #if GOVERNOR_TEST_HOOKS
 if (args is ["--stop-before-identity", var cut, var review, var journal]) { InheritedPermissionChecks.StopBeforeIdentity(cut, review, journal); return; }
+if (args is ["--stop-before-delete", var appReview, var appJournal]) { ApplicationCleanupChecks.StopBeforeDelete(appReview, appJournal); return; }
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); TestStorageExitChecks.Run(Check); return; }
 #else
 if (args is ["--operation-files"]) { OperationFileChecks.Run(Check); ReplaceRaceChecks.Run(Check); ReplaceFaultChecks.Run(Check); KilledWriterChecks.Run(Check); return; }

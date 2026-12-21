@@ -156,6 +156,12 @@ static class InheritedPermissionChecks
     }
 
 #if GOVERNOR_TEST_HOOKS
+    internal static void Compress(string path)
+    {
+        using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite);
+        if (!DeviceIoControl(handle, 0x9C040, [1, 0], 2, IntPtr.Zero, 0, out _, IntPtr.Zero)) throw new Win32Exception();
+    }
+
     internal static void StopBeforeIdentity(string cut, string review, string journal)
     {
         var engine = new FileCleanupEngine(() => Authority("interrupted-creation"));
@@ -221,8 +227,7 @@ static class InheritedPermissionChecks
                     $"The interrupted ProgramData verification copy is writable by a standard account before {scenario}");
                 if (new DriveInfo(copy).DriveFormat == "NTFS")
                 {
-                    using (var handle = File.OpenHandle(copy, FileMode.Open, FileAccess.ReadWrite))
-                        if (!DeviceIoControl(handle, 0x9C040, [1, 0], 2, IntPtr.Zero, 0, out _, IntPtr.Zero)) throw new Win32Exception();
+                    Compress(copy);
                     check(File.GetAttributes(copy).HasFlag(FileAttributes.Compressed) && FileLease.IdentityOf(copy) == recorded.Value,
                         $"NTFS compressed the verification copy without changing its identity before {scenario}");
                 }

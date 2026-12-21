@@ -3,6 +3,84 @@ using RooIndustries.Optimizer;
 
 static class ApplicationCleanupChecks
 {
+#if GOVERNOR_TEST_HOOKS
+    internal static void StopBeforeDelete(string review, string journal)
+    {
+        var preview = OperationFiles.Read<ApplicationCleanupPreview>(review);
+        var context = OperationFiles.Read<CleanupContext>(preview.Source);
+        OperationFiles.Writing = (path, bytes) =>
+        {
+            if (path == preview.Files!.JournalPath && OperationFiles.Deserialize<FileCleanupJournal>(bytes).Entries.Any(entry =>
+                entry.Status == "deleteIntent" && Path.GetFileName(entry.Original.Path) == "settings.txt")) Environment.Exit(73);
+        };
+        new ApplicationCleanup(() => context).Apply(review, OperationFiles.HashFile(review), journal);
+    }
+
+    static void InterruptedDelete(Action<bool, string> check, ApplicationCleanup engine, CleanupContext context, string operation)
+    {
+        var source = context.Application.InstallLocation!;
+        var original = Path.Combine(source, "settings.txt");
+        var extra = Path.Combine(source, "new.txt");
+        if (new DriveInfo(original).DriveFormat != "NTFS") return;
+        OperationFiles.Write(context.Source, context);
+        foreach (var scenario in new[] { "control", "compressed original", "compressed sibling" })
+        {
+            var sibling = scenario == "compressed sibling";
+            var compressed = scenario != "control";
+            File.WriteAllText(original, "original settings");
+            File.WriteAllText(original + ":extra", "original stream");
+            if (sibling) File.WriteAllText(extra, "earlier deletion");
+            Directory.SetLastWriteTimeUtc(source, DateTime.UtcNow.AddDays(-1));
+            var review = Path.Combine(operation, scenario + ".json");
+            var journal = Path.Combine(operation, scenario + "-journal.json");
+            var item = engine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == source);
+            var files = engine.Preview(review, [item.ItemId], true, true).Files!;
+            FileCleanupJournal Saved() => OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+            var child = DataRootHarness.Child(["--stop-before-delete", review, journal]);
+            if (child.Exit != 73) throw new InvalidOperationException($"Apply did not stop before deletion ({child.Exit}): {child.Output}");
+            var stopped = Saved();
+            var backup = stopped.Entries.Single(entry => entry.Original.Path == original);
+            var backupId = FileLease.IdentityOf(backup.BackupPath);
+            check(stopped.Entries.Count == (sibling ? 3 : 2) && !File.Exists(extra) &&
+                stopped.Entries.All(entry => entry.Status == (entry.Original.Path == extra ? "deleted" : "backedUp")) &&
+                OperationFiles.HashFile(backup.BackupPath) == backup.BackupHash, $"Apply stopped before deleting settings for {scenario}");
+            if (compressed)
+            {
+                InheritedPermissionChecks.Compress(original);
+                string? refusal = null;
+                try { using var lease = FileLease.Open(original); }
+                catch (InvalidDataException error) { refusal = error.Message; }
+                check(File.GetAttributes(original).HasFlag(FileAttributes.Compressed) && FileLease.IdentityOf(original) == backup.Original.Identity &&
+                    refusal == "Reparse, encrypted, compressed, sparse or offline files require a separate recovery contract.",
+                    $"NTFS preserved the file ID and FileLease refused the {scenario} as non-ordinary");
+            }
+            var notice = FileCleanupEngine.KeptAtRestore + original + (sibling ? " was kept, and the folder metadata was left unchanged." : " was kept, and its backup stays for recovery.");
+            DateTime? modified = null;
+            if (sibling) OperationFiles.Written = path => { if (path == files.JournalPath && File.Exists(extra)) modified ??= Directory.GetLastWriteTimeUtc(source); };
+            foreach (var attempt in new[] { "Undo", "Undo retry" })
+            {
+                ApplicationCleanupJournal undo;
+                try { undo = engine.Restore(journal); }
+                finally { OperationFiles.Written = null; }
+                var saved = Saved();
+                var file = saved.Entries.Single(entry => entry.Original.Path == original);
+                var folder = saved.Entries.Single(entry => entry.Original.Directory);
+                check(FileLease.IdentityOf(original) == backup.Original.Identity && File.ReadAllText(original) == "original settings" &&
+                    File.ReadAllText(original + ":extra") == "original stream" && File.GetAttributes(original).HasFlag(FileAttributes.Compressed) == compressed &&
+                    (compressed ? file.Status == "backedUp" && file.BackupPath == backup.BackupPath && FileLease.IdentityOf(file.BackupPath) == backupId &&
+                        OperationFiles.HashFile(file.BackupPath) == backup.BackupHash : file.Status == "pending" && !File.Exists(backup.BackupPath)) &&
+                    (!sibling || folder.Status == "backedUp" && !folder.DirectoryMetadataRestored && Directory.GetLastWriteTimeUtc(source) == modified &&
+                        File.ReadAllText(extra) == "earlier deletion"),
+                    $"{attempt} preserves the {scenario} and its streams, accounts for the backup and respects folder metadata");
+                check(undo.Status == "restored" && undo.FileStatus == "restored" && saved.Status == "restored" &&
+                    (compressed ? undo.Errors.SequenceEqual([notice]) && (sibling ? folder : file).Error == notice : undo.Errors.Count == 0),
+                    $"{attempt} after {scenario}: app {undo.Status}, files {saved.Status}, {string.Join("; ", undo.Errors)}");
+            }
+            File.Delete(original);
+        }
+    }
+#endif
+
     public static void Run(Action<bool, string> check, string? records = null)
     {
         var root = TestFixtures.InheritingRoot("application-cleanup");
@@ -57,6 +135,7 @@ static class ApplicationCleanupChecks
                 check(restored.Status == "restored" && key?.GetValue("Setting") as string == "original registry" && File.ReadAllText(Path.Combine(source, "settings.txt")) == "original settings", "Combined recovery restores independent original file and registry data");
             check(engine.Apply(reviewPath, hash, journalPath).Status == "restored" && Directory.Exists(source), "A duplicate apply cannot restart deletion after restoration begins");
 #if GOVERNOR_TEST_HOOKS
+            InterruptedDelete(check, engine, context, operation);
             var original = Path.Combine(source, "settings.txt");
             var extra = Path.Combine(source, "new.txt");
             string[] steps = ["start", "folder saved", "before folder delete", "after folder delete", "file saved", "before file delete", "after file delete", "files restored", "part saved", "finished"];
