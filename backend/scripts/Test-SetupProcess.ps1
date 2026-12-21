@@ -14,7 +14,8 @@ function Get-CacheSize { $file = Get-Item -LiteralPath $cacheFile -Force -ErrorA
 $work = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-setup-process-' + [Guid]::NewGuid().ToString('N'))
 $folderRoot = Join-Path ($env:SystemDrive + '\') ('roo-industries-app-folder-' + [Guid]::NewGuid().ToString('N'))
 $deepLevels = 400
-if (@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*', 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' -ErrorAction SilentlyContinue).Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
+try { $governorTasks = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -like '*OptimizationSuite.ProcessRules.*' -or $_.TaskName -eq 'RooIndustriesOptimizationSuite.GovernorSetupWatchdog' }) } catch { throw ('This check could not list the scheduled tasks, so it cannot rule out existing governor tasks: ' + $_.Exception.Message) }
+if ($governorTasks.Count -gt 0) { throw 'This check needs a PC without existing governor tasks.' }
 try {
     [IO.Directory]::CreateDirectory((Join-Path $work 'setup-temp')) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $work 'governor-app')) | Out-Null
@@ -32,8 +33,8 @@ try {
     & fsutil.exe hardlink create $linked $copy | Out-Null
     if (-not ('RooIndustriesProcessFixture' -as [type])) { Add-Type -Path (Join-Path $repoRoot 'tools\validation\ProcessOutput\RooIndustriesProcessFixture.cs') }
     $drive = @([char[]]'RSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath ($_ + ':\')) })[0]
-    & subst.exe ($drive + ':') (Split-Path $copy) | Out-Null
     $debug = [RooIndustriesProcessFixture]::SetDebug($false)
+    & subst.exe ($drive + ':') (Split-Path $copy) | Out-Null
     try {
         Assert ((Test-Path -LiteralPath $linked) -and (Test-Path -LiteralPath ($drive + ':\' + $exe)) -and [string]::CompareOrdinal($twin, $copy) -ne 0 -and [string]::Compare($twin, $copy, [StringComparison]::InvariantCulture) -eq 0) 'The close fixtures exist, and the separate copy differs from the installed path only in how one letter is encoded'
         $cases = @(

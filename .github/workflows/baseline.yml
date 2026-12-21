@@ -119,8 +119,14 @@ jobs:
           - shard: suites-4
             arguments: -ExcludeTestName Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
-    timeout-minutes: 60
+    timeout-minutes: &windows-timeout 60
     steps:
+      - &job-deadline
+        name: Record the job deadline
+        shell: powershell
+        env:
+          JOB_MINUTES: *windows-timeout
+        run: Add-Content -LiteralPath $env:GITHUB_ENV -Value ('ROO_INDUSTRIES_JOB_DEADLINE=' + [DateTimeOffset]::UtcNow.AddMinutes([int]$env:JOB_MINUTES - 1).ToString('o'))
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -152,8 +158,9 @@ jobs:
   windows-single:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.shard != '' || inputs.test_name != '') }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
-    timeout-minutes: 60
+    timeout-minutes: *windows-timeout
     steps:
+      - *job-deadline
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:

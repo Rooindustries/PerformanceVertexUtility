@@ -17,8 +17,21 @@ $realProcesses = (Get-Command Get-BaselineProcesses).ScriptBlock
 $realDeadline = (Get-Command New-BaselineDeadline).ScriptBlock
 $realGrace = (Get-Command Wait-BaselineGrace).ScriptBlock
 $realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
+$realSurvivors = (Get-Command Get-BaselineSurvivors).ScriptBlock
 $runSuite = [scriptblock]::Create($loop.Extent.Text)
 $summarize = [scriptblock]::Create($record.Extent.Text)
+$assignments = @{}
+foreach ($statement in $statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] }) { $assignments[$statement.Left.Extent.Text] = [scriptblock]::Create($statement.Extent.Text + '; ' + $statement.Left.Extent.Text.Split(']')[-1]) }
+$savedActions = $env:GITHUB_ACTIONS; $savedDeadline = $env:ROO_INDUSTRIES_JOB_DEADLINE
+try {
+    $env:GITHUB_ACTIONS = 'true'; $env:ROO_INDUSTRIES_JOB_DEADLINE = $null
+    $missing = try { & $assignments['[DateTimeOffset]$jobDeadline'] | Out-Null; 'no error' } catch { $_.Exception.Message }
+} finally { $env:GITHUB_ACTIONS = $savedActions; $env:ROO_INDUSTRIES_JOB_DEADLINE = $savedDeadline }
+if ($missing -notlike 'The workflow did not record the job deadline*') { throw "The runner did not refuse a CI run without the job deadline: $missing" }
+$clockRead = $assignments['$finish'].ToString() -split [regex]::Escape('[DateTimeOffset]::UtcNow')
+if ($clockRead.Count -ne 2) { throw "The runner's job budget does not read the clock exactly once, so the check cannot hold its clock: $($assignments['$finish'])" }
+$budget = & { $clock = [DateTimeOffset]::UtcNow; $jobDeadline = $clock.AddSeconds(1000); $BuildFrontend = $true; $shardPlan = @{ buildFrontendSeconds = 200 }; (& ([scriptblock]::Create($clockRead -join '$clock'))).milliseconds / 1000 }
+if ($budget -ne 680) { throw "The runner did not keep 120 s and the frontend build reserve before the job deadline: $budget, not 680" }
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
 $TestTimeoutSeconds = 1
 $suiteTimeoutSeconds = @{}
@@ -136,10 +149,32 @@ public static class DetachedWorker {
 }
 '@
 
+$recoverFixture = @'
+param([switch]$Recover)
+$ErrorActionPreference = 'Stop'
+$order = Split-Path $PSScriptRoot -Leaf
+$left = Join-Path $PSScriptRoot 'left'
+if ($Recover) {
+    [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'recovered'), 'x')
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'recoveryStarted'), [DateTime]::UtcNow.Ticks)
+    if ($env:ROO_INDUSTRIES_DEADLINE_RECORDS -or $env:ROO_INDUSTRIES_DEADLINE_SIGNAL) { 'FAIL recovery got the job deadline'; exit 1 }
+    if ($order -eq 'Recover') { [IO.Directory]::Delete($left); return }
+    'FAIL recovery kept left'
+    if ($order -eq 'RecoverLate') { Start-Sleep -Seconds 90 }
+    exit 1
+}
+[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'started'), 'x')
+[IO.Directory]::CreateDirectory($left) | Out-Null
+$ready = [Threading.EventWaitHandle]::OpenExisting('Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-' + $order + '-ready')
+[void]$ready.Set()
+Start-Sleep -Seconds 90
+'@
+
 function Invoke-Suite([string]$Order) {
     $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
     $path = Join-Path $ResultsRoot 'suite.ps1'
-    [IO.File]::WriteAllText($path, $fixture)
+    [IO.File]::WriteAllText($path, $(if ($Order -in 'Recover','RecoverFails','RecoverLate','OutOfTime') { $recoverFixture } else { $fixture }))
+    $finish = & $realDeadline $(if ($Order -eq 'OutOfTime') { 380 } else { 86400 })
     Assert-RooIndustriesValidationScript $path
     $testScripts = @(Get-Item -LiteralPath $path)
     $results = New-Object System.Collections.Generic.List[object]
@@ -189,6 +224,12 @@ function Invoke-Suite([string]$Order) {
             }
         }
     }
+    if ($Order -eq 'RecoverLate') {
+        function Get-BaselineSurvivors($Tree, $Notes, $Deadline) {
+            & $realSurvivors $Tree $Notes $Deadline
+            $finish.milliseconds = $finish.clock.ElapsedMilliseconds + 10000
+        }
+    }
     function Add-BaselineDescendants($Tree, $Notes, $Deadline, $Job) {
         if (-not $steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
             throw 'The fixture did not start.'
@@ -230,6 +271,7 @@ function Invoke-Suite([string]$Order) {
             if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
         }
         if ($Order -eq 'Intermediate') { [void]$ready.Reset() }
+        if ($Order -like 'Recover*' -and -not $ready.WaitOne(30000)) { throw 'The check did not start.' }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -275,12 +317,38 @@ function Invoke-Suite([string]$Order) {
         & $realStop $Tree $Notes $Deadline
     }
     try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
         try { $console = (. $runSuite 6>&1 | ForEach-Object { [string]$_ }) -join "`n" }
         catch {
             if ($job) { $job.Dispose() }
             throw
         }
         . $summarize
+        if ($Order -eq 'Recover') {
+            $err = [IO.File]::ReadAllLines($summary.tests[0].stderr)
+            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $true -or @($summary.tests[0].leftoverProcesses).Count -or [IO.Directory]::Exists((Join-Path $ResultsRoot 'left')) -or
+                [IO.File]::ReadAllText((Join-Path $ResultsRoot 'started')) -cne 'x' -or [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or
+                -not @($err -like 'The recovery after the timeout finished*').Count -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: finished') {
+                throw "The timeout did not run the check's recovery once without starting the check again: $console $testNotes"
+            }
+            return
+        }
+        if ($Order -in 'RecoverFails','RecoverLate') {
+            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $false -or $summary.failedCount -ne 1 -or $clock.Elapsed.TotalSeconds -gt 80 -or
+                [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: failed' -or
+                ($Order -eq 'RecoverLate' -and ([DateTime]::UtcNow.Ticks - [long][IO.File]::ReadAllText((Join-Path $ResultsRoot 'recoveryStarted'))) / 1e7 -gt 25) -or
+                ($Order -eq 'RecoverFails' -and $console -notmatch '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL recovery kept left\n::\1::$')) {
+                throw "$Order did not report its failed recovery within the job deadline: $console $testNotes"
+            }
+            return
+        }
+        if ($Order -eq 'OutOfTime') {
+            if ($summary.failedCount -ne 1 -or -not $summary.tests[0].timedOut -or $summary.tests[0].timeoutSeconds -ne 0 -or $null -ne $summary.tests[0].stdout -or
+                [IO.File]::Exists((Join-Path $ResultsRoot 'started')) -or $console -notmatch 'TIMEOUT suite\.ps1 not started') {
+                throw "OutOfTime started a suite the job had no time left for: $console"
+            }
+            return
+        }
         $forced = $Order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep','Orphan'
         if (-not $steps.Contains('grace') -or $graceful -eq $forced -or $forced -ne $received.WaitOne(0)) {
             throw "$Order took the wrong stop path: $steps $testNotes"
@@ -366,7 +434,7 @@ function Invoke-Order([string]$Order) {
 
 if ($IsolatedOrder) { Invoke-Order $IsolatedOrder; return }
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Orphan','Breakaway','LateBreakaway','Intermediate','ReusedPid','ReusedChild','AfterSweep','Survivor') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Orphan','Breakaway','LateBreakaway','Intermediate','ReusedPid','ReusedChild','AfterSweep','Survivor','Recover','RecoverFails','RecoverLate','OutOfTime') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

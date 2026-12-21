@@ -225,14 +225,24 @@ foreach ($file in @((Get-ChildItem (Join-Path $repoRoot 'backend') -Filter '*.ps
 }
 if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; throw 'PowerShell parser validation failed.' }
 if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' files.'; return }
+[DateTimeOffset]$jobDeadline = if ($env:ROO_INDUSTRIES_JOB_DEADLINE) { $env:ROO_INDUSTRIES_JOB_DEADLINE } elseif ($env:GITHUB_ACTIONS) { throw 'The workflow did not record the job deadline, so the runner could not fit the suites inside the job timeout.' } else { [DateTimeOffset]::UtcNow.AddDays(1) }
 $hostDotNet = if ($DotNetPath) { $DotNetPath } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
 & $hostDotNet publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o (Join-Path $repoRoot 'backend\bin\optimizer') -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'The optimizer host build failed.' }
+$finish = New-BaselineDeadline ([int][math]::Floor(($jobDeadline - [DateTimeOffset]::UtcNow).TotalSeconds) - 120 - $(if ($BuildFrontend) { [int]$shardPlan.buildFrontendSeconds } else { 0 }))
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
     $recordName = $test.BaseName + '.' + $invocation + '.deadline'
     $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
+    $graceSeconds = if ($test.Name -eq 'Test-ProcessPolicyWorker.ps1') { 210 } else { 30 }
+    $cleanupSeconds = 350 + $graceSeconds
+    $timeoutSeconds = [int][math]::Min($(if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }), [math]::Floor((Get-BaselineRemainingMilliseconds $finish) / 1000) - $cleanupSeconds)
+    if ($timeoutSeconds -le 0) {
+        Write-Host "TIMEOUT $($test.Name) not started: the job times out before it, its cleanup ($($cleanupSeconds)s) and the summary could finish"
+        $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$null; missedDeadline=$false; timedOut=$true; recovered=$null; timeoutSeconds=0; leftoverProcesses=@(); seconds=0; stdout=$null; stderr=$null }) | Out-Null
+        continue
+    }
     $signal = [Threading.Semaphore]::new(0, [int]::MaxValue, $signalName)
     Write-Host "RUN $($test.Name)"
     $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -255,11 +265,11 @@ foreach ($test in $testScripts) {
     $start.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE'] = $hostDotNet
     $job = [RooIndustriesJobChild]::Start($start, $true)
     $process = $job.Process
-    $timeoutSeconds = if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }
     $testNotes = New-Object System.Collections.Generic.List[string]
     $timedOut = $false
     try { $timedOut = -not $job.TryFinish($timeoutSeconds * 1000) }
     catch {
+        $timedOut = $true
         $outputReaderFailure = $true
         $testNotes.Add($_.Exception.Message)
     }
@@ -271,7 +281,6 @@ foreach ($test in $testScripts) {
         $tree = @{}
         $tree[$process.Id] = @{ created=$started.AddTicks(-($started.Ticks % 10)); lastSeen=[datetime]::MinValue; reportOnly=$false }
         Add-BaselineDescendants $tree $testNotes (New-BaselineDeadline 30) $job
-        $graceSeconds = if ($test.Name -eq 'Test-ProcessPolicyWorker.ps1') { 210 } else { 30 }
         try { $graceful = Wait-BaselineGrace $job $graceSeconds $testNotes $tree }
         catch {
             $outputReaderFailure = $true
@@ -288,6 +297,32 @@ foreach ($test in $testScripts) {
     }
     if ($timedOut) { $leftoverProcesses = @(Get-BaselineSurvivors $tree $testNotes (New-BaselineDeadline 30)) }
     $watch.Stop()
+    $recovered = $null
+    $recoveryOutput = ''
+    $canRecover = $false
+    if ($timedOut) { try { $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover') } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout could not be started: ' + $_.Exception.Message) } }
+    if ($canRecover) {
+        $recovered = $false
+        try {
+            $recoverStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments ($arguments + '-Recover')))
+            $recoverStart.WorkingDirectory = $repoRoot
+            $recoverStart.UseShellExecute = $false
+            $recoverStart.CreateNoWindow = $true
+            $recoverStart.RedirectStandardOutput = $true
+            $recoverStart.RedirectStandardError = $true
+            $recoverStart.EnvironmentVariables['ROO_INDUSTRIES_DOTNET_EXE'] = $hostDotNet
+            foreach ($name in 'ROO_INDUSTRIES_DEADLINE_RECORDS','ROO_INDUSTRIES_DEADLINE_SIGNAL') { $recoverStart.EnvironmentVariables.Remove($name) }
+            $recovery = [RooIndustriesJobChild]::Start($recoverStart, $true)
+            try {
+                $recovered = $recovery.TryFinish([math]::Min(300000, (Get-BaselineRemainingMilliseconds $finish))) -and $recovery.HasExited -and $recovery.ExitCode -eq 0
+                $recoveryOutput = $recovery.Output
+                $recoveryText = ($recoveryOutput + ' ' + $recovery.Error).Trim()
+            } finally {
+                try { $recovery.Dispose() } finally { $recovery.Release() }
+            }
+            $testNotes.Add('The recovery after the timeout ' + $(if ($recovered) { 'finished' } else { 'failed' }) + ': ' + $recoveryText)
+        } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout failed: ' + $_.Exception.Message) }
+    }
     $fired = $true
     try { $fired = $signal.WaitOne(0) }
     catch { $testNotes.Add('The deadline signal could not be read: ' + $_.Exception.Message) }
@@ -324,17 +359,19 @@ foreach ($test in $testScripts) {
     $missedDeadline = $fired -or $shown.Count -ne 0
     if ($timedOut) {
         $ending = if ($graceful) { 'job emptied within grace' } else { 'job did not finish within grace' }
-        Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s) $ending, forced stops: $stopCount"
+        Write-Host "TIMEOUT $($test.Name) ($($timeoutSeconds)s) $ending, forced stops: $stopCount$(if ($null -ne $recovered) { ', recovery: ' + $(if ($recovered) { 'finished' } else { 'failed' }) })"
         foreach ($note in $testNotes) {
             if ($note -match '^(Stopped|Surviving) PID ') { Write-Host $note }
         }
     }
     else { Write-Host "EXIT $($test.Name) $exitCode ($([math]::Round($watch.Elapsed.TotalSeconds,1))s)" }
     $echoed = New-Object System.Collections.Generic.List[string]
-    $failing = $false
-    foreach ($line in $output -split '\r?\n') {
-        if ($line -cmatch '^(PASS|FAIL|SKIP)\b') { $failing = $Matches[1] -ceq 'FAIL' }
-        if ($failing -and $line) { $echoed.Add($line) }
+    foreach ($text in $output, $recoveryOutput) {
+        $failing = $false
+        foreach ($line in $text -split '\r?\n') {
+            if ($line -cmatch '^(PASS|FAIL|SKIP)\b') { $failing = $Matches[1] -ceq 'FAIL' }
+            if ($failing -and $line) { $echoed.Add($line) }
+        }
     }
     if ($missedDeadline) {
         $echoed.Add("DEADLINE $($test.Name) missed a child deadline:")
@@ -346,7 +383,7 @@ foreach ($test in $testScripts) {
         try { foreach ($line in $echoed) { Write-Host $line } }
         finally { Write-Host "::$resume::" }
     }
-    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
+    $results.Add([pscustomobject]@{ test=$test.Name; exitCode=$exitCode; missedDeadline=$missedDeadline; timedOut=$timedOut; recovered=$recovered; timeoutSeconds=$timeoutSeconds; leftoverProcesses=@($leftoverProcesses); seconds=[math]::Round($watch.Elapsed.TotalSeconds,2); stdout=$log; stderr=$errorLog }) | Out-Null
 }
 $buildExit = $null
 if ($BuildFrontend) {
