@@ -53,6 +53,23 @@ internal static class NativeFiles
     public static bool Missing(Win32Exception error) => error.NativeErrorCode is 2 or 3;
     public static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
 
+    internal static bool Gone(SafeFileHandle volume, string parentId, string id)
+    {
+        SafeFileHandle OpenId(string value) => OpenFileById(volume, new FileIdDescriptor(value), ReadAttributes, ShareAll, IntPtr.Zero, BackupSemantics | OpenReparsePoint);
+        using var handle = OpenId(id);
+        if (!handle.IsInvalid) return false;
+        var status = RtlGetLastNtStatus();
+        var error = Marshal.GetLastWin32Error();
+        if (status == DeletePending) return false;
+        if (error is 2 or 3) return true;
+        if (error == 87 && status == unchecked((int)0xC000000D))
+        {
+            using var parent = OpenId(parentId);
+            if (!parent.IsInvalid) return true;
+        }
+        throw new Win32Exception(error);
+    }
+
     public static Presence Probe(string path)
     {
         using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
@@ -477,6 +494,15 @@ internal static class NativeFiles
     [StructLayout(LayoutKind.Sequential)]
     private struct IoStatus { public IntPtr Status, Information; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct FileIdDescriptor(string id)
+    {
+        public readonly uint Size = 24, Type = 2;
+        public readonly Guid Id = new(Convert.FromHexString(id));
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeFileHandle OpenFileById(SafeFileHandle volume, in FileIdDescriptor id, uint access, uint share, IntPtr security, uint flags);
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]

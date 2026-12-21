@@ -270,6 +270,12 @@ public sealed class FileLease : IDisposable
 
     public FileIdentity Identity() => Identity(_handle);
 
+    internal bool Gone(FileIdentity original)
+    {
+        var parent = Identity();
+        return parent.Volume == original.Volume && NativeFiles.Gone(_handle, parent.Id, original.Id);
+    }
+
     internal void RestoreAttributeFlags(FileSnapshot original)
     {
         using var attributes = Reopen(_handle, WriteAttributes | Synchronize);

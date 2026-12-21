@@ -64,6 +64,14 @@ public static class DownloadBlocker
         catch (Win32Exception error) when (NativeFiles.Missing(error) || allowPending && NativeFiles.Pending(error)) { return (null, 0); }
         catch (Win32Exception error) when (NativeFiles.Pending(error)) { throw FileCleanupEngine.DeletePending(path); }
     }
+    private static bool Removed(DownloadBlockerReceipt? receipt, TweakControlRead? current, FileLease parent)
+    {
+        if (receipt is not { Phase: "restoring", CreatedDirectory: true }) return false;
+        if (current is null) return true;
+        if (current.Id == receipt.Original!.Id) return false;
+        var binding = receipt.Original.Binding.Split(':');
+        return parent.Gone(new(ulong.Parse(binding[0]), binding[1]));
+    }
     public static TweakControlRead Read(ControlAddress address)
     {
         var target = Target(address); using var privileges = PrivilegeScope.FilePolicy();
@@ -71,15 +79,12 @@ public static class DownloadBlocker
         var receipt = Receipt(target.Receipt, target.Path);
         var removing = receipt is { Phase: "restoring", CreatedDirectory: true };
         var current = Policy(target.Policy, target.Path, removing); var active = false;
-        if (receipt is not null && receipt.Phase != "retained")
+        if (receipt is { Phase: not ("retained" or "creating") } && !Removed(receipt, current.Policy, parent))
         {
-            if (receipt.Phase != "creating" && !(removing && current.Policy is null))
-            {
-                if (receipt.Original is null || receipt.Applied is null) throw new InvalidDataException("Download-folder ownership is incomplete.");
-                if (current.Policy?.Id != receipt.Original.Id) throw new TweakResourceChangedException("The owned download folder is missing or was replaced.");
-                active = ControlValues.Equal(current.Policy.Value, receipt.Applied.Value);
-                if (!active && !ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
-            }
+            if (receipt.Original is null || receipt.Applied is null) throw new InvalidDataException("Download-folder ownership is incomplete.");
+            if (current.Policy?.Id != receipt.Original.Id) throw new TweakResourceChangedException("The owned download folder is missing or was replaced.");
+            active = ControlValues.Equal(current.Policy.Value, receipt.Applied.Value);
+            if (!active && !ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
         }
         return new(address, "download-blocker:" + target.Path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
             receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(target.Path),
@@ -99,11 +104,12 @@ public static class DownloadBlocker
 #endif
             Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
             using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
+            using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!);
             var now = Read(before.Address);
             if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
             var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
             unwritten = false;
-            if (receipt is { Phase: "restoring", CreatedDirectory: true } && current.Policy is null)
+            if (Removed(receipt, current.Policy, parent))
             {
                 OperationFiles.Retire(target.Receipt);
                 receipt = null;

@@ -125,21 +125,42 @@ static class FileChecks
             var plan = new ControlPlan([before], [new(before, ControlValues.From(true))], []);
             ControlExecution.Apply(plan, store, _ => { });
             var receipt = downloads + ".blocker.json";
-            var pending = false;
-            using (NativeFiles.OpenEntry(downloads, false))
-            {
-                FileLease.ClassicDeletePath = downloads;
-                try { ControlExecution.Rollback(plan, 1, store); }
-                catch (InvalidOperationException)
-                {
-                    pending = NativeFiles.Probe(downloads) == NativeFiles.Presence.DeletePending && File.Exists(receipt) &&
-                        OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring" && store.Read(address).LostLease;
-                }
-                finally { FileLease.ClassicDeletePath = null; }
-            }
+            var active = OperationFiles.Read<DownloadBlockerReceipt>(receipt);
+            OperationFiles.Write(receipt, active with { Phase = "restoring" });
+            Directory.Move(downloads, downloads + ".moved");
+            Directory.CreateDirectory(downloads);
+            var moved = false;
+            try { store.Read(address); }
+            catch (TweakResourceChangedException) { moved = true; }
+            check(moved && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring", "Undo refuses a replacement while the original download folder still exists under another name");
+            Directory.Delete(downloads);
+            Directory.Move(downloads + ".moved", downloads);
             ControlExecution.Rollback(plan, 1, store);
-            check(pending && NativeFiles.Probe(downloads) == NativeFiles.Presence.Missing && !File.Exists(receipt) && store.Read(address).Unchanged(before),
-                "Undo keeps the download blocker receipt while the folder is delete-pending and finishes once it disappears");
+
+            foreach (var reuse in new[] { false, true })
+            {
+                ControlExecution.Apply(plan, store, _ => { });
+                var pending = false;
+                using (NativeFiles.OpenEntry(downloads, false))
+                {
+                    FileLease.ClassicDeletePath = downloads;
+                    try { ControlExecution.Rollback(plan, 1, store); }
+                    catch (InvalidOperationException)
+                    {
+                        pending = NativeFiles.Probe(downloads) == NativeFiles.Presence.DeletePending && File.Exists(receipt) &&
+                            OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring" && store.Read(address).LostLease;
+                    }
+                    finally { FileLease.ClassicDeletePath = null; }
+                }
+                check(pending && NativeFiles.Probe(downloads) == NativeFiles.Presence.Missing, "Undo keeps the download blocker receipt until the pending deletion finishes");
+                if (reuse) Directory.CreateDirectory(downloads);
+                byte[] Permissions() => new DirectoryInfo(downloads).GetAccessControl().GetSecurityDescriptorBinaryForm();
+                var permissions = reuse ? Permissions() : null;
+                ControlExecution.Rollback(plan, 1, store);
+                var after = store.Read(address);
+                check(!File.Exists(receipt) && (reuse ? !after.LostLease && !after.Value.GetBoolean() && Permissions().SequenceEqual(permissions!) : after.Unchanged(before)),
+                    reuse ? "Undo retires the receipt without changing the replacement download folder's permissions" : "Undo finishes once the download folder disappears");
+            }
 
             foreach (var cut in new[] { "held", "reserved", "replaced" })
             {
