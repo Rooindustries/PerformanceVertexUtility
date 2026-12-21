@@ -117,7 +117,7 @@ function Complete-Runs{
         $runMarker=Join-Path $suite ('wide-temp-check-'+$file.Name+'.marker')
         foreach($pending in $runMarker,($runMarker+'.next')){
             if(-not(Test-Path -LiteralPath $pending)){continue}
-            if(-not(Test-Path -LiteralPath $pending -PathType Leaf) -or -not $file.Name.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){throw ($pending+' is not the marker run '+$file.Name+' wrote, so the check kept it and '+$file.FullName+'.')}
+            if(-not $lines[2] -or (Get-RooIndustriesItemIdentity $suite) -cne $lines[2] -or -not(Test-Path -LiteralPath $pending -PathType Leaf) -or -not $file.Name.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){throw ($pending+' is not the marker run '+$file.Name+' wrote in the shared helper folder it recorded, so the check kept it and '+$file.FullName+'.')}
             [IO.File]::Delete($pending)
         }
         $now=Get-RooIndustriesItemIdentity $suite
@@ -169,10 +169,10 @@ try{
             foreach($point in 'task','helper'){
                 if(-not $stepOwned -or $problems.Count -gt $kept){break}
                 Assert-Aside
-                $planted=-not(Get-RooIndustriesItemIdentity $suite)
-                Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+$(if($planted){"`nplanted"}))
-                if($planted){$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted`n"+$plantedIdentity)}
-                $beforeIdentity=Get-RooIndustriesItemIdentity $suite;$beforeSddl=if($beforeIdentity){(Get-Acl -LiteralPath $suite).Sddl}
+                $beforeIdentity=Get-RooIndustriesItemIdentity $suite;$planted=-not $beforeIdentity
+                Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+$(if($planted){"`nplanted"}else{"`n`n"+$beforeIdentity}))
+                if($planted){$plantedIdentity=New-RooIndustriesOwnedFolder $suite $adminOnly;$beforeIdentity=$plantedIdentity;Save-RooIndustriesFile (Join-Path $record $id) ($outIdentity+"`nplanted`n"+$plantedIdentity)}
+                $beforeSddl=(Get-Acl -LiteralPath $suite).Sddl
                 try{
                     $marker=Join-Path $suite ('wide-temp-check-'+$id+'.marker')
                     Save-RooIndustriesFile $marker $id
@@ -207,7 +207,7 @@ try{
                     if($stepOwned){
                         try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}
                         try{
-                            foreach($pending in $marker,($marker+'.next')){if((Test-Path -LiteralPath $pending -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){[IO.File]::Delete($pending)}}
+                            foreach($pending in $marker,($marker+'.next')){if((Test-Path -LiteralPath $pending -PathType Leaf) -and $id.StartsWith([IO.File]::ReadAllText($pending),[StringComparison]::Ordinal)){if((Get-RooIndustriesItemIdentity $suite) -cne $beforeIdentity){throw ($suite+' is not the shared helper folder this run recorded, so the check kept it and '+$pending+'.')};[IO.File]::Delete($pending)}}
                             if($planted -and (Get-RooIndustriesItemIdentity $suite)){
                                 if(-not $plantedIdentity -or (Get-RooIndustriesItemIdentity $suite) -cne $plantedIdentity){$problems.Add($suite+' is not the folder this run planted, so the check kept it.')}
                                 else{$left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name);if($left.Count){$problems.Add($suite+' holds '+($left -join ', ')+', which this run did not make, so the check kept it.')}else{[IO.Directory]::Delete($suite)}}
