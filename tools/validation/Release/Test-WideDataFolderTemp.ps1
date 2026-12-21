@@ -20,12 +20,17 @@ $accountName='RooIndustries'+$id.Substring(0,7)
 function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join-Path $Journal $Name) ($Lines -join "`n")}
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $next -and ($null -eq $final -or $next.StartsWith($final,[StringComparison]::Ordinal))){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
+function Test-Claimable([string]$Path){
+    if(-not $Recover){return Test-RooIndustriesTrustedOwner $Path}
+    $absent=@(Read-Entry 'absent')
+    $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and [IO.Directory]::GetCreationTimeUtc($Path) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind)
+}
 function Save-Claimed([switch]$Open){
-    $entry=@(Read-Entry 'claimed');$stepOpen=-not $Recover -and $entry[2] -ceq 'started'
+    $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
     $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or ($stepOpen -and (Test-RooIndustriesTrustedOwner $sharedRoot))){$kept=$now}
+    if(-not $now -or ($stepOpen -and (Test-Claimable $sharedRoot))){$kept=$now}
     $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
-    if(-not $nowTemp -or ($stepOpen -and (Test-RooIndustriesTrustedOwner $shared))){$keptTemp=$nowTemp}
+    if(-not $nowTemp -or ($stepOpen -and (Test-Claimable $shared))){$keptTemp=$nowTemp}
     Save-Entry 'claimed' $shared,$kept,$(if($Open){'started'}else{''}),$keptTemp
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
@@ -52,12 +57,12 @@ function Remove-Unfollowed([string]$Path){
 function Clear-Shared{
     Save-Claimed
     $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot
-    if($now -cne $entry[1]){throw ($sharedRoot+' is not the folder this run recorded, so the check kept it and '+$claimedFile+'. A run stopped while the app''s helper ran leaves the folder the app made then; delete it if nothing else uses it, then try again.')}
+    if($now -cne $entry[1]){throw ($sharedRoot+' is not a folder this run recorded or made, so the check kept it and '+$claimedFile+'. Delete it if nothing else uses it, then try again.')}
     if($now -and (Test-PlainShared)){
         $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object Name -ne (Split-Path $shared -Leaf)|ForEach-Object Name)
         if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'. Move those items out, then try again.')}
         $temp=Get-RooIndustriesItemIdentity $shared
-        if($temp -and $temp -cne $entry[3]){throw ($shared+' is not the folder this run recorded, so the check kept it and '+$claimedFile+'. A run stopped while the app''s helper ran leaves the folder the app made then; delete it if nothing else uses it, then try again.')}
+        if($temp -and $temp -cne $entry[3]){throw ($shared+' is not a folder this run recorded or made, so the check kept it and '+$claimedFile+'. Delete it if nothing else uses it, then try again.')}
         if($temp){Remove-Unfollowed $shared}
         [IO.Directory]::Delete($sharedRoot)
     }elseif($now){Remove-Unfollowed $sharedRoot}
@@ -201,6 +206,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
     if(Get-RooIndustriesItemIdentity $sharedRoot){throw ('The shared helper folder '+$sharedRoot+' already exists, and the check does not reuse it. Move it away, then try again.')}
     $started=$true
+    Save-Entry 'absent' $sharedRoot,$Id,([DateTime]::UtcNow.ToString('o'))
     if(Get-RooIndustriesItemIdentity $fixture){throw ($fixture+' already exists, and the check does not reuse it. Move it away, then try again.')}
     Save-Entry 'fixture' $fixture
     New-Item -ItemType Directory -Path $fixture|Out-Null
@@ -374,6 +380,23 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     try{New-Level $shared $adminOnly;$null=cmd /c mklink /J (Join-Path $shared 'link') $canary;$linked=$LASTEXITCODE -eq 0}finally{Save-Claimed}
     Clear-Shared
     Check ($linked -and (Test-Path -LiteralPath (Join-Path $canary 'kept')) -and -not(Test-Path -LiteralPath $sharedRoot)) 'The check deletes a junction inside the shared temp folder without following it'
+    function Invoke-Recovery([string]$When){
+        $base=Join-Path $fixture ('recover-'+$When)
+        $madeRoot=Join-Path $base 'RooIndustriesOptimizationSuite';$madeTemp=Join-Path $madeRoot 'temp';$madeJournal=Join-Path $base 'journal'
+        New-Item -ItemType Directory -Path $madeJournal|Out-Null
+        New-Level $madeRoot $adminOnly;New-Level $madeTemp $adminOnly
+        $at=[IO.Directory]::GetCreationTimeUtc($madeRoot);[IO.Directory]::SetCreationTimeUtc($madeTemp,$at)
+        $madeId=[Guid]::NewGuid().ToString('N')
+        Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n`nstarted`n")
+        if($When -cne 'unrecorded'){Save-RooIndustriesFile (Join-Path $madeJournal 'absent') ($madeRoot+"`n"+$madeId+"`n"+$(if($When -ceq 'before'){$at.AddTicks(1)}else{$at}).ToString('o'))}
+        $identities=(Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp)
+        $text=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Source $Source -OutDir $madeJournal -Id $madeId -Journal $madeJournal -Recover 2>&1|Out-String
+        @{exit=$LASTEXITCODE;text=$text;gone=-not(Test-Path -LiteralPath $madeRoot) -and -not(Test-Path -LiteralPath (Join-Path $madeJournal 'claimed'));kept=$identities -ceq (Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp) -and (Test-Path -LiteralPath (Join-Path $madeJournal 'claimed')) -and $text.Contains($madeRoot+' is not a folder this run recorded or made')}
+    }
+    $adopted=Invoke-Recovery 'after'
+    Check ($adopted.exit -eq 0 -and $adopted.gone) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent and the folders were made after it started' $adopted.text
+    $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'unrecorded'))
+    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, or one the run never recorded absent' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me
