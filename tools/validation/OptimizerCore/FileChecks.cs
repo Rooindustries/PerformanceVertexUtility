@@ -251,6 +251,29 @@ static class FileChecks
                 if (reuse == "folder") Directory.Delete(downloads);
             }
 
+            foreach (var cut in new[] { "created", "active", "creating" })
+            {
+                ControlExecution.Apply(plan, store, _ => { });
+                var unblock = Unblock();
+                ControlExecution.Apply(unblock, store, _ => { });
+                void Stop(string _) => throw new IOException("Interrupted download folder recovery");
+                OperationFiles.Writing = (path, bytes) =>
+                {
+                    if (path != receipt || OperationFiles.Deserialize<DownloadBlockerReceipt>(bytes).Phase != cut) return;
+                    if (cut == "active") Stop(path);
+                    else OperationFiles.Written = Stop;
+                };
+                try { ControlExecution.Rollback(unblock, 1, store); throw new InvalidDataException("Missed interruption at " + cut); }
+                catch (InvalidOperationException error) when (error.Message.Contains("Interrupted download folder recovery")) { }
+                finally { OperationFiles.Writing = null; OperationFiles.Written = null; }
+                ControlExecution.Rollback(unblock, 1, store);
+                var recovered = store.Read(address);
+                check(recovered.Value.GetBoolean() && !recovered.LostLease && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "active",
+                    "Unblock recovery finishes the download folder restriction after interruption at " + cut);
+                ControlExecution.Rollback(plan, 1, store);
+                check(!Directory.Exists(downloads) && !File.Exists(receipt), "Undo removes the recovered download folder and receipt after interruption at " + cut);
+            }
+
             foreach (var cut in new[] { "held", "reserved", "replaced" })
             {
                 var target = Path.Combine(root, cut + ".txt");
