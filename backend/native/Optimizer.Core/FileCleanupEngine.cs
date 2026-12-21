@@ -91,9 +91,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     source.Backup(entry.BackupPath, identity => { entry.BackupIdentity = identity; SaveBackup(); });
                     entry.BackupHash = OperationFiles.HashFile(entry.BackupPath);
                 }
-                catch (Exception error) when (at is not null && error is IOException or UnauthorizedAccessException)
+                catch (Exception error) when (at is not null && (error is IOException or UnauthorizedAccessException ||
+                    error is Win32Exception && entry.BackupIdentity is null))
                 {
-                    throw new IOException(StoppedAt + entry.BackupPath + ": " + error.Message, error);
+                    throw new IOException(StoppedAt + entry.BackupPath + ": " + Plain(error), error);
                 }
                 VerifyBackup(entry, journalPath, journal, SaveBackup);
                 if (!entry.Original.SameObjectAndContent(source.Capture())) throw new InvalidDataException(ChangedAfterReview + entry.Original.Path);
@@ -174,7 +175,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         if (preparing)
         {
             var started = retired || journal.VerificationCopies is not null ||
-                journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null);
+                journal.Entries.Any(entry => entry.Status != "pending" || entry.BackupIdentity is not null || entry.BackupHash is not null ||
+                    NativeFiles.Probe(entry.BackupPath) != NativeFiles.Presence.Missing);
             var complete = DropBackups(journalPath, journal, restoring: true);
             if (complete && !started) return journal;
             journal.Status = complete && journal.VerificationCopies is null ? "restored" : "needsReconciliation";
@@ -193,6 +195,11 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try
             {
                 RequireBackup(entry);
+                var parent = Path.GetDirectoryName(entry.Original.Path)!;
+                var folder = parents.GetValueOrDefault(parent);
+                var expectedParent = folder?.RestoredIdentity ?? folder?.Original.Identity;
+                if (entry.RestoreStagingPath is { } reserved && entry.RestoredIdentity is null)
+                    RetireReservation(reserved, expectedParent, allowDirectory: false);
                 var existing = OpenOriginal(entry.Original.Path);
                 if (existing is not null)
                 {
@@ -219,7 +226,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                             entry.Error = kept;
                             continue;
                         }
-                        if (!entry.Original.Directory && entry.RestoredIdentity == current.Identity) entry.RestoreStagingPath = null;
+                        if (!entry.Original.Directory && (entry.RestoredIdentity is null || entry.RestoredIdentity == current.Identity)) entry.RestoreStagingPath = null;
                         if (unfinishedDirectory || entry.Original.Directory && entry.Status == "restoreIntent" && entry.RestoredIdentity is null)
                         {
                             entry.RestoredIdentity = current.Identity;
@@ -231,9 +238,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     Commit();
                     continue;
                 }
-                var parent = Path.GetDirectoryName(entry.Original.Path)!;
-                var folder = parents.GetValueOrDefault(parent);
-                var expectedParent = folder?.RestoredIdentity ?? folder?.Original.Identity;
                 emptied.Add(parent);
                 entry.Status = "restoreIntent";
                 Commit();
@@ -536,11 +540,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 }
                 if (staging is null)
                 {
-                    var path = Path.Combine(Path.GetDirectoryName(entry.Original.Path)!, ".roo-industries-restore-" + Guid.NewGuid().ToString("N"));
-                    staging = FileLease.Create(path, false, expectedParent);
+                    entry.RestoreStagingPath = Path.Combine(Path.GetDirectoryName(entry.Original.Path)!, BrandCompatibility.RestorePrefix + Guid.NewGuid().ToString("N"));
+                    entry.RestoredIdentity = null;
+                    commit();
+                    staging = FileLease.CreateProtected(entry.RestoreStagingPath, false, expectedParent);
                     created = true;
                     entry.RestoredIdentity = staging.Identity();
-                    entry.RestoreStagingPath = staging.Path;
                     commit();
                     staging.RestoreStreams(entry.BackupPath);
                 }
@@ -579,6 +584,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     internal static string VerificationPath(string journalPath, Guid id) => Path.ChangeExtension(journalPath, null) + "-verify-" + id.ToString("N");
 
+    private static void RetireReservation(string path, FileIdentity? expectedParent, bool allowDirectory)
+    {
+        FileLease reserved;
+        try { reserved = FileLease.OpenForRestore(path, expectedParent); }
+        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return; }
+        using (reserved)
+            if (reserved.EmptyReservation(allowDirectory)) DeleteAndVerify(reserved);
+    }
+
     private static bool RetireVerificationCopies(string journalPath, FileCleanupJournal journal)
     {
         if (journal.VerificationCopies is not { } copies) return false;
@@ -589,10 +603,14 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try
             {
                 using var policy = PrivilegeScope.FilePolicy();
-                FileIdentity current;
-                try { current = FileLease.IdentityOf(path); }
-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { copies.Remove(id); continue; }
-                if (current == identity) FileLease.DeleteTree(path, identity);
+                if (identity is null) RetireReservation(path, null, allowDirectory: true);
+                else
+                {
+                    FileIdentity current;
+                    try { current = FileLease.IdentityOf(path); }
+                    catch (Win32Exception error) when (NativeFiles.Missing(error)) { copies.Remove(id); continue; }
+                    if (current == identity) FileLease.DeleteTree(path, identity);
+                }
                 copies.Remove(id);
             }
             catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException) { continue; }
@@ -605,10 +623,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     {
         var id = Guid.NewGuid();
         var path = VerificationPath(journalPath, id);
+        (journal.VerificationCopies ??= []).Add(id, null);
+        commit();
         using var restored = Written(path, () => FileLease.CreateProtected(path, entry.Original.Directory));
         try
         {
-            (journal.VerificationCopies ??= []).Add(id, restored.Identity());
+            journal.VerificationCopies[id] = restored.Identity();
             commit();
             Written(path, () => { restored.RestoreData(entry.BackupPath, entry.Original); return restored; });
 #if GOVERNOR_TEST_HOOKS
@@ -679,9 +699,14 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 !name.StartsWith("file-backup-", StringComparison.Ordinal) || !Guid.TryParseExact(name["file-backup-".Length..], "N", out _))
                 throw new InvalidDataException("The backup path is outside its cleanup journal folder.");
             if (original.Roots.Any(root => Within(entry.BackupPath, root))) throw new InvalidDataException("Backup data overlaps a deletion target.");
-            if (entry.RestoreStagingPath is not null && (!string.Equals(Path.GetDirectoryName(entry.RestoreStagingPath), Path.GetDirectoryName(entry.Original.Path), StringComparison.OrdinalIgnoreCase) ||
-                !BrandCompatibility.IsRestoreStage(Path.GetFileName(entry.RestoreStagingPath))))
-                throw new InvalidDataException("Restore staging path is outside its bound destination parent.");
+            if (entry.RestoreStagingPath is { } stage)
+            {
+                var leaf = Path.GetFileName(stage);
+                var prefix = leaf.StartsWith(BrandCompatibility.LegacyRestorePrefix, StringComparison.Ordinal) ? BrandCompatibility.LegacyRestorePrefix : BrandCompatibility.RestorePrefix;
+                if (entry.Original.Directory || !string.Equals(Path.GetDirectoryName(stage), Path.GetDirectoryName(entry.Original.Path), StringComparison.OrdinalIgnoreCase) ||
+                    !BrandCompatibility.IsRestoreStage(leaf) || !Guid.TryParseExact(leaf.AsSpan(prefix.Length), "N", out _))
+                    throw new InvalidDataException("Restore staging path is outside its bound destination parent.");
+            }
         }
         return journal;
     }
@@ -746,7 +771,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         foreach (var entry in journal.Entries)
         {
             hasBackupIdentities |= entry.BackupIdentity is not null;
-            needsVersionTwo |= entry.Status == "retiring" || InterruptedAttributes(entry) is { } attributes && attributes != entry.Original.Attributes;
+            needsVersionTwo |= entry.Status == "retiring" || entry.RestoreStagingPath is not null ||
+                InterruptedAttributes(entry) is { } attributes && attributes != entry.Original.Attributes;
             committed |= entry.Status is "deleted" or "restoreIntent" or "restored";
         }
         if (committed && hasBackupIdentities)

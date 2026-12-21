@@ -72,7 +72,7 @@ public sealed class FileCleanupJournal
     public required FileCleanupPreview Preview { get; init; }
     public required List<FileBackupEntry> Entries { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Dictionary<Guid, FileIdentity>? VerificationCopies { get; set; }
+    public Dictionary<Guid, FileIdentity?>? VerificationCopies { get; set; }
     public required string Status { get; set; }
     public required DateTime UpdatedAtUtc { get; set; }
 }

@@ -20,6 +20,7 @@ static class InheritedPermissionChecks
         RoundTrip(check, "ProgramData", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), explicitDefault: false, probe: true);
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
 #if GOVERNOR_TEST_HOOKS
+        foreach (var cut in new[] { "backup", "verification", "stage" }) InterruptedCreation(check, cut);
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
         CheckCopy(check, hold: true, restore: true);
@@ -151,6 +152,58 @@ static class InheritedPermissionChecks
     }
 
 #if GOVERNOR_TEST_HOOKS
+    internal static void StopBeforeIdentity(string cut, string review, string journal)
+    {
+        var engine = new FileCleanupEngine(() => Authority("interrupted-creation"));
+        OperationFiles.Writing = (path, bytes) =>
+        {
+            if (path != journal) return;
+            var next = OperationFiles.Deserialize<FileCleanupJournal>(bytes);
+            if (cut == "backup" && next.Entries.Any(entry => entry.BackupIdentity is not null) ||
+                cut == "verification" && next.VerificationCopies?.Values.Any(identity => identity is not null) == true ||
+                cut == "stage" && next.Entries.Any(entry => entry.RestoreStagingPath is not null && entry.RestoredIdentity is not null))
+                Environment.Exit(73);
+        };
+        if (cut == "stage") engine.Restore(journal);
+        else engine.Apply(review, OperationFiles.HashFile(review), journal);
+    }
+
+    static void InterruptedCreation(Action<bool, string> check, string cut)
+    {
+        var root = TestFixtures.InheritingRoot("interrupted-creation");
+        try
+        {
+            var app = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
+            var file = Path.Combine(app, "data.txt");
+            File.WriteAllText(file, "original");
+            var operations = Operations(root);
+            var review = Path.Combine(operations, "review.json");
+            var journal = Path.Combine(operations, "journal.json");
+            var authority = Authority("interrupted-creation");
+            var engine = new FileCleanupEngine(() => authority);
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
+            if (cut == "stage") engine.Apply(review, OperationFiles.HashFile(review), journal);
+            var stopped = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]);
+            var saved = OperationFiles.Read<FileCleanupJournal>(journal);
+            var entry = saved.Entries.Single(item => !item.Original.Directory);
+            var reserved = cut switch
+            {
+                "stage" => saved.SchemaVersion == 2 && entry.RestoredIdentity is null && File.Exists(entry.RestoreStagingPath),
+                "verification" => saved.VerificationCopies is { Count: 1 } copies && copies.Single().Value is null &&
+                    Directory.Exists(FileCleanupEngine.VerificationPath(journal, copies.Single().Key)),
+                _ => saved.Entries.Any(item => item.BackupIdentity is null && File.Exists(item.BackupPath))
+            };
+            var restored = engine.Restore(journal);
+            check(stopped.Exit == 73 && reserved && restored.SchemaVersion == 1 && restored.Status == "restored" &&
+                Directory.GetFileSystemEntries(app).SequenceEqual([file]) && File.ReadAllText(file) == "original" &&
+                !Directory.EnumerateFileSystemEntries(operations, "*-verify-*").Any() &&
+                (cut == "stage" ? restored.Entries.Single(item => item.Original.Directory).DirectoryMetadataRestored :
+                    !Directory.EnumerateFiles(operations, "file-backup-*").Any()),
+                $"Undo finishes after stopping before the {cut} identity save: exit {stopped.Exit}, reserved {reserved}, status {restored.Status} {stopped.Output}");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     static void CheckCopy(Action<bool, string> check, bool hold, bool restore = false)
     {
         var name = restore ? "restore" : hold ? "held" : "planted";
