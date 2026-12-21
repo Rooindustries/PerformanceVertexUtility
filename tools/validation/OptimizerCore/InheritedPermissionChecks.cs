@@ -30,6 +30,7 @@ static class InheritedPermissionChecks
         UnfilledRestoreFile(check, "owned");
         UnfilledRestoreFile(check, "replaced");
         UnfilledRestoreFile(check, "unrecorded");
+        UnfilledRestoreFile(check, "stream");
     }
 
     static CleanupAuthority Authority(string name) => new()
@@ -364,7 +365,8 @@ static class InheritedPermissionChecks
             if (kind != "unrecorded") entry.RestoredIdentity = FileLease.IdentityOf(stage);
             if (kind == "replaced") File.Move(stage, Path.Combine(root, "original"));
             var owned = kind is "owned" or "held";
-            if (!owned) File.WriteAllText(stage, "other");
+            var other = kind == "stream" ? stage + ":extra" : stage;
+            if (!owned) File.WriteAllText(other, "other");
             OperationFiles.Write(journal, applied);
             var waited = true;
 #if GOVERNOR_TEST_HOOKS
@@ -382,7 +384,7 @@ static class InheritedPermissionChecks
             var restored = engine.Restore(journal);
             var left = Directory.GetFiles(app, ".roo-industries-restore-*").Select(Path.GetFileName).ToArray();
             var back = File.Exists(file) && File.ReadAllText(file) == "kept in the backup";
-            var kept = owned ? left.Length == 0 : left.Length == 1 && File.Exists(stage) && File.ReadAllText(stage) == "other";
+            var kept = owned ? left.Length == 0 : left.Length == 1 && File.Exists(stage) && File.ReadAllText(other) == "other";
             check(applied.Status == "applied" && waited && restored.Status == "restored" && back && kept,
                 "Undo recovers after a stop and removes only its own staging file (" + kind + "): applied " + applied.Status + ", waited " + waited + ", undo " + restored.Status + ", back " + back +
                 ", left " + string.Join(", ", left) + ", undo reason " + string.Join(" | ", restored.Entries.Select(item => item.Error).OfType<string>()));

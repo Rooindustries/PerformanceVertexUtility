@@ -273,6 +273,7 @@ public sealed class FileLease : IDisposable
 
     public FileIdentity Identity() => Identity(_handle);
     internal uint Attributes => Basic(_handle).FileAttributes;
+    internal bool HasExtraData => NativeFiles.HasExtraData(_handle);
 
     internal bool Gone(FileIdentity original)
     {
@@ -336,7 +337,7 @@ public sealed class FileLease : IDisposable
         catch (Win32Exception error) when (error.NativeErrorCode == 2) { return true; }
         using (file)
         {
-            var owned = expected is not null ? Identity(file) == expected :
+            var owned = expected is not null ? Identity(file) == expected && !NativeFiles.HasExtraData(file) :
                 hash is not null ? MatchesBackup(file, hash) : EmptyReservation(file, false);
             if (!owned)
                 throw new InvalidDataException("Another file occupies the backup path. It was left untouched.");
@@ -365,21 +366,22 @@ public sealed class FileLease : IDisposable
         var size = Standard(handle);
         if (size.Directory ? !allowDirectory || DirectoryEntries(handle).Length != 0 : size.NumberOfLinks != 1 || size.EndOfFile != 0) return false;
         var descriptor = new RawSecurityDescriptor(ReadSecurity(handle), 0);
-        return ReservationPolicy(descriptor) &&
-            !NativeFiles.HasExtraStreams(handle) && !NativeFiles.HasExtendedAttributes(handle);
+        return ReservationPolicy(descriptor) && !NativeFiles.HasExtraData(handle);
     }
+
+    internal bool MatchesPlainFile(string hash) => MatchesBackup(_handle, hash);
 
     private static bool MatchesBackup(SafeFileHandle file, string hash)
     {
         RequireOrdinary(file);
-        return Standard(file).NumberOfLinks == 1 && !NativeFiles.HasExtraStreams(file) &&
-            !NativeFiles.HasExtendedAttributes(file) && StreamHash(file) == hash;
+        return Standard(file).NumberOfLinks == 1 && !NativeFiles.HasExtraData(file) && StreamHash(file) == hash;
     }
 
     public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
     {
         using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
-        if (expected is not null && Identity(entry) != expected) throw new InvalidDataException("The folder was replaced before it could be removed.");
+        if (expected is not null && (Identity(entry) != expected || NativeFiles.HasExtraData(entry)))
+            throw new InvalidDataException("The item changed before it could be removed.");
         Remove(parent, name, entry, keep);
         return true;
     });
@@ -396,6 +398,7 @@ public sealed class FileLease : IDisposable
         using (var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | Delete, 3, 1, 0x00200021))
         {
             if ((Basic(entry).FileAttributes & 0x410) != 0x10) throw new InvalidDataException("The folder was replaced before it could be removed.");
+            if (NativeFiles.HasExtraData(entry)) return false;
             try { MarkDeleted(entry); }
             catch (Win32Exception error) when (error.NativeErrorCode == 145) { return false; }
         }
@@ -476,7 +479,7 @@ public sealed class FileLease : IDisposable
         {
             var basic = Basic(entry);
             var folder = (basic.FileAttributes & 0x10) != 0;
-            if ((basic.FileAttributes & 0x400) != 0 || folder != expected.Folder || Identity(entry) != expected.Identity
+            if ((basic.FileAttributes & 0x400) != 0 || folder != expected.Folder || Identity(entry) != expected.Identity || NativeFiles.HasExtraData(entry)
                 || !folder && (basic.LastWriteTime != expected.LastWriteTime || Standard(entry).EndOfFile != expected.Length)) return false;
             try { if (MarkDeleted(entry)) return true; }
             catch (Win32Exception error) when (error.NativeErrorCode == 145) { return false; }

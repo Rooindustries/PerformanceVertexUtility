@@ -192,6 +192,8 @@ internal static class NativeFiles
         return GetKernelObjectSecurity(handle, 7, buffer, needed, out _) ? buffer : null;
     }
 
+    internal static bool HasExtraData(SafeFileHandle handle) => HasExtraStreams(handle) || HasExtendedAttributes(handle);
+
     public static bool HasExtraStreams(SafeFileHandle handle)
     {
         var size = 4096;
@@ -304,7 +306,8 @@ internal static class NativeFiles
         {
             var info = Info(handle);
             var final = FinalPath(handle);
-            if (info.IsLink || info.IsDirectory || info.Links != 1 || final is null || !SameFinalPath(Path.GetDirectoryName(final), directoryFinal) || !string.Equals(Path.GetFileName(final), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase))
+            if (info.IsLink || info.IsDirectory || info.Links != 1 || final is null || !SameFinalPath(Path.GetDirectoryName(final), directoryFinal) ||
+                !string.Equals(Path.GetFileName(final), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) || HasExtraData(handle))
                 throw new UnauthorizedAccessException(Path.GetFileName(path) + " is not a plain file inside its folder, so it is not trusted.");
             return new LockStream(handle);
         }

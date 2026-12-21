@@ -207,6 +207,12 @@ static class TimerStartupChecks
             File.WriteAllText(scriptPath, "earlier generated script");
             OperationFiles.Write(receiptPath, retried with { Phase = "creating", DefinitionHash = "", Replaces = new(OperationOwner.Current(), TaskName, "created", retried.DefinitionHash, OperationFiles.HashFile(scriptPath)) });
             var unfinished = store.Read(startup);
+            File.WriteAllText(scriptPath + ":extra", "new");
+            var keptScript = false;
+            try { store.Write(unfinished, ControlValues.From(false)); }
+            catch (InvalidDataException error) when (error.Message.Contains("outside changes")) { keptScript = true; }
+            check(keptScript && File.Exists(receiptPath) && File.ReadAllText(scriptPath + ":extra") == "new", "Off keeps the earlier startup script and its new stream");
+            File.Delete(scriptPath + ":extra");
             var off = new TweakProfile("timer-startup-off", "", [], [], [new ControlClaim("timer-startup", "off", unfinished, ControlValues.From(false))]);
             ControlExecution.Apply(ControlPlanning.Plan(null, [off], off.Id, store.Read, out _), store, _ => { });
             TimerStartupControl.Refresh(startup);

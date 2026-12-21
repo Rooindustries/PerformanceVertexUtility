@@ -534,7 +534,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     }
                     if (staging is not null && !entry.Original.SameRestorableData(staging.Capture()))
                     {
-                        DeleteAndVerify(staging);
+                        if (staging.HasExtraData) staging.Dispose();
+                        else DeleteAndVerify(staging);
                         staging = null;
                     }
                 }

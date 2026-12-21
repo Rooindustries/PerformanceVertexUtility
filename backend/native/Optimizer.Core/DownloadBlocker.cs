@@ -205,7 +205,7 @@ public static class DownloadBlocker
             {
                 using var folder = FileLease.OpenForRestore(target.Path);
                 if (!FileAccessControl.Snapshot(target.Policy, folder).Same(current.Policy with { Value = receipt.Original.Value })) throw new InvalidDataException("The folder changed before cleanup.");
-                if (folder.ReadPolicy().Attributes != receipt.Attributes || folder.Children().Length != 0)
+                if (folder.ReadPolicy().Attributes != receipt.Attributes || folder.Children().Length != 0 || folder.HasExtraData)
                 {
                     OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return true;
                 }

@@ -310,12 +310,6 @@ public static class TimerStartupControl
             var prior = existing?.Phase == "created" ? existing : existing?.Replaces;
             var legacy = existing is { Script: null } ? existing : existing?.Replaces;
             var scriptPath = Path.Combine(target.Root, "startup.ps1");
-            bool ScriptOwned()
-            {
-                if (!File.Exists(scriptPath)) return false;
-                if (legacy is { Script: null } && OperationFiles.HashFile(scriptPath) == legacy.ScriptHash) return true;
-                throw ControlExecution.Refused(new InvalidDataException("The startup script has outside changes and was retained."));
-            }
             void Delete()
             {
                 if (found is null) return;
@@ -323,27 +317,28 @@ public static class TimerStartupControl
                 var retained = Find(scheduler, target.Name);
                 if (retained is not null) { Marshal.FinalReleaseComObject(retained); throw new IOException("The owned startup task remains after removal."); }
             }
-            if (planned is null)
-            {
-                var owned = ScriptOwned();
-                if (existing is { Phase: not "removing" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing", DefinitionHash = "" });
-                Delete();
-                if (owned) File.Delete(scriptPath);
-                OperationFiles.Retire(receiptPath);
-                return;
-            }
-            if (found is not null && proof!.Phase == "created" && string.Equals(proof.Script, planned.Script, StringComparison.OrdinalIgnoreCase))
+            if (planned is not null && found is not null && proof!.Phase == "created" && string.Equals(proof.Script, planned.Script, StringComparison.OrdinalIgnoreCase))
             {
                 ((dynamic)found).Enabled = true;
                 if (!Current(existing, planned)) OperationFiles.Write(receiptPath, planned with { Phase = "created", DefinitionHash = Fingerprint(found) });
                 return;
             }
-            var replaced = ScriptOwned();
+            using var script = File.Exists(scriptPath) ? FileLease.Open(scriptPath, writable: true) : null;
+            if (script is not null && (legacy is not { Script: null } || !script.MatchesPlainFile(legacy.ScriptHash)))
+                throw ControlExecution.Refused(new InvalidDataException("The startup script has outside changes and was retained."));
+            if (planned is null)
+            {
+                if (existing is { Phase: not "removing" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing", DefinitionHash = "" });
+                Delete();
+                if (script is not null) FileCleanupEngine.DeleteAndVerify(script);
+                OperationFiles.Retire(receiptPath);
+                return;
+            }
             if (!ReferenceEquals(proof, prior)) Delete();
-            if (replaced && !ReferenceEquals(legacy, prior)) File.Delete(scriptPath);
+            if (script is not null && !ReferenceEquals(legacy, prior)) FileCleanupEngine.DeleteAndVerify(script);
             OperationFiles.Write(receiptPath, planned with { Replaces = prior });
             Delete();
-            if (replaced && ReferenceEquals(legacy, prior)) File.Delete(scriptPath);
+            if (script is not null && ReferenceEquals(legacy, prior)) FileCleanupEngine.DeleteAndVerify(script);
             dynamic definition = service.NewTask(0);
             try
             {

@@ -46,6 +46,14 @@ static class ReplaceFaultChecks
             try { recovered = OperationFiles.Read<Snapshot>(Path.Combine(root, "journal.json")); } catch (Exception error) { lost = error; }
             check(lost is null && recovered?.Generation == 7 && !File.Exists(cased),
                 "A write left for Journal.json is found by a reader of journal.json, the same file on Windows: " + lost?.Message);
+            File.WriteAllText(unrelated + ":extra", "new");
+            OperationFiles.Retire(path);
+            check(File.Exists(unrelated) && File.ReadAllText(unrelated + ":extra") == "new", "Retiring a recovery record keeps a temporary file with a new stream");
+            OperationFiles.Write(path, new Snapshot(8, "saved"));
+            File.WriteAllText(path + ":extra", "new");
+            var kept = false;
+            try { OperationFiles.Retire(path); } catch (IOException) { kept = true; }
+            check(kept && File.ReadAllText(path + ":extra") == "new", "Retirement refuses to delete a saved record with a new stream");
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The replace fault fixture removes its directory");

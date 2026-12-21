@@ -58,6 +58,15 @@ static class FileChecks
             check(finished.Status == "restored" && finished.SchemaVersion == 1 && placed.RestoreStagingPath is null && placed.RestoredIdentity == renamed.RestoredIdentity &&
                 File.GetAttributes(text) == FileAttributes.ReadOnly && File.ReadAllBytes(text + ":extra").SequenceEqual(originalStreams),
                 "Undo resumes after rename and verifies the recorded file with its original attributes and streams");
+            var copyId = Guid.NewGuid();
+            var copy = Directory.CreateDirectory(FileCleanupEngine.VerificationPath(journalPath, copyId)).FullName;
+            finished.VerificationCopies = new() { [copyId] = FileLease.IdentityOf(copy) };
+            OperationFiles.Write(journalPath, finished);
+            File.WriteAllBytes(copy + ":extra", originalStreams);
+            check(engine.Restore(journalPath).VerificationCopies?.ContainsKey(copyId) == true && Directory.Exists(copy) &&
+                File.ReadAllBytes(copy + ":extra").SequenceEqual(originalStreams), "Undo keeps a recorded verification folder with a new stream");
+            File.Delete(copy + ":extra");
+            check(engine.Restore(journalPath).VerificationCopies is null && !Directory.Exists(copy), "Undo retires the verification folder once the stream is removed");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);
@@ -259,7 +268,7 @@ static class FileChecks
             Directory.CreateDirectory(downloads);
             var inherited = FolderPolicy().Value;
             Directory.Delete(downloads);
-            foreach (var cut in new[] { "before created", "created", "active", "creating", "changed time", "foreign", "cancel reservation", "cancel created" })
+            foreach (var cut in new[] { "before created", "created", "active", "creating", "changed time", "foreign", "cancel reservation", "cancel created", "cancel created with stream" })
             {
                 ControlExecution.Apply(plan, store, _ => { });
                 var unblock = Unblock();
@@ -275,6 +284,23 @@ static class FileChecks
                 try { ControlExecution.Rollback(unblock, 1, store); throw new InvalidDataException("Missed interruption at " + cut); }
                 catch (InvalidOperationException error) when (error.Message.Contains("Interrupted download folder recovery")) { }
                 finally { OperationFiles.Writing = null; OperationFiles.Written = null; }
+                if (cut == "cancel created with stream")
+                {
+                    var created = OperationFiles.Read<DownloadBlockerReceipt>(receipt);
+                    File.WriteAllBytes(downloads + ":extra", originalStreams);
+                    File.SetAttributes(downloads, (FileAttributes)created.Attributes);
+                    check(created.Phase == "created" && (uint)File.GetAttributes(downloads) == created.Attributes && !Directory.EnumerateFileSystemEntries(downloads).Any(),
+                        "Only a named stream was added to the newly created download folder");
+                    foreach (var attempt in new[] { "Undo", "Repeated Undo", "Resumed Undo" })
+                    {
+                        if (attempt == "Resumed Undo" && Directory.Exists(downloads)) OperationFiles.Write(receipt, created with { Phase = "restoring" });
+                        ControlExecution.Rollback(plan, 1, store);
+                        check(Directory.Exists(downloads) && File.ReadAllBytes(downloads + ":extra").SequenceEqual(originalStreams) &&
+                            OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "retained" && ControlValues.Equal(inherited, FolderPolicy().Value),
+                            attempt + " keeps the download folder stream and restores inherited permissions");
+                    }
+                    continue;
+                }
                 if (cut is "cancel reservation" or "cancel created")
                 {
                     ControlExecution.Rollback(plan, 1, store);
@@ -302,7 +328,7 @@ static class FileChecks
                 check(!Directory.Exists(downloads) && !File.Exists(receipt), "Undo removes the recovered download folder and receipt after interruption at " + cut);
             }
 
-            foreach (var cut in new[] { "held", "reserved", "replaced" })
+            foreach (var cut in new[] { "held", "reserved", "replaced", "stream" })
             {
                 var target = Path.Combine(root, cut + ".txt");
                 File.WriteAllText(target, "reviewed");
@@ -318,10 +344,11 @@ static class FileChecks
                     if (path != journal || backup is not null) return;
                     var saved = OperationFiles.Deserialize<FileCleanupJournal>(bytes);
                     var entry = saved.Entries.Single();
-                    if (cut == "held" && entry.BackupHash is null || cut == "replaced" && saved.Status != "deleting") return;
+                    if (cut is "held" or "stream" && entry.BackupHash is null || cut == "replaced" && saved.Status != "deleting") return;
                     backup = entry.BackupPath;
                     checkpointBytes = cut == "reserved" ? bytes : File.ReadAllBytes(path);
                     if (cut == "held") held = File.OpenRead(backup);
+                    else if (cut == "stream") File.WriteAllBytes(backup + ":extra", originalStreams);
                     else
                     {
                         if (cut == "replaced") File.Move(backup, backup + ".old");
@@ -340,7 +367,7 @@ static class FileChecks
                     check(OperationFiles.Deserialize<FileCleanupJournal>(checkpointBytes!).SchemaVersion == (cut == "reserved" ? 1 : 2) && blocked.SchemaVersion == 2 &&
                         stopped.Status == "needsReconciliation" && retry.Status == "needsReconciliation" && undo.Status == "needsReconciliation" &&
                         backup is not null && recorded.BackupPath == backup && recorded.Error?.Contains(backup) == true && File.ReadAllText(target) == "reviewed" &&
-                        (cut == "held" ? held!.Length > 0 && File.Exists(backup) : File.ReadAllText(backup) == "other"),
+                        (cut == "held" ? held!.Length > 0 && File.Exists(backup) : cut == "stream" ? File.ReadAllBytes(backup + ":extra").SequenceEqual(originalStreams) : File.ReadAllText(backup) == "other"),
                         "Retry and undo keep the " + cut + " backup path and leave unrelated files alone");
                 }
                 finally { OperationFiles.Writing = null; held?.Dispose(); }
@@ -361,6 +388,7 @@ static class FileChecks
                     File.SetAttributes(target, flags);
                 }
                 else if (cut == "reserved") File.Move(backup!, backup + ".other");
+                else if (cut == "stream") File.Delete(backup + ":extra");
                 var settled = engine.Restore(journal);
                 check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single().BackupHash is null,
                     "Undo finishes retiring the " + cut + " backup once the path is clear");

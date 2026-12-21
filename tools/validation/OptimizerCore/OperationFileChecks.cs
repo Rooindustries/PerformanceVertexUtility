@@ -66,6 +66,10 @@ static class OperationFileChecks
             check(create is UnauthorizedAccessException && !Directory.EnumerateFileSystemEntries(refusing.FullName).Any(),
                 "A write into a folder that refuses new files fails with access denied and leaves nothing there, got " + create?.GetType().Name);
             var lockPath = Path.Combine(root, "claim");
+            File.WriteAllText(lockPath + ".lock:extra", "new");
+            check(LockFailure(lockPath) is UnauthorizedAccessException && File.ReadAllText(lockPath + ".lock:extra") == "new",
+                "A lock file with a stream is kept intact");
+            File.Delete(lockPath + ".lock:extra");
             using (var holder = OperationFiles.Lock(lockPath))
             {
                 NativeFiles.DeleteHandle(holder.SafeFileHandle);

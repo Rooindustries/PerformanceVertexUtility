@@ -26,5 +26,11 @@ static class SavedChoiceChecks
         OperationFiles.Write(path, remaining);
         choices.Save(catalog, "explorer", [], remaining.Revision);
         check(!File.Exists(path) && choices.Read().Profiles.Length == 0, "Removing the last saved profile leaves no phantom choice file");
+        var folder = Path.Combine(root, "new choices");
+        var fresh = new TweakChoiceStore(Path.Combine(folder, "choices.json"));
+        fresh.Save(catalog, "office", [selected], null, out var kept);
+        File.WriteAllText(folder + ":extra", "other");
+        check(fresh.PutBack(kept, out var left) && left is null && Directory.Exists(folder) && File.ReadAllText(folder + ":extra") == "other",
+            "Rolling back the first choice keeps a folder with a new stream");
     }
 }

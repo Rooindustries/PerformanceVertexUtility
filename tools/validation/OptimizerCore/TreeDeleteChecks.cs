@@ -68,6 +68,11 @@ static class TreeDeleteChecks
             var whole = Tree(root, "whole");
             var wholeLeft = FileLease.DeleteMatching(whole, FileLease.Entries(whole));
             check(wholeLeft.Count == 0 && !Directory.Exists(whole), "A tree that still matches its listing is removed and nothing is named as kept");
+            var hidden = Path.Combine(root, "hidden.txt");
+            File.WriteAllText(hidden, "reviewed");
+            File.WriteAllText(hidden + ":extra", "new");
+            check(FileLease.DeleteMatching(hidden, FileLease.Entries(hidden)).Contains("") && File.ReadAllText(hidden + ":extra") == "new",
+                "A matching file with an unreviewed stream is kept");
 
             var writing = Tree(root, "writing");
             var writingListed = FileLease.Entries(writing);
@@ -134,6 +139,9 @@ static class TreeDeleteChecks
             check(!FileLease.DeleteEmptyFolder(emptied) && File.Exists(Path.Combine(emptied, "late.txt")), "Removing an empty folder that gained a file leaves the folder and the file");
             File.Delete(Path.Combine(emptied, "late.txt"));
             check(FileLease.DeleteEmptyFolder(emptied) && !Directory.Exists(emptied), "An empty folder is removed on its own");
+            Directory.CreateDirectory(emptied);
+            File.WriteAllText(emptied + ":extra", "new");
+            check(!FileLease.DeleteEmptyFolder(emptied) && File.ReadAllText(emptied + ":extra") == "new", "A folder with only a stream is kept");
 
             var held = Tree(root, "held");
             var heldIdentity = FileLease.IdentityOf(held);
