@@ -339,7 +339,7 @@ function Invoke-Suite([string]$Order) {
             return
         }
         if ($Order -eq 'OutOfTime') {
-            if ($summary.failedCount -ne 1 -or -not $summary.tests[0].timedOut -or $summary.tests[0].timeoutSeconds -ne 0 -or
+            if ($summary.failedCount -ne 1 -or -not $summary.tests[0].timedOut -or $summary.tests[0].timeoutSeconds -ne 0 -or $null -ne $summary.tests[0].stdout -or
                 [IO.File]::Exists((Join-Path $ResultsRoot 'started')) -or $console -notmatch 'TIMEOUT suite\.ps1 not started') {
                 throw "OutOfTime started a suite the job had no time left for: $console"
             }
