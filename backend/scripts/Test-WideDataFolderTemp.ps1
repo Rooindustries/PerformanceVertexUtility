@@ -236,12 +236,18 @@ try{
         }else{'SKIP The kill test moves the real shared helper folder, so it runs only on a GitHub-hosted runner, a Depot runner or a booked test VM'}
         if($stepOwned){
             $leftRun=[Guid]::NewGuid().ToString('N');$leftOut=Join-Path $drive ('roo-industries-wide-temp-check-'+$leftRun)
-            Save-RooIndustriesFile (Join-Path $record $leftRun) ''
-            $null=New-RooIndustriesOwnedFolder $leftOut $adminOnly
-            $recovery=Invoke-Recovery
-            $wrong=@($(if($recovery.exit -ne 0){'it exited '+$recovery.exit+': '+$recovery.text}),$(if(Test-Path -LiteralPath $leftOut){'it kept '+$leftOut}),$(if(Test-Path -LiteralPath (Join-Path $record $leftRun)){'it kept the record of run '+$leftRun}))|Where-Object {$_}
-            if($wrong.Count){$problems.Add('A new process given -Recover did not remove what a run stopped before it saved its check folder''s identity left: '+($wrong -join ', '))}
-            else{'PASS A new process given -Recover removes the empty check folder a run stopped before it saved that folder''s identity left, with the run''s record'}
+            $leftIdentity=$null
+            try{
+                Save-RooIndustriesFile (Join-Path $record $leftRun) ''
+                $leftIdentity=New-RooIndustriesOwnedFolder $leftOut $adminOnly
+                $recovery=Invoke-Recovery
+                $wrong=@($(if($recovery.exit -ne 0){'it exited '+$recovery.exit+': '+$recovery.text}),$(if(Test-Path -LiteralPath $leftOut){'it kept '+$leftOut}),$(if(Test-Path -LiteralPath (Join-Path $record $leftRun)){'it kept the record of run '+$leftRun}))|Where-Object {$_}
+                if($wrong.Count){$problems.Add('A new process given -Recover did not remove what a run stopped before it saved its check folder''s identity left: '+($wrong -join ', '))}
+                else{'PASS A new process given -Recover removes the empty check folder a run stopped before it saved that folder''s identity left, with the run''s record'}
+            }finally{
+                if(Test-Path -LiteralPath (Join-Path $record $leftRun)){[IO.File]::Delete((Join-Path $record $leftRun))}
+                if($leftIdentity -and (Get-RooIndustriesItemIdentity $leftOut) -ceq $leftIdentity -and -not @(Get-ChildItem -LiteralPath $leftOut -Force).Count){[IO.Directory]::Delete($leftOut)}
+            }
         }
     }
     if(-not $stepOwned){throw 'This run did not get the step back after the kill test, so it skipped the real check.'}
