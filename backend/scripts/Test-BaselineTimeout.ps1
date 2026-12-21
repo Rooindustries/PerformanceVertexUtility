@@ -20,6 +20,16 @@ $realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
 $realSurvivors = (Get-Command Get-BaselineSurvivors).ScriptBlock
 $runSuite = [scriptblock]::Create($loop.Extent.Text)
 $summarize = [scriptblock]::Create($record.Extent.Text)
+$assignments = @{}
+foreach ($statement in $statements | Where-Object { $_ -is [Management.Automation.Language.AssignmentStatementAst] }) { $assignments[$statement.Left.Extent.Text] = [scriptblock]::Create($statement.Extent.Text + '; ' + $statement.Left.Extent.Text.Split(']')[-1]) }
+$savedActions = $env:GITHUB_ACTIONS; $savedDeadline = $env:ROO_INDUSTRIES_JOB_DEADLINE
+try {
+    $env:GITHUB_ACTIONS = 'true'; $env:ROO_INDUSTRIES_JOB_DEADLINE = $null
+    $missing = try { & $assignments['[DateTimeOffset]$jobDeadline'] | Out-Null; 'no error' } catch { $_.Exception.Message }
+} finally { $env:GITHUB_ACTIONS = $savedActions; $env:ROO_INDUSTRIES_JOB_DEADLINE = $savedDeadline }
+if ($missing -notlike 'The workflow did not record the job deadline*') { throw "The runner did not refuse a CI run without the job deadline: $missing" }
+$budget = & { $jobDeadline = [DateTimeOffset]::UtcNow.AddSeconds(1000); $BuildFrontend = $true; $shardPlan = @{ buildFrontendSeconds = 200 }; (& $assignments['$finish']).milliseconds / 1000 }
+if ($budget -notin 678, 679) { throw "The runner did not keep 120 s and the frontend build reserve before the job deadline: $budget" }
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
 $TestTimeoutSeconds = 1
 $suiteTimeoutSeconds = @{}
