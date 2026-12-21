@@ -27,10 +27,10 @@ function Test-Claimable([string]$Path){
 }
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
-    $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=$entry[1]
-    if(-not $now -or ($stepOpen -and (Test-Claimable $sharedRoot))){$kept=$now}
-    $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
-    if(-not $nowTemp -or ($stepOpen -and (Test-Claimable $shared))){$keptTemp=$nowTemp}
+    $now=Get-RooIndustriesItemIdentity $sharedRoot;$kept=if($Recover){''}else{$entry[1]}
+    if(-not $now -or (($stepOpen -or $Recover) -and (Test-Claimable $sharedRoot))){$kept=$now}
+    $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=if($Recover){''}else{$entry[3]}
+    if(-not $nowTemp -or (($stepOpen -or $Recover) -and (Test-Claimable $shared))){$keptTemp=$nowTemp}
     if($Open -and -not $stepOpen){Save-Entry 'opened' ([DateTime]::UtcNow.ToString('o'))}
     Save-Entry 'claimed' $shared,$kept,$(if($Open -or ($Recover -and $stepOpen)){'started'}else{''}),$keptTemp
 }
@@ -201,6 +201,8 @@ if (Directory.Exists(shared)) Directory.Delete(shared, true);
 var squat = new DirectorySecurity();
 squat.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)");
 new DirectoryInfo(shared).Create(squat);
+var tag = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_WIDE_TEMP_ID")!;
+File.WriteAllText(Path.Combine(shared, "wide-temp-check-" + tag + ".made"), tag);
 File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = Launch() }));
 '@)
     Assert-RooIndustriesValidationScript (Join-Path $work 'WideDataFolderTemp.csproj')
@@ -394,8 +396,8 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         New-Level $madeRoot $adminOnly;New-Level $madeTemp $adminOnly
         $at=[IO.Directory]::GetCreationTimeUtc($madeRoot);[IO.Directory]::SetCreationTimeUtc($madeTemp,$at)
         $madeId=[Guid]::NewGuid().ToString('N')
-        if($When -cne 'replaced'){foreach($proven in $(if($When -ceq 'replacedTemp'){$madeRoot}else{$madeRoot,$madeTemp})){[IO.File]::WriteAllText((Join-Path $proven ('wide-temp-check-'+$madeId+'.made')),$madeId)}}
-        Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n`nstarted`n")
+        if($When -cnotin 'replaced','recorded'){foreach($proven in $(if($When -ceq 'replacedTemp'){$madeRoot}else{$madeRoot,$madeTemp})){[IO.File]::WriteAllText((Join-Path $proven ('wide-temp-check-'+$madeId+'.made')),$(if($When -ceq 'foreign'){[Guid]::NewGuid().ToString('N')}else{$madeId}))}}
+        Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n"+$(if($When -ceq 'recorded'){(Get-RooIndustriesItemIdentity $madeRoot)+"`n`n"+(Get-RooIndustriesItemIdentity $madeTemp)}else{"`nstarted`n"}))
         if($When -ceq 'late'){$opened=$at.AddMinutes(-10).AddTicks(-1);$at=$at.AddMinutes(-11)}else{$opened=$at}
         Save-RooIndustriesFile (Join-Path $madeJournal 'opened') ($opened.ToString('o'))
         if($When -cne 'unrecorded'){Save-RooIndustriesFile (Join-Path $madeJournal 'absent') ($madeRoot+"`n"+$madeId+"`n"+$(if($When -ceq 'before'){$at.AddTicks(1)}else{$at}).ToString('o'))}
@@ -405,8 +407,8 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     }
     $adopted=Invoke-Recovery 'after'
     Check ($adopted.exit -eq 0 -and $adopted.gone) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent, the folders were made after it started and they hold the proof the run''s launcher wrote' $adopted.text
-    $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'late'),(Invoke-Recovery 'unrecorded'),(Invoke-Recovery 'replaced'),(Invoke-Recovery 'replacedTemp'))
-    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened (on two passes), one the run never recorded absent, or one made in time without the proof the run''s launcher writes in each folder' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
+    $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'late'),(Invoke-Recovery 'unrecorded'),(Invoke-Recovery 'replaced'),(Invoke-Recovery 'replacedTemp'),(Invoke-Recovery 'foreign'),(Invoke-Recovery 'recorded'))
+    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened (on two passes), one the run never recorded absent, one made in time without the proof the run''s launcher writes in each folder or with a proof naming another run, and one a closed step recorded without that proof' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me
