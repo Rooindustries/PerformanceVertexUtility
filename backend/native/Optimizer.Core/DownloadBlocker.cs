@@ -88,15 +88,29 @@ public static class DownloadBlocker
     private static JsonElement Blocked(TweakControlRead policy) => policy.Expand(ControlValues.From(new { denyMask = 0x116 }));
     private static string Evidence(TweakControlRead? policy, uint attributes) =>
         OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { Policy = policy, Attributes = attributes }, OperationFiles.Json));
+    private static bool OriginalFolder(TweakControlRead folder, uint attributes, TweakControlRead rollback)
+    {
+        var evidence = rollback.EvidenceHash;
+        if (evidence?.Split(':') is [var id, var reviewed, var hash] && uint.TryParse(reviewed, out var saved))
+        {
+            if (folder.Id != id) return false;
+            attributes = saved;
+            evidence = hash;
+        }
+        if (Evidence(folder with { Value = Blocked(folder) }, attributes) == evidence) return true;
+        throw new TweakResourceChangedException("The original download-folder permissions could not be verified.");
+    }
     private static (TweakControlRead Read, bool Removed) Snapshot(ControlAddress address, string path, FileLease parent, DownloadBlockerReceipt? receipt,
         (TweakControlRead? Policy, uint Attributes, bool Pending) current)
     {
         var parentId = parent.ReadPolicy().Identity;
         var (active, removed) = current.Pending ? default : Ownership(receipt, current.Policy, parent);
+        var evidence = Evidence(current.Policy, current.Attributes);
+        if (active && current.Policy is { } folder) evidence = folder.Id + ":" + current.Attributes + ":" + evidence;
         return (new(address, "download-blocker:" + path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
             receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(path),
             LostLease: removed || !active && receipt?.Phase is "creating" or "created" or "restoring",
-            EvidenceHash: Evidence(current.Policy, current.Attributes)), removed);
+            EvidenceHash: evidence), removed);
     }
     public static TweakControlRead Read(ControlAddress address)
     {
@@ -166,7 +180,7 @@ public static class DownloadBlocker
                 if (current.Policy is { } folder)
                 {
                     if (receipt?.Phase == "creating" || receipt is not { Phase: "created", CreatedDirectory: true } &&
-                        Evidence(folder with { Value = Blocked(folder) }, current.Attributes) != rollback.EvidenceHash) return false;
+                        !OriginalFolder(folder, current.Attributes, rollback)) return false;
                 }
                 else if (current.Attributes != 0) return false;
             }

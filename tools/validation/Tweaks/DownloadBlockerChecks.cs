@@ -18,7 +18,22 @@ static class DownloadBlockerChecks
             check(!Directory.Exists(path) && !File.Exists(path + ".blocker.json") && store.Read(address).Same(before), "Restore removes an unchanged empty folder created by this operation");
             Directory.CreateDirectory(path); File.WriteAllText(Path.Combine(path, "existing.txt"), "retained data"); var original = store.Read(policy);
             before = store.Read(address); plan = new([before], [new(before, ControlValues.From(true))], []);
-            ControlExecution.Apply(plan, store, _ => { }); ControlExecution.Rollback(plan, 1, store);
+            ControlExecution.Apply(plan, store, _ => { });
+            var blocked = store.Read(address); var restricted = store.Read(policy);
+            var unblock = new ControlPlan([blocked], [new(blocked, ControlValues.From(false))], []);
+            var attempts = 0;
+            ControlExecution.Apply(unblock, store, count => attempts = count);
+            check(attempts == 1 && !File.Exists(path + ".blocker.json") && store.Read(policy).Same(original), "Unblock removed the restriction and retired its receipt with the attempt outstanding");
+            store.Write(original, original.Expand(ControlValues.From(new { denyMask = 0x20 })));
+            var changed = store.Read(policy); var outstanding = false;
+            try { ControlExecution.Rollback(unblock, attempts, store); }
+            catch (InvalidOperationException error) when (error.Message.Contains("Recovery still needs attention")) { outstanding = store.Read(policy).Same(changed) && !File.Exists(path + ".blocker.json"); }
+            store.Write(changed, original.Value);
+            File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden);
+            var complete = ControlExecution.Rollback(unblock, attempts, store).Length == 0;
+            var restored = store.Read(address).Value.GetBoolean() && store.Read(policy).Same(restricted);
+            check(outstanding && complete && restored, $"Unblock rollback leaves changed permissions pending ({outstanding}) and verifies the restriction after only attributes changed (complete {complete}, blocked {restored})");
+            ControlExecution.Rollback(plan, 1, store);
             check(File.ReadAllText(Path.Combine(path, "existing.txt")) == "retained data" && store.Read(policy).Same(original), "An existing download directory keeps its data and exact original permissions");
             Directory.Delete(path, true);
             before = store.Read(address); plan = new([before], [new(before, ControlValues.From(true))], []);
