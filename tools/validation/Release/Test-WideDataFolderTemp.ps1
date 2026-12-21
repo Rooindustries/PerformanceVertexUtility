@@ -52,12 +52,12 @@ function Remove-Unfollowed([string]$Path){
 function Clear-Shared{
     Save-Claimed
     $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot
-    if($now -cne $entry[1]){throw ($sharedRoot+' is not the folder this run made last, so the check kept it and '+$claimedFile+'. Delete it if no app made it, then try again.')}
+    if($now -cne $entry[1]){throw ($sharedRoot+' is not the folder this run recorded, so the check kept it and '+$claimedFile+'. A run stopped while the app''s helper ran leaves the folder the app made then; delete it if nothing else uses it, then try again.')}
     if($now -and (Test-PlainShared)){
         $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object Name -ne (Split-Path $shared -Leaf)|ForEach-Object Name)
         if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'. Move those items out, then try again.')}
         $temp=Get-RooIndustriesItemIdentity $shared
-        if($temp -and $temp -cne $entry[3]){throw ($shared+' is not the folder this run made last, so the check kept it and '+$claimedFile+'. Delete it if no app made it, then try again.')}
+        if($temp -and $temp -cne $entry[3]){throw ($shared+' is not the folder this run recorded, so the check kept it and '+$claimedFile+'. A run stopped while the app''s helper ran leaves the folder the app made then; delete it if nothing else uses it, then try again.')}
         if($temp){Remove-Unfollowed $shared}
         [IO.Directory]::Delete($sharedRoot)
     }elseif($now){Remove-Unfollowed $sharedRoot}
