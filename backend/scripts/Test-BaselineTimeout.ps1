@@ -17,6 +17,7 @@ $realProcesses = (Get-Command Get-BaselineProcesses).ScriptBlock
 $realDeadline = (Get-Command New-BaselineDeadline).ScriptBlock
 $realGrace = (Get-Command Wait-BaselineGrace).ScriptBlock
 $realStop = (Get-Command Stop-BaselineSurvivors).ScriptBlock
+$realSurvivors = (Get-Command Get-BaselineSurvivors).ScriptBlock
 $runSuite = [scriptblock]::Create($loop.Extent.Text)
 $summarize = [scriptblock]::Create($record.Extent.Text)
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
@@ -139,15 +140,18 @@ public static class DetachedWorker {
 $recoverFixture = @'
 param([switch]$Recover)
 $ErrorActionPreference = 'Stop'
+$order = Split-Path $PSScriptRoot -Leaf
 $left = Join-Path $PSScriptRoot 'left'
 if ($Recover) {
     [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'recovered'), 'x')
-    [IO.Directory]::Delete($left)
-    return
+    if ($order -eq 'Recover') { [IO.Directory]::Delete($left); return }
+    'FAIL recovery kept left'
+    if ($order -eq 'RecoverLate') { Start-Sleep -Seconds 90 }
+    exit 1
 }
 [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'started'), 'x')
 [IO.Directory]::CreateDirectory($left) | Out-Null
-$ready = [Threading.EventWaitHandle]::OpenExisting('Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-Recover-ready')
+$ready = [Threading.EventWaitHandle]::OpenExisting('Local\' + (Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf) + '-' + $order + '-ready')
 [void]$ready.Set()
 Start-Sleep -Seconds 90
 '@
@@ -155,7 +159,8 @@ Start-Sleep -Seconds 90
 function Invoke-Suite([string]$Order) {
     $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
     $path = Join-Path $ResultsRoot 'suite.ps1'
-    [IO.File]::WriteAllText($path, $(if ($Order -eq 'Recover') { $recoverFixture } else { $fixture }))
+    [IO.File]::WriteAllText($path, $(if ($Order -in 'Recover','RecoverFails','RecoverLate','OutOfTime') { $recoverFixture } else { $fixture }))
+    $finish = & $realDeadline $(if ($Order -eq 'OutOfTime') { 0 } else { 86400 })
     Assert-RooIndustriesValidationScript $path
     $testScripts = @(Get-Item -LiteralPath $path)
     $results = New-Object System.Collections.Generic.List[object]
@@ -205,6 +210,12 @@ function Invoke-Suite([string]$Order) {
             }
         }
     }
+    if ($Order -eq 'RecoverLate') {
+        function Get-BaselineSurvivors($Tree, $Notes, $Deadline) {
+            & $realSurvivors $Tree $Notes $Deadline
+            $finish.milliseconds = $finish.clock.ElapsedMilliseconds + 10000
+        }
+    }
     function Add-BaselineDescendants($Tree, $Notes, $Deadline, $Job) {
         if (-not $steps.Contains('grace') -and $Order -ne 'LateBreakaway' -and -not $ready.WaitOne(30000)) {
             throw 'The fixture did not start.'
@@ -246,7 +257,7 @@ function Invoke-Suite([string]$Order) {
             if (-not $ready.WaitOne(30000)) { throw 'The late child did not start.' }
         }
         if ($Order -eq 'Intermediate') { [void]$ready.Reset() }
-        if ($Order -eq 'Recover' -and -not $ready.WaitOne(30000)) { throw 'The check did not start.' }
+        if ($Order -like 'Recover*' -and -not $ready.WaitOne(30000)) { throw 'The check did not start.' }
         if ($Order -eq 'BeforeSignal') {
             [void]$release.Set()
             if (-not $Job.TryFinish(5000)) { throw 'The fixture did not exit before the signal.' }
@@ -292,6 +303,7 @@ function Invoke-Suite([string]$Order) {
         & $realStop $Tree $Notes $Deadline
     }
     try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
         try { $console = (. $runSuite 6>&1 | ForEach-Object { [string]$_ }) -join "`n" }
         catch {
             if ($job) { $job.Dispose() }
@@ -307,7 +319,22 @@ function Invoke-Suite([string]$Order) {
             }
             return
         }
-        $forced =$Order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep','Orphan'
+        if ($Order -in 'RecoverFails','RecoverLate') {
+            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $false -or $summary.failedCount -ne 1 -or $clock.Elapsed.TotalSeconds -gt 60 -or
+                [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: failed' -or
+                ($Order -eq 'RecoverFails' -and $console -notmatch '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL recovery kept left\n::\1::$')) {
+                throw "$Order did not report its failed recovery within the job deadline: $console $testNotes"
+            }
+            return
+        }
+        if ($Order -eq 'OutOfTime') {
+            if ($summary.failedCount -ne 1 -or -not $summary.tests[0].timedOut -or $summary.tests[0].timeoutSeconds -ne 0 -or
+                [IO.File]::Exists((Join-Path $ResultsRoot 'started')) -or $console -notmatch 'TIMEOUT suite\.ps1 not started') {
+                throw "OutOfTime started a suite the job had no time left for: $console"
+            }
+            return
+        }
+        $forced = $Order -in 'Ignore','DuringKill','LateBreakaway','ReusedChild','AfterSweep','Orphan'
         if (-not $steps.Contains('grace') -or $graceful -eq $forced -or $forced -ne $received.WaitOne(0)) {
             throw "$Order took the wrong stop path: $steps $testNotes"
         }
@@ -392,7 +419,7 @@ function Invoke-Order([string]$Order) {
 
 if ($IsolatedOrder) { Invoke-Order $IsolatedOrder; return }
 try {
-    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Orphan','Breakaway','LateBreakaway','Intermediate','ReusedPid','ReusedChild','AfterSweep','Survivor','Recover') { Invoke-Order $case }
+    foreach ($case in 'BeforeSignal','DuringGrace','Ignore','DuringKill','Separate','Orphan','Breakaway','LateBreakaway','Intermediate','ReusedPid','ReusedChild','AfterSweep','Survivor','Recover','RecoverFails','RecoverLate','OutOfTime') { Invoke-Order $case }
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

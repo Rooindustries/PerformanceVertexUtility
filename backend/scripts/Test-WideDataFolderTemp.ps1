@@ -122,7 +122,7 @@ function Complete-Runs{
         }
         $now=Get-RooIndustriesItemIdentity $suite
         if($lines[1] -ceq 'planted' -and $now){
-            if($(if($lines[2]){$now -cne $lines[2]}else{-not(Test-RooIndustriesTrustedOwner $suite)})){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'. Delete it if no app made it, then try again.')}
+            if(-not $lines[2] -or $now -cne $lines[2]){throw ($suite+' is not a folder run '+$file.Name+' recorded as planted, so the check kept it and '+$file.FullName+'. Delete it if no app made it, then try again.')}
             $left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name)
             if($left.Count){throw ($suite+' holds '+($left -join ', ')+', which run '+$file.Name+' did not make, so the check kept it and '+$file.FullName+'. Move those items out, then try again.')}
             [IO.Directory]::Delete($suite)

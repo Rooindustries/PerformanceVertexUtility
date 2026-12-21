@@ -23,7 +23,7 @@ function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.
 function Test-Claimable([string]$Path){
     if(-not $Recover){return Test-RooIndustriesTrustedOwner $Path}
     $absent=@(Read-Entry 'absent')
-    $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and ($opened=@(Read-Entry 'opened')[0]) -and $made -le [DateTime]::Parse($opened,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10)
+    $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and ($opened=@(Read-Entry 'opened')[0]) -and $made -le [DateTime]::Parse($opened,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10) -and (Test-Path -LiteralPath ($proof=Join-Path $sharedRoot ('wide-temp-check-'+$Id+'.made')) -PathType Leaf) -and [IO.File]::ReadAllText($proof) -ceq $Id
 }
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
@@ -40,8 +40,8 @@ function Invoke-Helper($Case){
     New-Item -ItemType Directory -Force -Path (Split-Path $Case.root)|Out-Null
     Assert-RooIndustriesValidationScript (Join-Path $work 'bin\WideDataFolderTemp.dll')
     Save-Claimed -Open
-    try{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot;$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
-    finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;Save-Claimed -Open;if($env:ROO_INDUSTRIES_WIDE_TEMP_HALT_AT -ceq 'helper'){[IO.File]::WriteAllText($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$id);[IO.File]::Move($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$env:ROO_INDUSTRIES_WIDE_TEMP_HALT);Start-Sleep -Seconds 3600;[Environment]::Exit(1)};Save-Claimed}
+    try{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$Case.root;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$registryRoot;$env:ROO_INDUSTRIES_WIDE_TEMP_ID=$id;$text=& $DotNetPath (Join-Path $work 'bin\WideDataFolderTemp.dll') (Join-Path $Source 'backend\scripts\Get-BugReportDiskKind.ps1') $result $Case.temp 2>&1|Out-String}
+    finally{$env:ROO_INDUSTRIES_TEST_DATA_ROOT=$null;$env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$null;$env:ROO_INDUSTRIES_WIDE_TEMP_ID=$null;Save-Claimed -Open;if($env:ROO_INDUSTRIES_WIDE_TEMP_HALT_AT -ceq 'helper'){[IO.File]::WriteAllText($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$id);[IO.File]::Move($env:ROO_INDUSTRIES_WIDE_TEMP_HALT+'.tmp',$env:ROO_INDUSTRIES_WIDE_TEMP_HALT);Start-Sleep -Seconds 3600;[Environment]::Exit(1)};Save-Claimed}
     if(Test-Path -LiteralPath $result){return [IO.File]::ReadAllText($result,[Text.Encoding]::UTF8)|ConvertFrom-Json}
     return [pscustomobject]@{crash=$text}
 }
@@ -60,11 +60,13 @@ function Clear-Shared{
     $entry=@(Read-Entry 'claimed');$now=Get-RooIndustriesItemIdentity $sharedRoot
     if($now -cne $entry[1]){throw ($sharedRoot+' is not a folder this run recorded or made, so the check kept it and '+$claimedFile+'. Delete it if nothing else uses it, then try again.')}
     if($now -and (Test-PlainShared)){
-        $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object Name -ne (Split-Path $shared -Leaf)|ForEach-Object Name)
+        $proof='wide-temp-check-'+$Id+'.made'
+        $other=@(Get-ChildItem -LiteralPath $sharedRoot -Force|Where-Object {$_.Name -ne (Split-Path $shared -Leaf) -and -not($_.Name -ceq $proof -and -not $_.PSIsContainer -and $Id.StartsWith([IO.File]::ReadAllText($_.FullName),[StringComparison]::Ordinal))}|ForEach-Object Name)
         if($other.Count){throw ($sharedRoot+' holds '+($other -join ', ')+', which this run did not make, so the check kept it and '+$claimedFile+'. Move those items out, then try again.')}
         $temp=Get-RooIndustriesItemIdentity $shared
         if($temp -and $temp -cne $entry[3]){throw ($shared+' is not a folder this run recorded or made, so the check kept it and '+$claimedFile+'. Delete it if nothing else uses it, then try again.')}
         if($temp){Remove-Unfollowed $shared}
+        [IO.File]::Delete((Join-Path $sharedRoot $proof))
         [IO.Directory]::Delete($sharedRoot)
     }elseif($now){Remove-Unfollowed $sharedRoot}
     Save-Claimed
@@ -177,6 +179,8 @@ object Launch()
     try
     {
         var start = RuntimeEnvironment.PowerShell(args[0], [("-Index", "0")]);
+        var id = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_WIDE_TEMP_ID");
+        if (id is not null && start.Environment["TEMP"] == RuntimeEnvironment.SharedTempFolder) File.WriteAllText(Path.Combine(Path.GetDirectoryName(RuntimeEnvironment.SharedTempFolder)!, "wide-temp-check-" + id + ".made"), id);
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
@@ -244,15 +248,17 @@ param($Common,$Out)
 try{
     $child=Join-Path $PSScriptRoot 'child.ps1'
     $start=Get-RooIndustriesPowerShellStart $child @($Out)
+    if($env:ROO_INDUSTRIES_WIDE_TEMP_ID -and $start.environment.TEMP){[IO.File]::WriteAllText((Join-Path (Split-Path $start.environment.TEMP) ('wide-temp-check-'+$env:ROO_INDUSTRIES_WIDE_TEMP_ID+'.made')),$env:ROO_INDUSTRIES_WIDE_TEMP_ID)}
     foreach($name in $start.environment.Keys){[Environment]::SetEnvironmentVariable($name,$start.environment[$name])}
     $null=& $start.filePath @($start.arguments)
     @{exit=$LASTEXITCODE;temp=$(if(Test-Path -LiteralPath $Out){[IO.File]::ReadAllText($Out)})}|ConvertTo-Json -Compress
 }catch{@{refused=$_.Exception.Message}|ConvertTo-Json -Compress}
 '@)
     [IO.File]::WriteAllText((Join-Path $task 'both.ps1'),@'
-param($DotNet,$Out)
+param($DotNet,$Out,$Id)
 Add-Type -Path (Join-Path $PSScriptRoot 'limited-helper.dll')
 [RooIndustriesJobChild]::ContainSelf()
+$env:ROO_INDUSTRIES_WIDE_TEMP_ID=$Id
 $ps=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'launch.ps1') (Join-Path $PSScriptRoot 'BrandCompatibility.Common.ps1') ($Out+'.child') 2>&1|Out-String
 $null=& $DotNet (Join-Path $PSScriptRoot 'bin\WideDataFolderTemp.dll') (Join-Path $PSScriptRoot 'quiet.ps1') ($Out+'.cs') 'launch' 2>&1
 $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|ConvertFrom-Json).first}
@@ -269,12 +275,12 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $out=Join-Path $fixture ('child-'+[Guid]::NewGuid().ToString('N')+'.txt')
         $saved=$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive
         try{
-            $env:TEMP=$parentTemp;$env:TMP=$parentTemp;$env:ProgramData=$decoy;$env:ALLUSERSPROFILE=$decoy;$env:SystemDrive=$decoy
+            $env:TEMP=$parentTemp;$env:TMP=$parentTemp;$env:ProgramData=$decoy;$env:ALLUSERSPROFILE=$decoy;$env:SystemDrive=$decoy;$env:ROO_INDUSTRIES_WIDE_TEMP_ID=$id
             Save-Claimed -Open
             Assert-RooIndustriesValidationScript (Join-Path $task 'launch.ps1')
             $ps=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $task 'launch.ps1') (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1') $out 2>&1|Out-String
             $cs=Invoke-Helper @{root=(Join-Path $fixture 'launch\RooIndustriesOptimizationSuite');temp='launch'}
-        }finally{$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive=$saved;Save-Claimed}
+        }finally{$env:TEMP,$env:TMP,$env:ProgramData,$env:ALLUSERSPROFILE,$env:SystemDrive=$saved;$env:ROO_INDUSTRIES_WIDE_TEMP_ID=$null;Save-Claimed}
         try{$ps=$ps|ConvertFrom-Json}catch{$ps=[pscustomobject]@{crash=$ps}}
         return @{ps=$ps;cs=$cs.first;text=(@{ps=$ps;cs=$cs}|ConvertTo-Json -Compress -Depth 4)}
     }
@@ -306,7 +312,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     function Invoke-AsTask($Principal,[string]$Folder,[string]$Account,[Security.SecureString]$Password,[switch]$Halt){
         $out=Join-Path $Folder ('task-'+[Guid]::NewGuid().ToString('N')+'.json')
         foreach($launched in 'both.ps1','bin\WideDataFolderTemp.dll','limited-helper.dll'){Assert-RooIndustriesValidationScript (Join-Path $task $launched)}
-        $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out
+        $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" "{1}" "{2}" "{3}"' -f (Join-Path $task 'both.ps1'),$DotNetPath,$out,$id
         if(-not$Account){Register-ScheduledTask -TaskName $taskName -Action (New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument $arguments) -Principal $Principal|Out-Null}
         $tree=[ordered]@{};$process=$null
         Save-Claimed -Open
@@ -388,6 +394,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         New-Level $madeRoot $adminOnly;New-Level $madeTemp $adminOnly
         $at=[IO.Directory]::GetCreationTimeUtc($madeRoot);[IO.Directory]::SetCreationTimeUtc($madeTemp,$at)
         $madeId=[Guid]::NewGuid().ToString('N')
+        if($When -cne 'replaced'){[IO.File]::WriteAllText((Join-Path $madeRoot ('wide-temp-check-'+$madeId+'.made')),$madeId)}
         Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n`nstarted`n")
         if($When -ceq 'late'){$opened=$at.AddMinutes(-10).AddTicks(-1);$at=$at.AddMinutes(-11)}else{$opened=$at}
         Save-RooIndustriesFile (Join-Path $madeJournal 'opened') ($opened.ToString('o'))
@@ -397,9 +404,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         @{exit=$LASTEXITCODE;text=$text;gone=-not(Test-Path -LiteralPath $madeRoot) -and -not(Test-Path -LiteralPath (Join-Path $madeJournal 'claimed'));kept=$identities -ceq (Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp) -and (Test-Path -LiteralPath (Join-Path $madeJournal 'claimed')) -and $text.Contains($madeRoot+' is not a folder this run recorded or made')}
     }
     $adopted=Invoke-Recovery 'after'
-    Check ($adopted.exit -eq 0 -and $adopted.gone) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent and the folders were made after it started' $adopted.text
-    $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'late'),(Invoke-Recovery 'unrecorded'))
-    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened (on two passes), or one the run never recorded absent' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
+    Check ($adopted.exit -eq 0 -and $adopted.gone) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent, the folders were made after it started and they hold the proof the run''s launcher wrote' $adopted.text
+    $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'late'),(Invoke-Recovery 'unrecorded'),(Invoke-Recovery 'replaced'))
+    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened (on two passes), one the run never recorded absent, or one made in time without the proof the run''s launcher writes' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me
