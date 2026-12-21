@@ -9,8 +9,7 @@ param(
     [ValidateRange(1, 64)][int]$ShardCount = 1,
     [ValidateRange(0, 63)][int]$ShardIndex = 0,
     [ValidateRange(1, 64)][int]$ScenarioShardCount = 1,
-    [ValidateRange(0, 63)][int]$ScenarioShardIndex = 0,
-    [DateTimeOffset]$JobDeadline = $(if ($env:ROO_INDUSTRIES_JOB_DEADLINE) { $env:ROO_INDUSTRIES_JOB_DEADLINE } elseif ($env:GITHUB_ACTIONS) { throw 'The workflow did not record the job deadline, so the runner could not fit the suites inside the job timeout.' } else { [DateTimeOffset]::UtcNow.AddDays(1) })
+    [ValidateRange(0, 63)][int]$ScenarioShardIndex = 0
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -226,10 +225,11 @@ foreach ($file in @((Get-ChildItem (Join-Path $repoRoot 'backend') -Filter '*.ps
 }
 if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; throw 'PowerShell parser validation failed.' }
 if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' files.'; return }
+[DateTimeOffset]$jobDeadline = if ($env:ROO_INDUSTRIES_JOB_DEADLINE) { $env:ROO_INDUSTRIES_JOB_DEADLINE } elseif ($env:GITHUB_ACTIONS) { throw 'The workflow did not record the job deadline, so the runner could not fit the suites inside the job timeout.' } else { [DateTimeOffset]::UtcNow.AddDays(1) }
 $hostDotNet = if ($DotNetPath) { $DotNetPath } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
 & $hostDotNet publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o (Join-Path $repoRoot 'backend\bin\optimizer') -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'The optimizer host build failed.' }
-$finish = New-BaselineDeadline ([int][math]::Floor(($JobDeadline - [DateTimeOffset]::UtcNow).TotalSeconds) - 120 - $(if ($BuildFrontend) { [int]$shardPlan.buildFrontendSeconds } else { 0 }))
+$finish = New-BaselineDeadline ([int][math]::Floor(($jobDeadline - [DateTimeOffset]::UtcNow).TotalSeconds) - 120 - $(if ($BuildFrontend) { [int]$shardPlan.buildFrontendSeconds } else { 0 }))
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
