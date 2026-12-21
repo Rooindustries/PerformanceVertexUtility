@@ -90,7 +90,7 @@ function Remove-Run{
     $entry=@(Read-Entry 'account');$sid=$null;$user=$null
     try{
         if($entry.Count){
-            if($entry[1] -cnotmatch '^S-1-5-21(-\d+){4}$'){$entry=@($entry[0])+@(Get-LocalUser|Where-Object {$_.Name -ceq $entry[0]}|ForEach-Object {$_.SID.Value})}
+            if($entry[1] -cnotmatch '^S-1-5-21(-\d+){4}$'){$entry=@($entry[0])+@(Get-LocalUser|Where-Object {$_.Name -ceq $entry[0] -and $_.Description -ceq $Id}|ForEach-Object {$_.SID.Value})}
             if($entry[1] -cmatch '^S-1-5-21(-\d+){4}$'){$sid=$entry[1];$user=@(Get-LocalUser|Where-Object {$_.SID.Value -eq $sid})[0]}
             $foreign=@(Get-LocalUser|Where-Object {$_.Name -eq $entry[0] -and $_.SID.Value -ne $sid})
             if($foreign.Count){Check $false 'The check removed its standard account' ($entry[0]+' is the account '+$foreign[0].SID.Value+', not one this run created'+$(if($sid){' ('+$sid+')'})+', so the check left it alone')}
@@ -383,7 +383,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         [Array]::Clear($random,0,$random.Length)
         if(@(Get-LocalUser|Where-Object Name -eq $accountName).Count){throw ($accountName+' already exists, so the check did not create its standard account.')}
         Save-Entry 'account' $accountName
-        $account=New-LocalUser -Name $accountName -Password $password
+        $account=New-LocalUser -Name $accountName -Password $password -Description $Id
         Save-Entry 'account' $accountName,$account.SID.Value
         $users=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
         if(-not(Get-LocalGroupMember -SID $users|Where-Object {$_.SID -eq $account.SID})){Add-LocalGroupMember -SID $users -Member $account}
