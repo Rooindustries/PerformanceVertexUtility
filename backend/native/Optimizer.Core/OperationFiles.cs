@@ -211,20 +211,7 @@ public static partial class OperationFiles
     {
         RetireTemporaries(path);
         if (archive is not null) File.Move(path, archive);
-        else if (Published(path)) DeleteRecord(path);
-    }
-
-    private static void DeleteRecord(string path, string? expected = null)
-    {
-        using var file = CreateFile(path, ReadAttributes | 0x10000, FileShare.Read | FileShare.Delete, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
-        if (file.IsInvalid)
-        {
-            if (Marshal.GetLastWin32Error() is 2 or 3) return;
-            Fail();
-        }
-        if (expected is not null && Identity(file) != expected) return;
-        if (NativeFiles.HasExtraData(file)) throw new IOException("The file has additional data and was kept: " + path);
-        if (!SetFileInformationByHandle(file, DispositionInfo, [1], 1)) Fail();
+        else if (Published(path)) File.Delete(path);
     }
 
     internal static void RetireTemporaries(string path, TimeSpan minimumAge)
@@ -348,13 +335,7 @@ public static partial class OperationFiles
     private static FileStream? OpenTemporary(string candidate, string path, bool writable)
     {
         var file = CreateFile(candidate, writable ? ReadAndDelete : GenericRead, FileShare.None, IntPtr.Zero, FileMode.Open, OpenLink, IntPtr.Zero);
-        if (!file.IsInvalid)
-        {
-            try { if (!NativeFiles.HasExtraData(file)) return new FileStream(file, FileAccess.Read, 1); }
-            catch { file.Dispose(); throw; }
-            file.Dispose();
-            return null;
-        }
+        if (!file.IsInvalid) return new FileStream(file, FileAccess.Read, 1);
         var error = Marshal.GetLastWin32Error();
         file.Dispose();
         if (error is 2 or 3) return null;
@@ -522,7 +503,7 @@ public static partial class OperationFiles
             {
                 if (deleteOnClose || published || replacementStarted && !File.Exists(target)) return;
                 if (held) SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfo, [1], 1);
-                else DeleteRecord(name, identity!);
+                else if (Ours()) File.Delete(name);
             }
             finally { Stream.Dispose(); }
         }

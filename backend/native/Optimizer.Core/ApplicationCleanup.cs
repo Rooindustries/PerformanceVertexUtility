@@ -258,7 +258,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
                 var result = new FileCleanupEngine(Authority).Restore(files.JournalPath);
                 RecordFiles(journal, files, result);
                 if (result.Status == "restored")
-                    kept = result.Entries.Where(entry => entry.Status == "backedUp").Select(entry => entry.Error)
+                    kept = result.Entries.Where(entry => entry.Status is "pending" or "backedUp").Select(entry => entry.Error)
                         .OfType<string>().Where(message => message.StartsWith(FileCleanupEngine.KeptAtRestore, StringComparison.Ordinal));
             }
             catch (Exception error) { journal.Errors.Add(error.Message); }

@@ -199,7 +199,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 var folder = parents.GetValueOrDefault(parent);
                 var expectedParent = folder?.RestoredIdentity ?? folder?.Original.Identity;
                 if (entry.RestoreStagingPath is { } reserved && entry.RestoredIdentity is null)
-                    RetireReservation(reserved, expectedParent, allowDirectory: false);
+                    RetireReservation(reserved, folder, allowDirectory: false);
                 var existing = OpenOriginal(entry.Original.Path);
                 if (existing is not null)
                 {
@@ -252,7 +252,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     entry.DirectoryMetadataRestored = false;
                     Commit();
                 }
-                else RestoreFile(entry, expectedParent, Commit);
+                else RestoreFile(entry, folder, Commit);
                 entry.Status = "restored";
                 entry.Error = null;
                 Commit();
@@ -275,8 +275,13 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     var current = directory.Capture();
                     if (current.Identity != directories[path])
                         throw new InvalidDataException(KeptBackup(path));
+                    bool Retained(string child)
+                    {
+                        var name = Path.GetFileName(child);
+                        return entry.RetainedStages?.TryGetValue(name, out var identity) == true && directory.MatchesChild(name, identity);
+                    }
                     if (changed is not null || !Matches(entry.Original, current, childrenChanged: true) ||
-                        !directory.Children().SequenceEqual(children.Select(child => child.Original.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
+                        !directory.Children().Where(child => !Retained(child)).SequenceEqual(children.Select(child => child.Original.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
                     {
                         if (!untouched) throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
                         entry.Error = KeptAtRestore + (changed?.Original.Path ?? path) + " was kept, and the folder metadata was left unchanged.";
@@ -285,7 +290,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     if (journal.Entries.Any(child => child.Original.Path != path && Within(child.Original.Path, path) &&
                         !(untouched && child.Status == "backedUp") && (child.Status != "restored" || child.Error is not null)))
                         throw new InvalidDataException("A directory still has unresolved child data; its metadata was left unchanged.");
-                    directory.RestoreMetadata(entry.Original);
+                    if (entry.RetainedStages is null) directory.RestoreMetadata(entry.Original);
+                    else directory.RestoreAttributes(entry.Original);
                 }
                 using (var restored = FileLease.Open(entry.Original.Path))
                 {
@@ -293,6 +299,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     if (snapshot.Identity != directories[entry.Original.Path] || !entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("Restored directory metadata differs from the backup.");
                 }
                 entry.DirectoryMetadataRestored = true;
+                entry.RetainedStages = null;
                 entry.Error = null;
             }
             catch (Exception error) { entry.Error = Named(entry, error); conflicts = true; }
@@ -450,7 +457,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 #if GOVERNOR_TEST_HOOKS
                     DeletingBackup?.Invoke(false);
 #endif
-                    FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash);
+                    if (!FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash))
+                    {
+                        entry.Status = entry.BackupHash is null ? "pending" : "backedUp";
+                        if (held is null || entry.Error is null) entry.Error = KeptAtRestore + entry.BackupPath + " was kept.";
+                        return true;
+                    }
 #if GOVERNOR_TEST_HOOKS
                     DeletingBackup?.Invoke(true);
 #endif
@@ -513,8 +525,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
     }
 
-    private static void RestoreFile(FileBackupEntry entry, FileIdentity? expectedParent, Action commit)
+    private static bool KeepStage(FileLease stage, FileBackupEntry? parent)
     {
+        if (!stage.HasExtraData) return false;
+        if (parent is { DirectoryMetadataRestored: false })
+            (parent.RetainedStages ??= [])[Path.GetFileName(stage.Path)] = stage.Identity();
+        return true;
+    }
+
+    private static void RestoreFile(FileBackupEntry entry, FileBackupEntry? parent, Action commit)
+    {
+        var expectedParent = parent?.RestoredIdentity ?? parent?.Original.Identity;
         FileLease? staging = null, keeper = null;
         FileIdentity placed;
         var created = false;
@@ -527,15 +548,14 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 {
                     try { staging = FileLease.OpenForRestore(entry.RestoreStagingPath, expectedParent); }
                     catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
-                    if (staging is not null && staging.Identity() != entry.RestoredIdentity)
+                    if (staging is not null && (staging.Identity() != entry.RestoredIdentity || KeepStage(staging, parent)))
                     {
                         staging.Dispose();
                         staging = null;
                     }
                     if (staging is not null && !entry.Original.SameRestorableData(staging.Capture()))
                     {
-                        if (staging.HasExtraData) staging.Dispose();
-                        else DeleteAndVerify(staging);
+                        DeleteAndVerify(staging);
                         staging = null;
                     }
                 }
@@ -585,13 +605,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     internal static string VerificationPath(string journalPath, Guid id) => Path.ChangeExtension(journalPath, null) + "-verify-" + id.ToString("N");
 
-    private static void RetireReservation(string path, FileIdentity? expectedParent, bool allowDirectory)
+    private static void RetireReservation(string path, FileBackupEntry? parent, bool allowDirectory, FileIdentity? identity = null)
     {
         FileLease reserved;
-        try { reserved = FileLease.OpenForRestore(path, expectedParent); }
+        try { reserved = FileLease.OpenForRestore(path, parent?.RestoredIdentity ?? parent?.Original.Identity); }
         catch (Win32Exception error) when (NativeFiles.Missing(error)) { return; }
         using (reserved)
-            if (reserved.EmptyReservation(allowDirectory)) DeleteAndVerify(reserved);
+        {
+            if (!allowDirectory && KeepStage(reserved, parent)) return;
+            if (identity is null && reserved.EmptyReservation(allowDirectory)) DeleteAndVerify(reserved);
+            else if (identity is not null && reserved.Identity() == identity && !reserved.HasExtraData) reserved.DeleteTree();
+        }
     }
 
     private static bool RetireVerificationCopies(string journalPath, FileCleanupJournal journal)
@@ -604,14 +628,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try
             {
                 using var policy = PrivilegeScope.FilePolicy();
-                if (identity is null) RetireReservation(path, null, allowDirectory: true);
-                else
-                {
-                    FileIdentity current;
-                    try { current = FileLease.IdentityOf(path); }
-                    catch (Win32Exception error) when (NativeFiles.Missing(error)) { copies.Remove(id); continue; }
-                    if (current == identity) FileLease.DeleteTree(path, identity);
-                }
+                RetireReservation(path, null, allowDirectory: true, identity);
                 copies.Remove(id);
             }
             catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException) { continue; }
@@ -700,16 +717,18 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 !name.StartsWith("file-backup-", StringComparison.Ordinal) || !Guid.TryParseExact(name["file-backup-".Length..], "N", out _))
                 throw new InvalidDataException("The backup path is outside its cleanup journal folder.");
             if (original.Roots.Any(root => Within(entry.BackupPath, root))) throw new InvalidDataException("Backup data overlaps a deletion target.");
-            if (entry.RestoreStagingPath is { } stage)
-            {
-                var leaf = Path.GetFileName(stage);
-                var prefix = leaf.StartsWith(BrandCompatibility.LegacyRestorePrefix, StringComparison.Ordinal) ? BrandCompatibility.LegacyRestorePrefix : BrandCompatibility.RestorePrefix;
-                if (entry.Original.Directory || !string.Equals(Path.GetDirectoryName(stage), Path.GetDirectoryName(entry.Original.Path), StringComparison.OrdinalIgnoreCase) ||
-                    !BrandCompatibility.IsRestoreStage(leaf) || !Guid.TryParseExact(leaf.AsSpan(prefix.Length), "N", out _))
-                    throw new InvalidDataException("Restore staging path is outside its bound destination parent.");
-            }
+            if (entry.RestoreStagingPath is { } stage && (entry.Original.Directory || !StageName(Path.GetFileName(stage)) ||
+                !string.Equals(Path.GetDirectoryName(stage), Path.GetDirectoryName(entry.Original.Path), StringComparison.OrdinalIgnoreCase)) ||
+                entry.RetainedStages is { } kept && (!entry.Original.Directory || kept.Keys.Any(leaf => !StageName(leaf))))
+                throw new InvalidDataException("Restore staging path is outside its bound destination parent.");
         }
         return journal;
+    }
+
+    private static bool StageName(string leaf)
+    {
+        var prefix = leaf.StartsWith(BrandCompatibility.LegacyRestorePrefix, StringComparison.Ordinal) ? BrandCompatibility.LegacyRestorePrefix : BrandCompatibility.RestorePrefix;
+        return BrandCompatibility.IsRestoreStage(leaf) && Guid.TryParseExact(leaf.AsSpan(prefix.Length), "N", out _);
     }
 
     private static void ValidatePreview(FileCleanupPreview preview)
@@ -772,7 +791,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         foreach (var entry in journal.Entries)
         {
             hasBackupIdentities |= entry.BackupIdentity is not null;
-            needsVersionTwo |= entry.Status == "retiring" || entry.RestoreStagingPath is not null ||
+            needsVersionTwo |= entry.Status == "retiring" || entry.RestoreStagingPath is not null || entry.RetainedStages is not null ||
                 InterruptedAttributes(entry) is { } attributes && attributes != entry.Original.Attributes;
             committed |= entry.Status is "deleted" or "restoreIntent" or "restored";
         }

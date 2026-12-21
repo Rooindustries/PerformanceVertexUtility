@@ -324,21 +324,22 @@ public static class TimerStartupControl
                 return;
             }
             using var script = File.Exists(scriptPath) ? FileLease.Open(scriptPath, writable: true) : null;
-            if (script is not null && (legacy is not { Script: null } || !script.MatchesPlainFile(legacy.ScriptHash)))
+            var removable = script is { HasExtraData: false } ? script : null;
+            if (removable is not null && (legacy is not { Script: null } || !removable.MatchesPlainFile(legacy.ScriptHash)))
                 throw ControlExecution.Refused(new InvalidDataException("The startup script has outside changes and was retained."));
             if (planned is null)
             {
                 if (existing is { Phase: not "removing" }) OperationFiles.Write(receiptPath, existing with { Phase = "removing", DefinitionHash = "" });
                 Delete();
-                if (script is not null) FileCleanupEngine.DeleteAndVerify(script);
+                if (removable is not null) FileCleanupEngine.DeleteAndVerify(removable);
                 OperationFiles.Retire(receiptPath);
                 return;
             }
             if (!ReferenceEquals(proof, prior)) Delete();
-            if (script is not null && !ReferenceEquals(legacy, prior)) FileCleanupEngine.DeleteAndVerify(script);
+            if (removable is not null && !ReferenceEquals(legacy, prior)) FileCleanupEngine.DeleteAndVerify(removable);
             OperationFiles.Write(receiptPath, planned with { Replaces = prior });
             Delete();
-            if (script is not null && ReferenceEquals(legacy, prior)) FileCleanupEngine.DeleteAndVerify(script);
+            if (removable is not null && ReferenceEquals(legacy, prior)) FileCleanupEngine.DeleteAndVerify(removable);
             dynamic definition = service.NewTask(0);
             try
             {

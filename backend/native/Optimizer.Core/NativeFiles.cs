@@ -306,8 +306,7 @@ internal static class NativeFiles
         {
             var info = Info(handle);
             var final = FinalPath(handle);
-            if (info.IsLink || info.IsDirectory || info.Links != 1 || final is null || !SameFinalPath(Path.GetDirectoryName(final), directoryFinal) ||
-                !string.Equals(Path.GetFileName(final), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) || HasExtraData(handle))
+            if (info.IsLink || info.IsDirectory || info.Links != 1 || final is null || !SameFinalPath(Path.GetDirectoryName(final), directoryFinal) || !string.Equals(Path.GetFileName(final), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase))
                 throw new UnauthorizedAccessException(Path.GetFileName(path) + " is not a plain file inside its folder, so it is not trusted.");
             return new LockStream(handle);
         }

@@ -205,14 +205,24 @@ static class TimerStartupChecks
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
             var scriptPath = Path.Combine(control, "startup.ps1");
             File.WriteAllText(scriptPath, "earlier generated script");
-            OperationFiles.Write(receiptPath, retried with { Phase = "creating", DefinitionHash = "", Replaces = new(OperationOwner.Current(), TaskName, "created", retried.DefinitionHash, OperationFiles.HashFile(scriptPath)) });
-            var unfinished = store.Read(startup);
+            var earlier = new TimerStartupReceipt(OperationOwner.Current(), TaskName, "created", retried.DefinitionHash, OperationFiles.HashFile(scriptPath));
+            var replacement = retried with { Phase = "creating", DefinitionHash = "", Replaces = earlier };
             File.WriteAllText(scriptPath + ":extra", "new");
-            var keptScript = false;
-            try { store.Write(unfinished, ControlValues.From(false)); }
-            catch (InvalidDataException error) when (error.Message.Contains("outside changes")) { keptScript = true; }
-            check(keptScript && File.Exists(receiptPath) && File.ReadAllText(scriptPath + ":extra") == "new", "Off keeps the earlier startup script and its new stream");
+            bool Intact() => File.ReadAllText(scriptPath) == "earlier generated script" && File.ReadAllText(scriptPath + ":extra") == "new";
+            foreach (var pending in new[] { earlier with { Phase = "creating", DefinitionHash = "" }, replacement })
+            {
+                OperationFiles.Write(receiptPath, pending);
+                TimerStartupControl.Refresh(startup);
+                check(store.Read(startup).Value.GetBoolean() && Named() == 1 && Intact(),
+                    "Replacing the earlier startup script keeps its stream " + (pending.Replaces is null ? "before" : "after") + " saving the new receipt");
+                store.Write(store.Read(startup), ControlValues.From(false));
+            }
+            OperationFiles.Write(receiptPath, replacement);
+            store.Write(store.Read(startup), ControlValues.From(false));
+            check(!store.Read(startup).LostLease && Named() == 0 && !File.Exists(receiptPath) && Intact(), "Off keeps the earlier startup script and its new stream and clears recovery");
             File.Delete(scriptPath + ":extra");
+            OperationFiles.Write(receiptPath, replacement);
+            var unfinished = store.Read(startup);
             var off = new TweakProfile("timer-startup-off", "", [], [], [new ControlClaim("timer-startup", "off", unfinished, ControlValues.From(false))]);
             ControlExecution.Apply(ControlPlanning.Plan(null, [off], off.Id, store.Read, out _), store, _ => { });
             TimerStartupControl.Refresh(startup);

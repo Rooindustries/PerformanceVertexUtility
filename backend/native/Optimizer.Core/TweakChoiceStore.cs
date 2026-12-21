@@ -51,8 +51,7 @@ public sealed class TweakChoiceStore(string path)
             else OperationFiles.WriteBytes(path, kept.Bytes);
         }
         if (!kept.Folder)
-            try { if (!Directory.EnumerateFileSystemEntries(folder).Any()) FileLease.DeleteEmptyFolder(folder); }
-            catch (System.ComponentModel.Win32Exception error) { if (Directory.Exists(folder)) folderLeft = new IOException(error.Message, error); }
+            try { if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { if (Directory.Exists(folder)) folderLeft = error; }
         return true;
     }

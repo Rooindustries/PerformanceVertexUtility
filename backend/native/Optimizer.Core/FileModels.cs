@@ -60,6 +60,8 @@ public sealed class FileBackupEntry
     public required string Status { get; set; }
     public string? Error { get; set; }
     public string? RestoreStagingPath { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, FileIdentity>? RetainedStages { get; set; }
     public FileIdentity? RestoredIdentity { get; set; }
     public bool DirectoryMetadataRestored { get; set; }
 }

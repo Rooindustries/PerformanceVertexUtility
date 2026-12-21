@@ -65,11 +65,10 @@ static class OperationFileChecks
             var create = Failure(() => OperationFiles.Write(Path.Combine(refusing.FullName, "state.json"), original));
             check(create is UnauthorizedAccessException && !Directory.EnumerateFileSystemEntries(refusing.FullName).Any(),
                 "A write into a folder that refuses new files fails with access denied and leaves nothing there, got " + create?.GetType().Name);
+            var tagged = Path.Combine(root, "tagged");
+            File.WriteAllText(tagged + ".lock:extra", "new");
+            check(LockFailure(tagged) is null && !File.Exists(tagged + ".lock"), "A lock with a named stream opens and releases normally");
             var lockPath = Path.Combine(root, "claim");
-            File.WriteAllText(lockPath + ".lock:extra", "new");
-            check(LockFailure(lockPath) is UnauthorizedAccessException && File.ReadAllText(lockPath + ".lock:extra") == "new",
-                "A lock file with a stream is kept intact");
-            File.Delete(lockPath + ".lock:extra");
             using (var holder = OperationFiles.Lock(lockPath))
             {
                 NativeFiles.DeleteHandle(holder.SafeFileHandle);

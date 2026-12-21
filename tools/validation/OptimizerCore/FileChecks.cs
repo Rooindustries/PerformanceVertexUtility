@@ -63,10 +63,10 @@ static class FileChecks
             finished.VerificationCopies = new() { [copyId] = FileLease.IdentityOf(copy) };
             OperationFiles.Write(journalPath, finished);
             File.WriteAllBytes(copy + ":extra", originalStreams);
-            check(engine.Restore(journalPath).VerificationCopies?.ContainsKey(copyId) == true && Directory.Exists(copy) &&
-                File.ReadAllBytes(copy + ":extra").SequenceEqual(originalStreams), "Undo keeps a recorded verification folder with a new stream");
-            File.Delete(copy + ":extra");
-            check(engine.Restore(journalPath).VerificationCopies is null && !Directory.Exists(copy), "Undo retires the verification folder once the stream is removed");
+            check(engine.Restore(journalPath) is { Status: "restored", VerificationCopies: null } && Directory.Exists(copy) &&
+                File.ReadAllBytes(copy + ":extra").SequenceEqual(originalStreams), "Undo keeps a recorded verification folder with a new stream and finishes recovery");
+            check(engine.Restore(journalPath).VerificationCopies is null && File.ReadAllBytes(copy + ":extra").SequenceEqual(originalStreams),
+                "Repeated Undo leaves the verification folder and its stream in place");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);
@@ -359,15 +359,30 @@ static class FileChecks
                 try
                 {
                     var stopped = engine.Apply(review, hash, journal);
+                    if (cut == "stream")
+                    {
+                        var kept = engine.Restore(journal);
+                        var retained = kept.Entries.Single();
+                        check(stopped.Status == "needsReconciliation" && kept.Status == "restored" && retained.Status == "backedUp" &&
+                            retained.BackupPath == backup && retained.Error?.StartsWith(FileCleanupEngine.KeptAtRestore + backup) == true &&
+                            File.ReadAllBytes(backup + ":extra").SequenceEqual(originalStreams), "Undo keeps a backup with a new stream and finishes recovery");
+                    }
                     OperationFiles.WriteBytes(journal, checkpointBytes!);
                     var retry = engine.Apply(review, hash, journal);
                     var undo = engine.Restore(journal);
                     var blocked = OperationFiles.Read<FileCleanupJournal>(journal);
                     var recorded = blocked.Entries.Single();
+                    if (cut == "stream")
+                    {
+                        check(retry.Status == "applied" && undo.Status == "restored" && recorded.BackupPath != backup &&
+                            File.ReadAllText(target) == "reviewed" && File.ReadAllBytes(backup + ":extra").SequenceEqual(originalStreams),
+                            "Retry uses a fresh backup and Undo leaves the stream backup intact");
+                        continue;
+                    }
                     check(OperationFiles.Deserialize<FileCleanupJournal>(checkpointBytes!).SchemaVersion == (cut == "reserved" ? 1 : 2) && blocked.SchemaVersion == 2 &&
                         stopped.Status == "needsReconciliation" && retry.Status == "needsReconciliation" && undo.Status == "needsReconciliation" &&
                         backup is not null && recorded.BackupPath == backup && recorded.Error?.Contains(backup) == true && File.ReadAllText(target) == "reviewed" &&
-                        (cut == "held" ? held!.Length > 0 && File.Exists(backup) : cut == "stream" ? File.ReadAllBytes(backup + ":extra").SequenceEqual(originalStreams) : File.ReadAllText(backup) == "other"),
+                        (cut == "held" ? held!.Length > 0 && File.Exists(backup) : File.ReadAllText(backup) == "other"),
                         "Retry and undo keep the " + cut + " backup path and leave unrelated files alone");
                 }
                 finally { OperationFiles.Writing = null; held?.Dispose(); }
@@ -388,7 +403,6 @@ static class FileChecks
                     File.SetAttributes(target, flags);
                 }
                 else if (cut == "reserved") File.Move(backup!, backup + ".other");
-                else if (cut == "stream") File.Delete(backup + ":extra");
                 var settled = engine.Restore(journal);
                 check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single().BackupHash is null,
                     "Undo finishes retiring the " + cut + " backup once the path is clear");

@@ -21,6 +21,7 @@ static class InheritedPermissionChecks
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
 #if GOVERNOR_TEST_HOOKS
         foreach (var cut in new[] { "backup", "verification", "stage" }) InterruptedCreation(check, cut);
+        InterruptedCreation(check, "stage", stream: true);
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
         CheckCopy(check, hold: true, restore: true);
@@ -169,7 +170,7 @@ static class InheritedPermissionChecks
         else engine.Apply(review, OperationFiles.HashFile(review), journal);
     }
 
-    static void InterruptedCreation(Action<bool, string> check, string cut)
+    static void InterruptedCreation(Action<bool, string> check, string cut, bool stream = false)
     {
         var root = TestFixtures.InheritingRoot("interrupted-creation");
         try
@@ -194,6 +195,33 @@ static class InheritedPermissionChecks
                     Directory.Exists(FileCleanupEngine.VerificationPath(journal, copies.Single().Key)),
                 _ => saved.Entries.Any(item => item.BackupIdentity is null && File.Exists(item.BackupPath))
             };
+            if (stream)
+            {
+                var stage = entry.RestoreStagingPath!;
+                entry.RestoredIdentity = FileLease.IdentityOf(stage);
+                OperationFiles.Write(journal, saved);
+                File.WriteAllText(stage + ":extra", "outside");
+                OperationFiles.Written = path =>
+                {
+                    if (path == journal && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Any(item => item.RetainedStages is not null))
+                        throw new IOException("Interrupted after keeping the stage");
+                };
+                try { engine.Restore(journal); }
+                catch (IOException error) when (error.Message == "Interrupted after keeping the stage") { }
+                finally { OperationFiles.Written = null; }
+                var checkpoint = OperationFiles.Read<FileCleanupJournal>(journal);
+                var aside = Path.Combine(root, "kept");
+                File.Move(stage, aside);
+                File.WriteAllText(stage + ":extra", "other");
+                check(stopped.Exit == 73 && reserved && checkpoint.SchemaVersion == 2 && checkpoint.Entries.Any(item => item.RetainedStages is not null) &&
+                    engine.Restore(journal).Status == "needsReconciliation" && File.ReadAllText(stage + ":extra") == "other", "Undo refuses a different file at the retained staging name");
+                File.Delete(stage);
+                File.Move(aside, stage);
+                check(engine.Restore(journal) is { Status: "restored", SchemaVersion: 1 } && engine.Restore(journal).Status == "restored" &&
+                    File.ReadAllText(file) == "original" && File.ReadAllText(stage + ":extra") == "outside",
+                    "Undo keeps a nested staging file with a new stream and finishes restoring its parent after interruption");
+                return;
+            }
             var restored = engine.Restore(journal);
             check(stopped.Exit == 73 && reserved && restored.SchemaVersion == 1 && restored.Status == "restored" &&
                 Directory.GetFileSystemEntries(app).SequenceEqual([file]) && File.ReadAllText(file) == "original" &&
