@@ -225,7 +225,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                             if (entry.Status != "deleteIntent" || current.Identity != entry.Original.Identity || current.Attributes != entry.Original.Attributes)
                                 throw new InvalidDataException(kept);
                             entry.Status = "backedUp";
-                            entry.Error = kept;
+                            entry.Error = WithKept(entry, kept);
                             continue;
                         }
                         if (!entry.Original.Directory && (entry.RestoredIdentity is null || entry.RestoredIdentity == current.Identity)) entry.RestoreStagingPath = null;
@@ -236,7 +236,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         }
                     }
                     entry.Status = "restored";
-                    entry.Error = null;
+                    entry.Error = WithKept(entry);
                     Commit();
                     continue;
                 }
@@ -256,10 +256,16 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 }
                 else RestoreFile(entry, expectedParent, Commit);
                 entry.Status = "restored";
-                entry.Error = null;
+                entry.Error = WithKept(entry);
                 Commit();
             }
-            catch (Exception error) when (!saving) { entry.Error = Named(entry, NativeFiles.Pending(error) ? new InvalidDataException(StillHeld, error) : error); conflicts = true; Save(journalPath, journal); }
+            catch (Exception error) when (!saving)
+            {
+                var reason = NativeFiles.Pending(error) ? new InvalidDataException(StillHeld, error) : error;
+                entry.Error = WithKept(entry, Named(entry, reason));
+                conflicts = true;
+                Save(journalPath, journal);
+            }
         }
         foreach (var (path, entry) in parents)
             if (entry.Status == "backedUp" && emptied.Contains(path) && !entry.DirectoryMetadataRestored)
@@ -281,11 +287,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         !directory.Children().SequenceEqual(children.Select(child => child.Original.Path).Order(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
                     {
                         if (!untouched) throw new InvalidDataException("Directory contents changed during restoration; metadata was left unchanged.");
-                        entry.Error = KeptAtRestore + (changed?.Original.Path ?? path) + " was kept, and the folder metadata was left unchanged.";
+                        entry.Error = WithKept(entry, KeptAtRestore + (changed?.Original.Path ?? path) +
+                            " was kept, and the folder metadata was left unchanged.");
                         continue;
                     }
                     if (journal.Entries.Any(child => child.Original.Path != path && Within(child.Original.Path, path) &&
-                        !(untouched && child.Status == "backedUp") && (child.Status != "restored" || child.Error is not null)))
+                        !(untouched && child.Status == "backedUp") && !Restored(child)))
                         throw new InvalidDataException("A directory still has unresolved child data; its metadata was left unchanged.");
                     directory.RestoreMetadata(entry.Original);
                 }
@@ -295,14 +302,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     if (snapshot.Identity != directories[entry.Original.Path] || !entry.Original.SameRestorableData(snapshot)) throw new InvalidDataException("Restored directory metadata differs from the backup.");
                 }
                 entry.DirectoryMetadataRestored = true;
-                entry.Error = null;
+                entry.Error = WithKept(entry);
             }
-            catch (Exception error) { entry.Error = Named(entry, error); conflicts = true; }
+            catch (Exception error)
+            {
+                entry.Error = WithKept(entry, Named(entry, error));
+                conflicts = true;
+            }
         }
         journal.Status = conflicts ? "needsReconciliation" : "restored";
         Save(journalPath, journal);
         return journal;
     }
+
+    private static bool Restored(FileBackupEntry entry) =>
+        entry.Status == "restored" && entry.Error == WithKept(entry);
 
     private static string KeptBackup(string path) => KeptAtRestore + path + " was kept, and its backup stays for recovery.";
 
@@ -392,13 +406,15 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private static bool Preparing(IEnumerable<FileBackupEntry> entries) =>
         entries.All(entry => entry.Status is "pending" or "backedUp" or "retiring");
 
-    private static string KeptNotice(FileBackupEntry entry) => KeptAtRestore + entry.BackupPath + " was kept.";
+    private const string KeptBackupSuffix = " was kept.";
+    private static string KeptNotice(FileBackupEntry entry) => KeptAtRestore + entry.BackupPath + KeptBackupSuffix;
 
     internal static IEnumerable<string> KeptNotices(FileBackupEntry entry)
     {
         if (entry.Error is null) return [];
         var prefix = KeptAtRestore + Path.Combine(Path.GetDirectoryName(entry.BackupPath)!, "file-backup-");
-        return entry.Error.Split(Environment.NewLine).Where(line => line.StartsWith(prefix, StringComparison.Ordinal));
+        return entry.Error.Split(Environment.NewLine).Where(line =>
+            line.StartsWith(prefix, StringComparison.Ordinal) && line.EndsWith(KeptBackupSuffix, StringComparison.Ordinal));
     }
 
     private static string? WithKept(FileBackupEntry entry, string? error = null)
@@ -448,7 +464,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         if (entry.Status == "pending") throw new InvalidDataException(ChangedAfterReview + original.Path);
                         RequireBackup(entry);
                         entry.Status = "backedUp";
-                        entry.Error = restoring ? KeptBackup(original.Path) : WithKept(entry, ChangedAfterReview + original.Path);
+                        entry.Error = WithKept(entry, restoring ? KeptBackup(original.Path) : ChangedAfterReview + original.Path);
                         return restoring;
                     }
                 }
