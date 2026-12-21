@@ -187,7 +187,10 @@ public static class ControlPlanning
             if (observed.RestartPending) throw new InvalidDataException("Restart Windows before changing or restoring pending Windows features.");
             expected.Add(observed);
             left.AddRange(composed.LeftAsChanged ?? []);
-            if (asks && observed.NeedsRepair is not null || !ControlValues.Equal(observed.Value, composed.Desired) || observed.LostLease && (observed.Address.Kind is "timer-startup" or "download-blocker" || observed.Address.Kind == "timer" && claims is null)) changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
+            var settle = DownloadBlocker.Removed(observed) ? claims is null :
+                observed.LostLease && (observed.Address.Kind is "timer-startup" or "download-blocker" || observed.Address.Kind == "timer" && claims is null);
+            if (asks && observed.NeedsRepair is not null || !ControlValues.Equal(observed.Value, composed.Desired) || settle)
+                changes.Add(new(observed, composed.Desired, before.Concat(claims ?? []).All(claim => claim.Patch) ? before.Concat(claims ?? []).SelectMany(claim => claim.Desired.EnumerateObject().Select(property => property.Name)).Distinct(StringComparer.Ordinal).ToArray() : null));
             if (claims is not null) next.Add(Hold(new(original is null ? observed : original.Original with { Address = observed.Address }, composed.Applied ?? composed.Desired, composed.Restore), claims,
                 device => !observed.Value.TryGetProperty(device, out _) || moved.Contains(device)));
             else if (original is not null && changes.All(change => change.Before.Id != observed.Id))
@@ -358,7 +361,7 @@ public static class ControlExecution
                 try { current = store.Read(change.Before.Address); }
                 catch (TweakResourceChangedException) when (change.Fields is { Length: > 0 } && Devices(change) is not null) { unreachable.Add(change); continue; }
                 if (current.RestartPending) throw new InvalidDataException(WindowsFeatures.PendingRecovery(change, current));
-                if (current.Same(change.Before) && !current.LostLease) continue;
+                if (current.Same(change.Before) && (!current.LostLease || DownloadBlocker.Removed(current))) continue;
                 if (change.Fields is { Length: > 0 } written && Devices(change) is not null)
                 {
                     if (current.Id != change.Before.Id || current.Value.ValueKind != JsonValueKind.Object) throw new InvalidDataException("The control has a newer value or identity.");
@@ -401,7 +404,8 @@ public static class ControlExecution
                 else store.Write(current, change.Before.Value);
                 var restoredRead = store.Read(current.Address);
                 if (restoredRead.RestartPending) throw new InvalidDataException("Restart Windows to finish feature recovery, then check recovery again.");
-                if (!(change.Before.Address.Kind == "download-blocker" ? restoredRead.Id == change.Before.Id && restoredRead.Binding == change.Before.Binding && ControlValues.Equal(restoredRead.Value, change.Before.Value) && !restoredRead.LostLease : restoredRead.Same(change.Before)))
+                if (!(change.Before.Address.Kind == "download-blocker" ? restoredRead.Id == change.Before.Id && restoredRead.Binding == change.Before.Binding &&
+                    ControlValues.Equal(restoredRead.Value, change.Before.Value) && !restoredRead.LostLease && !DownloadBlocker.Removed(restoredRead) : restoredRead.Same(change.Before)))
                     throw new InvalidDataException("Restoration readback differs from the original.");
             }
             catch (Exception error) { failures.Add(change.Before.Address.Target + ": " + error.Message); }

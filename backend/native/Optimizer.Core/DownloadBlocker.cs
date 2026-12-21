@@ -71,21 +71,24 @@ public static class DownloadBlocker
     }
     private static bool Reserved(DownloadBlockerReceipt? receipt, TweakControlRead current) =>
         receipt is { CreatedDirectory: true, Phase: "creating" or "created" } && FileLease.ReservationPolicy(FileAccessControl.Descriptor(current.Value));
-    private static (bool Active, bool Removed) Ownership(DownloadBlockerReceipt? receipt, TweakControlRead? current, FileLease parent)
+    private static (bool Active, string? RemovedFolderId) Ownership(DownloadBlockerReceipt? receipt, TweakControlRead? current, FileLease parent)
     {
         if (receipt is null || receipt.Phase is "creating" or "retained") return default;
         if (receipt.Original is not { } original || receipt.Applied is not { } applied) throw new InvalidDataException("Download-folder ownership is incomplete.");
         if (current?.Id != original.Id)
         {
             var binding = original.Binding.Split(':');
-            if (parent.Gone(new(ulong.Parse(binding[0]), binding[1]))) return (false, true);
+            if (parent.Gone(new(ulong.Parse(binding[0]), binding[1]))) return (false, original.Id);
             throw new TweakResourceChangedException("The owned download folder is missing or was replaced.");
         }
         var active = ControlValues.Equal(current.Value, applied);
         if (!active && !ControlValues.Equal(current.Value, original.Value) && !Reserved(receipt, current)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
-        return (active, false);
+        return (active, null);
     }
     private static JsonElement Blocked(TweakControlRead policy) => policy.Expand(ControlValues.From(new { denyMask = 0x116 }));
+    private const string RemovedPrefix = "removed:";
+    internal static bool Removed(TweakControlRead read) => read.Address.Kind == "download-blocker" &&
+        read.EvidenceHash?.StartsWith(RemovedPrefix, StringComparison.Ordinal) == true;
     private static string Evidence(TweakControlRead? policy, uint attributes) =>
         OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { Policy = policy, Attributes = attributes }, OperationFiles.Json));
     private static bool OriginalFolder(TweakControlRead folder, uint attributes, TweakControlRead rollback)
@@ -100,17 +103,18 @@ public static class DownloadBlocker
         if (Evidence(folder with { Value = Blocked(folder) }, attributes) == evidence) return true;
         throw new TweakResourceChangedException("The original download-folder permissions could not be verified.");
     }
-    private static (TweakControlRead Read, bool Removed) Snapshot(ControlAddress address, string path, FileLease parent, DownloadBlockerReceipt? receipt,
+    private static TweakControlRead Snapshot(ControlAddress address, string path, FileLease parent, DownloadBlockerReceipt? receipt,
         (TweakControlRead? Policy, uint Attributes, bool Pending) current)
     {
         var parentId = parent.ReadPolicy().Identity;
         var (active, removed) = current.Pending ? default : Ownership(receipt, current.Policy, parent);
         var evidence = Evidence(current.Policy, current.Attributes);
         if (active && current.Policy is { } folder) evidence = folder.Id + ":" + current.Attributes + ":" + evidence;
-        return (new(address, "download-blocker:" + path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
+        else if (removed is not null) evidence = RemovedPrefix + removed + ":" + evidence;
+        return new(address, "download-blocker:" + path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
             receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(path),
-            LostLease: removed || !active && receipt?.Phase is "creating" or "created" or "restoring",
-            EvidenceHash: evidence), removed);
+            LostLease: removed is not null ? current.Attributes == 0 : !active && receipt?.Phase is "creating" or "created" or "restoring",
+            EvidenceHash: evidence);
     }
     public static TweakControlRead Read(ControlAddress address)
     {
@@ -118,7 +122,7 @@ public static class DownloadBlocker
         using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!);
         var receipt = Receipt(target.Receipt, target.Path);
         var removing = receipt is { Phase: "restoring", CreatedDirectory: true };
-        return Snapshot(address, target.Path, parent, receipt, Policy(target.Policy, target.Path, removing)).Read;
+        return Snapshot(address, target.Path, parent, receipt, Policy(target.Policy, target.Path, removing));
     }
     public static void Write(TweakControlRead before, JsonElement desired) => TryWrite(before, desired, rollback: null);
     private static bool BlockReservation(FileLease folder, FileLease parent, ControlAddress policy, string file, DownloadBlockerReceipt receipt)
@@ -151,7 +155,8 @@ public static class DownloadBlocker
             using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
             using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!);
             var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
-            var (now, removed) = Snapshot(before.Address, target.Path, parent, receipt, current);
+            var now = Snapshot(before.Address, target.Path, parent, receipt, current);
+            var removed = Removed(now);
             if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
             if (rollback is null && desired.GetBoolean() && receipt?.Phase == "creating" && current.Policy is not null)
                 throw new InvalidDataException("The folder exists without a confirmed creation receipt. Its contents and permissions were left intact.");

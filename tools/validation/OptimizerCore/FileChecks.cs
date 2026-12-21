@@ -201,7 +201,7 @@ static class FileChecks
                     var lost = store.Read(address);
                     var acl = reuse == "vacant" ? null : Permissions();
                     var remaining = ControlExecution.Rollback(unblock, 1, store);
-                    check(remaining.Length == 0 && lost.LostLease && store.Read(address).Unchanged(lost) && OperationFiles.HashFile(receipt) == hash &&
+                    check(remaining.Length == 0 && lost.LostLease == (reuse == "vacant") && store.Read(address).Unchanged(lost) && OperationFiles.HashFile(receipt) == hash &&
                         (acl is null || Permissions().SequenceEqual(acl)), $"Unblock recovery keeps the {phase} receipt and leaves the reused name alone: {reuse}");
                 }
                 RecoverUnblock("restoring");
@@ -223,6 +223,7 @@ static class FileChecks
                 ControlExecution.Apply(block, store, _ => { });
                 unblock = InterruptUnblock();
                 var activeHash = OperationFiles.HashFile(receipt);
+                var folderId = OperationFiles.Read<DownloadBlockerReceipt>(receipt).Original!.Id;
                 Directory.Move(downloads, downloads + ".moved");
                 var marker = Path.Combine(downloads, "other.txt");
                 if (reuse == "folder") { Directory.CreateDirectory(downloads); File.WriteAllText(marker, "other"); }
@@ -234,12 +235,44 @@ static class FileChecks
                 var lost = store.Read(address);
                 RecoverUnblock("active");
                 ControlExecution.Rollback(block, 1, store);
-                check(keptActive && lost.LostLease && !File.Exists(receipt) && store.Read(address).Unchanged(lost with { LostLease = false }) &&
+                var released = store.Read(address);
+                check(keptActive && !released.LostLease && !File.Exists(receipt) &&
+                    lost.Unchanged(released with { LostLease = reuse == "vacant", EvidenceHash = $"removed:{folderId}:{released.EvidenceHash}" }) &&
                     (reuse != "folder" || File.ReadAllText(marker) == "other") &&
                     (reuse != "file" || Permissions().SequenceEqual(permissions!) && File.ReadAllText(downloads) == "replacement"),
                     "Undo keeps a moved active download blocker until the original is deleted, then leaves the name alone: " + reuse);
                 if (reuse == "file") File.Delete(downloads);
                 if (reuse == "folder") Directory.Delete(downloads, true);
+                if (reuse != "file")
+                {
+                    var key = @"Software\RooIndustriesTweakTests\" + Guid.NewGuid().ToString("N");
+                    using var owned = OwnedRegistryKey.Create(Microsoft.Win32.Registry.CurrentUser, key);
+                    var profiles = new TweakEngine(new(1, "shared", [new("block", "Block", "Fixture", "Downloads", 10240, null, ["*"], "none",
+                        [new("on", "On", [], Controls: [new(address, ControlValues.From(true))])], [new("Roo Industries", "fixture", "Shared folder")])], []),
+                        new RegistryTweakStore(new("CurrentUser", "Registry64", key + @"\Recovery", "value", "State")));
+                    (TweakPlan Review, TweakApplyResult Result) Apply(string profile, params TweakSelection[] choices)
+                    {
+                        var review = profiles.Preview(profile, choices);
+                        var file = Path.Combine(reviews, review.OperationId + ".json");
+                        OperationFiles.Write(file, review);
+                        return (review, profiles.Apply(file, OperationFiles.HashFile(file)));
+                    }
+                    Apply("A", new TweakSelection("block", "on"));
+                    Apply("B", new TweakSelection("block", "on"));
+                    var shared = OperationFiles.HashFile(receipt);
+                    Directory.Delete(downloads);
+                    if (reuse == "folder") { Directory.CreateDirectory(downloads); File.WriteAllText(marker, "other"); }
+                    var acl = reuse == "folder" ? Permissions() : null;
+                    var flags = reuse == "folder" ? File.GetAttributes(downloads) : 0;
+                    bool Untouched() => acl is null ? NativeFiles.Probe(downloads) == NativeFiles.Presence.Missing :
+                        Permissions().SequenceEqual(acl) && File.GetAttributes(downloads) == flags && File.ReadAllText(marker) == "other";
+                    var (release, first) = Apply("A");
+                    check(!first.Changed && release.LeftAsChanged is ["block"] && first.State.Profiles is [{ Id: "B" }] &&
+                        first.State.Controls is [{ Applied.ValueKind: System.Text.Json.JsonValueKind.True }] && OperationFiles.HashFile(receipt) == shared && Untouched(),
+                        "Undo A leaves the shared download block changed and keeps B and its original receipt: " + reuse);
+                    check(!Apply("B").Result.Restorable && !File.Exists(receipt) && Untouched(), "Undo B retires only the shared download receipt: " + reuse);
+                    if (reuse == "folder") Directory.Delete(downloads, true);
+                }
                 if (reuse == "vacant") continue;
 
                 ControlExecution.Apply(plan, store, _ => { });
