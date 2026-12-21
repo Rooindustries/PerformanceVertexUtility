@@ -24,7 +24,6 @@ function Test-Claimable([string]$Path,[string]$Saved){
     $now=Get-RooIndustriesItemIdentity $Path
     if($Saved -and $Saved -cne $now){return $false}
     if($now -and $now -cin @(Read-Entry 'made')){return $true}
-    if(-not $Recover){return $false}
     $absent=@(Read-Entry 'absent')
     $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and ($opened=@(Read-Entry 'opened')[0]) -and $made -le [DateTime]::Parse($opened,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10) -and (Test-Path -LiteralPath ($proof=Join-Path $Path ('wide-temp-check-'+$Id+'.made')) -PathType Leaf) -and [IO.File]::ReadAllText($proof) -ceq $Id
 }
@@ -53,7 +52,7 @@ function Save-Made([string]$Made){Save-Entry 'made' (@(Read-Entry 'made')+$Made)
 function New-Level([string]$Path,[string]$Sddl){if(Get-RooIndustriesItemIdentity $Path){throw ($Path+' already exists, so the check did not adopt it.')};if(-not(Get-RooIndustriesItemIdentity (Split-Path $Path))){New-Level (Split-Path $Path) $Sddl};$security=[Security.AccessControl.DirectorySecurity]::new();$security.SetSecurityDescriptorSddlForm($Sddl);Save-Made ([RooIndustriesOwnedItem]::Create($Path,$security.GetSecurityDescriptorBinaryForm()))}
 function New-File([string]$Path){$file=[IO.File]::Open($Path,'CreateNew');try{$file.Write([Text.Encoding]::ASCII.GetBytes($id),0,$id.Length)}finally{$file.Dispose()};Save-Made (Get-RooIndustriesItemIdentity $Path)}
 function New-Junction([string]$Path,[string]$Target){$null=cmd /c mklink /J $Path $Target;if($LASTEXITCODE -ne 0){throw ('mklink could not link '+$Path+' to '+$Target)};Save-Made (Get-RooIndustriesItemIdentity $Path)}
-function New-Proven([string]$Run){foreach($folder in $sharedRoot,$shared){try{Save-Made (New-RooIndustriesOwnedFolder $folder 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')}catch{if($_.Exception.GetBaseException().NativeErrorCode -ne 183){throw};return};[IO.File]::WriteAllText((Join-Path $folder ('wide-temp-check-'+$Run+'.made')),$Run)}}
+function New-Proven([string]$Run){foreach($folder in $sharedRoot,$shared){try{$made=New-RooIndustriesOwnedFolder $folder 'O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'}catch{if($_.Exception.GetBaseException().NativeErrorCode -ne 183){throw};return};[IO.File]::WriteAllText((Join-Path $folder ('wide-temp-check-'+$Run+'.made')),$Run);Save-Made $made}}
 function Test-SameFolder([string]$A,[string]$B){$fso=New-Object -ComObject Scripting.FileSystemObject;try{$fso.GetFolder($A).ShortPath -eq $fso.GetFolder($B).ShortPath}catch{$false}}
 function Set-Owner([string]$Path,[string]$Sid){$null=icacls $Path /setowner ('*'+$Sid);if($LASTEXITCODE -ne 0){throw 'icacls could not give '+$Path+' to '+$Sid}}
 function Remove-Unfollowed([string]$Path){
@@ -410,12 +409,13 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     }
     Check (@($swaps).Count -eq 2 -and -not @($swaps|Where-Object {-not $_.held}).Count) 'The check keeps and names a shared temp folder, or a RooIndustriesOptimizationSuite folder, that an administrator swapped in during an open step after the run recorded it' (@($swaps|ForEach-Object {$_.text}) -join ' ')
     Clear-Shared
+    $adminMade=@()
     Save-Claimed -Open
-    try{$null=New-RooIndustriesOwnedFolder $sharedRoot $adminOnly;$null=New-RooIndustriesOwnedFolder $shared $adminOnly;[IO.File]::WriteAllText((Join-Path $shared 'keep.txt'),$id)}finally{Save-Claimed}
-    $text=try{Clear-Shared;'it removed '+$shared}catch{$_.Exception.Message}
-    Check ($text.Contains($sharedRoot+' is not a folder this run recorded or made') -and (Test-Path -LiteralPath (Join-Path $shared 'keep.txt') -PathType Leaf)) 'The check keeps and names shared folders an administrator made while its step was open, though their owner is trusted' $text
-    foreach($folder in $sharedRoot,$shared){Save-Made (Get-RooIndustriesItemIdentity $folder)}
-    Save-Claimed -Open;Save-Claimed;Clear-Shared
+    try{
+        try{$adminMade+=New-RooIndustriesOwnedFolder $sharedRoot $adminOnly;$adminMade+=New-RooIndustriesOwnedFolder $shared $adminOnly;[IO.File]::WriteAllText((Join-Path $shared 'keep.txt'),$id)}finally{Save-Claimed}
+        $text=try{Clear-Shared;'it removed '+$shared}catch{$_.Exception.Message}
+        Check ($text.Contains($sharedRoot+' is not a folder this run recorded or made') -and (Test-Path -LiteralPath (Join-Path $shared 'keep.txt') -PathType Leaf)) 'The check keeps and names shared folders an administrator made while its step was open, though their owner is trusted' $text
+    }finally{foreach($folder in $adminMade){Save-Made $folder};Save-Claimed -Open;Save-Claimed;Clear-Shared}
     function Invoke-Recovery([string]$When){
         $base=Join-Path $fixture ('recover-'+$When)
         $madeRoot=Join-Path $base 'RooIndustriesOptimizationSuite';$madeTemp=Join-Path $madeRoot 'temp';$madeJournal=Join-Path $base 'journal'
