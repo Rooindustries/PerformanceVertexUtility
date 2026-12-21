@@ -394,7 +394,11 @@ public static class ControlExecution
                 }
                 if (current.Id != change.Before.Id || current.Binding != change.Before.Binding || !KnownIntermediate(current.Value, change.Before.Value, change.After))
                     throw new InvalidDataException("The control has a newer value or identity.");
-                store.Write(current, change.Before.Value);
+                if (store is WindowsControlStore && change.Before.Address.Kind == "download-blocker")
+                {
+                    if (!DownloadBlocker.TryWrite(current, change.Before.Value, rollback: true)) continue;
+                }
+                else store.Write(current, change.Before.Value);
                 var restoredRead = store.Read(current.Address);
                 if (restoredRead.RestartPending) throw new InvalidDataException("Restart Windows to finish feature recovery, then check recovery again.");
                 if (!(change.Before.Address.Kind == "download-blocker" ? restoredRead.Id == change.Before.Id && restoredRead.Binding == change.Before.Binding && ControlValues.Equal(restoredRead.Value, change.Before.Value) && !restoredRead.LostLease : restoredRead.Same(change.Before)))

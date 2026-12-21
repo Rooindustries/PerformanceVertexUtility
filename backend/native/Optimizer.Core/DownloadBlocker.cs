@@ -83,20 +83,26 @@ public static class DownloadBlocker
         if (!active && !ControlValues.Equal(current.Value, original.Value)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
         return (active, false);
     }
+    private static (TweakControlRead Read, bool Removed) Snapshot(ControlAddress address, string path, FileLease parent, DownloadBlockerReceipt? receipt,
+        (TweakControlRead? Policy, uint Attributes, bool Pending) current)
+    {
+        var parentId = parent.ReadPolicy().Identity;
+        var (active, removed) = current.Pending ? default : Ownership(receipt, current.Policy, parent);
+        return (new(address, "download-blocker:" + path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
+            receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(path),
+            LostLease: removed || !active && receipt?.Phase is "creating" or "created" or "restoring",
+            EvidenceHash: OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { current.Policy, current.Attributes }, OperationFiles.Json))), removed);
+    }
     public static TweakControlRead Read(ControlAddress address)
     {
         var target = Target(address); using var privileges = PrivilegeScope.FilePolicy();
-        using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!); var parentId = parent.ReadPolicy().Identity;
+        using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!);
         var receipt = Receipt(target.Receipt, target.Path);
         var removing = receipt is { Phase: "restoring", CreatedDirectory: true };
-        var current = Policy(target.Policy, target.Path, removing);
-        var (active, removed) = current.Pending ? default : Ownership(receipt, current.Policy, parent);
-        return new(address, "download-blocker:" + target.Path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
-            receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(target.Path),
-            LostLease: removed || !active && receipt?.Phase is "creating" or "created" or "restoring",
-            EvidenceHash: OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { current.Policy, current.Attributes }, OperationFiles.Json)));
+        return Snapshot(address, target.Path, parent, receipt, Policy(target.Policy, target.Path, removing)).Read;
     }
-    public static void Write(TweakControlRead before, JsonElement desired)
+    public static void Write(TweakControlRead before, JsonElement desired) => TryWrite(before, desired, rollback: false);
+    internal static bool TryWrite(TweakControlRead before, JsonElement desired, bool rollback)
     {
         var unwritten = true;
         try
@@ -110,10 +116,10 @@ public static class DownloadBlocker
             Directory.CreateDirectory(Path.GetDirectoryName(target.Receipt)!);
             using var guard = OperationFiles.Lock(target.Receipt); using var privileges = PrivilegeScope.FilePolicy();
             using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!);
-            var now = Read(before.Address);
-            if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
             var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
-            var removed = Ownership(receipt, current.Policy, parent).Removed;
+            var (now, removed) = Snapshot(before.Address, target.Path, parent, receipt, current);
+            if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
+            if (removed && rollback && desired.GetBoolean()) return false;
             unwritten = false;
             if (removed)
             {
@@ -139,15 +145,15 @@ public static class DownloadBlocker
                         OperationFiles.Write(target.Receipt, receipt);
                         created.SetDacl(Convert.FromBase64String(applied.GetProperty("dacl").GetString()!));
                         if (!ControlValues.Equal(FileAccessControl.Snapshot(target.Policy, created).Value, applied)) throw new IOException("Created folder permission readback differs.");
-                        OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
+                        OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return true;
                     }
                 }
                 if (receipt.Original is null || receipt.Applied is null || current.Policy?.Id != receipt.Original.Id) throw ControlExecution.Refused(new InvalidDataException("The folder's original permissions are unavailable."));
                 if (!ControlValues.Equal(current.Policy.Value, receipt.Applied.Value)) FileAccessControl.Write(current.Policy, receipt.Applied.Value);
-                OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return;
+                OperationFiles.Write(target.Receipt, receipt with { Phase = "active" }); return true;
             }
-            if (receipt is null || receipt.Phase == "retained") return;
-            if (receipt.Phase == "creating") { OperationFiles.Retire(target.Receipt); return; }
+            if (receipt is null || receipt.Phase == "retained") return true;
+            if (receipt.Phase == "creating") { OperationFiles.Retire(target.Receipt); return true; }
             if (receipt.Original is null || current.Policy?.Id != receipt.Original.Id) throw ControlExecution.Refused(new InvalidDataException("The original folder identity is unavailable for restoration."));
             OperationFiles.Write(target.Receipt, receipt with { Phase = "restoring" });
             if (!ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) FileAccessControl.Write(current.Policy, receipt.Original.Value);
@@ -157,12 +163,13 @@ public static class DownloadBlocker
                 if (!FileAccessControl.Snapshot(target.Policy, folder).Same(receipt.Original)) throw new InvalidDataException("The folder changed before cleanup.");
                 if (folder.ReadPolicy().Attributes != receipt.Attributes || folder.Children().Length != 0)
                 {
-                    OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return;
+                    OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return true;
                 }
                 try { FileCleanupEngine.DeleteAndVerify(folder); }
-                catch (Win32Exception error) when (error.NativeErrorCode == 145) { OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return; }
+                catch (Win32Exception error) when (error.NativeErrorCode == 145) { OperationFiles.Write(target.Receipt, receipt with { Phase = "retained" }); return true; }
             }
             OperationFiles.Retire(target.Receipt);
+            return true;
         }
         catch (Exception error) when (unwritten) { error.Data[ControlExecution.Unwritten] = true; throw; }
     }

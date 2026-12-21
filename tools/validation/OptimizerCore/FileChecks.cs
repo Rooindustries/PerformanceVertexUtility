@@ -146,9 +146,19 @@ static class FileChecks
             Directory.Move(downloads + ".moved", downloads);
             ControlExecution.Rollback(plan, 1, store);
 
-            foreach (var reuse in new[] { "vacant", "file", "folder" })
+            ControlPlan InterruptUnblock()
+            {
+                var on = store.Read(address);
+                var off = new ControlPlan([on], [new(on, before.Value)], []);
+                var attempted = 0;
+                try { ControlExecution.Apply(off, store, count => { attempted = count; throw new OperationCanceledException(); }); }
+                catch (OperationCanceledException) when (attempted == 1) { return off; }
+                throw new InvalidOperationException("The unblock attempt was not saved.");
+            }
+            foreach (var reuse in new[] { "folder", "file", "vacant" })
             {
                 ControlExecution.Apply(plan, store, _ => { });
+                var unblock = InterruptUnblock();
                 var pending = false;
                 using (NativeFiles.OpenEntry(downloads, false))
                 {
@@ -172,6 +182,16 @@ static class FileChecks
                     new DirectoryInfo(downloads).GetAccessControl().GetSecurityDescriptorBinaryForm();
                 var permissions = reuse == "vacant" ? null : Permissions();
                 var attributes = reuse == "vacant" ? 0 : File.GetAttributes(downloads);
+                void RecoverUnblock(string phase)
+                {
+                    var hash = OperationFiles.HashFile(receipt);
+                    var lost = store.Read(address);
+                    var acl = reuse == "vacant" ? null : Permissions();
+                    var remaining = ControlExecution.Rollback(unblock, 1, store);
+                    check(remaining.Length == 0 && lost.LostLease && store.Read(address).Unchanged(lost) && OperationFiles.HashFile(receipt) == hash &&
+                        (acl is null || Permissions().SequenceEqual(acl)), $"Unblock recovery keeps the {phase} receipt and leaves the reused name alone: {reuse}");
+                }
+                RecoverUnblock("restoring");
                 ControlExecution.Rollback(plan, 1, store);
                 var after = store.Read(address);
                 if (reuse == "file")
@@ -188,20 +208,25 @@ static class FileChecks
                 var ready = store.Read(address);
                 var block = new ControlPlan([ready], [new(ready, ControlValues.From(true))], []);
                 ControlExecution.Apply(block, store, _ => { });
+                unblock = InterruptUnblock();
                 var activeHash = OperationFiles.HashFile(receipt);
                 Directory.Move(downloads, downloads + ".moved");
-                if (reuse == "folder") Directory.CreateDirectory(downloads);
+                var marker = Path.Combine(downloads, "other.txt");
+                if (reuse == "folder") { Directory.CreateDirectory(downloads); File.WriteAllText(marker, "other"); }
                 if (reuse == "file") File.Move(downloads + ".file", downloads);
                 var keptActive = false;
                 try { ControlExecution.Rollback(block, 1, store); }
                 catch (InvalidOperationException error) when (error.Message.Contains("missing or was replaced")) { keptActive = OperationFiles.HashFile(receipt) == activeHash; }
                 Directory.Delete(downloads + ".moved");
                 var lost = store.Read(address);
+                RecoverUnblock("active");
                 ControlExecution.Rollback(block, 1, store);
                 check(keptActive && lost.LostLease && !File.Exists(receipt) && store.Read(address).Unchanged(lost with { LostLease = false }) &&
+                    (reuse != "folder" || File.ReadAllText(marker) == "other") &&
                     (reuse != "file" || Permissions().SequenceEqual(permissions!) && File.ReadAllText(downloads) == "replacement"),
                     "Undo keeps a moved active download blocker until the original is deleted, then leaves the name alone: " + reuse);
                 if (reuse == "file") File.Delete(downloads);
+                if (reuse == "folder") Directory.Delete(downloads, true);
             }
 
             foreach (var cut in new[] { "held", "reserved", "replaced" })
