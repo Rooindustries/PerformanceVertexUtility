@@ -88,7 +88,7 @@ def executed(root, folder):
     for path in sorted(Path(folder).glob('**/summary.json')):
         summary = json.loads(path.read_text(encoding='utf-8-sig'))
         index = summary['shardIndex']
-        records = [test for test in summary['tests'] if test['test'] != GOVERNOR]
+        records = [test for test in summary['tests'] if test['test'] != GOVERNOR and test['stdout'] is not None]
         if shards and records:
             seconds = sum(test['seconds'] for test in records)
             print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')
