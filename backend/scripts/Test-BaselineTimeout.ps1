@@ -156,6 +156,7 @@ $order = Split-Path $PSScriptRoot -Leaf
 $left = Join-Path $PSScriptRoot 'left'
 if ($Recover) {
     [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'recovered'), 'x')
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'recoveryStarted'), [DateTime]::UtcNow.Ticks)
     if ($env:ROO_INDUSTRIES_DEADLINE_RECORDS -or $env:ROO_INDUSTRIES_DEADLINE_SIGNAL) { 'FAIL recovery got the job deadline'; exit 1 }
     if ($order -eq 'Recover') { [IO.Directory]::Delete($left); return }
     'FAIL recovery kept left'
@@ -335,6 +336,7 @@ function Invoke-Suite([string]$Order) {
         if ($Order -in 'RecoverFails','RecoverLate') {
             if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $false -or $summary.failedCount -ne 1 -or $clock.Elapsed.TotalSeconds -gt 80 -or
                 [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: failed' -or
+                ($Order -eq 'RecoverLate' -and ([DateTime]::UtcNow.Ticks - [long][IO.File]::ReadAllText((Join-Path $ResultsRoot 'recoveryStarted'))) / 1e7 -gt 25) -or
                 ($Order -eq 'RecoverFails' -and $console -notmatch '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL recovery kept left\n::\1::$')) {
                 throw "$Order did not report its failed recovery within the job deadline: $console $testNotes"
             }

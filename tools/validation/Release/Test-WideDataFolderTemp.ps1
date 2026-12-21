@@ -23,8 +23,8 @@ function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.
 function Test-Claimable([string]$Path,[string]$Saved){
     $now=Get-RooIndustriesItemIdentity $Path
     if($Saved -and $Saved -cne $now){return $false}
-    if(-not $Recover){return Test-RooIndustriesTrustedOwner $Path}
     if($now -and $now -cin @(Read-Entry 'made')){return $true}
+    if(-not $Recover){return $false}
     $absent=@(Read-Entry 'absent')
     $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and ($opened=@(Read-Entry 'opened')[0]) -and $made -le [DateTime]::Parse($opened,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10) -and (Test-Path -LiteralPath ($proof=Join-Path $Path ('wide-temp-check-'+$Id+'.made')) -PathType Leaf) -and [IO.File]::ReadAllText($proof) -ceq $Id
 }
@@ -164,7 +164,7 @@ if($Recover){
     $entry=@(Read-Entry 'claimed');if($entry.Count -and $entry[0]){$shared=$entry[0];$sharedRoot=Split-Path $shared;$claimed=$true}
     $entry=@(Read-Entry 'fixture')
     if($entry.Count){$fixture=$entry[0];if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id,[StringComparison]::Ordinal)){throw ((Join-Path $Journal 'fixture')+' does not name this run''s data folder, so the check changed nothing.')}}
-    $entry=@(Read-Entry 'runner')
+    $entry=@(if(Test-Path -LiteralPath (Join-Path $Journal 'runner') -PathType Leaf){[IO.File]::ReadAllText((Join-Path $Journal 'runner')) -split "`n"})
     if($entry.Count){if($entry.Count -ne 2 -or -not $entry[0] -or $entry[1] -cne $Id){throw ((Join-Path $Journal 'runner')+' does not name this run''s runner folder, so the check changed nothing.')};$work=$entry[0]}
     Remove-Run
     if(@($rows|Where-Object {-not $_.passed}).Count){exit 1}
@@ -380,9 +380,9 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         Clear-Shared
         Save-Claimed -Open
         try{& $level.prepare}finally{Save-Claimed}
-        $proven=-not @(@(Read-Entry 'claimed')[1,3]|Where-Object {$_ -and $_ -cnotin @(Read-Entry 'made')}).Count
         $raw=if($level.raw){[bool](& $level.raw)}else{$true}
         $run=Invoke-Launchers
+        $proven=-not @(@((Get-RooIndustriesItemIdentity $sharedRoot),$(if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}))|Where-Object {$_ -and $_ -cnotin @(Read-Entry 'made')}).Count
         $ps=Verdict $run.ps;$cs=Verdict $run.cs
         $kept=if($level.after){[bool](& $level.after)}else{$true}
         Check ($proven -and $raw -and $ps -eq $level.expect -and $cs -eq $level.expect -and $kept) ('Both launchers have '+$level.expect+' '+$level.name+$(if($level.expect -eq 'refused'){', and leave it as it was'})+', and the check records that it made that fixture, so recovery can remove it') ('ps='+$ps+' cs='+$cs+' fixtureHeld='+$raw+' left='+$kept+' madeRecorded='+$proven+' '+$run.text)
@@ -409,6 +409,13 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         }finally{foreach($left in $copy,$swap){if($copyId -and (Get-RooIndustriesItemIdentity $left) -ceq $copyId){Remove-Unfollowed $left}};Clear-Shared}
     }
     Check (@($swaps).Count -eq 2 -and -not @($swaps|Where-Object {-not $_.held}).Count) 'The check keeps and names a shared temp folder, or a RooIndustriesOptimizationSuite folder, that an administrator swapped in during an open step after the run recorded it' (@($swaps|ForEach-Object {$_.text}) -join ' ')
+    Clear-Shared
+    Save-Claimed -Open
+    try{$null=New-RooIndustriesOwnedFolder $sharedRoot $adminOnly;$null=New-RooIndustriesOwnedFolder $shared $adminOnly;[IO.File]::WriteAllText((Join-Path $shared 'keep.txt'),$id)}finally{Save-Claimed}
+    $text=try{Clear-Shared;'it removed '+$shared}catch{$_.Exception.Message}
+    Check ($text.Contains($sharedRoot+' is not a folder this run recorded or made') -and (Test-Path -LiteralPath (Join-Path $shared 'keep.txt') -PathType Leaf)) 'The check keeps and names shared folders an administrator made while its step was open, though their owner is trusted' $text
+    foreach($folder in $sharedRoot,$shared){Save-Made (Get-RooIndustriesItemIdentity $folder)}
+    Save-Claimed -Open;Save-Claimed;Clear-Shared
     function Invoke-Recovery([string]$When){
         $base=Join-Path $fixture ('recover-'+$When)
         $madeRoot=Join-Path $base 'RooIndustriesOptimizationSuite';$madeTemp=Join-Path $madeRoot 'temp';$madeJournal=Join-Path $base 'journal'
@@ -423,6 +430,7 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         if($When -ceq 'late'){$opened=$at.AddMinutes(-10).AddTicks(-1);$at=$at.AddMinutes(-11)}else{$opened=$at}
         Save-RooIndustriesFile (Join-Path $madeJournal 'opened') ($opened.ToString('o'))
         if($When -cne 'unrecorded'){Save-RooIndustriesFile (Join-Path $madeJournal 'absent') ($madeRoot+"`n"+$madeId+"`n"+$(if($When -ceq 'before'){$at.AddTicks(1)}else{$at}).ToString('o'))}
+        if($When -ceq 'pending'){[IO.File]::WriteAllText((Join-Path $madeJournal 'runner.next'),'')}
         $identities=(Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp)
         $helper=if($When -ceq 'after'){$runner=Join-Path $base 'runner';Save-RooIndustriesFile (Join-Path $madeJournal 'runner') ($runner+"`n"+$madeId);Start-Process (Join-Path $PSHOME 'powershell.exe') ('-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 300 #'+$runner+'"') -WindowStyle Hidden -PassThru}
         try{
@@ -432,8 +440,8 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         }finally{if($helper){if(-not $helper.HasExited){$helper.Kill()};$helper.Dispose()}}
         @{exit=($exits|Measure-Object -Minimum).Minimum;text=$text;stopped=$stopped;gone=-not(Test-Path -LiteralPath $madeRoot) -and -not(Test-Path -LiteralPath (Join-Path $madeJournal 'claimed'));kept=$identities -ceq (Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp) -and (Test-Path -LiteralPath (Join-Path $madeJournal 'claimed')) -and $text.Contains($(if($When -ceq 'extra'){$madeRoot+' holds extra.txt, which this run did not make'}else{$(if($When -cin 'replacedTemp','copiedTemp'){$madeTemp}else{$madeRoot})+' is not a folder this run recorded or made'}))}
     }
-    $adopted=@((Invoke-Recovery 'after'),(Invoke-Recovery 'closed'),(Invoke-Recovery 'made'))
-    Check (-not @($adopted|Where-Object {$_.exit -ne 0 -or -not $_.gone}).Count) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent, the folders were made after it started and they hold the proof the run wrote when it made them, also when the run recorded them and stopped after its step closed, and removes fixtures the run recorded making, though standard users own them and they hold no proof' (@($adopted|ForEach-Object {$_.text}) -join ' ')
+    $adopted=@((Invoke-Recovery 'after'),(Invoke-Recovery 'closed'),(Invoke-Recovery 'made'),(Invoke-Recovery 'pending'))
+    Check (-not @($adopted|Where-Object {$_.exit -ne 0 -or -not $_.gone}).Count) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent, the folders were made after it started and they hold the proof the run wrote when it made them, also when the run recorded them and stopped after its step closed, and removes fixtures the run recorded making, though standard users own them and they hold no proof, and is not blocked by a runner record the stopped run never finished writing' (@($adopted|ForEach-Object {$_.text}) -join ' ')
     Check $adopted[0].stopped 'Recovery stops a helper still running from the runner folder the stopped run recorded, though recovery writes its results elsewhere' $adopted[0].text
     $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'late'),(Invoke-Recovery 'unrecorded'),(Invoke-Recovery 'unproven'),(Invoke-Recovery 'replacedTemp'),(Invoke-Recovery 'copiedTemp'),(Invoke-Recovery 'foreign'),(Invoke-Recovery 'partial'),(Invoke-Recovery 'owner'),(Invoke-Recovery 'extra'),(Invoke-Recovery 'recorded'))
     Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened (on two passes), one the run never recorded absent, one made in time with no proof from the run, with that proof missing from its temp folder, one whose recorded temp folder was swapped for a copy holding that proof, or with a proof naming another run or only part of its id, one standard users own, one holding an item the run did not make, and one a closed step recorded without that proof' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
