@@ -235,9 +235,8 @@ foreach ($test in $testScripts) {
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
     $recordName = $test.BaseName + '.' + $invocation + '.deadline'
     $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
-    $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover')
     $graceSeconds = if ($test.Name -eq 'Test-ProcessPolicyWorker.ps1') { 210 } else { 30 }
-    $cleanupSeconds = 350 + $graceSeconds + $(if ($canRecover) { 340 } else { 0 })
+    $cleanupSeconds = 350 + $graceSeconds
     $timeoutSeconds = [int][math]::Min($(if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }), [math]::Floor((Get-BaselineRemainingMilliseconds $finish) / 1000) - $cleanupSeconds)
     if ($timeoutSeconds -le 0) {
         Write-Host "TIMEOUT $($test.Name) not started: the job times out before it, its cleanup ($($cleanupSeconds)s) and the summary could finish"
@@ -300,7 +299,7 @@ foreach ($test in $testScripts) {
     $watch.Stop()
     $recovered = $null
     $recoveryOutput = ''
-    if ($timedOut -and $canRecover) {
+    if ($timedOut -and (Get-Command $test.FullName).Parameters.ContainsKey('Recover')) {
         $recovered = $false
         try {
             $recoverStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments ($arguments + '-Recover')))
