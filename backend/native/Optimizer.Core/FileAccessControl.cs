@@ -35,11 +35,17 @@ public static class FileAccessControl
     internal static TweakControlRead Snapshot(ControlAddress address, FileLease lease)
     {
         var state = lease.ReadPolicy();
-        var descriptor = new RawSecurityDescriptor(state.Security, 0);
-        if (descriptor.DiscretionaryAcl is null || descriptor.Owner is null || descriptor.Group is null) throw new InvalidDataException("A complete, non-null file DACL is required.");
         return new(address, "file-acl:" + state.Identity.Volume + ":" + state.Identity.Id, state.Identity.Volume + ":" + state.Identity.Id + ":" + state.CreationTime,
-            ControlValues.From(new { owner = descriptor.Owner.Value, group = descriptor.Group.Value, flags = (int)descriptor.ControlFlags, dacl = Convert.ToBase64String(Bytes(descriptor.DiscretionaryAcl)) }));
+            Permissions(new RawSecurityDescriptor(state.Security, 0)));
     }
+    internal static JsonElement Permissions(RawSecurityDescriptor descriptor)
+    {
+        if (descriptor.DiscretionaryAcl is null || descriptor.Owner is null || descriptor.Group is null) throw new InvalidDataException("A complete, non-null file DACL is required.");
+        return ControlValues.From(new { owner = descriptor.Owner.Value, group = descriptor.Group.Value, flags = (int)descriptor.ControlFlags, dacl = Convert.ToBase64String(Bytes(descriptor.DiscretionaryAcl)) });
+    }
+    internal static RawSecurityDescriptor Descriptor(JsonElement policy) => new((ControlFlags)policy.GetProperty("flags").GetInt32(),
+        new SecurityIdentifier(policy.GetProperty("owner").GetString()!), new SecurityIdentifier(policy.GetProperty("group").GetString()!), null,
+        new RawAcl(Convert.FromBase64String(policy.GetProperty("dacl").GetString()!), 0));
     public static TweakControlRead Read(ControlAddress address)
     {
         var path = Target(address);

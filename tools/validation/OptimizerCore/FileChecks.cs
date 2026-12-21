@@ -251,24 +251,52 @@ static class FileChecks
                 if (reuse == "folder") Directory.Delete(downloads);
             }
 
-            foreach (var cut in new[] { "created", "active", "creating" })
+            TweakControlRead FolderPolicy()
+            {
+                using var folder = FileLease.OpenPolicy(downloads);
+                return FileAccessControl.Snapshot(new("file-acl", address.Target, "permissions"), folder);
+            }
+            Directory.CreateDirectory(downloads);
+            var inherited = FolderPolicy().Value;
+            Directory.Delete(downloads);
+            foreach (var cut in new[] { "before created", "created", "active", "creating", "changed time", "foreign", "cancel reservation", "cancel created" })
             {
                 ControlExecution.Apply(plan, store, _ => { });
                 var unblock = Unblock();
                 ControlExecution.Apply(unblock, store, _ => { });
+                var phase = cut switch { "foreign" or "creating" => "creating", "active" => "active", _ => "created" };
                 void Stop(string _) => throw new IOException("Interrupted download folder recovery");
                 OperationFiles.Writing = (path, bytes) =>
                 {
-                    if (path != receipt || OperationFiles.Deserialize<DownloadBlockerReceipt>(bytes).Phase != cut) return;
-                    if (cut == "active") Stop(path);
+                    if (path != receipt || OperationFiles.Deserialize<DownloadBlockerReceipt>(bytes).Phase != phase) return;
+                    if (cut is "active" or "before created" or "cancel reservation") Stop(path);
                     else OperationFiles.Written = Stop;
                 };
                 try { ControlExecution.Rollback(unblock, 1, store); throw new InvalidDataException("Missed interruption at " + cut); }
                 catch (InvalidOperationException error) when (error.Message.Contains("Interrupted download folder recovery")) { }
                 finally { OperationFiles.Writing = null; OperationFiles.Written = null; }
+                if (cut is "cancel reservation" or "cancel created")
+                {
+                    ControlExecution.Rollback(plan, 1, store);
+                    check(!Directory.Exists(downloads) && !File.Exists(receipt), "Undo removes the protected download folder after " + cut);
+                    continue;
+                }
+                if (cut == "foreign")
+                {
+                    Directory.CreateDirectory(downloads);
+                    var other = FolderPolicy();
+                    check(ControlExecution.Rollback(unblock, 1, store).Length == 0 && FolderPolicy().Same(other),
+                        "Recovery leaves a foreign folder that appeared after the creation intent untouched");
+                    ControlExecution.Rollback(plan, 1, store);
+                    check(!File.Exists(receipt) && FolderPolicy().Same(other), "Undo leaves the foreign download folder untouched");
+                    Directory.Delete(downloads);
+                    continue;
+                }
+                if (cut == "changed time") Directory.SetCreationTimeUtc(downloads, DateTime.UtcNow.AddDays(-1));
                 ControlExecution.Rollback(unblock, 1, store);
                 var recovered = store.Read(address);
-                check(recovered.Value.GetBoolean() && !recovered.LostLease && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "active",
+                var finishedBlock = OperationFiles.Read<DownloadBlockerReceipt>(receipt);
+                check(recovered.Value.GetBoolean() && !recovered.LostLease && finishedBlock.Phase == "active" && ControlValues.Equal(inherited, finishedBlock.Original!.Value),
                     "Unblock recovery finishes the download folder restriction after interruption at " + cut);
                 ControlExecution.Rollback(plan, 1, store);
                 check(!Directory.Exists(downloads) && !File.Exists(receipt), "Undo removes the recovered download folder and receipt after interruption at " + cut);

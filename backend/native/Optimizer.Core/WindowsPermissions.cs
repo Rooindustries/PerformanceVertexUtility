@@ -1,11 +1,29 @@
 #nullable enable
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 
 namespace RooIndustries.Optimizer;
 
 internal static class WindowsPermissions
 {
+    internal static RawSecurityDescriptor InheritedDirectory(byte[] parent)
+    {
+        using var user = WindowsIdentity.GetCurrent();
+        var flags = new RawSecurityDescriptor(parent, 0).ControlFlags.HasFlag(ControlFlags.DiscretionaryAclAutoInherited) ? 1u : 0u;
+        if (!CreatePrivateObjectSecurityEx(parent, IntPtr.Zero, out var descriptor, IntPtr.Zero, true, flags, user.AccessToken,
+            [0x120089, 0x120116, 0x1200a0, 0x1f01ff])) throw Error("CreatePrivateObjectSecurityEx");
+        try
+        {
+            var bytes = new byte[GetSecurityDescriptorLength(descriptor)];
+            Marshal.Copy(descriptor, bytes, 0, bytes.Length);
+            return new RawSecurityDescriptor(bytes, 0);
+        }
+        finally { DestroyPrivateObjectSecurity(ref descriptor); }
+    }
+
     public static void Restore(SafeHandle handle, uint objectType, byte[] security)
     {
         var descriptor = Marshal.AllocHGlobal(security.Length);
@@ -39,6 +57,10 @@ internal static class WindowsPermissions
     }
 
     private static Win32Exception Error(string api) => new(Marshal.GetLastWin32Error(), api + " failed.");
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreatePrivateObjectSecurityEx(byte[] parent, IntPtr creator, out IntPtr descriptor, IntPtr type,
+        bool container, uint flags, SafeAccessTokenHandle token, uint[] mapping);
+    [DllImport("advapi32.dll")] static extern int GetSecurityDescriptorLength(IntPtr descriptor);
+    [DllImport("advapi32.dll")] static extern bool DestroyPrivateObjectSecurity(ref IntPtr descriptor);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetSecurityDescriptorOwner(IntPtr security, out IntPtr owner, out bool defaulted);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetSecurityDescriptorGroup(IntPtr security, out IntPtr group, out bool defaulted);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetSecurityDescriptorDacl(IntPtr security, out bool present, out IntPtr dacl, out bool defaulted);

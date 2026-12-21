@@ -348,13 +348,24 @@ public sealed class FileLease : IDisposable
 
     internal bool EmptyReservation(bool allowDirectory) => EmptyReservation(_handle, allowDirectory);
 
+    internal static bool ReservationPolicy(RawSecurityDescriptor descriptor) =>
+        descriptor.GetSddlForm(AccessControlSections.Owner | AccessControlSections.Access) == Reservation;
+
+    internal void SetReservationPolicy(RawSecurityDescriptor descriptor)
+    {
+        if (!_writable) throw new InvalidOperationException("A detection handle cannot change permissions.");
+        var security = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(security, 0);
+        WindowsPermissions.Restore(_handle, 1, security);
+    }
+
     private static bool EmptyReservation(SafeFileHandle handle, bool allowDirectory)
     {
         RequireOrdinary(handle);
         var size = Standard(handle);
         if (size.Directory ? !allowDirectory || DirectoryEntries(handle).Length != 0 : size.NumberOfLinks != 1 || size.EndOfFile != 0) return false;
         var descriptor = new RawSecurityDescriptor(ReadSecurity(handle), 0);
-        return descriptor.GetSddlForm(AccessControlSections.Owner | AccessControlSections.Access) == Reservation &&
+        return ReservationPolicy(descriptor) &&
             !NativeFiles.HasExtraStreams(handle) && !NativeFiles.HasExtendedAttributes(handle);
     }
 
