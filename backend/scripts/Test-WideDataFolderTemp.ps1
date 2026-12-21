@@ -41,7 +41,7 @@ function Assert-Journal([string]$Path=$journal){
     $acl=Get-Acl -LiteralPath $Path
     if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544','S-1-5-18' -or @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object {$_.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'}).Count){throw ($Path+' is not owned by and open only to administrators and SYSTEM, so the check did not trust it and changed nothing. Delete it, then try again.')}
 }
-function Read-Lines([string]$Path){$final=if(Test-Path -LiteralPath $Path){[IO.File]::ReadAllText($Path)};$next=if(Test-Path -LiteralPath ($Path+'.next') -PathType Leaf){[IO.File]::ReadAllText($Path+'.next')};if($null -ne $final -and $null -ne $next -and $next.StartsWith($final,[StringComparison]::Ordinal)){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
+function Read-Lines([string]$Path){$final=if(Test-Path -LiteralPath $Path){[IO.File]::ReadAllText($Path)};$next=if(Test-Path -LiteralPath ($Path+'.next') -PathType Leaf){[IO.File]::ReadAllText($Path+'.next')};if($null -ne $next -and ($null -eq $final -or $next.StartsWith($final,[StringComparison]::Ordinal))){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Assert-PlainSuite{if((Get-RooIndustriesItemIdentity $suite) -and ([IO.File]::GetAttributes($suite) -band [IO.FileAttributes]'Directory,ReparsePoint') -ne [IO.FileAttributes]::Directory){throw ($suite+' is not a plain folder, so the check changed nothing.')}}
 function Assert-Aside{
     Assert-PlainSuite
@@ -55,7 +55,7 @@ function Remove-RunOut([string]$Run,[string]$Saved,[string]$Proof){
     $runOut=Join-Path $drive ('roo-industries-wide-temp-check-'+$Run)
     $now=Get-RooIndustriesItemIdentity $runOut
     if(-not $now){return}
-    if(-not $Saved -or $now -cne $Saved){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'. Delete it if nothing else made it, then try again.')}
+    if($(if($Saved){$now -cne $Saved}else{-not(Test-RooIndustriesTrustedOwner $runOut) -or @(Get-ChildItem -LiteralPath $runOut -Force).Count})){throw ($runOut+' is not the folder run '+$Run+' made, so the check kept it and '+$Proof+'. Delete it if nothing else made it, then try again.')}
     [IO.Directory]::Delete($runOut,$true)
 }
 function Read-JournalRun{
@@ -122,7 +122,7 @@ function Complete-Runs{
         }
         $now=Get-RooIndustriesItemIdentity $suite
         if($lines[1] -ceq 'planted' -and $now){
-            if(-not $lines[2] -or $now -cne $lines[2]){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'. Delete it if no app made it, then try again.')}
+            if($(if($lines[2]){$now -cne $lines[2]}else{-not(Test-RooIndustriesTrustedOwner $suite)})){throw ($suite+' is not the folder run '+$file.Name+' planted, so the check kept it and '+$file.FullName+'. Delete it if no app made it, then try again.')}
             $left=@(Get-ChildItem -LiteralPath $suite -Force|ForEach-Object Name)
             if($left.Count){throw ($suite+' holds '+($left -join ', ')+', which run '+$file.Name+' did not make, so the check kept it and '+$file.FullName+'. Move those items out, then try again.')}
             [IO.Directory]::Delete($suite)

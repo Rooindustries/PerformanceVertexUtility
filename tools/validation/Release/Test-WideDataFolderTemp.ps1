@@ -18,7 +18,7 @@ $shared=$null;$sharedRoot=$null;$claimed=$false;$password=$null;$profilePath=$nu
 $claimedFile=Join-Path $Journal 'claimed'
 $accountName='RooIndustries'+$id.Substring(0,7)
 function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join-Path $Journal $Name) ($Lines -join "`n")}
-function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $final -and $null -ne $next -and $next.StartsWith($final,[StringComparison]::Ordinal)){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
+function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $next -and ($null -eq $final -or $next.StartsWith($final,[StringComparison]::Ordinal))){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=-not $Recover -and $entry[2] -ceq 'started'
@@ -201,6 +201,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
     $shared=[IO.File]::ReadAllText($result);$sharedRoot=Split-Path $shared
     if(Get-RooIndustriesItemIdentity $sharedRoot){throw ('The shared helper folder '+$sharedRoot+' already exists, and the check does not reuse it. Move it away, then try again.')}
     $started=$true
+    if(Get-RooIndustriesItemIdentity $fixture){throw ($fixture+' already exists, and the check does not reuse it. Move it away, then try again.')}
     Save-Entry 'fixture' $fixture
     New-Item -ItemType Directory -Path $fixture|Out-Null
     Save-Entry 'fixture' $fixture,(Get-RooIndustriesItemIdentity $fixture)
@@ -221,6 +222,7 @@ File.WriteAllText(args[1], JsonSerializer.Serialize(new { root, first, second = 
         Check ($claimedNow[1] -and $claimedNow[1] -ceq (Get-RooIndustriesItemIdentity $sharedRoot) -and $claimedNow[3] -ceq (Get-RooIndustriesItemIdentity $shared)) ('With the '+$case.name+' data folder, the check records the shared folders the app made, so it can remove them')
         Clear-Shared
     }
+    if(Get-RooIndustriesItemIdentity $task){throw ($task+' already exists, and the check does not reuse it. Move it away, then try again.')}
     Save-Entry 'task' $task
     Save-Entry 'task' $task,(New-RooIndustriesOwnedFolder $task 'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)')
     $null=Get-RooIndustriesLimitedHelper $task
