@@ -245,8 +245,8 @@ try{
                 if($wrong.Count){$problems.Add('A new process given -Recover did not remove what a run stopped before it saved its check folder''s identity left: '+($wrong -join ', '))}
                 else{'PASS A new process given -Recover removes the empty check folder a run stopped before it saved that folder''s identity left, with the run''s record'}
             }finally{
-                if(Test-Path -LiteralPath (Join-Path $record $leftRun)){[IO.File]::Delete((Join-Path $record $leftRun))}
                 if($leftIdentity -and (Get-RooIndustriesItemIdentity $leftOut) -ceq $leftIdentity -and -not @(Get-ChildItem -LiteralPath $leftOut -Force).Count){[IO.Directory]::Delete($leftOut)}
+                if(-not(Get-RooIndustriesItemIdentity $leftOut)){foreach($left in (Join-Path $record $leftRun),(Join-Path $record ($leftRun+'.next'))){if(Test-Path -LiteralPath $left){[IO.File]::Delete($left)}}}
             }
         }
     }
