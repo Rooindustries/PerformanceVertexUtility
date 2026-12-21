@@ -662,11 +662,17 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try
             {
                 using var policy = PrivilegeScope.FilePolicy();
-                using var copy = OpenReservation(path, null);
-                if (copy is not null)
+                if (identity is null) RetireReservation(path, null, allowDirectory: true);
+                else
                 {
-                    if (identity is null && copy.EmptyReservation(allowDirectory: true)) DeleteAndVerify(copy);
-                    else if (identity is not null && copy.Identity() == identity) copy.DeleteTree();
+                    FileIdentity current;
+                    try { current = FileLease.IdentityOf(path); }
+                    catch (Win32Exception error) when (NativeFiles.Missing(error))
+                    {
+                        copies.Remove(id);
+                        continue;
+                    }
+                    if (current == identity) FileLease.DeleteTree(path, identity);
                 }
                 copies.Remove(id);
             }

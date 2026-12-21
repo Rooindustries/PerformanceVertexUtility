@@ -219,6 +219,13 @@ static class InheritedPermissionChecks
                 check(exit == 73 && recorded.Value == FileLease.IdentityOf(copy) && Intact(file) && Intact(copy) &&
                     DataRootHarness.Standard("open-write", operations).Contains("OPENED " + Path.GetFileName(copy), StringComparison.Ordinal),
                     $"The interrupted ProgramData verification copy is writable by a standard account before {scenario}");
+                if (new DriveInfo(copy).DriveFormat == "NTFS")
+                {
+                    using (var handle = File.OpenHandle(copy, FileMode.Open, FileAccess.ReadWrite))
+                        if (!DeviceIoControl(handle, 0x9C040, [1, 0], 2, IntPtr.Zero, 0, out _, IntPtr.Zero)) throw new Win32Exception();
+                    check(File.GetAttributes(copy).HasFlag(FileAttributes.Compressed) && FileLease.IdentityOf(copy) == recorded.Value,
+                        $"NTFS compressed the verification copy without changing its identity before {scenario}");
+                }
                 var apply = scenario == "Apply";
                 var recovered = apply ? engine.Apply(review, OperationFiles.HashFile(review), journal) : engine.Restore(journal);
                 check(recovered.Status == (apply ? "applied" : "restored") && !Path.Exists(copy) &&
@@ -507,5 +514,6 @@ static class InheritedPermissionChecks
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetKernelObjectSecurity(SafeHandle handle, uint information, byte[] descriptor);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(byte[] descriptor, uint revision, uint information, out IntPtr text, out uint length);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, out uint size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle file, uint code, byte[] input, int size, IntPtr output, int length, out int returned, IntPtr overlapped);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
 }

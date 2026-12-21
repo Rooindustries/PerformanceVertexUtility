@@ -67,6 +67,11 @@ static class FileChecks
                 "Undo removes a recorded verification folder with a new stream and finishes recovery");
             check(engine.Restore(journalPath) is { Status: "restored", VerificationCopies: null } && !Path.Exists(copy),
                 "Repeated Undo leaves no verification folder or pending copy");
+            File.WriteAllText(copy, "replacement");
+            OperationFiles.Write(journalPath, finished);
+            check(FileLease.IdentityOf(copy) != finished.VerificationCopies[copyId] && engine.Restore(journalPath).Status == "restored" &&
+                OperationFiles.Read<FileCleanupJournal>(journalPath).VerificationCopies is null && File.ReadAllText(copy) == "replacement",
+                "Undo clears the stale verification record and keeps a replacement at the same path");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);
