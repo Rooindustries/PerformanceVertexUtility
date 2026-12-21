@@ -979,21 +979,30 @@ static class RelevantOwnerChecks
             var folderBefore = File.GetAttributes(app);
             var review = Path.Combine(root, "review.json");
             var journal = Path.Combine(root, "journal.json");
-            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [folder != 0 ? app : file], true));
+            var sibling = Path.Combine(app, "first.txt");
+            if (interrupted) File.WriteAllText(sibling, "first");
+            OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, interrupted ? [sibling, file] : [folder != 0 ? app : file], true));
 #if GOVERNOR_TEST_HOOKS
             if (interrupted)
             {
                 var hash = OperationFiles.HashFile(review);
                 FileLease.ClassicDeletePath = file;
+                FileCleanupJournal? atClear = null;
                 NativeFiles.ReadOnlyCleared = handle =>
                 {
-                    if (NativeFiles.SameFinalPath(NativeFiles.FinalPath(handle), @"\\?\" + file)) throw new IOException("Interrupted after clearing read-only");
+                    if (!NativeFiles.SameFinalPath(NativeFiles.FinalPath(handle), @"\\?\" + file)) return;
+                    atClear = OperationFiles.Read<FileCleanupJournal>(journal);
+                    throw new IOException("Interrupted after clearing read-only");
                 };
                 FileBackupEntry saved;
-                try { saved = engine.Apply(review, hash, journal).Entries.Single(); }
+                try { saved = engine.Apply(review, hash, journal).Entries.Single(e => e.Original.Path == file); }
                 finally { NativeFiles.ReadOnlyCleared = null; FileLease.ClassicDeletePath = null; }
+                check(atClear?.SchemaVersion == 2 && atClear.Entries.All(e => e.BackupIdentity is null) &&
+                    atClear.Entries.Single(e => e.Original.Path == sibling).Status == "deleted" && !File.Exists(sibling) &&
+                    atClear.Entries.Single(e => e.Original.Path == file).Status == "deleteIntent",
+                    "An interrupted read-only deletion after an earlier deletion requires the newer recovery host");
                 var retry = engine.Apply(review, hash, journal);
-                var entry = retry.Entries.Single();
+                var entry = retry.Entries.Single(e => e.Original.Path == file);
                 var preserved = saved.Status == "deleteIntent" && File.GetAttributes(file) == FileAttributes.Normal && retry.Status == "needsReconciliation" &&
                     entry.Status == "deleteIntent" && entry.BackupPath == saved.BackupPath && entry.BackupHash == saved.BackupHash && File.Exists(entry.BackupPath) && OperationFiles.HashFile(entry.BackupPath) == saved.BackupHash;
                 File.SetAttributes(file, FileAttributes.Hidden);
@@ -1001,7 +1010,7 @@ static class RelevantOwnerChecks
                 File.SetAttributes(file, FileAttributes.Normal);
                 var undo = engine.Restore(journal);
                 using var recovered = FileLease.Open(file);
-                check(preserved && keptChange && undo.Status == "restored" && saved.Original.SameObjectAndContent(recovered.Capture()),
+                check(preserved && keptChange && undo.Status == "restored" && undo.SchemaVersion == 1 && File.ReadAllText(sibling) == "first" && saved.Original.SameObjectAndContent(recovered.Capture()),
                     "Retry keeps the backup after classic delete cleared read-only and Undo preserves unrelated changes before restoring the original attributes: " + entry.Status + ", " + undo.Status);
                 return;
             }

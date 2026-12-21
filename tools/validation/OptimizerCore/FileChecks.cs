@@ -51,10 +51,11 @@ static class FileChecks
             File.SetAttributes(text, FileAttributes.ReadOnly | FileAttributes.Hidden);
             check(engine.Restore(journalPath).Status == "needsReconciliation" && File.GetAttributes(text).HasFlag(FileAttributes.Hidden),
                 "Restart leaves an unrelated attribute change on the published restore file alone");
+            check(OperationFiles.Read<FileCleanupJournal>(journalPath).SchemaVersion == 2, "An unfinished rename that can change file attributes requires the newer recovery host");
             File.SetAttributes(text, FileAttributes.ReadOnly | FileAttributes.Archive);
             var finished = engine.Restore(journalPath);
             var placed = finished.Entries.Single(entry => entry.Original.Path == text);
-            check(finished.Status == "restored" && placed.RestoreStagingPath is null && placed.RestoredIdentity == renamed.RestoredIdentity &&
+            check(finished.Status == "restored" && finished.SchemaVersion == 1 && placed.RestoreStagingPath is null && placed.RestoredIdentity == renamed.RestoredIdentity &&
                 File.GetAttributes(text) == FileAttributes.ReadOnly && File.ReadAllBytes(text + ":extra").SequenceEqual(originalStreams),
                 "Undo resumes after rename and verifies the recorded file with its original attributes and streams");
             File.SetAttributes(text, FileAttributes.Normal);

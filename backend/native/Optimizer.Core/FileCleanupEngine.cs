@@ -202,21 +202,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         var surviving = SurvivingDirectory(entry);
                         var unfinishedDirectory = entry.Original.Directory && !entry.DirectoryMetadataRestored &&
                             (surviving ? emptied.Contains(entry.Original.Path) : entry.RestoredIdentity == current.Identity);
-                        if (current.Attributes != entry.Original.Attributes)
+                        if (current.Attributes != entry.Original.Attributes && current.Attributes == InterruptedAttributes(entry) &&
+                            current.Identity == (entry.Status == "deleteIntent" ? entry.Original.Identity : entry.RestoredIdentity) &&
+                            Matches(entry.Original, current with { Attributes = entry.Original.Attributes }, unfinishedDirectory))
                         {
-                            var interrupted = entry.Status switch
-                            {
-                                "deleteIntent" when current.Identity == entry.Original.Identity && (entry.Original.Attributes & (uint)FileAttributes.ReadOnly) != 0 =>
-                                    current.Attributes == NativeFiles.WithoutReadOnly(entry.Original.Attributes),
-                                "restoreIntent" when !entry.Original.Directory && entry.RestoredIdentity == current.Identity =>
-                                    current.Attributes == ((entry.Original.Attributes & ~(uint)FileAttributes.Normal) | (uint)FileAttributes.Archive),
-                                _ => false
-                            };
-                            if (interrupted && Matches(entry.Original, current with { Attributes = entry.Original.Attributes }, unfinishedDirectory))
-                            {
-                                existing.RestoreAttributeFlags(entry.Original);
-                                current = existing.Capture();
-                            }
+                            existing.RestoreAttributeFlags(entry.Original);
+                            current = existing.Capture();
                         }
                         if (surviving && current.Identity != entry.Original.Identity ||
                             !Matches(entry.Original, current, unfinishedDirectory))
@@ -740,15 +731,22 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     private static bool Within(string path, string root) => string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
     private static int Depth(string path) => path.Count(character => character == '\\');
+    private static uint? InterruptedAttributes(FileBackupEntry entry) => entry.Status switch
+    {
+        "deleteIntent" when (entry.Original.Attributes & (uint)FileAttributes.ReadOnly) != 0 => NativeFiles.WithoutReadOnly(entry.Original.Attributes),
+        "restoreIntent" when !entry.Original.Directory => (entry.Original.Attributes & ~(uint)FileAttributes.Normal) | (uint)FileAttributes.Archive,
+        _ => null
+    };
+
     private static void Save(string path, FileCleanupJournal journal)
     {
         var hasBackupIdentities = false;
-        var retiring = false;
+        var needsVersionTwo = journal.VerificationCopies is not null;
         var committed = false;
         foreach (var entry in journal.Entries)
         {
             hasBackupIdentities |= entry.BackupIdentity is not null;
-            retiring |= entry.Status == "retiring";
+            needsVersionTwo |= entry.Status == "retiring" || InterruptedAttributes(entry) is { } attributes && attributes != entry.Original.Attributes;
             committed |= entry.Status is "deleted" or "restoreIntent" or "restored";
         }
         if (committed && hasBackupIdentities)
@@ -756,7 +754,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             foreach (var entry in journal.Entries) entry.BackupIdentity = null;
             hasBackupIdentities = false;
         }
-        journal.SchemaVersion = journal.VerificationCopies is not null || retiring || hasBackupIdentities ? 2 : 1;
+        journal.SchemaVersion = needsVersionTwo || hasBackupIdentities ? 2 : 1;
         journal.UpdatedAtUtc = DateTime.UtcNow;
         OperationFiles.Write(path, journal);
     }

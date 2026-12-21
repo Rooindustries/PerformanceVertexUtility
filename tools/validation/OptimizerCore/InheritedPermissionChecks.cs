@@ -298,6 +298,7 @@ static class InheritedPermissionChecks
         {
             Directory.CreateDirectory(app);
             File.WriteAllText(file, "kept in the backup");
+            if (kind == "held") File.SetAttributes(file, FileAttributes.Normal);
             var operations = Operations(root);
             var review = Path.Combine(operations, "review.json");
             var journal = Path.Combine(operations, "journal.json");
@@ -321,7 +322,7 @@ static class InheritedPermissionChecks
                 FileCleanupJournal waiting;
                 try { waiting = engine.Restore(journal); }
                 finally { FileLease.ClassicDeletePath = null; }
-                waited = waiting.Status == "needsReconciliation" && waiting.Entries.Single().RestoreStagingPath == stage &&
+                waited = waiting.Status == "needsReconciliation" && waiting.SchemaVersion == 2 && waiting.Entries.Single().RestoreStagingPath == stage &&
                     NativeFiles.Probe(stage) == NativeFiles.Presence.DeletePending && !File.Exists(file);
             }
 #endif
