@@ -272,11 +272,6 @@ public sealed class FileLease : IDisposable
     }
 
     public FileIdentity Identity() => Identity(_handle);
-    internal bool MatchesChild(string name, FileIdentity expected)
-    {
-        using var child = OpenMetadataChild(_handle, name);
-        return Identity(child) == expected;
-    }
     internal uint Attributes => Basic(_handle).FileAttributes;
     internal bool HasExtraData => NativeFiles.HasExtraData(_handle);
 
@@ -354,7 +349,6 @@ public sealed class FileLease : IDisposable
     });
 
     internal bool EmptyReservation(bool allowDirectory) => EmptyReservation(_handle, allowDirectory);
-    internal bool ProtectedFileReservation => IsReservation(_handle, false);
 
     internal static bool ReservationPolicy(RawSecurityDescriptor descriptor) =>
         descriptor.GetSddlForm(AccessControlSections.Owner | AccessControlSections.Access) == Reservation;

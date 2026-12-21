@@ -22,7 +22,7 @@ static class InheritedPermissionChecks
 #if GOVERNOR_TEST_HOOKS
         foreach (var cut in new[] { "backup", "verification", "stage" }) InterruptedCreation(check, cut);
         foreach (var retry in new[] { "Apply", "Undo" }) InterruptedCreation(check, "verifying", retry);
-        foreach (var stage in new[] { "recorded", "reserved" }) InterruptedCreation(check, "stage", stage);
+        InterruptedCreation(check, "streams");
         foreach (var occupant in new[] { "directory", "file" }) InterruptedCreation(check, "path", occupant);
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
@@ -165,12 +165,15 @@ static class InheritedPermissionChecks
             if (path != journal) return;
             var next = OperationFiles.Deserialize<FileCleanupJournal>(bytes);
             if (cut == "path" && next.Entries.Any(entry => entry.RestoreStagingPath is not null)) OperationFiles.Written = _ => Environment.Exit(73);
+            if (cut == "streams" && next.Entries.Any(entry => entry.RestoreStagingPath is not null && entry.RestoredIdentity is not null))
+                OperationFiles.Written = _ => PrivilegeScope.SimulateRestoreFailure = () => { Environment.Exit(73); return false; };
             if (cut == "backup" && next.Entries.Any(entry => entry.BackupIdentity is not null) ||
                 cut == "verification" && next.VerificationCopies?.Values.Any(identity => identity is not null) == true ||
                 cut == "stage" && next.Entries.Any(entry => entry.RestoreStagingPath is not null && entry.RestoredIdentity is not null))
                 Environment.Exit(73);
         };
         if (cut is "stage" or "path") engine.Restore(journal);
+        else if (cut == "streams") PrivilegeChecks.WithoutPrivileges(() => engine.Restore(journal), "SeRestorePrivilege");
         else engine.Apply(review, OperationFiles.HashFile(review), journal);
     }
 
@@ -191,14 +194,26 @@ static class InheritedPermissionChecks
             var journal = Path.Combine(operations, "journal.json");
             var authority = Authority("interrupted-creation");
             var engine = new FileCleanupEngine(() => authority);
-            if (cut == "verifying")
+            if (cut is "verifying" or "streams")
             {
                 File.WriteAllText(file + ":extra", "stream");
                 SetDacl(file, "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12019f;;;BU)");
                 bool Intact(string path) => File.ReadAllBytes(path).AsSpan().SequenceEqual("original"u8) &&
                     File.ReadAllBytes(path + ":extra").AsSpan().SequenceEqual("stream"u8);
-                OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+                OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [cut == "streams" ? app : file], true));
+                if (cut == "streams") engine.Apply(review, OperationFiles.HashFile(review), journal);
                 var exit = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]).Exit;
+                if (cut == "streams")
+                {
+                    var entries = OperationFiles.Read<FileCleanupJournal>(journal).Entries;
+                    var child = entries.Single(item => !item.Original.Directory);
+                    check(exit == 73 && child.RestoreStagingPath is { } stage && child.RestoredIdentity == FileLease.IdentityOf(stage) &&
+                        !File.Exists(file) && Intact(stage), "Undo stopped with the original bytes and named stream in the recorded stage before rename");
+                    check(engine.Restore(journal).Status == "restored" && Directory.GetFileSystemEntries(app).SequenceEqual([file]) &&
+                        Intact(file) && Read(app).SequenceEqual(entries.Single(item => item.Original.Directory).Original.Security),
+                        "Undo restores the file, named stream and parent permissions without leaving a staging file");
+                    return;
+                }
                 var recorded = OperationFiles.Read<FileCleanupJournal>(journal).VerificationCopies!.Single();
                 var copy = FileCleanupEngine.VerificationPath(journal, recorded.Key);
                 check(exit == 73 && recorded.Value == FileLease.IdentityOf(copy) && Intact(file) && Intact(copy) &&
@@ -238,43 +253,9 @@ static class InheritedPermissionChecks
                 var result = engine.Restore(journal);
                 var parent = result.Entries.Single(item => item.Original.Directory);
                 check(stopped.Exit == 73 && reserved && result.Status == "needsReconciliation" && parent.Error is not null &&
-                    parent.RetainedStages is null && !parent.DirectoryMetadataRestored && Directory.GetLastWriteTimeUtc(app).ToFileTimeUtc() != parent.Original.LastWriteTime &&
+                    !parent.DirectoryMetadataRestored && Directory.GetLastWriteTimeUtc(app).ToFileTimeUtc() != parent.Original.LastWriteTime &&
                     FileLease.IdentityOf(stage) == identity && File.ReadAllText(data) == contents && File.ReadAllText(stage + ":extra") == "outside",
                     "Undo leaves a foreign " + occupant + " at the saved staging path and the parent metadata alone");
-                return;
-            }
-            if (occupant is not null)
-            {
-                var stage = entry.RestoreStagingPath!;
-                var identity = FileLease.IdentityOf(stage);
-                if (occupant == "recorded")
-                {
-                    entry.RestoredIdentity = identity;
-                    OperationFiles.Write(journal, saved);
-                }
-                File.WriteAllText(stage + ":extra", "outside");
-                OperationFiles.Written = path =>
-                {
-                    if (path == journal && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Any(item => item.RetainedStages is not null))
-                        throw new IOException("Interrupted after keeping the stage");
-                };
-                try { engine.Restore(journal); }
-                catch (IOException error) when (error.Message == "Interrupted after keeping the stage") { }
-                finally { OperationFiles.Written = null; }
-                var checkpoint = OperationFiles.Read<FileCleanupJournal>(journal);
-                var aside = Path.Combine(root, "kept");
-                File.Move(stage, aside);
-                if (occupant == "reserved") FileLease.CreateProtected(stage, false).Dispose();
-                File.WriteAllText(stage + ":extra", "other");
-                var retry = engine.Restore(journal);
-                check(stopped.Exit == 73 && reserved && checkpoint.SchemaVersion == 2 && checkpoint.Entries.Any(item => item.RetainedStages is not null) &&
-                    retry.Status == "needsReconciliation" && retry.Entries.Single(item => item.Original.Directory).RetainedStages?[Path.GetFileName(stage)] == identity &&
-                    File.ReadAllText(stage + ":extra") == "other", "Undo refuses a different file at the retained staging name (" + occupant + ")");
-                File.Delete(stage);
-                File.Move(aside, stage);
-                check(engine.Restore(journal) is { Status: "restored", SchemaVersion: 1 } && engine.Restore(journal).Status == "restored" &&
-                    File.ReadAllText(file) == "original" && File.ReadAllText(stage + ":extra") == "outside",
-                    "Undo keeps a nested staging file with a new stream and finishes restoring its parent after interruption");
                 return;
             }
             var restored = engine.Restore(journal);
@@ -447,9 +428,9 @@ static class InheritedPermissionChecks
             File.WriteAllBytes(stage, []);
             if (kind != "unrecorded") entry.RestoredIdentity = FileLease.IdentityOf(stage);
             if (kind == "replaced") File.Move(stage, Path.Combine(root, "original"));
-            var owned = kind is "owned" or "held";
+            var owned = kind is "owned" or "held" or "stream";
             var other = kind == "stream" ? stage + ":extra" : stage;
-            if (!owned) File.WriteAllText(other, "other");
+            if (!owned || kind == "stream") File.WriteAllText(other, "other");
             OperationFiles.Write(journal, applied);
             var waited = true;
 #if GOVERNOR_TEST_HOOKS
