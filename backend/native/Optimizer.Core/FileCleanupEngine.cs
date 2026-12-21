@@ -630,7 +630,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 if (copy is not null)
                 {
                     if (identity is null && copy.EmptyReservation(allowDirectory: true)) DeleteAndVerify(copy);
-                    else if (identity is not null && copy.Identity() == identity && !copy.HasExtraData) copy.DeleteTree();
+                    else if (identity is not null && copy.Identity() == identity) copy.DeleteTree();
                 }
                 copies.Remove(id);
             }

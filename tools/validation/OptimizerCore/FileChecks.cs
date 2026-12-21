@@ -63,10 +63,10 @@ static class FileChecks
             finished.VerificationCopies = new() { [copyId] = FileLease.IdentityOf(copy) };
             OperationFiles.Write(journalPath, finished);
             File.WriteAllBytes(copy + ":extra", originalStreams);
-            check(engine.Restore(journalPath) is { Status: "restored", VerificationCopies: null } && Directory.Exists(copy) &&
-                File.ReadAllBytes(copy + ":extra").SequenceEqual(originalStreams), "Undo keeps a recorded verification folder with a new stream and finishes recovery");
-            check(engine.Restore(journalPath).VerificationCopies is null && File.ReadAllBytes(copy + ":extra").SequenceEqual(originalStreams),
-                "Repeated Undo leaves the verification folder and its stream in place");
+            check(engine.Restore(journalPath) is { Status: "restored", VerificationCopies: null } && !Path.Exists(copy),
+                "Undo removes a recorded verification folder with a new stream and finishes recovery");
+            check(engine.Restore(journalPath) is { Status: "restored", VerificationCopies: null } && !Path.Exists(copy),
+                "Repeated Undo leaves no verification folder or pending copy");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
             var keptNewer = engine.Restore(journalPath);

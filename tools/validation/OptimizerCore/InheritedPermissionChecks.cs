@@ -21,6 +21,7 @@ static class InheritedPermissionChecks
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
 #if GOVERNOR_TEST_HOOKS
         foreach (var cut in new[] { "backup", "verification", "stage" }) InterruptedCreation(check, cut);
+        foreach (var retry in new[] { "Apply", "Undo" }) InterruptedCreation(check, "verifying", retry);
         foreach (var stage in new[] { "recorded", "reserved" }) InterruptedCreation(check, "stage", stage);
         foreach (var occupant in new[] { "directory", "file" }) InterruptedCreation(check, "path", occupant);
         CheckCopy(check, hold: false);
@@ -158,6 +159,7 @@ static class InheritedPermissionChecks
     internal static void StopBeforeIdentity(string cut, string review, string journal)
     {
         var engine = new FileCleanupEngine(() => Authority("interrupted-creation"));
+        if (cut == "verifying") FileCleanupEngine.Verifying = _ => Environment.Exit(73);
         OperationFiles.Writing = (path, bytes) =>
         {
             if (path != journal) return;
@@ -172,12 +174,15 @@ static class InheritedPermissionChecks
         else engine.Apply(review, OperationFiles.HashFile(review), journal);
     }
 
-    static void InterruptedCreation(Action<bool, string> check, string cut, string? occupant = null)
+    static void InterruptedCreation(Action<bool, string> check, string cut, string? scenario = null)
     {
         var root = TestFixtures.InheritingRoot("interrupted-creation");
+        var app = cut == "verifying"
+            ? Path.Combine(Location(root, Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)), "RooIndustriesCheckCopyFixture-" + Guid.NewGuid().ToString("N"))
+            : Path.Combine(root, "app");
         try
         {
-            var app = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
+            Directory.CreateDirectory(app);
             var file = Path.Combine(app, "data.txt");
             File.WriteAllText(file, "original");
             if (cut == "path") Directory.SetLastWriteTimeUtc(app, DateTime.UtcNow.AddDays(-1));
@@ -186,6 +191,29 @@ static class InheritedPermissionChecks
             var journal = Path.Combine(operations, "journal.json");
             var authority = Authority("interrupted-creation");
             var engine = new FileCleanupEngine(() => authority);
+            if (cut == "verifying")
+            {
+                File.WriteAllText(file + ":extra", "stream");
+                SetDacl(file, "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12019f;;;BU)");
+                bool Intact(string path) => File.ReadAllBytes(path).AsSpan().SequenceEqual("original"u8) &&
+                    File.ReadAllBytes(path + ":extra").AsSpan().SequenceEqual("stream"u8);
+                OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [file], true));
+                var exit = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]).Exit;
+                var recorded = OperationFiles.Read<FileCleanupJournal>(journal).VerificationCopies!.Single();
+                var copy = FileCleanupEngine.VerificationPath(journal, recorded.Key);
+                check(exit == 73 && recorded.Value == FileLease.IdentityOf(copy) && Intact(file) && Intact(copy) &&
+                    DataRootHarness.Standard("open-write", operations).Contains("OPENED " + Path.GetFileName(copy), StringComparison.Ordinal),
+                    $"The interrupted ProgramData verification copy is writable by a standard account before {scenario}");
+                var apply = scenario == "Apply";
+                var recovered = apply ? engine.Apply(review, OperationFiles.HashFile(review), journal) : engine.Restore(journal);
+                check(recovered.Status == (apply ? "applied" : "restored") && !Path.Exists(copy) &&
+                    OperationFiles.Read<FileCleanupJournal>(journal).VerificationCopies is null,
+                    $"{scenario} removes the interrupted verification copy with its named stream and clears the journal entry");
+                check((!apply || engine.Restore(journal).Status == "restored") && Intact(file),
+                    $"The source bytes and named stream survive interrupted verification and {(apply ? "Apply then Undo" : "Undo")}");
+                return;
+            }
+            var occupant = scenario;
             OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
             if (cut is "stage" or "path") engine.Apply(review, OperationFiles.HashFile(review), journal);
             var stopped = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]);
@@ -257,7 +285,7 @@ static class InheritedPermissionChecks
                     !Directory.EnumerateFiles(operations, "file-backup-*").Any()),
                 $"Undo finishes after stopping before the {cut} identity save: exit {stopped.Exit}, reserved {reserved}, status {restored.Status} {stopped.Output}");
         }
-        finally { Directory.Delete(root, true); }
+        finally { DataRootHarness.Delete(app, root); }
     }
 
     static void CheckCopy(Action<bool, string> check, bool hold, bool restore = false)
