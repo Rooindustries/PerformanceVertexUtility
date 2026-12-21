@@ -100,7 +100,8 @@ public static class DownloadBlocker
             attributes = saved;
             evidence = hash;
         }
-        else if (receipt?.Original is { } original && folder.Id == original.Id && folder.Binding == original.Binding) return true;
+        else if (receipt?.Original is { } original && folder.Id == original.Id && folder.Binding == original.Binding &&
+            (ControlValues.Equal(folder.Value, original.Value) || receipt.Applied is { } applied && ControlValues.Equal(folder.Value, applied))) return true;
         if (Evidence(folder with { Value = Blocked(folder) }, attributes) == evidence) return true;
         throw new TweakResourceChangedException("The original download-folder permissions could not be verified.");
     }

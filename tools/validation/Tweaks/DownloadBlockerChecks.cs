@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
 using RooIndustries.Optimizer;
@@ -96,7 +98,7 @@ static class DownloadBlockerChecks
             catch (InvalidDataException error) { refusal = ": " + error.Message; }
             check(cancelled && Directory.Exists(path) && store.Read(policy).Same(made), "Choosing off after an interruption that already made the folder ends the change and leaves the folder and its permissions as they were" + refusal);
             File.Delete(path + ".blocker.json"); Directory.Delete(path);
-            foreach (var change in new[] { "unchanged", "replacement", "creation time", "hidden" })
+            foreach (var change in new[] { "unchanged", "replacement", "creation time", "hidden", "retained hidden", "retained permissions" })
                 LegacyRecovery(path, address, policy, store, change, check);
         }
         finally
@@ -119,9 +121,17 @@ static class DownloadBlockerChecks
         var moved = path + "-original"; var file = Path.Combine(path, "data.txt"); var receipt = path + ".blocker.json";
         try
         {
-            Directory.CreateDirectory(path); File.WriteAllText(file, "original");
+            var retained = change is "retained hidden" or "retained permissions";
+            if (!retained) { Directory.CreateDirectory(path); File.WriteAllText(file, "original"); }
             var before = store.Read(address);
             ControlExecution.Apply(new([before], [new(before, ControlValues.From(true))], []), store, _ => { });
+            var record = OperationFiles.Read<DownloadBlockerReceipt>(receipt); var original = record.Original!;
+            if (retained)
+            {
+                store.Write(store.Read(policy), original.Value);
+                File.WriteAllText(file, "original");
+                store.Write(store.Read(policy), record.Applied!.Value);
+            }
             var blocked = store.Read(address); var restricted = store.Read(policy); var attributes = File.GetAttributes(path);
             var hash = OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { Policy = restricted, Attributes = (uint)attributes }, OperationFiles.Json));
             var catalog = new TweakCatalog(1, "fixture", [new("downloads", "Downloads", "Fixture", "Disposable download folder", 10240, null, ["*"], "none",
@@ -132,18 +142,36 @@ static class DownloadBlockerChecks
             using (var key = hive.CreateSubKey(recovery.KeyPath)) key.SetValue("Pending", JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json), RegistryValueKind.Binary);
             var saved = registry.Recovery().Pending!.Plan.Controls!.Changes.Single().Before;
             check(!hash.Contains(':') && hash != blocked.EvidenceHash && saved.Same(blocked with { EvidenceHash = hash }), $"Legacy unblock ({change}) stores the bare policy and attribute hash");
-            var record = OperationFiles.Read<DownloadBlockerReceipt>(receipt);
-            OperationFiles.Write(receipt, record with { Phase = "restoring" });
-            store.Write(restricted, record.Original!.Value);
+            if (retained)
+            {
+                store.Write(blocked, ControlValues.From(false));
+                check(record.CreatedDirectory && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "retained" && store.Read(policy).Same(original),
+                    $"Legacy unblock ({change}) keeps the created folder with its original permissions");
+            }
+            else
+            {
+                OperationFiles.Write(receipt, record with { Phase = "restoring" });
+                store.Write(restricted, original.Value);
+            }
+            var savedReceipt = File.ReadAllBytes(receipt);
             if (change == "replacement") { Directory.Move(path, moved); Directory.CreateDirectory(path); File.WriteAllText(file, "replacement"); }
             if (change == "creation time") Directory.SetCreationTime(path, Directory.GetCreationTime(path).AddDays(-1));
-            if (change == "hidden") File.SetAttributes(path, attributes | FileAttributes.Hidden);
+            var hidden = change is "hidden" or "retained hidden";
+            if (hidden) File.SetAttributes(path, attributes | FileAttributes.Hidden);
+            if (change == "retained permissions")
+            {
+                var folder = new DirectoryInfo(path); var permissions = folder.GetAccessControl();
+                permissions.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAttributes, AccessControlType.Allow));
+                folder.SetAccessControl(permissions);
+            }
             var current = store.Read(policy);
             check(change switch
             {
                 "replacement" => current.Id != restricted.Id && File.ReadAllText(Path.Combine(moved, "data.txt")) == "original",
-                "creation time" => current.Id == restricted.Id && current.Binding != restricted.Binding && ControlValues.Equal(current.Value, record.Original.Value),
-                _ => current.Same(record.Original) && File.GetAttributes(path) == (change == "hidden" ? attributes | FileAttributes.Hidden : attributes)
+                "creation time" => current.Id == restricted.Id && current.Binding != restricted.Binding && ControlValues.Equal(current.Value, original.Value),
+                "retained permissions" => current.Id == restricted.Id && current.Binding == restricted.Binding && File.GetAttributes(path) == attributes &&
+                    current.Value.GetProperty("dacl").GetString() != original.Value.GetProperty("dacl").GetString(),
+                _ => current.Same(original) && File.GetAttributes(path) == (hidden ? attributes | FileAttributes.Hidden : attributes)
             }, $"Legacy unblock ({change}) starts with the expected folder and the restriction removed");
             var refusals = 0;
             for (var attempt = 1; attempt <= 2; attempt++)
@@ -152,7 +180,8 @@ static class DownloadBlockerChecks
                 catch (InvalidOperationException error) when (error.Message.Contains("Recovery still needs attention"))
                 {
                     refusals++;
-                    check(registry.Recovery().Pending is not null && store.Read(policy).Same(current) && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring",
+                    check(registry.Recovery().Pending is not null && store.Read(policy).Same(current) && File.ReadAllBytes(receipt).SequenceEqual(savedReceipt) &&
+                        OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == (retained ? "retained" : "restoring"),
                         $"Legacy unblock ({change}) attempt {attempt} stays pending with permissions untouched: {error.Message}");
                 }
             }
@@ -163,7 +192,9 @@ static class DownloadBlockerChecks
             {
                 var denied = false;
                 try { File.WriteAllText(Path.Combine(path, "probe.txt"), "unexpected"); } catch (UnauthorizedAccessException error) when ((error.HResult & 0xffff) == 5) { denied = true; }
-                check(refusals == 0 && registry.Recovery().Pending is null && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "active" && store.Read(policy).Same(restricted) && denied,
+                if (change == "retained permissions")
+                    check(refusals == 2 && !denied, $"Legacy unblock ({change}) refuses twice and allows ordinary writes (refusals {refusals}, denied {denied})");
+                else check(refusals == 0 && registry.Recovery().Pending is null && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "active" && store.Read(policy).Same(restricted) && denied,
                     $"Legacy unblock ({change}) clears Pending, restores the active restriction and denies ordinary writes");
             }
         }
