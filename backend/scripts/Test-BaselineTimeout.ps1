@@ -28,8 +28,10 @@ try {
     $missing = try { & $assignments['[DateTimeOffset]$jobDeadline'] | Out-Null; 'no error' } catch { $_.Exception.Message }
 } finally { $env:GITHUB_ACTIONS = $savedActions; $env:ROO_INDUSTRIES_JOB_DEADLINE = $savedDeadline }
 if ($missing -notlike 'The workflow did not record the job deadline*') { throw "The runner did not refuse a CI run without the job deadline: $missing" }
-$budget, $lowest = & { $before = [DateTimeOffset]::UtcNow; $jobDeadline = $before.AddSeconds(1000); $BuildFrontend = $true; $shardPlan = @{ buildFrontendSeconds = 200 }; (& $assignments['$finish']).milliseconds / 1000; [math]::Floor(1000 - ([DateTimeOffset]::UtcNow - $before).TotalSeconds) - 320 }
-if ($budget -gt 680 -or $budget -lt $lowest) { throw "The runner did not keep 120 s and the frontend build reserve before the job deadline: $budget, not $lowest to 680" }
+$clockRead = $assignments['$finish'].ToString() -split [regex]::Escape('[DateTimeOffset]::UtcNow')
+if ($clockRead.Count -ne 2) { throw "The runner's job budget does not read the clock exactly once, so the check cannot hold its clock: $($assignments['$finish'])" }
+$budget = & { $clock = [DateTimeOffset]::UtcNow; $jobDeadline = $clock.AddSeconds(1000); $BuildFrontend = $true; $shardPlan = @{ buildFrontendSeconds = 200 }; (& ([scriptblock]::Create($clockRead -join '$clock'))).milliseconds / 1000 }
+if ($budget -ne 680) { throw "The runner did not keep 120 s and the frontend build reserve before the job deadline: $budget, not 680" }
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
 $TestTimeoutSeconds = 1
 $suiteTimeoutSeconds = @{}
