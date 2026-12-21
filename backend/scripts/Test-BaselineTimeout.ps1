@@ -28,8 +28,8 @@ try {
     $missing = try { & $assignments['[DateTimeOffset]$jobDeadline'] | Out-Null; 'no error' } catch { $_.Exception.Message }
 } finally { $env:GITHUB_ACTIONS = $savedActions; $env:ROO_INDUSTRIES_JOB_DEADLINE = $savedDeadline }
 if ($missing -notlike 'The workflow did not record the job deadline*') { throw "The runner did not refuse a CI run without the job deadline: $missing" }
-$budget = & { $jobDeadline = [DateTimeOffset]::UtcNow.AddSeconds(1000); $BuildFrontend = $true; $shardPlan = @{ buildFrontendSeconds = 200 }; (& $assignments['$finish']).milliseconds / 1000 }
-if ($budget -notin 678, 679) { throw "The runner did not keep 120 s and the frontend build reserve before the job deadline: $budget" }
+$budget, $lowest = & { $before = [DateTimeOffset]::UtcNow; $jobDeadline = $before.AddSeconds(1000); $BuildFrontend = $true; $shardPlan = @{ buildFrontendSeconds = 200 }; (& $assignments['$finish']).milliseconds / 1000; [math]::Floor(1000 - ([DateTimeOffset]::UtcNow - $before).TotalSeconds) - 320 }
+if ($budget -gt 680 -or $budget -lt $lowest) { throw "The runner did not keep 120 s and the frontend build reserve before the job deadline: $budget, not $lowest to 680" }
 $hostDotNet = $env:ROO_INDUSTRIES_DOTNET_EXE
 $TestTimeoutSeconds = 1
 $suiteTimeoutSeconds = @{}
