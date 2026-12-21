@@ -127,12 +127,18 @@ static class FileChecks
             var receipt = downloads + ".blocker.json";
             var active = OperationFiles.Read<DownloadBlockerReceipt>(receipt);
             OperationFiles.Write(receipt, active with { Phase = "restoring" });
+            var restoringHash = OperationFiles.HashFile(receipt);
             Directory.Move(downloads, downloads + ".moved");
-            Directory.CreateDirectory(downloads);
-            var moved = false;
-            try { store.Read(address); }
-            catch (TweakResourceChangedException) { moved = true; }
-            check(moved && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring", "Undo refuses a replacement while the original download folder still exists under another name");
+            foreach (var occupied in new[] { false, true })
+            {
+                if (occupied) Directory.CreateDirectory(downloads);
+                bool moved = false, blocked = false;
+                try { store.Read(address); }
+                catch (TweakResourceChangedException) { moved = true; }
+                try { ControlExecution.Rollback(plan, 1, store); }
+                catch (InvalidOperationException error) when (error.Message.Contains("missing or was replaced")) { blocked = true; }
+                check(moved && blocked && OperationFiles.HashFile(receipt) == restoringHash, "Read and Undo keep the moved download folder's receipt when its name is " + (occupied ? "reused" : "vacant"));
+            }
             Directory.Delete(downloads);
             Directory.Move(downloads + ".moved", downloads);
             ControlExecution.Rollback(plan, 1, store);
