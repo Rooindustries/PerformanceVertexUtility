@@ -122,7 +122,7 @@ jobs:
     timeout-minutes: &windows-timeout 60
     steps:
       - &job-deadline
-        name: Note when the job times out
+        name: Record the job deadline
         shell: powershell
         env:
           JOB_MINUTES: *windows-timeout

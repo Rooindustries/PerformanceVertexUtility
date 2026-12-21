@@ -160,7 +160,7 @@ function Invoke-Suite([string]$Order) {
     $ResultsRoot = [IO.Directory]::CreateDirectory((Join-Path $root $Order)).FullName
     $path = Join-Path $ResultsRoot 'suite.ps1'
     [IO.File]::WriteAllText($path, $(if ($Order -in 'Recover','RecoverFails','RecoverLate','OutOfTime') { $recoverFixture } else { $fixture }))
-    $finish = & $realDeadline $(if ($Order -eq 'OutOfTime') { 0 } else { 86400 })
+    $finish = & $realDeadline $(if ($Order -eq 'OutOfTime') { 380 } else { 86400 })
     Assert-RooIndustriesValidationScript $path
     $testScripts = @(Get-Item -LiteralPath $path)
     $results = New-Object System.Collections.Generic.List[object]

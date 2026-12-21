@@ -229,7 +229,7 @@ if ($ParseOnly) { 'PowerShell parser validation passed for ' + $parsedFiles + ' 
 $hostDotNet = if ($DotNetPath) { $DotNetPath } else { (Get-Command dotnet.exe -ErrorAction Stop).Source }
 & $hostDotNet publish (Join-Path $repoRoot 'backend\native\Optimizer.Host\Optimizer.Host.csproj') -c Release --self-contained false -o (Join-Path $repoRoot 'backend\bin\optimizer') -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'The optimizer host build failed.' }
-$finish = New-BaselineDeadline ([int][math]::Floor(($JobDeadline - [DateTimeOffset]::UtcNow).TotalSeconds) - 300 - $(if ($BuildFrontend) { [int]$shardPlan.buildFrontendSeconds } else { 0 }))
+$finish = New-BaselineDeadline ([int][math]::Floor(($JobDeadline - [DateTimeOffset]::UtcNow).TotalSeconds) - 120 - $(if ($BuildFrontend) { [int]$shardPlan.buildFrontendSeconds } else { 0 }))
 foreach ($test in $testScripts) {
     $log = Join-Path $ResultsRoot ($test.BaseName + '.stdout.log')
     $errorLog = Join-Path $ResultsRoot ($test.BaseName + '.stderr.log')
@@ -299,7 +299,9 @@ foreach ($test in $testScripts) {
     $watch.Stop()
     $recovered = $null
     $recoveryOutput = ''
-    if ($timedOut -and (Get-Command $test.FullName).Parameters.ContainsKey('Recover')) {
+    $canRecover = $false
+    if ($timedOut) { try { $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover') } catch { $recovered = $false; $testNotes.Add('The recovery after the timeout could not be started: ' + $_.Exception.Message) } }
+    if ($canRecover) {
         $recovered = $false
         try {
             $recoverStart = [Diagnostics.ProcessStartInfo]::new('powershell.exe', (Join-RooIndustriesWindowsArguments ($arguments + '-Recover')))
