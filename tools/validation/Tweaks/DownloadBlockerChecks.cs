@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Microsoft.Win32;
 using RooIndustries.Optimizer;
 
 static class DownloadBlockerChecks
@@ -94,6 +96,8 @@ static class DownloadBlockerChecks
             catch (InvalidDataException error) { refusal = ": " + error.Message; }
             check(cancelled && Directory.Exists(path) && store.Read(policy).Same(made), "Choosing off after an interruption that already made the folder ends the change and leaves the folder and its permissions as they were" + refusal);
             File.Delete(path + ".blocker.json"); Directory.Delete(path);
+            foreach (var change in new[] { "unchanged", "replacement", "creation time", "hidden" })
+                LegacyRecovery(path, address, policy, store, change, check);
         }
         finally
         {
@@ -102,5 +106,73 @@ static class DownloadBlockerChecks
             Directory.Delete(root, true);
         }
         check(!Directory.Exists(root), "Download blocker validation removes all owned test files");
+    }
+
+    static void LegacyRecovery(string path, ControlAddress address, ControlAddress policy, WindowsControlStore store, string change, Action<bool, string> check)
+    {
+        using var hive = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        using (var existing = hive.OpenSubKey(RegistryTweakChecks.Root)) if (existing is not null) throw new InvalidDataException("The native fixture already exists; it will not be reused.");
+        bool parentExisted;
+        using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
+        var recovery = new RegistryAddress("CurrentUser", "Registry64", RegistryTweakChecks.Root + @"\Recovery", "value", "State");
+        var registry = new RegistryTweakStore(recovery, store);
+        var moved = path + "-original"; var file = Path.Combine(path, "data.txt"); var receipt = path + ".blocker.json";
+        try
+        {
+            Directory.CreateDirectory(path); File.WriteAllText(file, "original");
+            var before = store.Read(address);
+            ControlExecution.Apply(new([before], [new(before, ControlValues.From(true))], []), store, _ => { });
+            var blocked = store.Read(address); var restricted = store.Read(policy); var attributes = File.GetAttributes(path);
+            var hash = OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { Policy = restricted, Attributes = (uint)attributes }, OperationFiles.Json));
+            var catalog = new TweakCatalog(1, "fixture", [new("downloads", "Downloads", "Fixture", "Disposable download folder", 10240, null, ["*"], "none",
+                [new("off", "Off", [], Controls: [new(address, ControlValues.From(false))])], [new("Roo Industries", "native fixture", "isolated Windows execution")])], []);
+            var preview = new TweakEngine(catalog, registry).Preview("unblock", [new("downloads", "off")]);
+            var plan = JsonSerializer.Deserialize<TweakPlan>(JsonSerializer.Serialize(preview, OperationFiles.Json).Replace(blocked.EvidenceHash!, hash), OperationFiles.Json)!;
+            var journal = new ControlJournal(plan, OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(plan, OperationFiles.Json)), 1);
+            using (var key = hive.CreateSubKey(recovery.KeyPath)) key.SetValue("Pending", JsonSerializer.SerializeToUtf8Bytes(journal, OperationFiles.Json), RegistryValueKind.Binary);
+            var saved = registry.Recovery().Pending!.Plan.Controls!.Changes.Single().Before;
+            check(!hash.Contains(':') && hash != blocked.EvidenceHash && saved.Same(blocked with { EvidenceHash = hash }), $"Legacy unblock ({change}) stores the bare policy and attribute hash");
+            var record = OperationFiles.Read<DownloadBlockerReceipt>(receipt);
+            OperationFiles.Write(receipt, record with { Phase = "restoring" });
+            store.Write(restricted, record.Original!.Value);
+            if (change == "replacement") { Directory.Move(path, moved); Directory.CreateDirectory(path); File.WriteAllText(file, "replacement"); }
+            if (change == "creation time") Directory.SetCreationTime(path, Directory.GetCreationTime(path).AddDays(-1));
+            if (change == "hidden") File.SetAttributes(path, attributes | FileAttributes.Hidden);
+            var current = store.Read(policy);
+            check(change switch
+            {
+                "replacement" => current.Id != restricted.Id && File.ReadAllText(Path.Combine(moved, "data.txt")) == "original",
+                "creation time" => current.Id == restricted.Id && current.Binding != restricted.Binding && ControlValues.Equal(current.Value, record.Original.Value),
+                _ => current.Same(record.Original) && File.GetAttributes(path) == (change == "hidden" ? attributes | FileAttributes.Hidden : attributes)
+            }, $"Legacy unblock ({change}) starts with the expected folder and the restriction removed");
+            var refusals = 0;
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                try { if (registry.Recover(registry.Recovery().PendingHash!)) break; }
+                catch (InvalidOperationException error) when (error.Message.Contains("Recovery still needs attention"))
+                {
+                    refusals++;
+                    check(registry.Recovery().Pending is not null && store.Read(policy).Same(current) && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "restoring",
+                        $"Legacy unblock ({change}) attempt {attempt} stays pending with permissions untouched: {error.Message}");
+                }
+            }
+            check(File.ReadAllText(file) == (change == "replacement" ? "replacement" : "original"), $"Legacy unblock ({change}) preserves the folder data");
+            if (change is "replacement" or "creation time")
+                check(refusals == 2, $"Legacy unblock refuses a changed folder ({change})");
+            else
+            {
+                var denied = false;
+                try { File.WriteAllText(Path.Combine(path, "probe.txt"), "unexpected"); } catch (UnauthorizedAccessException error) when ((error.HResult & 0xffff) == 5) { denied = true; }
+                check(refusals == 0 && registry.Recovery().Pending is null && OperationFiles.Read<DownloadBlockerReceipt>(receipt).Phase == "active" && store.Read(policy).Same(restricted) && denied,
+                    $"Legacy unblock ({change}) clears Pending, restores the active restriction and denies ordinary writes");
+            }
+        }
+        finally
+        {
+            RegistryTweakChecks.Remove(hive, parentExisted, check);
+            if (Directory.Exists(moved)) { if (Directory.Exists(path)) Directory.Delete(path, true); Directory.Move(moved, path); }
+        }
+        store.Write(store.Read(address), ControlValues.From(false));
+        Directory.Delete(path, true);
     }
 }

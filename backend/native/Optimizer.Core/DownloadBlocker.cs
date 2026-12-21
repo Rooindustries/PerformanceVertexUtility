@@ -91,7 +91,7 @@ public static class DownloadBlocker
         read.EvidenceHash?.StartsWith(RemovedPrefix, StringComparison.Ordinal) == true;
     private static string Evidence(TweakControlRead? policy, uint attributes) =>
         OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { Policy = policy, Attributes = attributes }, OperationFiles.Json));
-    private static bool OriginalFolder(TweakControlRead folder, uint attributes, TweakControlRead rollback)
+    private static bool OriginalFolder(TweakControlRead folder, uint attributes, TweakControlRead rollback, DownloadBlockerReceipt? receipt)
     {
         var evidence = rollback.EvidenceHash;
         if (evidence?.Split(':') is [var id, var reviewed, var hash] && uint.TryParse(reviewed, out var saved))
@@ -100,6 +100,7 @@ public static class DownloadBlocker
             attributes = saved;
             evidence = hash;
         }
+        else if (receipt?.Original is { } original && folder.Id == original.Id && folder.Binding == original.Binding) return true;
         if (Evidence(folder with { Value = Blocked(folder) }, attributes) == evidence) return true;
         throw new TweakResourceChangedException("The original download-folder permissions could not be verified.");
     }
@@ -185,7 +186,7 @@ public static class DownloadBlocker
                 if (current.Policy is { } folder)
                 {
                     if (receipt?.Phase == "creating" || receipt is not { Phase: "created", CreatedDirectory: true } &&
-                        !OriginalFolder(folder, current.Attributes, rollback)) return false;
+                        !OriginalFolder(folder, current.Attributes, rollback, receipt)) return false;
                 }
                 else if (current.Attributes != 0) return false;
             }
