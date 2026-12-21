@@ -220,7 +220,13 @@ static class TimerStartupChecks
             OperationFiles.Write(receiptPath, replacement);
             store.Write(store.Read(startup), ControlValues.From(false));
             check(!store.Read(startup).LostLease && Named() == 0 && !File.Exists(receiptPath) && Intact(), "Off keeps the earlier startup script and its new stream and clears recovery");
+            OperationFiles.Write(receiptPath, replacement);
+            TimerStartupControl.Refresh(startup);
+            var upgraded = store.Read(startup);
             File.Delete(scriptPath + ":extra");
+            store.Write(upgraded, ControlValues.From(false));
+            check(upgraded.Value.GetBoolean() && Named() == 0 && !File.Exists(receiptPath) && File.ReadAllText(scriptPath) == "earlier generated script",
+                "Off removes the upgraded task and leaves the earlier script after its stream is removed");
             OperationFiles.Write(receiptPath, replacement);
             var unfinished = store.Read(startup);
             var off = new TweakProfile("timer-startup-off", "", [], [], [new ControlClaim("timer-startup", "off", unfinished, ControlValues.From(false))]);

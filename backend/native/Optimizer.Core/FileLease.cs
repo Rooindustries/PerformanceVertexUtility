@@ -354,6 +354,7 @@ public sealed class FileLease : IDisposable
     });
 
     internal bool EmptyReservation(bool allowDirectory) => EmptyReservation(_handle, allowDirectory);
+    internal bool ProtectedFileReservation => IsReservation(_handle, false);
 
     internal static bool ReservationPolicy(RawSecurityDescriptor descriptor) =>
         descriptor.GetSddlForm(AccessControlSections.Owner | AccessControlSections.Access) == Reservation;
@@ -366,13 +367,15 @@ public sealed class FileLease : IDisposable
         WindowsPermissions.Restore(_handle, 1, security);
     }
 
-    private static bool EmptyReservation(SafeFileHandle handle, bool allowDirectory)
+    private static bool EmptyReservation(SafeFileHandle handle, bool allowDirectory) =>
+        IsReservation(handle, allowDirectory) && !NativeFiles.HasExtraData(handle);
+
+    private static bool IsReservation(SafeFileHandle handle, bool allowDirectory)
     {
         RequireOrdinary(handle);
         var size = Standard(handle);
         if (size.Directory ? !allowDirectory || DirectoryEntries(handle).Length != 0 : size.NumberOfLinks != 1 || size.EndOfFile != 0) return false;
-        var descriptor = new RawSecurityDescriptor(ReadSecurity(handle), 0);
-        return ReservationPolicy(descriptor) && !NativeFiles.HasExtraData(handle);
+        return ReservationPolicy(new RawSecurityDescriptor(ReadSecurity(handle), 0));
     }
 
     internal bool MatchesPlainFile(string hash) => MatchesPlainFile(_handle, hash);

@@ -323,9 +323,9 @@ public static class TimerStartupControl
                 if (!Current(existing, planned)) OperationFiles.Write(receiptPath, planned with { Phase = "created", DefinitionHash = Fingerprint(found) });
                 return;
             }
-            using var script = File.Exists(scriptPath) ? FileLease.Open(scriptPath, writable: true) : null;
+            using var script = legacy is { Script: null } && File.Exists(scriptPath) ? FileLease.Open(scriptPath, writable: true) : null;
             var removable = script is { HasExtraData: false } ? script : null;
-            if (removable is not null && (legacy is not { Script: null } || !removable.MatchesPlainFile(legacy.ScriptHash)))
+            if (removable is not null && !removable.MatchesPlainFile(legacy!.ScriptHash))
                 throw ControlExecution.Refused(new InvalidDataException("The startup script has outside changes and was retained."));
             if (planned is null)
             {

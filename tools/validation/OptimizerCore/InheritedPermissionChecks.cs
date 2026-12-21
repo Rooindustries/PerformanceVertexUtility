@@ -21,7 +21,8 @@ static class InheritedPermissionChecks
         RoundTrip(check, "Program Files", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), explicitDefault: false, probe: false);
 #if GOVERNOR_TEST_HOOKS
         foreach (var cut in new[] { "backup", "verification", "stage" }) InterruptedCreation(check, cut);
-        InterruptedCreation(check, "stage", stream: true);
+        foreach (var stage in new[] { "recorded", "reserved" }) InterruptedCreation(check, "stage", stage);
+        foreach (var occupant in new[] { "directory", "file" }) InterruptedCreation(check, "path", occupant);
         CheckCopy(check, hold: false);
         CheckCopy(check, hold: true);
         CheckCopy(check, hold: true, restore: true);
@@ -161,16 +162,17 @@ static class InheritedPermissionChecks
         {
             if (path != journal) return;
             var next = OperationFiles.Deserialize<FileCleanupJournal>(bytes);
+            if (cut == "path" && next.Entries.Any(entry => entry.RestoreStagingPath is not null)) OperationFiles.Written = _ => Environment.Exit(73);
             if (cut == "backup" && next.Entries.Any(entry => entry.BackupIdentity is not null) ||
                 cut == "verification" && next.VerificationCopies?.Values.Any(identity => identity is not null) == true ||
                 cut == "stage" && next.Entries.Any(entry => entry.RestoreStagingPath is not null && entry.RestoredIdentity is not null))
                 Environment.Exit(73);
         };
-        if (cut == "stage") engine.Restore(journal);
+        if (cut is "stage" or "path") engine.Restore(journal);
         else engine.Apply(review, OperationFiles.HashFile(review), journal);
     }
 
-    static void InterruptedCreation(Action<bool, string> check, string cut, bool stream = false)
+    static void InterruptedCreation(Action<bool, string> check, string cut, string? occupant = null)
     {
         var root = TestFixtures.InheritingRoot("interrupted-creation");
         try
@@ -178,28 +180,50 @@ static class InheritedPermissionChecks
             var app = Directory.CreateDirectory(Path.Combine(root, "app")).FullName;
             var file = Path.Combine(app, "data.txt");
             File.WriteAllText(file, "original");
+            if (cut == "path") Directory.SetLastWriteTimeUtc(app, DateTime.UtcNow.AddDays(-1));
             var operations = Operations(root);
             var review = Path.Combine(operations, "review.json");
             var journal = Path.Combine(operations, "journal.json");
             var authority = Authority("interrupted-creation");
             var engine = new FileCleanupEngine(() => authority);
             OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
-            if (cut == "stage") engine.Apply(review, OperationFiles.HashFile(review), journal);
+            if (cut is "stage" or "path") engine.Apply(review, OperationFiles.HashFile(review), journal);
             var stopped = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]);
             var saved = OperationFiles.Read<FileCleanupJournal>(journal);
             var entry = saved.Entries.Single(item => !item.Original.Directory);
             var reserved = cut switch
             {
+                "path" => saved.SchemaVersion == 2 && entry.RestoredIdentity is null && entry.RestoreStagingPath is { } path && !Path.Exists(path),
                 "stage" => saved.SchemaVersion == 2 && entry.RestoredIdentity is null && File.Exists(entry.RestoreStagingPath),
                 "verification" => saved.VerificationCopies is { Count: 1 } copies && copies.Single().Value is null &&
                     Directory.Exists(FileCleanupEngine.VerificationPath(journal, copies.Single().Key)),
                 _ => saved.Entries.Any(item => item.BackupIdentity is null && File.Exists(item.BackupPath))
             };
-            if (stream)
+            if (cut == "path")
             {
                 var stage = entry.RestoreStagingPath!;
-                entry.RestoredIdentity = FileLease.IdentityOf(stage);
-                OperationFiles.Write(journal, saved);
+                var data = occupant == "directory" ? Path.Combine(Directory.CreateDirectory(stage).FullName, "child") : stage;
+                var contents = occupant == "directory" ? "child" : "";
+                File.WriteAllText(data, contents);
+                File.WriteAllText(stage + ":extra", "outside");
+                var identity = FileLease.IdentityOf(stage);
+                var result = engine.Restore(journal);
+                var parent = result.Entries.Single(item => item.Original.Directory);
+                check(stopped.Exit == 73 && reserved && result.Status == "needsReconciliation" && parent.Error is not null &&
+                    parent.RetainedStages is null && !parent.DirectoryMetadataRestored && Directory.GetLastWriteTimeUtc(app).ToFileTimeUtc() != parent.Original.LastWriteTime &&
+                    FileLease.IdentityOf(stage) == identity && File.ReadAllText(data) == contents && File.ReadAllText(stage + ":extra") == "outside",
+                    "Undo leaves a foreign " + occupant + " at the saved staging path and the parent metadata alone");
+                return;
+            }
+            if (occupant is not null)
+            {
+                var stage = entry.RestoreStagingPath!;
+                var identity = FileLease.IdentityOf(stage);
+                if (occupant == "recorded")
+                {
+                    entry.RestoredIdentity = identity;
+                    OperationFiles.Write(journal, saved);
+                }
                 File.WriteAllText(stage + ":extra", "outside");
                 OperationFiles.Written = path =>
                 {
@@ -212,9 +236,12 @@ static class InheritedPermissionChecks
                 var checkpoint = OperationFiles.Read<FileCleanupJournal>(journal);
                 var aside = Path.Combine(root, "kept");
                 File.Move(stage, aside);
+                if (occupant == "reserved") FileLease.CreateProtected(stage, false).Dispose();
                 File.WriteAllText(stage + ":extra", "other");
+                var retry = engine.Restore(journal);
                 check(stopped.Exit == 73 && reserved && checkpoint.SchemaVersion == 2 && checkpoint.Entries.Any(item => item.RetainedStages is not null) &&
-                    engine.Restore(journal).Status == "needsReconciliation" && File.ReadAllText(stage + ":extra") == "other", "Undo refuses a different file at the retained staging name");
+                    retry.Status == "needsReconciliation" && retry.Entries.Single(item => item.Original.Directory).RetainedStages?[Path.GetFileName(stage)] == identity &&
+                    File.ReadAllText(stage + ":extra") == "other", "Undo refuses a different file at the retained staging name (" + occupant + ")");
                 File.Delete(stage);
                 File.Move(aside, stage);
                 check(engine.Restore(journal) is { Status: "restored", SchemaVersion: 1 } && engine.Restore(journal).Status == "restored" &&

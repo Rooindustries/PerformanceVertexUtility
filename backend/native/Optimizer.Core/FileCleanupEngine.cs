@@ -199,7 +199,10 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                 var folder = parents.GetValueOrDefault(parent);
                 var expectedParent = folder?.RestoredIdentity ?? folder?.Original.Identity;
                 if (entry.RestoreStagingPath is { } reserved && entry.RestoredIdentity is null)
-                    RetireReservation(reserved, folder, allowDirectory: false);
+                {
+                    using var stage = OpenReservation(reserved, expectedParent);
+                    if (stage is not null && CanUseStage(stage, folder, null)) DeleteAndVerify(stage);
+                }
                 var existing = OpenOriginal(entry.Original.Path);
                 if (existing is not null)
                 {
@@ -525,12 +528,21 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
         }
     }
 
-    private static bool KeepStage(FileLease stage, FileBackupEntry? parent)
+    private static FileLease? OpenReservation(string path, FileIdentity? expectedParent)
     {
-        if (!stage.HasExtraData) return false;
+        try { return FileLease.OpenForRestore(path, expectedParent); }
+        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return null; }
+    }
+
+    private static bool CanUseStage(FileLease stage, FileBackupEntry? parent, FileIdentity? expected)
+    {
+        var name = Path.GetFileName(stage.Path);
+        if (parent?.RetainedStages?.ContainsKey(name) == true) return false;
+        if (expected is null ? !stage.ProtectedFileReservation : stage.Identity() != expected) return false;
+        if (!stage.HasExtraData) return true;
         if (parent is { DirectoryMetadataRestored: false })
-            (parent.RetainedStages ??= [])[Path.GetFileName(stage.Path)] = stage.Identity();
-        return true;
+            (parent.RetainedStages ??= []).Add(name, expected ?? stage.Identity());
+        return false;
     }
 
     private static void RestoreFile(FileBackupEntry entry, FileBackupEntry? parent, Action commit)
@@ -546,9 +558,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             {
                 if (entry.RestoreStagingPath is not null && entry.RestoredIdentity is not null)
                 {
-                    try { staging = FileLease.OpenForRestore(entry.RestoreStagingPath, expectedParent); }
-                    catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { }
-                    if (staging is not null && (staging.Identity() != entry.RestoredIdentity || KeepStage(staging, parent)))
+                    staging = OpenReservation(entry.RestoreStagingPath, expectedParent);
+                    if (staging is not null && !CanUseStage(staging, parent, entry.RestoredIdentity))
                     {
                         staging.Dispose();
                         staging = null;
@@ -605,19 +616,6 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
 
     internal static string VerificationPath(string journalPath, Guid id) => Path.ChangeExtension(journalPath, null) + "-verify-" + id.ToString("N");
 
-    private static void RetireReservation(string path, FileBackupEntry? parent, bool allowDirectory, FileIdentity? identity = null)
-    {
-        FileLease reserved;
-        try { reserved = FileLease.OpenForRestore(path, parent?.RestoredIdentity ?? parent?.Original.Identity); }
-        catch (Win32Exception error) when (NativeFiles.Missing(error)) { return; }
-        using (reserved)
-        {
-            if (!allowDirectory && KeepStage(reserved, parent)) return;
-            if (identity is null && reserved.EmptyReservation(allowDirectory)) DeleteAndVerify(reserved);
-            else if (identity is not null && reserved.Identity() == identity && !reserved.HasExtraData) reserved.DeleteTree();
-        }
-    }
-
     private static bool RetireVerificationCopies(string journalPath, FileCleanupJournal journal)
     {
         if (journal.VerificationCopies is not { } copies) return false;
@@ -628,7 +626,12 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
             try
             {
                 using var policy = PrivilegeScope.FilePolicy();
-                RetireReservation(path, null, allowDirectory: true, identity);
+                using var copy = OpenReservation(path, null);
+                if (copy is not null)
+                {
+                    if (identity is null && copy.EmptyReservation(allowDirectory: true)) DeleteAndVerify(copy);
+                    else if (identity is not null && copy.Identity() == identity && !copy.HasExtraData) copy.DeleteTree();
+                }
                 copies.Remove(id);
             }
             catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException) { continue; }
