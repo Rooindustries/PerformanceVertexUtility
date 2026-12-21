@@ -226,6 +226,21 @@ try{
             if($wrong.Count){$problems.Add('A new process given -Recover did not remove what a run stopped before it saved its check folder''s identity left: '+($wrong -join ', '))}
             else{'PASS A new process given -Recover removes the empty check folder a run stopped before it saved that folder''s identity left, with the run''s record'}
         }
+        if($stepOwned){
+            $plantRun=[Guid]::NewGuid().ToString('N');$plantRecord=Join-Path $record $plantRun
+            $madeIdentity=if(-not(Get-RooIndustriesItemIdentity $suite)){New-RooIndustriesOwnedFolder $suite $adminOnly}
+            $suiteBefore=Get-RooIndustriesItemIdentity $suite
+            try{
+                Save-RooIndustriesFile $plantRecord "`nplanted"
+                $recovery=Invoke-Recovery
+                $wrong=@($(if($recovery.exit -eq 0){'it exited 0'}),$(if(-not $recovery.text.Contains('recorded as planted')){'it did not refuse the record: '+$recovery.text}),$(if((Get-RooIndustriesItemIdentity $suite) -cne $suiteBefore){'it changed '+$suite}),$(if(-not(Test-Path -LiteralPath $plantRecord)){'it deleted the record of run '+$plantRun}))|Where-Object {$_}
+                if($wrong.Count){$problems.Add('A new process given -Recover did not refuse a planted record that saved no identity for the shared helper folder: '+($wrong -join ', '))}
+                else{'PASS A new process given -Recover keeps the shared helper folder and the record when a run recorded it as planted but saved no identity'}
+            }finally{
+                if(Test-Path -LiteralPath $plantRecord){[IO.File]::Delete($plantRecord)}
+                if($madeIdentity -and (Get-RooIndustriesItemIdentity $suite) -ceq $madeIdentity -and -not @(Get-ChildItem -LiteralPath $suite -Force).Count){[IO.Directory]::Delete($suite)}
+            }
+        }
     }
     if(-not $stepOwned){throw 'This run did not get the step back after the kill test, so it skipped the real check.'}
     Assert-Aside
