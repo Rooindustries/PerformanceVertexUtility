@@ -80,18 +80,18 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
             var part = preview.Parts.Single(part => part.Preview.OperationId == entry.OperationId);
             if (entry.Status is not ("pending" or "applying" or "applied" or "needsReconciliation")) throw new InvalidDataException("This batch cannot resume a restored application.");
             entry.Status = "applying";
-            entry.Error = null;
+            entry.Error = Summary(FileCleanupEngine.KeptLines([entry.Error]));
             Save(journalPath, journal);
             try
             {
                 var result = application(part.Preview.Source, part.Preview.AppId).Apply(part.Operation.PreviewPath, part.Operation.ReviewHash, part.Operation.JournalPath);
                 entry.Status = result.Status;
-                entry.Error = result.Errors.Count == 0 ? null : string.Join(Environment.NewLine, result.Errors);
+                entry.Error = Summary(result.Errors);
             }
             catch (Exception error)
             {
                 entry.Status = OwnStatus(part.Operation) is null ? "pending" : "needsReconciliation";
-                entry.Error = error.Message;
+                entry.Error = Failure(part, entry, error);
             }
             if (entry.Status != "applied") { journal.Status = "needsReconciliation"; Save(journalPath, journal); return journal; }
             Save(journalPath, journal);
@@ -139,17 +139,17 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
                 {
                     var restored = application(part.Preview.Source, part.Preview.AppId).Restore(part.Operation.JournalPath);
                     entry.Status = restored.Status;
-                    entry.Error = restored.Errors.Count == 0 ? null : string.Join(Environment.NewLine, restored.Errors);
+                    entry.Error = Summary(restored.Errors);
                 }
                 else if (entry.Status != "applying")
                     throw new InvalidDataException("The application recovery journal is missing.");
                 else
                 {
                     entry.Status = "restored";
-                    entry.Error = null;
+                    entry.Error = Summary(FileCleanupEngine.KeptLines([entry.Error]));
                 }
             }
-            catch (Exception error) { entry.Status = "needsReconciliation"; entry.Error = error.Message; }
+            catch (Exception error) { entry.Status = "needsReconciliation"; entry.Error = Failure(part, entry, error); }
             Save(journalPath, journal);
         }
         journal.Status = journal.Entries.All(entry => Settled(journal, entry)) ? "restored"
@@ -157,6 +157,15 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
         Save(journalPath, journal);
         return journal;
     }
+
+    private static string? Summary(IEnumerable<string> lines)
+    {
+        var message = string.Join(Environment.NewLine, lines);
+        return message.Length == 0 ? null : message;
+    }
+
+    private static string? Failure(CleanupBatchPart part, CleanupBatchEntry entry, Exception error) =>
+        Summary(FileCleanupEngine.SavedNotices(part.Preview.Files, [entry.Error]).Prepend(error.Message).Distinct());
 
     public static bool HasRestorableEntries(CleanupBatchJournal journal, string[]? appIds = null)
     {

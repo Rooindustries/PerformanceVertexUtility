@@ -205,9 +205,9 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         };
         if (journal.ReviewHash != reviewHash) throw new InvalidDataException("The recovery journal belongs to another cleanup review.");
         if (journal.RestoreStarted || journal.Status == "applied") return journal;
-        journal.Errors = [];
+        var errors = new List<string>();
+        journal.Errors = [.. FileCleanupEngine.KeptLines(journal.Errors)];
         Save(journalPath, journal);
-        IEnumerable<string> kept = [];
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(preview.Selection);
@@ -231,14 +231,15 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
                 journal.FileStatus = "applying";
                 Save(journalPath, journal);
                 var result = new FileCleanupEngine(Authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath);
-                RecordFiles(journal, files, result);
-                if (result.Status == "applied") kept = result.Entries.SelectMany(FileCleanupEngine.KeptNotices);
+                RecordFiles(journal, files, result, errors);
             }
-            journal.Status = journal.Errors.Count == 0 ? "applied" : "needsReconciliation";
         }
-        catch (Exception error) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
-        journal.Errors.AddRange(kept);
-        Save(journalPath, journal);
+        catch (Exception error)
+        {
+            errors.Add(error.Message);
+            journal.Errors = [.. FileCleanupEngine.SavedNotices(preview.Files, journal.Errors)];
+        }
+        Settle(journalPath, journal, errors);
         if (journal.Status == "applied" && saved is not null) ApplicationCleanupRegistrations.Remove(registrationsFolder!, reviewHash);
         return journal;
     }
@@ -251,58 +252,69 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         var preview = journal.Preview;
         journal.Status = "restoring";
         journal.RestoreStarted = true;
-        journal.Errors = [];
+        var errors = new List<string>();
+        journal.Errors = [.. FileCleanupEngine.KeptLines(journal.Errors)];
         Save(journalPath, journal);
         CleanupAuthority Authority() => VerifyContext(preview.Source, preview.AppId, preview.ProviderIdentityHash).Authority;
-        IEnumerable<string> kept = [];
         if (preview.Files is { } files && OperationFiles.WriteStarted<FileCleanupJournal>(files.JournalPath))
         {
             try
             {
                 var result = new FileCleanupEngine(Authority).Restore(files.JournalPath);
-                RecordFiles(journal, files, result);
-                if (result.Status == "restored")
-                    kept = result.Entries.SelectMany(entry => entry.Error?.Split(Environment.NewLine) ?? [])
-                        .Where(line => line.StartsWith(FileCleanupEngine.KeptAtRestore, StringComparison.Ordinal));
+                RecordFiles(journal, files, result, errors);
             }
-            catch (Exception error) { journal.Errors.Add(error.Message); }
+            catch (Exception error)
+            {
+                errors.Add(error.Message);
+                journal.Errors = [.. FileCleanupEngine.SavedNotices(files, journal.Errors)];
+            }
+            journal.Errors.InsertRange(0, errors);
             Save(journalPath, journal);
         }
         else if (journal.FileStatus is not (null or "applying"))
-            journal.Errors.Add("The file recovery journal is missing.");
+            errors.Add("The file recovery journal is missing.");
         if (preview.Registry is { } registry && OperationFiles.WriteStarted<RegistryCleanupJournal>(registry.JournalPath))
         {
             try
             {
                 var result = new RegistryCleanupEngine(Authority).Restore(registry.JournalPath);
                 journal.RegistryStatus = result.Status;
-                if (result.Status is not ("restored" or "notCommitted")) journal.Errors.Add(result.Error ?? "Registry restoration needs reconciliation.");
+                if (result.Status is not ("restored" or "notCommitted")) errors.Add(result.Error ?? "Registry restoration needs reconciliation.");
             }
-            catch (Exception error) { journal.Errors.Add(error.Message); }
+            catch (Exception error) { errors.Add(error.Message); }
         }
         else if (journal.RegistryStatus is not (null or "applying"))
-            journal.Errors.Add("The registry recovery journal is missing.");
-        journal.Status = journal.Errors.Count == 0 ? "restored" : "needsReconciliation";
-        journal.Errors.AddRange(kept);
-        Save(journalPath, journal);
+            errors.Add("The registry recovery journal is missing.");
+        Settle(journalPath, journal, errors);
         return journal;
     }
 
-    private static void RecordFiles(ApplicationCleanupJournal journal, CleanupPart files, FileCleanupJournal result)
+    private static void Settle(string path, ApplicationCleanupJournal journal, List<string> errors)
+    {
+        journal.Status = errors.Count != 0 ? "needsReconciliation" : journal.RestoreStarted ? "restored" : "applied";
+        journal.Errors = [.. errors, .. FileCleanupEngine.KeptLines(journal.Errors).Except(errors)];
+        Save(path, journal);
+    }
+
+    private static void RecordFiles(ApplicationCleanupJournal journal, CleanupPart files, FileCleanupJournal result, List<string> errors)
     {
         journal.FileStatus = result.Status;
         var incomplete = journal.RestoreStarted
             ? result.Status != "restored" && result.Entries.Any(entry => entry.Status != "pending")
             : result.Status != "applied";
-        if (incomplete)
+        if (incomplete && journal.RestoreStarted) errors.Add("File restoration requires reconciliation: " + result.Status);
+        var kept = new HashSet<string>();
+        foreach (var message in result.Entries.Select(entry => entry.Error).OfType<string>())
+        foreach (var line in message.Split(Environment.NewLine))
         {
-            if (journal.RestoreStarted) journal.Errors.Add("File restoration requires reconciliation: " + result.Status);
-            journal.Errors.AddRange(result.Entries.Select(entry => entry.Error).OfType<string>());
-            if (journal.Errors.Count == 0) journal.Errors.Add("File cleanup requires recovery: " + result.Status);
+            if (FileCleanupEngine.IsKept(line)) kept.Add(line);
+            else if (incomplete) errors.Add(line);
         }
+        journal.Errors = [.. kept];
+        if (incomplete && errors.Count == 0) errors.Add("File cleanup requires recovery: " + result.Status);
         if (result.VerificationCopies is not { } copies) return;
         foreach (var id in copies.Keys)
-            journal.Errors.Add(FileCleanupEngine.StoppedAt + FileCleanupEngine.VerificationPath(files.JournalPath, id) + ": Windows couldn't remove this backup check copy. Close any program using it and try again.");
+            errors.Add(FileCleanupEngine.StoppedAt + FileCleanupEngine.VerificationPath(files.JournalPath, id) + ": Windows couldn't remove this backup check copy. Close any program using it and try again.");
     }
 
     private LeftoverDiscoveryResult Scan(CleanupContext context, CancellationToken cancellationToken)

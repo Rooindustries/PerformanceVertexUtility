@@ -361,6 +361,8 @@ static class FileChecks
                     var stopped = engine.Apply(review, hash, journal);
                     if (cut == "stream")
                     {
+                        check(stopped.Entries.Single().Error?.Split(Environment.NewLine) is ["Interrupted backup", var line] &&
+                            line == FileCleanupEngine.KeptAtRestore + backup + " was kept.", "Failed Apply names the kept backup alongside the original error");
                         var kept = engine.Restore(journal);
                         var retained = kept.Entries.Single();
                         check(stopped.Status == "needsReconciliation" && kept.Status == "restored" && retained.Status == "backedUp" &&

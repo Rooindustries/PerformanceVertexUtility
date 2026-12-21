@@ -409,19 +409,32 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     private const string KeptBackupSuffix = " was kept.";
     private static string KeptNotice(FileBackupEntry entry) => KeptAtRestore + entry.BackupPath + KeptBackupSuffix;
 
-    internal static IEnumerable<string> KeptNotices(FileBackupEntry entry)
+    internal static bool IsKept(string line) => line.StartsWith(KeptAtRestore, StringComparison.Ordinal);
+
+    internal static IEnumerable<string> KeptLines(IEnumerable<string?> messages) =>
+        messages.OfType<string>().SelectMany(message => message.Split(Environment.NewLine)).Where(IsKept).Distinct();
+
+    internal static IEnumerable<string> SavedNotices(CleanupPart? files, IEnumerable<string?> previous)
     {
-        if (entry.Error is null) return [];
-        var prefix = KeptAtRestore + Path.Combine(Path.GetDirectoryName(entry.BackupPath)!, "file-backup-");
-        return entry.Error.Split(Environment.NewLine).Where(line =>
-            line.StartsWith(prefix, StringComparison.Ordinal) && line.EndsWith(KeptBackupSuffix, StringComparison.Ordinal));
+        try
+        {
+            if (files is null || !OperationFiles.Published(files.JournalPath)) return KeptLines(previous);
+            var journal = ReadJournal(files.JournalPath, files.ReviewHash);
+            return KeptLines(journal.Entries.Select(entry => entry.Error));
+        }
+        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            return KeptLines(previous);
+        }
     }
 
     private static string? WithKept(FileBackupEntry entry, string? error = null)
     {
         if (entry.Error is null) return error;
         var current = KeptNotice(entry);
-        var previous = KeptNotices(entry).Where(line => line != current);
+        var prefix = KeptAtRestore + Path.Combine(Path.GetDirectoryName(entry.BackupPath)!, "file-backup-");
+        var previous = KeptLines([entry.Error]).Where(line => line != current &&
+            line.StartsWith(prefix, StringComparison.Ordinal) && line.EndsWith(KeptBackupSuffix, StringComparison.Ordinal));
         var text = string.Join(Environment.NewLine, error is null ? previous : previous.Append(error));
         return text.Length == 0 ? null : text;
     }
@@ -489,7 +502,8 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                     if (!FileLease.DeleteBackup(entry.BackupPath, entry.BackupIdentity, entry.BackupHash))
                     {
                         entry.Status = entry.BackupHash is null ? "pending" : "backedUp";
-                        if (held is null || entry.Error is null) entry.Error = WithKept(entry, KeptNotice(entry));
+                        var notice = KeptNotice(entry);
+                        entry.Error = held is not null && entry.Error is not null ? entry.Error + Environment.NewLine + notice : WithKept(entry, notice);
                         return true;
                     }
 #if GOVERNOR_TEST_HOOKS

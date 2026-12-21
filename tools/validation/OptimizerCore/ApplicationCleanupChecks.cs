@@ -127,9 +127,9 @@ static class ApplicationCleanupChecks
                     (change == "add" ? File.ReadAllText(extra) == "added" : !File.Exists(extra)) && Accounted(folder, keepFolder) && Accounted(file, keepFile),
                     $"Undo cut {cut}, {change}: {undo.Status}, {string.Join("; ", undo.Errors)}");
             }
-            foreach (var cut in new[] { "before retirement", "after retirement", "edited", "removed", "unchanged", "stream", "stream retry" })
+            foreach (var cut in new[] { "before retirement", "after retirement", "edited", "removed", "unchanged", "stream", "stream retry", "stream pending", "stream failed" })
             {
-                var stream = cut is "stream" or "stream retry";
+                var stream = cut.StartsWith("stream", StringComparison.Ordinal);
                 var first = stream || cut is "before retirement" or "after retirement";
                 var target = stream ? original : Path.Combine(root, "settings.txt");
                 context = context with { Application = application with { InstallLocation = stream ? source : target } };
@@ -177,8 +177,56 @@ static class ApplicationCleanupChecks
                     var log = Path.Combine(operation, cut + "-batch-journal.json");
                     CleanupBatch.Preview(path, [new(review, OperationFiles.HashFile(review), journal)]);
                     CleanupBatchJournal Retry() => batch.Apply(path, OperationFiles.HashFile(path), log);
+                    ApplicationCleanupJournal App() => OperationFiles.Read<ApplicationCleanupJournal>(journal);
+                    bool Named(string line) => App().Errors.Count(message => message == line) == 1 &&
+                        CleanupBatch.ReadJournal(log).Entries.Single().Error?.Split(Environment.NewLine).Count(message => message == line) == 1;
+                    if (cut is "stream pending" or "stream failed")
+                    {
+                        string? second = null;
+                        if (cut == "stream pending") FileCleanupEngine.BackingUp = _ => throw new IOException("Interrupted before backup");
+                        else FileCleanupEngine.Verifying = _ =>
+                        {
+                            var current = Target(Saved());
+                            if (second is not null || current.BackupHash is null) return;
+                            second = current.BackupPath;
+                            File.WriteAllText(second + ":extra", "second stream");
+                            throw new IOException("Interrupted during verification");
+                        };
+                        CleanupBatchJournal failed;
+                        try { failed = Retry(); }
+                        finally { FileCleanupEngine.BackingUp = null; FileCleanupEngine.Verifying = null; }
+                        var state = Saved();
+                        var secondNotice = FileCleanupEngine.KeptAtRestore + second + " was kept.";
+                        check(interrupted && failed.Status == "needsReconciliation" && App().Status == state.Status && state.Status == failed.Status && Named(notice) &&
+                            (cut == "stream pending" ? state.Entries.All(item => item.Status == "pending" && !File.Exists(item.BackupPath)) :
+                                second != null && Named(secondNotice) && Target(state).Error?.Contains("Interrupted during verification") == true &&
+                                Target(state).Error!.Split(Environment.NewLine).Contains(secondNotice)),
+                            $"Failed Apply ({cut}) names each kept backup once alongside the failure in all three journals");
+                        var undone = batch.Restore(log);
+                        var after = Saved();
+                        check(undone.Status == "restored" && App().Status == undone.Status && App().FileStatus == after.Status &&
+                            CleanupBatch.ReadJournal(log).Entries.Single().Status == undone.Status && Named(notice) && Target(after).Error?.Split(Environment.NewLine).Contains(notice) == true &&
+                            File.Exists(backup.BackupPath) && File.ReadAllText(backup.BackupPath + ":extra") == "new data" &&
+                            (cut == "stream pending" ? after.Status == state.Status && App().Errors.SequenceEqual([notice]) :
+                                after.Status == "restored" && Named(secondNotice) && File.ReadAllText(second + ":extra") == "second stream"),
+                            $"Undo after a second interruption ({cut}) names each kept backup in all three journals, file {after.Status}, app {App().Status}, batch {undone.Status}");
+                        continue;
+                    }
+                    if (cut == "stream retry")
+                    {
+                        OperationFiles.Writing = (name, bytes) =>
+                        {
+                            if (name == journal && OperationFiles.Deserialize<ApplicationCleanupJournal>(bytes).Status == "applied")
+                                throw new IOException("Interrupted app save");
+                        };
+                        try { check(Retry().Entries.Single().Error?.Split(Environment.NewLine).Contains(notice) == true, "A refused app save keeps the file journal notice in the batch"); }
+                        finally { OperationFiles.Writing = null; }
+                        context = context with { InventoryComplete = false };
+                        check(Retry().Status == "needsReconciliation" && Named(notice), "A refused ownership check on resume keeps the committed file notice");
+                        context = context with { InventoryComplete = true };
+                    }
                     var retry = Retry();
-                    var app = OperationFiles.Read<ApplicationCleanupJournal>(journal);
+                    var app = App();
                     check(interrupted && retry.Status == "applied" && retry.Entries.Single() is { Status: "applied" } result && result.Error == notice &&
                         app.Status == "applied" && app.Errors.SequenceEqual([notice]) && Retry().Entries.Single().Error == notice && CleanupBatch.ReadJournal(log).Entries.Single().Error == notice,
                         $"Retry names the kept backup in the applied app and batch results: {app.Status} [{string.Join(", ", app.Errors)}], {retry.Status} [{retry.Entries.Single().Error}]");
@@ -189,13 +237,13 @@ static class ApplicationCleanupChecks
                     if (cut == "stream retry")
                     {
                         using var held = File.Open(Target(again).BackupPath, FileMode.Open, FileAccess.Read, FileShare.None);
-                        check(batch.Restore(log).Status == "needsReconciliation" && Target(Saved()).Error?.Split(Environment.NewLine).Contains(notice) == true,
+                        check(batch.Restore(log).Status == "needsReconciliation" && Target(Saved()).Error?.Split(Environment.NewLine).Contains(notice) == true && Named(notice),
                             "A held replacement backup stops Undo without losing the earlier backup notice");
                     }
                     var restoredBatch = batch.Restore(log);
                     var recovered = Saved();
                     var folder = recovered.Entries.Single(entry => entry.Original.Directory);
-                    app = OperationFiles.Read<ApplicationCleanupJournal>(journal);
+                    app = App();
                     check(restoredBatch.Status == "restored" && CleanupBatch.ReadJournal(log).Entries.Single() is { Status: "restored" } restoredEntry &&
                         restoredEntry.Error == notice && app.Status == "restored" && app.Errors.SequenceEqual([notice]) &&
                         recovered.Status == "restored" && Target(recovered).Error == notice, $"Undo ({cut}) names the earlier backup in all three journals");
