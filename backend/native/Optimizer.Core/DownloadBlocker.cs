@@ -69,12 +69,19 @@ public static class DownloadBlocker
         }
         catch (Win32Exception error) when (NativeFiles.Missing(error)) { return (null, 0, false); }
     }
-    private static bool Removed(DownloadBlockerReceipt? receipt, TweakControlRead? current, FileLease parent)
+    private static (bool Active, bool Removed) Ownership(DownloadBlockerReceipt? receipt, TweakControlRead? current, FileLease parent)
     {
-        if (receipt is not { Phase: "restoring", CreatedDirectory: true }) return false;
-        if (current?.Id == receipt.Original!.Id) return false;
-        var binding = receipt.Original.Binding.Split(':');
-        return parent.Gone(new(ulong.Parse(binding[0]), binding[1]));
+        if (receipt is null || receipt.Phase is "creating" or "retained") return default;
+        if (receipt.Original is not { } original || receipt.Applied is not { } applied) throw new InvalidDataException("Download-folder ownership is incomplete.");
+        if (current?.Id != original.Id)
+        {
+            var binding = original.Binding.Split(':');
+            if (parent.Gone(new(ulong.Parse(binding[0]), binding[1]))) return (false, true);
+            throw new TweakResourceChangedException("The owned download folder is missing or was replaced.");
+        }
+        var active = ControlValues.Equal(current.Value, applied);
+        if (!active && !ControlValues.Equal(current.Value, original.Value)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
+        return (active, false);
     }
     public static TweakControlRead Read(ControlAddress address)
     {
@@ -82,17 +89,11 @@ public static class DownloadBlocker
         using var parent = FileLease.OpenPolicy(Path.GetDirectoryName(target.Path)!); var parentId = parent.ReadPolicy().Identity;
         var receipt = Receipt(target.Receipt, target.Path);
         var removing = receipt is { Phase: "restoring", CreatedDirectory: true };
-        var current = Policy(target.Policy, target.Path, removing); var active = false;
-        if (!current.Pending && receipt is { Phase: not ("retained" or "creating") } && !Removed(receipt, current.Policy, parent))
-        {
-            if (receipt.Original is null || receipt.Applied is null) throw new InvalidDataException("Download-folder ownership is incomplete.");
-            if (current.Policy?.Id != receipt.Original.Id) throw new TweakResourceChangedException("The owned download folder is missing or was replaced.");
-            active = ControlValues.Equal(current.Policy.Value, receipt.Applied.Value);
-            if (!active && !ControlValues.Equal(current.Policy.Value, receipt.Original.Value)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
-        }
+        var current = Policy(target.Policy, target.Path, removing);
+        var (active, removed) = current.Pending ? default : Ownership(receipt, current.Policy, parent);
         return new(address, "download-blocker:" + target.Path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
             receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(target.Path),
-            LostLease: !active && receipt?.Phase is "creating" or "created" or "restoring",
+            LostLease: removed || !active && receipt?.Phase is "creating" or "created" or "restoring",
             EvidenceHash: OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { current.Policy, current.Attributes }, OperationFiles.Json)));
     }
     public static void Write(TweakControlRead before, JsonElement desired)
@@ -112,8 +113,9 @@ public static class DownloadBlocker
             var now = Read(before.Address);
             if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
             var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
+            var removed = Ownership(receipt, current.Policy, parent).Removed;
             unwritten = false;
-            if (Removed(receipt, current.Policy, parent))
+            if (removed)
             {
                 OperationFiles.Retire(target.Receipt);
                 receipt = null;

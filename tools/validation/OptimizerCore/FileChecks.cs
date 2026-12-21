@@ -184,6 +184,23 @@ static class FileChecks
                 check(!File.Exists(receipt) && (reuse == "vacant" ? after.Unchanged(before) : !after.LostLease && !after.Value.GetBoolean() &&
                     File.GetAttributes(downloads) == attributes && Permissions().SequenceEqual(permissions!) && (reuse != "file" || File.ReadAllText(downloads) == "replacement")),
                     reuse == "vacant" ? "Undo finishes once the download folder disappears" : $"Undo retires the receipt without changing the replacement {reuse}");
+                if (reuse == "file") File.Move(downloads, downloads + ".file");
+                var ready = store.Read(address);
+                var block = new ControlPlan([ready], [new(ready, ControlValues.From(true))], []);
+                ControlExecution.Apply(block, store, _ => { });
+                var activeHash = OperationFiles.HashFile(receipt);
+                Directory.Move(downloads, downloads + ".moved");
+                if (reuse == "folder") Directory.CreateDirectory(downloads);
+                if (reuse == "file") File.Move(downloads + ".file", downloads);
+                var keptActive = false;
+                try { ControlExecution.Rollback(block, 1, store); }
+                catch (InvalidOperationException error) when (error.Message.Contains("missing or was replaced")) { keptActive = OperationFiles.HashFile(receipt) == activeHash; }
+                Directory.Delete(downloads + ".moved");
+                var lost = store.Read(address);
+                ControlExecution.Rollback(block, 1, store);
+                check(keptActive && lost.LostLease && !File.Exists(receipt) && store.Read(address).Unchanged(lost with { LostLease = false }) &&
+                    (reuse != "file" || Permissions().SequenceEqual(permissions!) && File.ReadAllText(downloads) == "replacement"),
+                    "Undo keeps a moved active download blocker until the original is deleted, then leaves the name alone: " + reuse);
                 if (reuse == "file") File.Delete(downloads);
             }
 
