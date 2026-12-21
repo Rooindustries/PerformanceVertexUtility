@@ -21,9 +21,10 @@ function Save-Entry([string]$Name,[string[]]$Lines){Save-RooIndustriesFile (Join
 function Read-Entry([string]$Name){$file=Join-Path $Journal $Name;$final=if(Test-Path -LiteralPath $file){[IO.File]::ReadAllText($file)};$next=if(Test-Path -LiteralPath ($file+'.next') -PathType Leaf){[IO.File]::ReadAllText($file+'.next')};if($null -ne $next -and ($null -eq $final -or $next.StartsWith($final,[StringComparison]::Ordinal))){$next -split "`n"}elseif($null -ne $final){$final -split "`n"}}
 function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.File]::GetAttributes($sharedRoot) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory}
 function Test-Claimable([string]$Path,[string]$Saved){
+    if($Saved -and $Saved -cne (Get-RooIndustriesItemIdentity $Path)){return $false}
     if(-not $Recover){return Test-RooIndustriesTrustedOwner $Path}
     $absent=@(Read-Entry 'absent')
-    (-not $Saved -or $Saved -ceq (Get-RooIndustriesItemIdentity $Path)) -and $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and ($opened=@(Read-Entry 'opened')[0]) -and $made -le [DateTime]::Parse($opened,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10) -and (Test-Path -LiteralPath ($proof=Join-Path $Path ('wide-temp-check-'+$Id+'.made')) -PathType Leaf) -and [IO.File]::ReadAllText($proof) -ceq $Id
+    $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and ($opened=@(Read-Entry 'opened')[0]) -and $made -le [DateTime]::Parse($opened,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10) -and (Test-Path -LiteralPath ($proof=Join-Path $Path ('wide-temp-check-'+$Id+'.made')) -PathType Leaf) -and [IO.File]::ReadAllText($proof) -ceq $Id
 }
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
@@ -388,6 +389,17 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
     try{New-Level $shared $adminOnly;$null=cmd /c mklink /J (Join-Path $shared 'link') $canary;$linked=$LASTEXITCODE -eq 0}finally{Save-Claimed}
     Clear-Shared
     Check ($linked -and (Test-Path -LiteralPath (Join-Path $canary 'kept')) -and -not(Test-Path -LiteralPath $sharedRoot)) 'The check deletes a junction inside the shared temp folder without following it'
+    $swaps=foreach($swap in $shared,$sharedRoot){
+        Clear-Shared
+        $copy=$swap+'.copy';$copyTemp=$(if($swap -ceq $sharedRoot){Join-Path $copy (Split-Path $shared -Leaf)}else{$copy});$copyId=$null
+        try{
+            Save-Claimed -Open
+            try{New-Level $sharedRoot $adminOnly;New-Level $shared $adminOnly;Save-Claimed -Open;New-Level $copy $adminOnly;$copyId=Get-RooIndustriesItemIdentity $copy;if($copyTemp -cne $copy){New-Level $copyTemp $adminOnly};[IO.File]::WriteAllText((Join-Path $copyTemp 'keep.txt'),$id);Remove-Unfollowed $swap;[IO.Directory]::Move($copy,$swap)}finally{Save-Claimed}
+            $text=try{Clear-Shared;'it removed '+$swap}catch{$_.Exception.Message}
+            @{text=$text;held=$text.Contains($swap+' is not a folder this run recorded or made') -and (Get-RooIndustriesItemIdentity $swap) -ceq $copyId -and (Test-Path -LiteralPath (Join-Path $shared 'keep.txt') -PathType Leaf) -and [IO.File]::ReadAllText((Join-Path $shared 'keep.txt')) -ceq $id}
+        }finally{foreach($left in $copy,$swap){if($copyId -and (Get-RooIndustriesItemIdentity $left) -ceq $copyId){Remove-Unfollowed $left}};Clear-Shared}
+    }
+    Check (@($swaps).Count -eq 2 -and -not @($swaps|Where-Object {-not $_.held}).Count) 'The check keeps and names a shared temp folder, or a RooIndustriesOptimizationSuite folder, that an administrator swapped in during an open step after the run recorded it' (@($swaps|ForEach-Object {$_.text}) -join ' ')
     function Invoke-Recovery([string]$When){
         $base=Join-Path $fixture ('recover-'+$When)
         $madeRoot=Join-Path $base 'RooIndustriesOptimizationSuite';$madeTemp=Join-Path $madeRoot 'temp';$madeJournal=Join-Path $base 'journal'
