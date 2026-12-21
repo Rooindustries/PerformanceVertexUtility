@@ -126,7 +126,7 @@ jobs:
         shell: powershell
         env:
           JOB_MINUTES: *windows-timeout
-        run: Add-Content -LiteralPath $env:GITHUB_ENV -Value ('ROO_INDUSTRIES_JOB_DEADLINE=' + [DateTimeOffset]::UtcNow.AddMinutes($env:JOB_MINUTES).ToString('o'))
+        run: Add-Content -LiteralPath $env:GITHUB_ENV -Value ('ROO_INDUSTRIES_JOB_DEADLINE=' + [DateTimeOffset]::UtcNow.AddMinutes([int]$env:JOB_MINUTES - 1).ToString('o'))
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:

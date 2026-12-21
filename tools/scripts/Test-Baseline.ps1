@@ -237,7 +237,7 @@ foreach ($test in $testScripts) {
     $signalName = 'Local\RooIndustriesDeadline-' + $invocation + '-' + $test.BaseName
     $canRecover = (Get-Command $test.FullName).Parameters.ContainsKey('Recover')
     $graceSeconds = if ($test.Name -eq 'Test-ProcessPolicyWorker.ps1') { 210 } else { 30 }
-    $cleanupSeconds = 300 + $graceSeconds + $(if ($canRecover) { 330 } else { 0 })
+    $cleanupSeconds = 350 + $graceSeconds + $(if ($canRecover) { 340 } else { 0 })
     $timeoutSeconds = [int][math]::Min($(if ($suiteTimeoutSeconds.ContainsKey($test.Name)) { [math]::Max($suiteTimeoutSeconds[$test.Name], $TestTimeoutSeconds) } else { $TestTimeoutSeconds }), [math]::Floor((Get-BaselineRemainingMilliseconds $finish) / 1000) - $cleanupSeconds)
     if ($timeoutSeconds -le 0) {
         Write-Host "TIMEOUT $($test.Name) not started: the job times out before it, its cleanup ($($cleanupSeconds)s) and the summary could finish"
