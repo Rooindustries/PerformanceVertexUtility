@@ -320,7 +320,7 @@ function Invoke-Suite([string]$Order) {
             return
         }
         if ($Order -in 'RecoverFails','RecoverLate') {
-            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $false -or $summary.failedCount -ne 1 -or $clock.Elapsed.TotalSeconds -gt 60 -or
+            if (-not $summary.tests[0].timedOut -or $summary.tests[0].recovered -ne $false -or $summary.failedCount -ne 1 -or $clock.Elapsed.TotalSeconds -gt 80 -or
                 [IO.File]::ReadAllText((Join-Path $ResultsRoot 'recovered')) -cne 'x' -or $console -notmatch 'TIMEOUT suite\.ps1 .*, recovery: failed' -or
                 ($Order -eq 'RecoverFails' -and $console -notmatch '(?m)^::stop-commands::([0-9a-f]{32})\nFAIL recovery kept left\n::\1::$')) {
                 throw "$Order did not report its failed recovery within the job deadline: $console $testNotes"

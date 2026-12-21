@@ -248,7 +248,7 @@ param($Common,$Out)
 try{
     $child=Join-Path $PSScriptRoot 'child.ps1'
     $start=Get-RooIndustriesPowerShellStart $child @($Out)
-    if($env:ROO_INDUSTRIES_WIDE_TEMP_ID -and $start.environment.TEMP){foreach($folder in $start.environment.TEMP,(Split-Path $start.environment.TEMP)){[IO.File]::WriteAllText((Join-Path $folder ('wide-temp-check-'+$env:ROO_INDUSTRIES_WIDE_TEMP_ID+'.made')),$env:ROO_INDUSTRIES_WIDE_TEMP_ID)}}
+    if($env:ROO_INDUSTRIES_WIDE_TEMP_ID -and $start.environment.TEMP -ceq [IO.Path]::Combine((Get-RooIndustriesProgramData),'RooIndustriesOptimizationSuite','temp')){foreach($folder in $start.environment.TEMP,(Split-Path $start.environment.TEMP)){[IO.File]::WriteAllText((Join-Path $folder ('wide-temp-check-'+$env:ROO_INDUSTRIES_WIDE_TEMP_ID+'.made')),$env:ROO_INDUSTRIES_WIDE_TEMP_ID)}}
     foreach($name in $start.environment.Keys){[Environment]::SetEnvironmentVariable($name,$start.environment[$name])}
     $null=& $start.filePath @($start.arguments)
     @{exit=$LASTEXITCODE;temp=$(if(Test-Path -LiteralPath $Out){[IO.File]::ReadAllText($Out)})}|ConvertTo-Json -Compress
