@@ -86,7 +86,7 @@ public sealed class CleanupBatch(Func<string, string, ApplicationCleanup> applic
             {
                 var result = application(part.Preview.Source, part.Preview.AppId).Apply(part.Operation.PreviewPath, part.Operation.ReviewHash, part.Operation.JournalPath);
                 entry.Status = result.Status;
-                if (result.Status != "applied") entry.Error = string.Join(Environment.NewLine, result.Errors);
+                entry.Error = result.Errors.Count == 0 ? null : string.Join(Environment.NewLine, result.Errors);
             }
             catch (Exception error)
             {

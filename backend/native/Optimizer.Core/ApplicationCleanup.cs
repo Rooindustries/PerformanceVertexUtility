@@ -207,6 +207,7 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
         if (journal.RestoreStarted || journal.Status == "applied") return journal;
         journal.Errors = [];
         Save(journalPath, journal);
+        IEnumerable<string> kept = [];
         CleanupAuthority Authority()
         {
             Exclusions().RequireAllowed(preview.Selection);
@@ -229,11 +230,14 @@ public sealed class ApplicationCleanup(Func<CleanupContext> currentContext,
             {
                 journal.FileStatus = "applying";
                 Save(journalPath, journal);
-                RecordFiles(journal, files, new FileCleanupEngine(Authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath));
+                var result = new FileCleanupEngine(Authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath);
+                RecordFiles(journal, files, result);
+                if (result.Status == "applied") kept = result.Entries.SelectMany(FileCleanupEngine.KeptNotices);
             }
             journal.Status = journal.Errors.Count == 0 ? "applied" : "needsReconciliation";
         }
         catch (Exception error) { journal.Errors.Add(error.Message); journal.Status = "needsReconciliation"; }
+        journal.Errors.AddRange(kept);
         Save(journalPath, journal);
         if (journal.Status == "applied" && saved is not null) ApplicationCleanupRegistrations.Remove(registrationsFolder!, reviewHash);
         return journal;

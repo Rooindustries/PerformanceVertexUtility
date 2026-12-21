@@ -129,9 +129,9 @@ static class ApplicationCleanupChecks
             }
             var target = Path.Combine(root, "settings.txt");
             context = context with { Application = application with { InstallLocation = target } };
-            foreach (var cut in new[] { "before retirement", "after retirement", "edited", "removed", "unchanged" })
+            foreach (var cut in new[] { "before retirement", "after retirement", "edited", "removed", "unchanged", "stream" })
             {
-                var first = cut is "before retirement" or "after retirement";
+                var first = cut is "before retirement" or "after retirement" or "stream";
                 File.WriteAllText(target, "reviewed");
                 var items = engine.Scan(CancellationToken.None).Candidates.Where(item => item.Target == target || !first && item.Target == source);
                 var review = Path.Combine(operation, cut + ".json");
@@ -157,7 +157,7 @@ static class ApplicationCleanupChecks
                     var result = engine.Apply(review, OperationFiles.HashFile(review), journal);
                     backup = Target(Saved());
                     interrupted = refused && result.Status == "needsReconciliation" && backup.Status == "backedUp" && Directory.Exists(source) == first;
-                    if (first)
+                    if (first && cut != "stream")
                     {
                         var blocked = engine.Restore(journal);
                         var saved = Saved();
@@ -166,6 +166,26 @@ static class ApplicationCleanupChecks
                     }
                 }
                 finally { OperationFiles.Writing = null; }
+                if (cut == "stream")
+                {
+                    File.WriteAllText(backup.BackupPath + ":extra", "new data");
+                    var notice = FileCleanupEngine.KeptAtRestore + backup.BackupPath + " was kept.";
+                    var batch = new CleanupBatch((_, _) => engine);
+                    var path = Path.Combine(operation, "batch.json");
+                    var log = Path.Combine(operation, "batch-journal.json");
+                    CleanupBatch.Preview(path, [new(review, OperationFiles.HashFile(review), journal)]);
+                    CleanupBatchJournal Retry() => batch.Apply(path, OperationFiles.HashFile(path), log);
+                    var retry = Retry();
+                    var app = OperationFiles.Read<ApplicationCleanupJournal>(journal);
+                    check(interrupted && retry.Status == "applied" && retry.Entries.Single() is { Status: "applied" } result && result.Error == notice &&
+                        app.Status == "applied" && app.Errors.SequenceEqual([notice]) && Retry().Entries.Single().Error == notice && CleanupBatch.ReadJournal(log).Entries.Single().Error == notice,
+                        $"Retry names the kept backup in the applied app and batch results: {app.Status} [{string.Join(", ", app.Errors)}], {retry.Status} [{retry.Entries.Single().Error}]");
+                    var again = new FileCleanupEngine(() => authority).Apply(files.PreviewPath, files.ReviewHash, files.JournalPath);
+                    check(again.Status == "applied" && Target(again).Error == notice && Target(Saved()).Error == notice && !File.Exists(target) &&
+                        File.Exists(backup.BackupPath) && File.ReadAllText(backup.BackupPath + ":extra") == "new data",
+                        "Checking the applied file journal again keeps the old backup, its named stream and its notice");
+                    continue;
+                }
                 if (cut == "removed") File.Delete(target);
                 else if (cut != "unchanged") File.WriteAllText(target, "new data");
                 var undo = engine.Restore(journal);
