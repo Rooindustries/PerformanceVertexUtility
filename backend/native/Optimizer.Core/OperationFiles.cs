@@ -65,8 +65,6 @@ public static partial class OperationFiles
         string? requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
         string? mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
         if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
         throw new IOException("The first save was refused before moving its temporary file.",
             unchecked((int)0x80070005));
     }
@@ -201,6 +199,9 @@ public static partial class OperationFiles
             Writing?.Invoke(path, bytes);
 #endif
             file.Publish(replace);
+#if GOVERNOR_TEST_HOOKS
+            Written?.Invoke(path);
+#endif
         }
         if (replace) RetireTemporaries(path, Publish, accept);
         else Publish();
@@ -265,6 +266,7 @@ public static partial class OperationFiles
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? Listing { get; set; }
     internal static Action<string, byte[]>? Writing { get; set; }
+    internal static Action<string>? Written { get; set; }
 #endif
 
     public static IEnumerable<string> Temporaries(string path)
@@ -313,7 +315,15 @@ public static partial class OperationFiles
                 if (age is { } minimum && DateTime.UtcNow - File.GetLastWriteTimeUtc(stream.SafeFileHandle) < minimum) throw new OperationStillFinishingException();
                 checkLength?.Invoke(stream.Length);
                 if (AcceptedBytes(stream, accept) is not { } bytes) continue;
-                if (publish && !Rename(stream.SafeFileHandle, path, RenameInfo, 0)) throw new OperationStillFinishingException();
+                if (publish)
+                {
+                    Publication.WhileDenied(path, () =>
+                    {
+                        if (Rename(stream.SafeFileHandle, path, RenameInfo, 0)) return;
+                        var error = Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
+                        throw new OperationStillFinishingException(path, error);
+                    });
+                }
                 return bytes;
             }
             return null;
@@ -442,32 +452,47 @@ public static partial class OperationFiles
                 if (!SetFileInformationByHandle(Stream.SafeFileHandle, DispositionInfoEx, [8, 0, 0, 0], 4)) Fail();
                 deleteOnClose = false;
             }
-            if (Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix)) { published = true; return; }
-            if (!RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
-            if (Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0)) { published = true; return; }
-            if (!replace) Fail();
+            Publication.WhileDenied(target, () =>
+            {
+                published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
+                if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
+            });
+            if (published) return;
+            Publication.WhileDenied(target, () =>
+            {
+                published = Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0);
+                if (!published && !replace) Fail();
+            });
+            if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
             held = false;
-            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
             try
             {
-                if (File.Exists(target))
+                Publication.WhileDenied(target, () =>
                 {
-                    replacementStarted = true;
-                    BeforeFileReplace(name, target);
-                    File.Replace(name, target, null, ignoreMetadataErrors: true);
-                }
-                else
-                {
-                    BeforeFileMove(target);
-                    File.Move(name, target);
-                }
+                    Owned();
+                    if (File.Exists(target))
+                    {
+                        replacementStarted = true;
+                        BeforeFileReplace(name, target);
+                        File.Replace(name, target, null, ignoreMetadataErrors: true);
+                    }
+                    else
+                    {
+                        BeforeFileMove(target);
+                        File.Move(name, target);
+                    }
+                });
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
-                BeforeFileMove(target);
-                File.Move(name, target);
+                Publication.WhileDenied(target, () =>
+                {
+                    Owned();
+                    BeforeFileMove(target);
+                    File.Move(name, target);
+                });
             }
             published = true;
         }
@@ -481,6 +506,11 @@ public static partial class OperationFiles
                 else if (Ours()) File.Delete(name);
             }
             finally { Stream.Dispose(); }
+        }
+
+        private void Owned()
+        {
+            if (!Ours()) throw new IOException("Another program replaced the temporary file " + name + ". It was left as it is.").WithReason(GovernorReason.TemporaryReplaced);
         }
 
         private bool Ours()

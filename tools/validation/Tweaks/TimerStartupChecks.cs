@@ -205,7 +205,32 @@ static class TimerStartupChecks
             check(!store.Read(startup).Value.GetBoolean() && !store.Read(startup).LostLease, "Startup restoration removes the exact owned registration and receipt");
             var scriptPath = Path.Combine(control, "startup.ps1");
             File.WriteAllText(scriptPath, "earlier generated script");
-            OperationFiles.Write(receiptPath, retried with { Phase = "creating", DefinitionHash = "", Replaces = new(OperationOwner.Current(), TaskName, "created", retried.DefinitionHash, OperationFiles.HashFile(scriptPath)) });
+            var earlier = new TimerStartupReceipt(OperationOwner.Current(), TaskName, "created", retried.DefinitionHash, OperationFiles.HashFile(scriptPath));
+            var replacement = retried with { Phase = "creating", DefinitionHash = "", Replaces = earlier };
+            foreach (var pending in new[] { earlier with { Phase = "creating", DefinitionHash = "" }, replacement })
+            {
+                File.WriteAllText(scriptPath, "earlier generated script");
+                File.WriteAllText(scriptPath + ":extra", "new");
+                OperationFiles.Write(receiptPath, pending);
+                TimerStartupControl.Refresh(startup);
+                check(store.Read(startup).Value.GetBoolean() && Named() == 1 && !File.Exists(scriptPath),
+                    "Refresh removes the matching earlier script with a stream " + (pending.Replaces is null ? "before" : "after") + " saving the new receipt");
+                store.Write(store.Read(startup), ControlValues.From(false));
+            }
+            File.WriteAllText(scriptPath, "outside changes");
+            OperationFiles.Write(receiptPath, replacement);
+            store.Write(store.Read(startup), ControlValues.From(false));
+            check(!store.Read(startup).LostLease && Named() == 0 && !File.Exists(receiptPath) && File.ReadAllText(scriptPath) == "outside changes",
+                "Off clears the interrupted replacement and keeps a changed script");
+            OperationFiles.Write(receiptPath, replacement);
+            TimerStartupControl.Refresh(startup);
+            var upgraded = store.Read(startup);
+            store.Write(upgraded, ControlValues.From(false));
+            check(upgraded.Value.GetBoolean() && Named() == 0 && !File.Exists(receiptPath) && File.ReadAllText(scriptPath) == "outside changes",
+                "Refresh and turning off the upgraded task leave a changed script alone");
+            File.WriteAllText(scriptPath, "earlier generated script");
+            File.WriteAllText(scriptPath + ":extra", "new");
+            OperationFiles.Write(receiptPath, replacement);
             var unfinished = store.Read(startup);
             var off = new TweakProfile("timer-startup-off", "", [], [], [new ControlClaim("timer-startup", "off", unfinished, ControlValues.From(false))]);
             ControlExecution.Apply(ControlPlanning.Plan(null, [off], off.Id, store.Read, out _), store, _ => { });
@@ -267,9 +292,9 @@ static class TimerStartupChecks
         var scriptPath = Path.Combine(control, "startup.ps1"); var receiptPath = Path.Combine(control, "startup.json");
         var sid = OperationOwner.Current().UserSid;
         foreach (var quoteOnly in new[] { true, false })
-        foreach (var toggle in new[] { false, true })
+        foreach (var (change, compressed) in new[] { ("Off", true), ("Refresh", true), ("Refresh", false), ("On", false) })
         {
-            var shape = (quoteOnly ? "quote-only" : "UTF-8/Base64") + " earlier registration";
+            var shape = (quoteOnly ? "quote-only" : "UTF-8/Base64") + " earlier registration" + (compressed ? " with a compressed script" : "");
             store.Write(store.Read(startup), ControlValues.From(false));
             File.WriteAllText(scriptPath, RooIndustriesEarlierTimerScript.Text(assembly, launcher, bundled, control, quoteOnly, file => "'" + OperationFiles.HashFile(file) + "'"), new System.Text.UTF8Encoding(false));
             dynamic definition = scheduler.NewTask(0);
@@ -288,8 +313,22 @@ static class TimerStartupChecks
                 finally { Marshal.FinalReleaseComObject(made); }
             }
             finally { Marshal.FinalReleaseComObject(definition); }
-            check(store.Read(startup).Value.GetBoolean(), "The " + shape + " reads as on");
-            if (toggle) store.Write(store.Read(startup), ControlValues.From(true));
+            if (compressed)
+            {
+                ushort format = 1;
+                using (var file = File.OpenHandle(scriptPath, FileMode.Open, FileAccess.ReadWrite))
+                    if (!DeviceIoControl(file, 0x9C040, ref format, sizeof(ushort), IntPtr.Zero, 0, out _, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
+                if (!File.GetAttributes(scriptPath).HasFlag(FileAttributes.Compressed)) throw new InvalidDataException("The earlier script was not compressed.");
+            }
+            var before = store.Read(startup);
+            check(before.Value.GetBoolean(), "The " + shape + " reads as on before " + change);
+            if (change == "Off")
+            {
+                store.Write(before, ControlValues.From(false));
+                check(!store.Read(startup).Value.GetBoolean() && !File.Exists(receiptPath) && !File.Exists(scriptPath), "Off removes the task, receipt and script for the " + shape);
+                continue;
+            }
+            if (change == "On") store.Write(before, ControlValues.From(true));
             else TimerStartupControl.Refresh(startup);
             object task = scheduler.GetFolder(@"\").GetTask(TaskName);
             string arguments;
@@ -298,7 +337,7 @@ static class TimerStartupChecks
             var replaced = OperationFiles.Read<TimerStartupReceipt>(receiptPath);
             check(arguments == TimerStartupControl.TaskArguments(shipped) + " " + TimerStartupControl.RootArgument(control) && !File.Exists(scriptPath) &&
                 replaced is { Phase: "created", Replaces: null } && replaced.Script == shipped && store.Read(startup).Value.GetBoolean(),
-                (toggle ? "Turning the setting on again" : "Opening the app") + " replaces the " + shape + " with the shipped action and no generated script");
+                change + " replaces the " + shape + " with the shipped action and no generated script");
         }
     }
 
@@ -421,6 +460,7 @@ static class TimerStartupChecks
             launcherOutput = DiagnosticText(Path.Combine(control, "startup-launcher.log")) }, OperationFiles.Json);
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool DeviceIoControl(SafeFileHandle file, uint code, ref ushort input, int size, IntPtr output, int length, out int returned, IntPtr overlapped);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
 
     private static Resident[] Residents(string root)

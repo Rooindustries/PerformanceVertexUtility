@@ -12,13 +12,15 @@ public sealed class FileLease : IDisposable
 {
     private const uint ReadData = 1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000,
         ReadControl = 0x20000, WriteDacl = 0x40000, WriteOwner = 0x80000, Synchronize = 0x100000;
+    private const string Reservation = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;RC;;;OW)";
+    private static readonly GCHandle AdminsOnly = GCHandle.Alloc(Descriptor(Reservation), GCHandleType.Pinned);
     private readonly List<SafeFileHandle> _ancestors = new();
     private readonly Dictionary<string, SafeFileHandle> _streams = new(StringComparer.OrdinalIgnoreCase);
     private readonly SafeFileHandle _handle;
     private readonly bool _writable;
     public string Path { get; }
 
-    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false)
+    private FileLease(string path, bool writable, bool create, bool directory, bool restore, bool shareDelete = false, bool policy = false, bool content = false, bool owner = false, bool attributes = false, bool protect = false, FileIdentity? expectedParent = null)
     {
         Path = NormalizePath(path);
         _writable = writable;
@@ -33,14 +35,17 @@ public sealed class FileLease : IDisposable
             for (var index = 0; index < parts.Length; index++)
             {
                 var final = index == parts.Length - 1;
+                if (final && expectedParent is not null && Identity(parent) != expectedParent)
+                    throw new InvalidDataException(FileCleanupEngine.KeptAtRestore + System.IO.Path.GetDirectoryName(Path) + " was kept, and its backup stays for recovery.");
                 var access = ReadData | ReadAttributes | Synchronize;
                 if (final) access |= ReadControl | (writable ? Delete : 0);
                 if (final && restore) access |= (create ? 2u : 0u) | WriteAttributes | WriteDacl | WriteOwner;
                 if (final && policy) access = ReadAttributes | ReadControl | Synchronize | (writable ? WriteDacl : 0);
                 if (final && owner) access |= WriteOwner;
                 if (final && content) access = ReadData | ReadAttributes | ReadControl | Synchronize | (writable ? 2u | WriteAttributes : 0u);
+                if (final && attributes) access = ReadAttributes | WriteAttributes | Synchronize;
                 var handle = OpenRelative(parent, parts[index], access, shareDelete ? 7u : final ? 1u : 3u, final && create ? 2u : 1u,
-                    0x00200020 | (policy ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u));
+                    0x00200020 | (policy || restore && !create ? 0x4000u : 0u) | (final && create ? directory ? 1u : 0x40u : 0u), final && protect);
                 try { RequireOrdinary(handle); } catch { handle.Dispose(); throw; }
                 if (final) { _handle = handle; return; }
                 if ((Basic(handle).FileAttributes & 0x10) == 0) { handle.Dispose(); throw new InvalidDataException("A file replaced a path ancestor."); }
@@ -53,8 +58,12 @@ public sealed class FileLease : IDisposable
     }
 
     public static FileLease Open(string path, bool writable = false) => new(path, writable, false, false, false);
-    public static FileLease Create(string path, bool directory) => new(path, true, true, directory, true);
-    public static FileLease OpenForRestore(string path) => new(path, true, false, false, true);
+    public static FileLease Create(string path, bool directory, FileIdentity? expectedParent = null) => new(path, true, true, directory, true, expectedParent: expectedParent);
+    public static FileLease CreateProtected(string path, bool directory, FileIdentity? expectedParent = null) =>
+        new(path, true, true, directory, true, protect: true, expectedParent: expectedParent);
+    public void Protect() { if (!SetKernelObjectSecurity(_handle, 5, (byte[])AdminsOnly.Target!)) Fail("SetKernelObjectSecurity(protect)"); }
+    public static FileLease OpenForRestore(string path, FileIdentity? expectedParent = null) => WithBackupRights(() => new FileLease(path, true, false, false, true, expectedParent: expectedParent));
+    public static FileLease OpenAttributes(string path) => new(path, false, false, false, false, shareDelete: true, policy: true, attributes: true);
     public static FileLease OpenPolicy(string path, bool writable = false, bool owner = false) => new(path, writable, false, false, false, policy: true, owner: owner);
     public void SetOwner(byte[] sid)
     {
@@ -190,12 +199,21 @@ public sealed class FileLease : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    public void Backup(string destination)
+#if GOVERNOR_TEST_HOOKS
+    internal static Action<string>? ReadingBackup { get; set; }
+    internal static string? ClassicDeletePath { get; set; }
+#endif
+    internal void Backup(string destination, Action<FileIdentity> created)
     {
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(destination);
 #endif
-        using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var handle = Walk(destination, (parent, name) => OpenRelative(parent, name, 0xc0000000 | Synchronize, 0, 2, 0x00200060, protect: true));
+        using var output = new FileStream(handle, FileAccess.ReadWrite);
+        created(Identity(output.SafeFileHandle));
+#if GOVERNOR_TEST_HOOKS
+        ReadingBackup?.Invoke(Path);
+#endif
         var bytes = new byte[65536];
         IntPtr context = IntPtr.Zero;
         try
@@ -213,6 +231,12 @@ public sealed class FileLease : IDisposable
 
     public void RestoreData(string backup, FileSnapshot original)
     {
+        RestoreStreams(backup);
+        RestoreMetadata(original);
+    }
+
+    public void RestoreStreams(string backup)
+    {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot restore files.");
         using var input = new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read);
         var bytes = new byte[65536];
@@ -227,7 +251,6 @@ public sealed class FileLease : IDisposable
             }
         }
         finally { if (context != IntPtr.Zero) BackupWrite(_handle, null, 0, out _, true, false, ref context); }
-        RestoreMetadata(original);
     }
 
     public void RestoreMetadata(FileSnapshot original)
@@ -235,6 +258,11 @@ public sealed class FileLease : IDisposable
         if (!_writable || original.SecurityCoverage != 7 || original.Security is not { Length: > 0 })
             throw new InvalidDataException("File permissions were not captured for restoration.");
         WindowsPermissions.Restore(_handle, 1, original.Security);
+        RestoreAttributes(original);
+    }
+
+    public void RestoreAttributes(FileSnapshot original)
+    {
         var basic = new FileBasicInfo
         {
             CreationTime = original.CreationTime, LastAccessTime = original.LastAccessTime, LastWriteTime = original.LastWriteTime,
@@ -243,18 +271,45 @@ public sealed class FileLease : IDisposable
         if (!SetBasicInformation(_handle, 0, ref basic, Marshal.SizeOf<FileBasicInfo>())) Fail("SetFileInformationByHandle(FileBasicInfo)");
     }
 
-    public void MarkDelete()
+    public FileIdentity Identity() => Identity(_handle);
+    internal uint Attributes => Basic(_handle).FileAttributes;
+    internal bool HasExtraData => NativeFiles.HasExtraData(_handle);
+
+    internal bool Gone(FileIdentity original)
+    {
+        var parent = Identity();
+        return parent.Volume == original.Volume && NativeFiles.Gone(_handle, parent.Id, original.Id);
+    }
+
+    internal void RestoreAttributeFlags(FileSnapshot original)
+    {
+        using var attributes = Reopen(_handle, WriteAttributes | Synchronize);
+        var basic = new FileBasicInfo { FileAttributes = original.Attributes };
+        if (!SetBasicInformation(attributes, 0, ref basic, Marshal.SizeOf<FileBasicInfo>())) Fail("SetFileInformationByHandle(FileBasicInfo)");
+    }
+
+    public bool MarkDelete()
     {
         if (!_writable) throw new InvalidOperationException("A detection handle cannot delete a file.");
-        MarkDeleted(_handle);
+#if GOVERNOR_TEST_HOOKS
+        if (Path == ClassicDeletePath)
+        {
+            if (NativeFiles.ClassicDelete(_handle) is { } error) throw error;
+            return false;
+        }
+#endif
+        return MarkDeleted(_handle);
     }
 
     private static bool MarkDeleted(SafeFileHandle handle)
     {
+        var readOnly = (Basic(handle).FileAttributes & 1) != 0;
         uint flags = 1 | 2 | 0x10;
         var immediate = SetDispositionInformation(handle, 21, ref flags, 4);
         flags = 1 | 0x10;
-        if (!immediate && !SetDispositionInformation(handle, 21, ref flags, 4)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        var marked = immediate || SetDispositionInformation(handle, 21, ref flags, 4);
+        if (!marked && !NativeFiles.DispositionRefused() && !(readOnly && Marshal.GetLastWin32Error() == 5)) Fail("SetFileInformationByHandle(FileDispositionInfoEx)");
+        if (!marked && NativeFiles.ClassicDelete(handle) is { } failure) throw failure;
         if (!Standard(handle).DeletePending) throw new IOException("Windows did not report the reviewed object as pending deletion.");
         return immediate;
     }
@@ -273,6 +328,58 @@ public sealed class FileLease : IDisposable
         return Identity(entry);
     });
 
+    internal static bool DeleteBackup(string path, FileIdentity? expected, string? hash) => Walk(path, (parent, name) =>
+    {
+        var access = ReadAttributes | Synchronize | Delete;
+        if (expected is null) access |= hash is null ? ReadControl : ReadData;
+        SafeFileHandle file;
+        try { file = OpenRelative(parent, name, access, 1, 1, 0x00200060); }
+        catch (Win32Exception error) when (error.NativeErrorCode == 2) { return true; }
+        using (file)
+        {
+            var owned = expected is not null ? Identity(file) == expected :
+                hash is not null ? !NativeFiles.HasExtraData(file) && MatchesPlainFile(file, hash) : EmptyReservation(file, false);
+            if (!owned)
+                throw new InvalidDataException("Another file occupies the backup path. It was left untouched.");
+            if (expected is not null && NativeFiles.HasExtraData(file)) return false;
+            MarkDeleted(file);
+        }
+        RequireGone(parent, name);
+        return true;
+    });
+
+    internal bool EmptyReservation(bool allowDirectory) => EmptyReservation(_handle, allowDirectory);
+
+    internal static bool ReservationPolicy(RawSecurityDescriptor descriptor) =>
+        descriptor.GetSddlForm(AccessControlSections.Owner | AccessControlSections.Access) == Reservation;
+
+    internal void SetReservationPolicy(RawSecurityDescriptor descriptor)
+    {
+        if (!_writable) throw new InvalidOperationException("A detection handle cannot change permissions.");
+        var security = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(security, 0);
+        WindowsPermissions.Restore(_handle, 1, security);
+    }
+
+    private static bool EmptyReservation(SafeFileHandle handle, bool allowDirectory) =>
+        IsReservation(handle, allowDirectory) && !NativeFiles.HasExtraData(handle);
+
+    private static bool IsReservation(SafeFileHandle handle, bool allowDirectory)
+    {
+        RequireOrdinary(handle);
+        var size = Standard(handle);
+        if (size.Directory ? !allowDirectory || DirectoryEntries(handle).Length != 0 : size.NumberOfLinks != 1 || size.EndOfFile != 0) return false;
+        return ReservationPolicy(new RawSecurityDescriptor(ReadSecurity(handle), 0));
+    }
+
+    internal bool MatchesPlainFile(string hash) => MatchesPlainFile(_handle, hash);
+
+    private static bool MatchesPlainFile(SafeFileHandle file, string hash)
+    {
+        RequireOrdinary(file);
+        return Standard(file).NumberOfLinks == 1 && StreamHash(file) == hash;
+    }
+
     public static void DeleteTree(string path, FileIdentity? expected = null, Func<string, bool>? keep = null) => Walk(path, (parent, name) =>
     {
         using var entry = OpenRelative(parent, name, ReadAttributes | Synchronize | (keep is null ? Delete : 0), 3, 1, 0x00200020);
@@ -280,6 +387,13 @@ public sealed class FileLease : IDisposable
         Remove(parent, name, entry, keep);
         return true;
     });
+
+    public void DeleteTree()
+    {
+        foreach (var stream in _streams.Values) stream.Dispose();
+        try { using (PrivilegeScope.FilePolicy()) Remove(_ancestors[^1], System.IO.Path.GetFileName(Path), _handle, null); }
+        catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException) { throw new IOException("Windows could not remove " + Path + ": " + error.Message, error); }
+    }
 
     public static bool DeleteEmptyFolder(string path) => Walk(path, (parent, name) =>
     {
@@ -476,7 +590,7 @@ public sealed class FileLease : IDisposable
 #if GOVERNOR_TEST_HOOKS
                     TestStorage.DeleteStep?.Invoke(CanonicalName(step.Folder!), child);
 #endif
-                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00200020);
+                    var handle = OpenRelative(step.Folder!, child, ReadAttributes | Synchronize | (kept ? 0 : Delete), 3, 1, 0x00204020);
                     Enter(steps, step.Folder!, child, new RemoveStep(handle, child, path, kept ? step.Keep : null, true));
                     continue;
                 }
@@ -495,7 +609,7 @@ public sealed class FileLease : IDisposable
     {
         steps.Push(step);
         if ((Basic(step.Entry).FileAttributes & 0x410) != 0x10) return;
-        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00200021);
+        step.Folder = OpenRelative(parent, name, ReadData | Synchronize, step.Keep is null ? 7u : 3u, 1, 0x00204021);
         if (Identity(step.Folder) != Identity(step.Entry)) throw new InvalidDataException("The folder was replaced before it could be removed.");
     }
 
@@ -538,6 +652,14 @@ public sealed class FileLease : IDisposable
         foreach (var ancestor in _ancestors.AsEnumerable().Reverse()) ancestor.Dispose();
     }
 
+    private static string StreamHash(SafeFileHandle source)
+    {
+        using var borrowed = new SafeFileHandle(source.DangerousGetHandle(), ownsHandle: false);
+        using var input = new FileStream(borrowed, FileAccess.Read);
+        input.Position = 0;
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+
     private FileStreamDigest[] ReadStreams(string canonical, bool directory)
     {
         var result = new List<FileStreamDigest>();
@@ -563,10 +685,7 @@ public sealed class FileLease : IDisposable
                     if (source.IsInvalid) { source.Dispose(); Fail("CreateFile(stream)"); }
                     _streams.Add(name, source);
                 }
-                using var borrowed = new SafeFileHandle(source.DangerousGetHandle(), ownsHandle: false);
-                using var input = new FileStream(borrowed, FileAccess.Read);
-                input.Position = 0;
-                result.Add(new(name, stream.Length, Convert.ToHexString(SHA256.HashData(input))));
+                result.Add(new(name, stream.Length, StreamHash(source)));
                 if (result.Count > 4096) throw new InvalidDataException("File contains too many streams to review.");
             } while (FindNextStream(find, out stream));
             var error = Marshal.GetLastWin32Error();
@@ -582,15 +701,32 @@ public sealed class FileLease : IDisposable
     internal static SafeFileHandle OpenDirectoryChild(SafeFileHandle parent, string name)
         => OpenRelative(parent, name, ReadData | ReadAttributes | Synchronize, 7, 1, 0x00600020);
 
-    private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options)
+    internal static SafeFileHandle Reopen(SafeFileHandle handle, uint access) => WithBackupRights(() => OpenAt(handle, "", access, 7, 1, 0x00204020));
+
+    private static T WithBackupRights<T>(Func<T> open)
+    {
+        try { return open(); }
+        catch (Win32Exception error) when (error.NativeErrorCode == 5)
+        {
+            using var privileges = PrivilegeScope.FilePolicy();
+            return open();
+        }
+    }
+
+    private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options, bool protect = false)
     {
         RequireComponent(name);
+        return OpenAt(parent, name, access, sharing, disposition, options, protect);
+    }
+
+    private static SafeFileHandle OpenAt(SafeFileHandle parent, string name, uint access, uint sharing, uint disposition, uint options, bool protect = false)
+    {
         var buffer = Marshal.StringToHGlobalUni(name);
         var unicode = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
         try
         {
             Marshal.StructureToPtr(new UnicodeString { Length = checked((ushort)(name.Length * 2)), MaximumLength = checked((ushort)((name.Length + 1) * 2)), Buffer = buffer }, unicode, false);
-            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40, SecurityDescriptor = protect ? AdminsOnly.AddrOfPinnedObject() : IntPtr.Zero };
             var status = NtCreateFile(out var handle, access, ref attributes, out _, IntPtr.Zero, 0, sharing, disposition, options, IntPtr.Zero, 0);
             if (status < 0) { handle?.Dispose(); throw new Win32Exception((int)RtlNtStatusToDosError(status), "NtCreateFile failed with NTSTATUS 0x" + unchecked((uint)status).ToString("X8")); }
             return handle;
@@ -648,6 +784,7 @@ public sealed class FileLease : IDisposable
         if (!GetKernelObjectSecurity(handle, 7, bytes, needed, out _)) Fail("GetKernelObjectSecurity(data)");
         return bytes;
     }
+    private static byte[] Descriptor(string sddl) { var descriptor = new RawSecurityDescriptor(sddl); var bytes = new byte[descriptor.BinaryLength]; descriptor.GetBinaryForm(bytes, 0); return bytes; }
     private static void Fail(string api)
     {
         var error = Marshal.GetLastWin32Error();

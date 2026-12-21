@@ -216,6 +216,26 @@ static class PublicationAccessChecks
     {
         using var identity = WindowsIdentity.GetCurrent();
         var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+#if GOVERNOR_TEST_HOOKS
+        foreach (var competing in new[] { false, true })
+        {
+            var retry = Directory.CreateDirectory(Path.Combine(folder, competing ? "record-winner" : "record-retry")).FullName;
+            var destination = Path.Combine(retry, Publication.RecordFile);
+            var attempts = 0;
+            var blocked = false;
+            RooIndustriesTemporaryFile.BeforeRecordRename = temporary =>
+            {
+                if (++attempts == 1) throw new UnauthorizedAccessException();
+                if (competing) File.WriteAllText(destination, users.Value);
+                try { File.Move(temporary, temporary + ".moved"); File.WriteAllText(temporary, "other"); }
+                catch (Exception error) when ((error.HResult & 0xffff) is 5 or 32) { blocked = true; }
+            };
+            try { Publication.Record(retry, identity.User!); }
+            finally { RooIndustriesTemporaryFile.BeforeRecordRename = null; }
+            check(attempts == 2 && blocked && File.ReadAllText(destination) == (competing ? users : identity.User!).Value && Directory.GetFiles(retry).Length == 1,
+                "A denied record move keeps the temporary file locked and " + (competing ? "leaves the other writer's record intact" : "publishes the original bytes"));
+        }
+#endif
         var oversized = Directory.CreateDirectory(Path.Combine(folder, "oversized")).FullName;
         try
         {
@@ -778,12 +798,15 @@ static class PublicationAccessChecks
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", path);
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", "first-save");
             Exception? failure = null;
+            var timer = Stopwatch.StartNew();
             try { SaveStorage(path, next); }
             catch (IOException error) { failure = error; }
-            var refused = failure is IOException && (failure.HResult & 0xffff) == 5
+            var refused = failure is IOException && (failure.HResult & 0xffff) == 5 && timer.ElapsedMilliseconds >= 5000
                 && !File.Exists(path) && !File.Exists(path + ".displaced")
                 && Directory.GetFiles(fixture, "*.tmp").Length == 0;
             if (!refused) return false;
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
             SaveStorage(path, next);
             return File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(next)
                 && Directory.GetFiles(fixture, "*.tmp").Length == 0;

@@ -54,6 +54,8 @@ public sealed class FileBackupEntry
 {
     public required FileSnapshot Original { get; init; }
     public required string BackupPath { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FileIdentity? BackupIdentity { get; set; }
     public string? BackupHash { get; set; }
     public required string Status { get; set; }
     public string? Error { get; set; }
@@ -64,11 +66,13 @@ public sealed class FileBackupEntry
 
 public sealed class FileCleanupJournal
 {
-    public required int SchemaVersion { get; init; }
+    public required int SchemaVersion { get; set; }
     public required string PreviewPath { get; init; }
     public required string ReviewHash { get; init; }
     public required FileCleanupPreview Preview { get; init; }
     public required List<FileBackupEntry> Entries { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<Guid, FileIdentity?>? VerificationCopies { get; set; }
     public required string Status { get; set; }
     public required DateTime UpdatedAtUtc { get; set; }
 }

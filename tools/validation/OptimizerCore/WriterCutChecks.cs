@@ -87,8 +87,14 @@ static class WriterCutChecks
         const string brand = "BrandCompatibility.Common.ps1";
         File.Copy(Path.Combine(scripts, brand), Path.Combine(local, "full", brand));
         var app = Directory.CreateDirectory(Path.Combine(local, "app")).FullName;
-        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path => Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
-            "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
+        Func<string, Func<string, ProcessStartInfo>> suspend = setup => path =>
+        {
+            var start = Script(shell, "$s=" + RooIndustriesPowerShellText.Literal(setup),
+                "& $s -Action Suspend -AppRoot " + RooIndustriesPowerShellText.Literal(app) + " -StatePath $(if($n -eq 1){" + RooIndustriesPowerShellText.Literal(path + ".warm") + "}else{" + RooIndustriesPowerShellText.Literal(path) + "}) *>$null");
+            start.Environment["TEMP"] = local;
+            start.Environment["TMP"] = local;
+            return start;
+        };
         Action<string> record = path => Seed(path, "[{\"generation\":1,\"check\":1}]");
         Action<string> parent = path => Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var writers = new List<(string Name, Func<string, ProcessStartInfo> Start, Action<string>? Seed)>
@@ -105,7 +111,7 @@ static class WriterCutChecks
         };
         if (setups) writers.AddRange([("setup fallback", suspend(alone), record), ("setup full", suspend(full), record)]);
         else Console.WriteLine("SKIP setup writers: this PC has governor tasks that a real Suspend would change");
-        var links = label is "NTFS" or "ReFS";
+        var links = Publication.SupportsLinks(Path.Combine(directory, "state.json"));
         var kinds = writers.ToList();
         if (setups)
             kinds.Add(("setup fallback move", path => new ProcessStartInfo("cmd.exe", "/d /c \"echo ready 0& set /p go=& move /y \""
@@ -264,6 +270,106 @@ static class WriterCutChecks
         if (marked is not null)
             check(marked == "new", $"{label}: setup fallback saves its record in a folder named with &, %, ^ and )");
         if (label == "NTFS") Mapped(check, shell, governor, method, directory);
+        if (label == "NTFS") ReadOnlyTarget(check, shell, governor, method, directory);
+        if (setups && label == "NTFS") SetupMapped(check, suspend(alone), directory);
+    }
+
+    private static void ReadOnlyTarget(Action<bool, string> check, string shell, string governor, string method, string directory)
+    {
+        var clock = new Stopwatch();
+        ProcessStartInfo Writer(string path) => Script(shell, "$w=[Reflection.Assembly]::LoadFrom(" + RooIndustriesPowerShellText.Literal(governor) + ")." + method,
+            "try{$null=$w.Invoke($null,@(@{generation=$n;check=$n}," + RooIndustriesPowerShellText.Literal(path) + "))}"
+            + "catch{$e=$_.Exception.GetBaseException();[Console]::Out.WriteLine('failed 0x'+$e.HResult.ToString('X8')+' '+$e.Message)}");
+        void Row(Action<string> row) => ReplaceRaceChecks.InFolder(directory, "governor-mapped", folder => row(Path.Combine(folder, "state.json")));
+        Row(path =>
+        {
+            try
+            {
+                var before = Array.Empty<byte>();
+                var outcome = Held(Writer(path), clock, () => { before = File.ReadAllBytes(path); File.SetAttributes(path, FileAttributes.ReadOnly); return null; });
+                check(outcome?.Contains("0x80070005") == true && clock.Elapsed < TimeSpan.FromSeconds(1) && Outcome(path) == "old" && Kept(path, before),
+                    $"NTFS: a governor writer refuses a read-only file at once with access denied and keeps it whole: {outcome} after {clock.ElapsedMilliseconds} ms");
+            }
+            finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
+        });
+    }
+
+    private static void SetupMapped(Action<bool, string> check, Func<string, ProcessStartInfo> setup, string directory)
+    {
+        var clock = new Stopwatch();
+        void Row(Action<string> row) => ReplaceRaceChecks.InFolder(directory, "setup-mapped", folder => row(Path.Combine(folder, "state.json")));
+        bool Moving(string path) => Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
+        Row(path =>
+        {
+            ReplaceRaceChecks.Holder? holder = null;
+            var (moving, waiting) = (false, false);
+            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 0, hold: true), () =>
+            {
+                moving = Until(() => Moving(path), 120);
+                Thread.Sleep(500);
+                waiting = Moving(path);
+                holder!.Release();
+            });
+            check(moving && waiting && outcome == "done" && Saved("setup fallback", path) == "new" && !Moving(path),
+                $"NTFS: setup fallback waits while another process maps the file it replaces as an image and lands once the image is unmapped: {outcome}, temporary file {(!moving ? "never seen" : waiting ? "kept through the hold" : "gone within 500 ms")}");
+        });
+        Row(path =>
+        {
+            ReplaceRaceChecks.Holder? holder = null;
+            var moving = false;
+            var outcome = Held(setup(path), clock, () => holder = ReplaceRaceChecks.Image(path, 0, hold: true), () =>
+            {
+                moving = Until(() => Moving(path), 120);
+                Until(() => !Moving(path), 30);
+                holder!.Release();
+            });
+            check(moving && outcome?.Contains("Setup could not save") == true && clock.Elapsed >= TimeSpan.FromSeconds(5) && Kept(path, File.ReadAllBytes(Environment.ProcessPath!)),
+                $"NTFS: setup fallback that another process blocks past the wait with an image mapping fails with its error after 5 seconds, keeps the previous file whole and removes its temporary file: {outcome} after {clock.ElapsedMilliseconds} ms");
+        });
+    }
+
+    private static string? Held(ProcessStartInfo start, Stopwatch clock, Func<IDisposable?> hold, Action? during = null)
+    {
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        using var writer = Process.Start(start) ?? throw new InvalidOperationException("The writer did not start.");
+        var timeout = TimeSpan.FromMilliseconds(RooIndustriesJobChild.ChildDeadline);
+        string? Read() => writer.StandardOutput.ReadLineAsync().WaitAsync(timeout).GetAwaiter().GetResult();
+        try
+        {
+            var errors = writer.StandardError.ReadToEndAsync();
+            var outcome = Read();
+            if (outcome?.StartsWith("ready ", StringComparison.Ordinal) == true)
+                using (hold())
+                {
+                    clock.Restart();
+                    writer.StandardInput.WriteLine();
+                    during?.Invoke();
+                    outcome = Read();
+                    clock.Stop();
+                }
+            writer.StandardInput.Close();
+            var error = errors.WaitAsync(timeout).GetAwaiter().GetResult();
+            if (!writer.WaitForExit(10000)) throw new TimeoutException("The writer did not exit.");
+            return outcome == "done" ? outcome : outcome + " " + error;
+        }
+        finally
+        {
+            if (!writer.HasExited) writer.Kill(true);
+            if (!writer.WaitForExit(5000)) throw new TimeoutException("The writer was still running after it was stopped.");
+        }
+    }
+
+    private static bool Kept(string path, byte[] previous) => File.ReadAllBytes(path).SequenceEqual(previous) && !Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Any();
+
+    private static bool Until(Func<bool> done, int seconds)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done())
+        {
+            if (clock.Elapsed.TotalSeconds > seconds) return false;
+            Thread.Sleep(5);
+        }
+        return true;
     }
 
     private static void Mapped(Action<bool, string> check, string shell, string governor,
@@ -438,8 +544,9 @@ static class WriterCutChecks
             process.Environment["ROO_INDUSTRIES_TEST_SINGLE_WRITE"] = "1";
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_DISPLACE"] = path;
             process.Environment["ROO_INDUSTRIES_TEST_REPLACE_MODE"] = "first-save";
+            var clock = Stopwatch.StartNew();
             var trace = Cut(process, 0, "refused first save");
-            var refused = trace.Cut == "both renames refused" && Threw(trace.Ended, FirstSaveRefused) && !File.Exists(path)
+            var refused = trace.Cut == "both renames refused" && Threw(trace.Ended, FirstSaveRefused) && clock.Elapsed >= TimeSpan.FromSeconds(5) && !File.Exists(path)
                 && !File.Exists(path + ".displaced") && !Directory.GetFiles(folder, "*.tmp").Any();
             if (!refused) return false;
             return retry(path) && Outcome(path) == "new" && !Directory.GetFiles(folder, "*.tmp").Any();

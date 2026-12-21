@@ -46,10 +46,17 @@ function Write-Log([string]$Text){
 }
 
 function Save-SetupFile([string]$Path,[string]$Text){
-    if(-not (Get-Command New-RooIndustriesTemporaryFile -ErrorAction SilentlyContinue)){Save-SetupFileByMove $Path $Text;return}
-    $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
-    $file=New-RooIndustriesTemporaryFile $Path
-    try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
+    if(Get-Command New-RooIndustriesTemporaryFile -ErrorAction SilentlyContinue){
+        $bytes=[Text.UTF8Encoding]::new($false).GetBytes($Text)
+        $file=New-RooIndustriesTemporaryFile $Path
+        try {$file.Stream.Write($bytes,0,$bytes.Length);$file.Publish()} finally {$file.Dispose()}
+        $saved=Read-RooIndustriesSharedText $Path
+    } else {
+        Save-SetupFileByMove $Path $Text
+        $Text+="`r`n"
+        $saved=Read-SetupCopy $Path
+    }
+    if($saved -cne $Text){throw ('Setup could not verify the state file at '+$Path)}
 }
 
 function Set-AdministratorsRecord([string]$Folder){
@@ -81,12 +88,22 @@ function Save-SetupFileByMove([string]$Path,[string]$Text){
     try {Set-Content -LiteralPath $item -Value $Text -Encoding UTF8 -ErrorAction Stop}
     catch {if(Test-SetupTemporary $item $created $null){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue};throw}
     $written=$Text+"`r`n"
-    if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
-    $env:RooIndustriesSetupMove='move /y "'+$temporary+'" "'+$Path+'"'
-    try {$output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /v:off /c '%RooIndustriesSetupMove%' 2>&1)}
-    finally {Remove-Item Env:RooIndustriesSetupMove -ErrorAction SilentlyContinue}
-    if($LASTEXITCODE -eq 0){return}
-    if((Test-Path -LiteralPath $Path) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
+    $hadTarget=Test-Path -LiteralPath $Path
+    $started=[DateTime]::UtcNow;$wait=25;$denied=$null
+    while($true){
+        if(-not (Test-SetupTemporary $item $created $written)){throw $replaced}
+        if(Test-Path -LiteralPath $Path -PathType Container){$output='A folder occupies the state file path.';break}
+        $env:RooIndustriesSetupMove='move /y "'+$temporary+'" "'+$Path+'"'
+        try {$output=@(& (Join-Path $nativeSystem 'cmd.exe') /d /v:off /c '%RooIndustriesSetupMove%' 2>&1)}
+        finally {Remove-Item Env:RooIndustriesSetupMove -ErrorAction SilentlyContinue}
+        if($LASTEXITCODE -eq 0){return}
+        if($null -eq $denied){$denied=@(& (Join-Path $nativeSystem 'net.exe') helpmsg 5|Where-Object {$_})[0]}
+        $left=5000-([DateTime]::UtcNow-$started).TotalMilliseconds
+        if($left -le 0 -or (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue).IsReadOnly -or @($output|ForEach-Object {"$_".Trim()}) -notcontains $denied){break}
+        Start-Sleep -Milliseconds $(if($left -lt $wait){$left}else{$wait})
+        $wait=$wait*2;if($wait -gt 250){$wait=250}
+    }
+    if((-not $hadTarget -or (Test-Path -LiteralPath $Path)) -and (Test-SetupTemporary $item $created $written)){Remove-Item -LiteralPath $item -Force -ErrorAction SilentlyContinue}
     throw ('Setup could not save '+$Path+': '+($output -join ' '))
 }
 

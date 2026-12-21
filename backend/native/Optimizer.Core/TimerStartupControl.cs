@@ -310,12 +310,7 @@ public static class TimerStartupControl
             var prior = existing?.Phase == "created" ? existing : existing?.Replaces;
             var legacy = existing is { Script: null } ? existing : existing?.Replaces;
             var scriptPath = Path.Combine(target.Root, "startup.ps1");
-            bool ScriptOwned()
-            {
-                if (!File.Exists(scriptPath)) return false;
-                if (legacy is { Script: null } && OperationFiles.HashFile(scriptPath) == legacy.ScriptHash) return true;
-                throw ControlExecution.Refused(new InvalidDataException("The startup script has outside changes and was retained."));
-            }
+            bool ScriptOwned() => legacy is { Script: null } && File.Exists(scriptPath) && OperationFiles.HashFile(scriptPath) == legacy.ScriptHash;
             void Delete()
             {
                 if (found is null) return;

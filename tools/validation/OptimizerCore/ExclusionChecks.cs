@@ -82,7 +82,8 @@ static class ExclusionChecks
                 {
                     barrier.SignalAndWait();
                     try { store.Save(proposed, second.Revision); return true; }
-                    catch (IOException) { return false; }
+                    catch (IOException error) when (error.HResult == unchecked((int)0x80070020)) { return false; }
+                    catch (InvalidDataException error) when (error.Message == "Cleanup exclusions changed. Read the current list before saving.") { return false; }
                 })).ToArray();
                 Task.WaitAll(writers);
                 var winner = store.Read();

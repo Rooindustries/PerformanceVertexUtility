@@ -46,10 +46,11 @@ public static class ControlComposition
     public static (JsonElement Desired, JsonElement? Restore, string[]? LeftAsChanged, JsonElement? Applied) Resolve(TweakControlRead current, ControlHeld? held, ControlClaim[] before, ControlClaim[] after)
     {
         Check(after);
+        var removed = DownloadBlocker.Removed(current);
         var lostOwner = current.Address.Kind is "timer" or "timer-startup" or "download-blocker" && current.LostLease && current.Value.ValueKind == JsonValueKind.False;
         var mapKind = current.Address.PerDevice;
         bool Moved() => mapKind ? ControlValues.Moved(before, current).Length > 0 : held!.Original.Binding != current.Binding;
-        if (held is not null && Moved() && after.Any(claim => !before.Any(old => ReferenceEquals(old, claim))))
+        if (held is not null && (removed || Moved()) && after.Any(claim => !before.Any(old => ReferenceEquals(old, claim))))
             throw new InvalidDataException("A Windows control was replaced outside this profile. Undo the profile that owns it, then choose it again: " + current.Address.Target);
         var baseline = held?.RestoreValue ?? held?.Original.Value ?? current.Value;
         bool P(ControlClaim claim) => claim.Patch || mapKind && claim.Desired.ValueKind == JsonValueKind.Object;
@@ -57,7 +58,7 @@ public static class ControlComposition
         var snapshot = current.Value.ValueKind == JsonValueKind.Object && current.Value.TryGetProperty(MitigationControl.SnapshotField, out _);
         bool Intact(ControlClaim claim) => Matches(claim, current.Value) && (!snapshot || !P(claim) || held is null ||
             MitigationControl.Linked(F([claim])).All(field => current.Value.TryGetProperty(field, out var now) && held.Applied.TryGetProperty(field, out var owned) && ControlValues.Equal(now, owned)));
-        if (held is not null && !lostOwner && before.Any(claim => !Intact(claim)))
+        if (held is not null && (removed || !lostOwner && before.Any(claim => !Intact(claim))))
         {
             var released = before.Where(claim => !after.Any(kept => ReferenceEquals(kept, claim))).ToArray();
             var requested = after.Where(claim => !before.Any(old => ReferenceEquals(old, claim))).ToArray();
@@ -66,7 +67,7 @@ public static class ControlComposition
             string[] Drifted(ControlClaim claim) => claim.Desired.EnumerateObject().Where(property => !current.Value.TryGetProperty(property.Name, out var now) || !ControlValues.Equal(now, property.Value)).Select(property => property.Name).ToArray();
             var busy = snapshot ? F(lost) : lost.Where(claim => P(claim)).SelectMany(Drifted).Concat(F(kept.Where(claim => !Intact(claim)))).Distinct().ToArray();
             var reverting = Free(current.Value, F(before), busy);
-            bool Differs(ControlClaim claim, IEnumerable<string> fields) => !P(claim) ? !ControlValues.Equal(current.Value, baseline)
+            bool Differs(ControlClaim claim, IEnumerable<string> fields) => !P(claim) ? removed || !ControlValues.Equal(current.Value, baseline)
                 : fields.Any(field => !current.Value.TryGetProperty(field, out var now) || !baseline.TryGetProperty(field, out var original) || !ControlValues.Equal(now, original));
             var written = Free(current.Value, F(requested), []);
             var left = released.Where(claim => Intact(claim) ? P(claim) && Differs(claim, F([claim]).Except(reverting)) : Differs(claim, snapshot || !P(claim) ? F([claim]) : Drifted(claim)))

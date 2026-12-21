@@ -8,6 +8,7 @@ public static class BrandCompatibility
     public const string LegacyPolicyTaskDescription = "Roo process rules | ";
     public const string LegacyTheme = "roo-blue";
     public const string LegacyRestorePrefix = ".roo-restore-";
+    internal const string RestorePrefix = ".roo-industries-restore-";
     public const string LegacyRegistryRoot = "Software\\RooOptimizationSuite";
     public const string ProcessMutexPrefix = "Local\\RooProcessControls-";
     public const string LaunchMutexPrefix = "Global\\RooLaunchPriorities-";
@@ -98,5 +99,5 @@ public static class BrandCompatibility
         return legacy;
     }
 
-    public static bool IsRestoreStage(string name) => name.StartsWith(".roo-industries-restore-", StringComparison.Ordinal) || name.StartsWith(LegacyRestorePrefix, StringComparison.Ordinal);
+    public static bool IsRestoreStage(string name) => name.StartsWith(RestorePrefix, StringComparison.Ordinal) || name.StartsWith(LegacyRestorePrefix, StringComparison.Ordinal);
 }

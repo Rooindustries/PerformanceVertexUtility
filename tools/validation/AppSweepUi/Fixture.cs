@@ -305,7 +305,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<BulkRemovalSession?> ReadLastRemovalAsync() => LastRemovalGate is { } gate ? Gated(gate, () => LastRemoval) : Task.FromResult(LastRemoval);
         private static async Task<T> Gated<T>(Func<Task> gate, Func<T> read) { await gate(); return read(); }
         public Task<(string Path, BulkRemovalJournal State)[]> ReadRemovalHistoryAsync() => Task.FromResult(RemovalHistory);
-        public Task<CleanupBatchSession[]> ReadCleanupHistoryAsync() => Task.FromResult(Array.Empty<CleanupBatchSession>());
+        public CleanupBatchSession[] CleanupHistory { get; set; } = [];
+        public Task<CleanupBatchSession[]> ReadCleanupHistoryAsync() => Task.FromResult(CleanupHistory);
         public RemovalCleanupReview? FileRestore { get; set; }
         public Task<RemovalCleanupReview?> ReadLastFileCleanupAsync() => Task.FromResult(FileRestore);
         public Task<OptimizerResult<BulkRemovalJournal>> DismissRemovalAsync(string journal) { Dismissed.Add(journal); return DismissRemoval(journal); }
@@ -321,9 +322,11 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<LeftoverDiscoveryResult> DiscoverLeftoversAsync(string queueJournalPath, string appId, CancellationToken cancellationToken) => throw new InvalidOperationException("Unexpected leftover scan.");
         public Task<CleanupPart> PreviewDeepCleanupAsync(string queueJournalPath, string appId, string[] itemIds, bool acceptKeyRecreation) => throw new InvalidOperationException("Unexpected cleanup preview.");
         public Task<CleanupBatchReview> PreviewCleanupBatchAsync(CleanupPart[] applications) => throw new InvalidOperationException("Unexpected cleanup batch preview.");
-        public Task<CleanupBatchJournal> ApplyCleanupBatchAsync(CleanupBatchReview review, string? cancellationId, IProgress<CleanupBatchJournal> progress) => throw new InvalidOperationException("Unexpected cleanup apply.");
+        public Func<CleanupBatchReview, Task<CleanupBatchJournal>> ApplyCleanupBatch { get; set; } = _ => throw new InvalidOperationException("Unexpected cleanup apply.");
+        public Task<CleanupBatchJournal> ApplyCleanupBatchAsync(CleanupBatchReview review, string? cancellationId, IProgress<CleanupBatchJournal> progress) => ApplyCleanupBatch(review);
         public Task<CleanupBatchCancellation> CancelCleanupBatchAsync(string journalPath) => throw new InvalidOperationException("Unexpected cleanup cancel.");
-        public Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath) => throw new InvalidOperationException("Unexpected cleanup restore.");
+        public Func<string, Task<CleanupBatchJournal>> RestoreCleanupBatch { get; set; } = _ => throw new InvalidOperationException("Unexpected cleanup restore.");
+        public Task<CleanupBatchJournal> RestoreCleanupBatchAsync(string journalPath) => RestoreCleanupBatch(journalPath);
         public Task<OptimizerResult<FileCleanupResult>> RestoreRemovedFilesAsync(RemovalCleanupReview review)
             => ServiceSteps.Then("earlier files restore", () =>
             {

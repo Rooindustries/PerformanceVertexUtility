@@ -2122,29 +2122,32 @@ public sealed partial class RooIndustriesProcessGovernor
                     if (published) return;
                     identity = FileIdentity(stream.SafeFileHandle);
                     stream.Dispose();
-                    if (FileIdentity(temporary) != identity)
-                        throw new IOException("Another program replaced " + temporary + ".");
-                    if (File.Exists(path))
+                    WhileDenied(path, delegate
                     {
-                        replacementStarted = true;
-                        try
+                        if (FileIdentity(temporary) != identity)
+                            throw new IOException("Another program replaced " + temporary + ".");
+                        if (File.Exists(path))
                         {
-                            BeforeFileReplace(temporary, path);
-                            File.Replace(temporary, path, null);
+                            replacementStarted = true;
+                            try
+                            {
+                                BeforeFileReplace(temporary, path);
+                                File.Replace(temporary, path, null);
+                            }
+                            catch (IOException error)
+                            {
+                                int code = error.HResult & 0xffff;
+                                if ((code != 1176 && code != 1177) || File.Exists(path)) throw;
+                                BeforeFileMove(path);
+                                File.Move(temporary, path);
+                            }
                         }
-                        catch (IOException error)
+                        else
                         {
-                            int code = error.HResult & 0xffff;
-                            if ((code != 1176 && code != 1177) || File.Exists(path)) throw;
                             BeforeFileMove(path);
                             File.Move(temporary, path);
                         }
-                    }
-                    else
-                    {
-                        BeforeFileMove(path);
-                        File.Move(temporary, path);
-                    }
+                    });
                     published = true;
                 }
             };
@@ -2201,10 +2204,7 @@ public sealed partial class RooIndustriesProcessGovernor
         string requested = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE");
         string mode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE");
         if (mode != "first-save" || !String.Equals(requested, target, StringComparison.OrdinalIgnoreCase)) return;
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_DISPLACE", null);
-        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_REPLACE_MODE", null);
-        throw new IOException("The first save was refused before moving its temporary file.",
-            unchecked((int)0x80070005));
+        throw new UnauthorizedAccessException("The first save was refused before moving its temporary file.");
     }
 #endif
 
@@ -2225,10 +2225,34 @@ public sealed partial class RooIndustriesProcessGovernor
         rename[0] = ReplacePosix;
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
-        if (SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length)) return true;
-        if (Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        bool renamed = false;
+        WhileDenied(path, delegate
+        {
+            renamed = SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length);
+            if (!renamed && Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
+        });
+        if (renamed) return true;
         rename[0] = ReplaceExisting;
         return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
+    }
+
+    private static void WhileDenied(string path, Action move)
+    {
+        Stopwatch timer = Stopwatch.StartNew();
+        for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
+        {
+            try
+            {
+                move();
+                return;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                FileInfo target = new FileInfo(path);
+                if (timer.ElapsedMilliseconds >= 5000 || target.Exists && target.IsReadOnly) throw;
+            }
+            Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
+        }
     }
 
     private static string FileIdentity(string path)

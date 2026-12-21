@@ -183,6 +183,7 @@ public sealed class LeftoverDiscovery
         {
             var resolved = NativeFiles.ResolvedPath(path);
             if (resolved.Walk == NativeFiles.PathWalk.Absent) continue;
+            if (resolved.Pending) throw FileCleanupEngine.DeletePending(path);
             if (resolved.Path is null || _unprovedOwners.Count != 0 || FileOwners(path).Count != 0)
                 throw new InvalidDataException("This leftover is protected, shared or has incomplete ownership evidence: " + path);
         }

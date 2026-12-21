@@ -50,6 +50,26 @@ internal static class NativeFiles
 
     public enum Presence { Present, Missing, DeletePending }
 
+    public static bool Missing(Win32Exception error) => error.NativeErrorCode is 2 or 3;
+    public static bool Pending(Exception error) => error is Win32Exception && error.Message.EndsWith("NTSTATUS 0xC0000056", StringComparison.Ordinal);
+
+    internal static bool Gone(SafeFileHandle volume, string parentId, string id)
+    {
+        SafeFileHandle OpenId(string value) => OpenFileById(volume, new FileIdDescriptor(value), ReadAttributes, ShareAll, IntPtr.Zero, BackupSemantics | OpenReparsePoint);
+        using var handle = OpenId(id);
+        if (!handle.IsInvalid) return false;
+        var status = RtlGetLastNtStatus();
+        var error = Marshal.GetLastWin32Error();
+        if (status == DeletePending) return false;
+        if (error is 2 or 3) return true;
+        if (error == 87 && status == unchecked((int)0xC000000D))
+        {
+            using var parent = OpenId(parentId);
+            if (!parent.IsInvalid) return true;
+        }
+        throw new Win32Exception(error);
+    }
+
     public static Presence Probe(string path)
     {
         using var handle = CreateFile(Extended(path), ReadAttributes, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
@@ -60,6 +80,8 @@ internal static class NativeFiles
     }
 
 #if GOVERNOR_TEST_HOOKS
+    internal static Action<SafeFileHandle>? ReadOnlyCleared { get; set; }
+
     public static uint? Names(string path)
     {
         using var publication = new RooIndustries.Storage.Publication(path);
@@ -170,6 +192,8 @@ internal static class NativeFiles
         return GetKernelObjectSecurity(handle, 7, buffer, needed, out _) ? buffer : null;
     }
 
+    internal static bool HasExtraData(SafeFileHandle handle) => HasExtraStreams(handle) || HasExtendedAttributes(handle);
+
     public static bool HasExtraStreams(SafeFileHandle handle)
     {
         var size = 4096;
@@ -203,25 +227,65 @@ internal static class NativeFiles
 
     public static bool HasExtendedAttributes(SafeFileHandle handle)
     {
-        var buffer = Marshal.AllocHGlobal(4);
-        try
-        {
-            Marshal.WriteInt32(buffer, 0);
-            var status = NtQueryInformationFile(handle, out _, buffer, 4, 7);
-            return status >= 0 && Marshal.ReadInt32(buffer) != 0;
-        }
-        finally { Marshal.FreeHGlobal(buffer); }
+        const int easNotSupported = unchecked((int)0xC000004F);
+        var status = NtQueryInformationFile(handle, out var result, out var size, sizeof(uint), 7);
+        if (status == easNotSupported) return false;
+        if (status != 0 || result.Information != sizeof(uint))
+            throw new IOException("Windows could not check the file's extended attributes.");
+        return size != 0;
     }
 
     public static bool DeleteHandle(SafeFileHandle handle)
     {
         var flags = 0x11u;
-        if (SetFileInformationByHandle(handle, 21, ref flags, 4)) return true;
-        var info = new BasicInformation { Attributes = (uint)FileAttributes.Normal };
-        SetFileInformationByHandle(handle, 0, ref info, (uint)Marshal.SizeOf<BasicInformation>());
-        var disposition = 1u;
-        return SetFileInformationByHandle(handle, 4, ref disposition, 4);
+        return SetFileInformationByHandle(handle, 21, ref flags, 4) || DispositionRefused() && ClassicDelete(handle) is null;
     }
+
+    public static Exception? ClassicDelete(SafeFileHandle handle)
+    {
+        var size = (uint)Marshal.SizeOf<BasicInformation>();
+        if (!GetFileInformationByHandleEx(handle, 0, out BasicInformation original, size)) return Win32Error("GetFileInformationByHandleEx(FileBasicInfo)");
+        if ((original.Attributes & 1) == 0) return Disposition(handle);
+        SafeFileHandle reopened;
+        try { reopened = FileLease.Reopen(handle, WriteAttributes | Synchronize); }
+        catch (Win32Exception error) { return error; }
+        using var attributes = reopened;
+        var cleared = new BasicInformation { Attributes = WithoutReadOnly(original.Attributes) };
+        if (!SetFileInformationByHandle(attributes, 0, ref cleared, size)) return Win32Error("SetFileInformationByHandle(FileBasicInfo) clearing read-only");
+#if GOVERNOR_TEST_HOOKS
+        ReadOnlyCleared?.Invoke(handle);
+#endif
+        var deleted = Disposition(handle);
+        if (deleted is null && DeletePendingOn(handle)) return null;
+        var back = new BasicInformation { Attributes = Settable(original.Attributes) };
+        if (SetFileInformationByHandle(attributes, 0, ref back, size)) return deleted;
+        var restore = Win32Error("SetFileInformationByHandle(FileBasicInfo) putting the original attributes back");
+        return new IOException((deleted is null ? "" : new Win32Exception(deleted.NativeErrorCode).Message + " ") + "The original attributes could not be put back: " + new Win32Exception(restore.NativeErrorCode).Message,
+            (Exception?)deleted ?? restore);
+    }
+
+    internal static uint WithoutReadOnly(uint attributes) => Settable(attributes & ~(uint)FileAttributes.ReadOnly);
+    private static uint Settable(uint attributes) => attributes is 0 ? (uint)FileAttributes.Normal : attributes;
+
+    private static Win32Exception? Disposition(SafeFileHandle handle)
+    {
+        var disposition = 1u;
+        return SetFileInformationByHandle(handle, 4, ref disposition, 4) ? null : Win32Error("SetFileInformationByHandle(FileDispositionInfo)");
+    }
+
+    private static Win32Exception Win32Error(string api)
+    {
+        var error = Marshal.GetLastWin32Error();
+        return new Win32Exception(error, api + " failed with Win32 " + error + ": " + new Win32Exception(error).Message);
+    }
+
+    private static bool DeletePendingOn(SafeFileHandle handle)
+    {
+        var standard = new byte[24];
+        return GetFileInformationByHandleEx(handle, 1, standard, 24) && standard[20] != 0;
+    }
+
+    public static bool DispositionRefused() => Marshal.GetLastWin32Error() is 1 or 50 or 87;
 
     public static FileStream OpenLock(string path)
     {
@@ -269,16 +333,19 @@ internal static class NativeFiles
 
     internal enum PathWalk { Local, Absent, OffComputer, Unknown }
 
-    public static (PathWalk Walk, string? Path, FileAttributes Attributes) ResolvedPath(string path)
+    public static (PathWalk Walk, string? Path, FileAttributes Attributes, bool Pending) ResolvedPath(string path)
     {
         var links = 0;
         try
         {
             var (walk, handle) = Walk(path, ref links);
             using (handle)
-                return handle is null ? (walk == PathWalk.Absent && links != 0 ? PathWalk.Unknown : walk, null, 0) : FinalPath(handle) is { } final ? (PathWalk.Local, Normalize(final), Info(handle).Attributes | (links == 0 ? 0 : FileAttributes.ReparsePoint)) : (PathWalk.Unknown, null, 0);
+            {
+                if (handle is null) return (walk == PathWalk.Absent && links != 0 ? PathWalk.Unknown : walk, null, 0, false);
+                return FinalPath(handle) is { } final ? (PathWalk.Local, Normalize(final), Info(handle).Attributes | (links == 0 ? 0 : FileAttributes.ReparsePoint), false) : (PathWalk.Unknown, null, 0, false);
+            }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidDataException) { return (PathWalk.Unknown, null, 0); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or Win32Exception or InvalidDataException) { return (PathWalk.Unknown, null, 0, Pending(error)); }
     }
 
     public static (string Name, FileAttributes Attributes)[] ReadDirectory(string path)
@@ -313,7 +380,7 @@ internal static class NativeFiles
             {
                 SafeFileHandle? child;
                 try { child = directory ? FileLease.OpenDirectoryChild(current, part) : FileLease.OpenMetadataChild(current, part); }
-                catch (Win32Exception error) when (error.NativeErrorCode is 2 or 3) { return (PathWalk.Absent, null); }
+                catch (Win32Exception error) when (Missing(error)) { return (PathWalk.Absent, null); }
                 try
                 {
                     if (Info(child).IsLink)
@@ -429,6 +496,15 @@ internal static class NativeFiles
     [StructLayout(LayoutKind.Sequential)]
     private struct IoStatus { public IntPtr Status, Information; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct FileIdDescriptor(string id)
+    {
+        public readonly uint Size = 24, Type = 2;
+        public readonly Guid Id = new(Convert.FromHexString(id));
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeFileHandle OpenFileById(SafeFileHandle volume, in FileIdDescriptor id, uint access, uint share, IntPtr security, uint flags);
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -447,6 +523,8 @@ internal static class NativeFiles
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, IntPtr buffer, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, byte[] buffer, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInformation value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref uint value, uint size);
     [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
@@ -460,5 +538,5 @@ internal static class NativeFiles
     [DllImport("ntdll.dll")]
     private static extern int RtlGetLastNtStatus();
     [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus status, IntPtr information, uint length, int kind);
+    private static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus status, out uint information, uint length, int kind);
 }
