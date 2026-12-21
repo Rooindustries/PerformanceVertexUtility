@@ -250,7 +250,7 @@ catch{$problems.Add($_.Exception.Message)}
 finally{
     if($journaled -and -not $env:ROO_INDUSTRIES_WIDE_TEMP_HALT){try{Complete-Journal}catch{$problems.Add($_.Exception.Message)}}
     try{if($outIdentity -and (Get-RooIndustriesItemIdentity $out)){if((Get-RooIndustriesItemIdentity $out) -ceq $outIdentity){[IO.Directory]::Delete($out,$true)}else{$problems.Add($out+' is not the folder this run made, so the check kept it. Delete it if nothing else made it.')}}}catch{$problems.Add('The check folder '+$out+' was not removed: '+$_.Exception.Message)}
-    if($recorded -and $stepOwned -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out) -and -not($planted -and (Get-RooIndustriesItemIdentity $suite))){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
+    if($recorded -and $stepOwned -and -not(Test-Path -LiteralPath $journal) -and -not(Test-Path -LiteralPath $out) -and -not($planted -and (Get-RooIndustriesItemIdentity $suite)) -and -not($marker -and ((Test-Path -LiteralPath $marker) -or (Test-Path -LiteralPath ($marker+'.next'))))){try{[IO.File]::Delete((Join-Path $record $id));if(-not @(Get-ChildItem -LiteralPath $record -Force).Count){[IO.Directory]::Delete($record)}}catch{$problems.Add('The run record in '+$record+' was not removed: '+$_.Exception.Message)}}
     if($stepOwned){$step.ReleaseMutex()}
     if($owned){$lock.ReleaseMutex()}
     if($problems.Count){throw ($problems -join ' ')}

@@ -67,7 +67,7 @@ function Remove-Owned([string]$Name,[string]$Path,[string]$Label){
     $entry=@(Read-Entry $Name)
     $now=Get-RooIndustriesItemIdentity $Path
     if(-not $now){return}
-    if($entry[0] -cne $Path -or -not $entry[1] -or $now -cne $entry[1]){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name)+'. Delete it if nothing else made it, then try again.');return}
+    if($entry[0] -cne $Path -or $(if($entry[1]){$now -cne $entry[1]}else{-not(Test-RooIndustriesTrustedOwner $Path) -or @(Get-ChildItem -LiteralPath $Path -Force).Count})){Check $false ('The check removed its '+$Label) ($Path+' is not the folder this run made, so the check kept it and '+(Join-Path $Journal $Name)+'. Delete it if nothing else made it, then try again.');return}
     Remove-Unfollowed $Path
 }
 function Get-AccountProcesses([string]$Sid){
