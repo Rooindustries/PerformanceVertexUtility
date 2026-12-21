@@ -43,7 +43,7 @@ public static class DownloadBlocker
                         original.Value.GetProperty("flags").GetInt32() is < 0 or > ushort.MaxValue) throw new InvalidDataException("Download-folder original permissions are incomplete.");
                     _ = new System.Security.Principal.SecurityIdentifier(original.Value.GetProperty("owner").GetString()!);
                     _ = new System.Security.Principal.SecurityIdentifier(original.Value.GetProperty("group").GetString()!);
-                    if (!ControlValues.Equal(receipt.Applied.Value, original.Expand(ControlValues.From(new { denyMask = 0x116 })))) throw new InvalidDataException("Download-folder applied permissions differ from their original receipt.");
+                    if (!ControlValues.Equal(receipt.Applied.Value, Blocked(original))) throw new InvalidDataException("Download-folder applied permissions differ from their original receipt.");
                 }
                 catch (Exception error) when (error is ArgumentException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
                 { throw new InvalidDataException("Download-folder original permissions are incomplete.", error); }
@@ -83,6 +83,9 @@ public static class DownloadBlocker
         if (!active && !ControlValues.Equal(current.Value, original.Value)) throw new TweakResourceChangedException("Download-folder permissions changed outside this profile.");
         return (active, false);
     }
+    private static JsonElement Blocked(TweakControlRead policy) => policy.Expand(ControlValues.From(new { denyMask = 0x116 }));
+    private static string Evidence(TweakControlRead? policy, uint attributes) =>
+        OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { Policy = policy, Attributes = attributes }, OperationFiles.Json));
     private static (TweakControlRead Read, bool Removed) Snapshot(ControlAddress address, string path, FileLease parent, DownloadBlockerReceipt? receipt,
         (TweakControlRead? Policy, uint Attributes, bool Pending) current)
     {
@@ -91,7 +94,7 @@ public static class DownloadBlocker
         return (new(address, "download-blocker:" + path.ToUpperInvariant(), parentId.Volume + ":" + parentId.Id, ControlValues.From(active),
             receipt?.Phase == "retained" ? "Restriction removed; the folder was kept because it contains data or changed attributes" : "Restrict new writes to " + Path.GetFileName(path),
             LostLease: removed || !active && receipt?.Phase is "creating" or "created" or "restoring",
-            EvidenceHash: OperationFiles.Hash(JsonSerializer.SerializeToUtf8Bytes(new { current.Policy, current.Attributes }, OperationFiles.Json))), removed);
+            EvidenceHash: Evidence(current.Policy, current.Attributes)), removed);
     }
     public static TweakControlRead Read(ControlAddress address)
     {
@@ -101,8 +104,8 @@ public static class DownloadBlocker
         var removing = receipt is { Phase: "restoring", CreatedDirectory: true };
         return Snapshot(address, target.Path, parent, receipt, Policy(target.Policy, target.Path, removing)).Read;
     }
-    public static void Write(TweakControlRead before, JsonElement desired) => TryWrite(before, desired, rollback: false);
-    internal static bool TryWrite(TweakControlRead before, JsonElement desired, bool rollback)
+    public static void Write(TweakControlRead before, JsonElement desired) => TryWrite(before, desired, rollback: null);
+    internal static bool TryWrite(TweakControlRead before, JsonElement desired, TweakControlRead? rollback)
     {
         var unwritten = true;
         try
@@ -119,7 +122,16 @@ public static class DownloadBlocker
             var receipt = Receipt(target.Receipt, target.Path); var current = Policy(target.Policy, target.Path);
             var (now, removed) = Snapshot(before.Address, target.Path, parent, receipt, current);
             if (!now.Unchanged(before)) throw new InvalidDataException("The download folder changed after review.");
-            if (removed && rollback && desired.GetBoolean()) return false;
+            if (rollback is not null && desired.GetBoolean())
+            {
+                if (removed) return false;
+                if (current.Policy is { } folder)
+                {
+                    var blocked = folder with { Value = Blocked(folder) };
+                    if (Evidence(blocked, current.Attributes) != rollback.EvidenceHash) return false;
+                }
+                else if (current.Attributes != 0) return false;
+            }
             unwritten = false;
             if (removed)
             {
@@ -134,13 +146,13 @@ public static class DownloadBlocker
                 if (receipt is null || receipt.Phase == "retained")
                 {
                     receipt = new(OperationOwner.Current(), target.Path, current.Policy is null ? "creating" : "created", current.Policy is null, current.Policy,
-                        current.Policy?.Expand(ControlValues.From(new { denyMask = 0x116 })), current.Attributes);
+                        current.Policy is null ? null : Blocked(current.Policy), current.Attributes);
                     OperationFiles.Write(target.Receipt, receipt);
                     if (current.Policy is null)
                     {
                         using var created = FileLease.Create(target.Path, directory: true);
                         current = (FileAccessControl.Snapshot(target.Policy, created), created.ReadPolicy().Attributes, false);
-                        var applied = current.Policy.Expand(ControlValues.From(new { denyMask = 0x116 }));
+                        var applied = Blocked(current.Policy);
                         receipt = receipt with { Phase = "created", Original = current.Policy, Applied = applied, Attributes = current.Attributes };
                         OperationFiles.Write(target.Receipt, receipt);
                         created.SetDacl(Convert.FromBase64String(applied.GetProperty("dacl").GetString()!));

@@ -146,10 +146,14 @@ static class FileChecks
             Directory.Move(downloads + ".moved", downloads);
             ControlExecution.Rollback(plan, 1, store);
 
-            ControlPlan InterruptUnblock()
+            ControlPlan Unblock()
             {
                 var on = store.Read(address);
-                var off = new ControlPlan([on], [new(on, before.Value)], []);
+                return new([on], [new(on, before.Value)], []);
+            }
+            ControlPlan InterruptUnblock()
+            {
+                var off = Unblock();
                 var attempted = 0;
                 try { ControlExecution.Apply(off, store, count => { attempted = count; throw new OperationCanceledException(); }); }
                 catch (OperationCanceledException) when (attempted == 1) { return off; }
@@ -227,6 +231,24 @@ static class FileChecks
                     "Undo keeps a moved active download blocker until the original is deleted, then leaves the name alone: " + reuse);
                 if (reuse == "file") File.Delete(downloads);
                 if (reuse == "folder") Directory.Delete(downloads, true);
+                if (reuse == "vacant") continue;
+
+                ControlExecution.Apply(plan, store, _ => { });
+                unblock = Unblock();
+                var attempted = 0;
+                ControlExecution.Apply(unblock, store, count => attempted = count);
+                check(attempted == 1 && !File.Exists(receipt) && !Directory.Exists(downloads), "Unblock retires the receipt before the saved attempt is cleared");
+                if (reuse == "folder") Directory.CreateDirectory(downloads);
+                var data = reuse == "folder" ? marker : downloads;
+                File.WriteAllText(data, "other");
+                var replacement = store.Read(address);
+                var access = Permissions();
+                bool Intact() => !File.Exists(receipt) && store.Read(address).Unchanged(replacement) && Permissions().SequenceEqual(access) && File.ReadAllText(data) == "other";
+                check(ControlExecution.Rollback(unblock, attempted, store).Length == 0 && Intact(), "Unblock recovery leaves the replacement " + reuse + " alone after receipt retirement");
+                ControlExecution.Rollback(plan, 1, store);
+                check(Intact(), "Later Undo leaves the replacement " + reuse + " alone after receipt retirement");
+                File.Delete(data);
+                if (reuse == "folder") Directory.Delete(downloads);
             }
 
             foreach (var cut in new[] { "held", "reserved", "replaced" })

@@ -396,7 +396,7 @@ public static class ControlExecution
                     throw new InvalidDataException("The control has a newer value or identity.");
                 if (store is WindowsControlStore && change.Before.Address.Kind == "download-blocker")
                 {
-                    if (!DownloadBlocker.TryWrite(current, change.Before.Value, rollback: true)) continue;
+                    if (!DownloadBlocker.TryWrite(current, change.Before.Value, rollback: change.Before)) continue;
                 }
                 else store.Write(current, change.Before.Value);
                 var restoredRead = store.Read(current.Address);
