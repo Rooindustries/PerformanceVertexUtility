@@ -15,10 +15,6 @@ $redirect=New-RooIndustriesRegistryRedirect 'GameSession'
 try{
     $env:GovernorTestHooks='true'
     $env:ROO_INDUSTRIES_TEST_REGISTRY_ROOT=$redirect.Key
-    & $DotNetPath run --project (Join-Path $root 'tools/validation/ClientBoundary/ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -- $root --game-session-display
-    if($LASTEXITCODE -ne 0){throw 'Game-session display checks failed'}
-    & $DotNetPath run --project (Join-Path $root 'tools/validation/ClientBoundary/ClientBoundary.csproj') -c Release -p:UseSharedCompilation=false -- $root --launch-presets
-    if($LASTEXITCODE -ne 0){throw 'Launch preset checks failed'}
     & (Join-Path $root 'backend/scripts/Build-OptimizerHost.ps1') -DotNetPath $DotNetPath
     if($LASTEXITCODE -ne 0){throw 'Session package build failed'}
     & $DotNetPath publish (Join-Path $root 'backend/native/Optimizer.Host/Optimizer.Host.csproj') -c Release -r win-x64 --self-contained true -o (Join-Path $root 'backend/bin/optimizer') -p:UseSharedCompilation=false

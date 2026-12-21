@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 import yaml
 
@@ -80,11 +81,17 @@ def check(root):
         if load > budget:
             failures.append(f'Baseline shard {name} plans {load / 60:.1f} min, over the {budget / 60:g} min budget'
                             f' ({TABLE}): add a suites shard or list a new suite\'s measured seconds')
+    with tempfile.TemporaryDirectory() as folder:
+        name = expected(root)[0]
+        unstarted = {'test': name, 'exitCode': None, 'timedOut': True, 'timeoutSeconds': 0, 'seconds': 0, 'stdout': None, 'stderr': None}
+        (Path(folder) / 'summary.json').write_text(json.dumps({'shardIndex': 0, 'tests': [unstarted]}), encoding='utf-8')
+        if f'{name} ran in 0 suites shards, not exactly one' not in executed(root, folder):
+            failures.append('Baseline shard coverage must not count a suite the job deadline left unstarted as run')
     return failures
 
 
-def coverage(root, folder):
-    failures = check(root)
+def executed(root, folder):
+    failures = []
     shards, tests = suites(root), expected(root)
     table = json.loads((root / TABLE).read_text(encoding='utf-8'))
     loads, planned = plan(tests, len(shards), table) if shards else ([], [])
@@ -95,7 +102,7 @@ def coverage(root, folder):
         if any(test['test'] == REFUSING for test in summary['tests']):
             log = path.with_name(Path(REFUSING).stem + '.stdout.log')
             refused += log.is_file() and REFUSED in log.read_text(encoding='utf-8-sig', errors='replace').splitlines()
-        records = [test for test in summary['tests'] if test['test'] not in (GOVERNOR, REFUSING)]
+        records = [test for test in summary['tests'] if test['test'] not in (GOVERNOR, REFUSING) and test['stdout'] is not None]
         if shards and records:
             seconds = sum(test['seconds'] for test in records)
             print(f'{shards[index]}: planned {loads[index] / 60:.1f} min, tests ran {seconds / 60:.1f} min')
@@ -113,6 +120,6 @@ def coverage(root, folder):
 
 
 if __name__ == '__main__':
-    failures = coverage(ROOT, sys.argv[1]) if len(sys.argv) > 1 else check(ROOT)
+    failures = check(ROOT) + executed(ROOT, sys.argv[1]) if len(sys.argv) > 1 else check(ROOT)
     print('\n'.join(failures) or 'Baseline suites shards are within budget.')
     sys.exit(bool(failures))
