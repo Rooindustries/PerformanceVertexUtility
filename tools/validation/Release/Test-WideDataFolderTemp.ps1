@@ -23,7 +23,7 @@ function Test-PlainShared{(Get-RooIndustriesItemIdentity $sharedRoot) -and ([IO.
 function Test-Claimable([string]$Path){
     if(-not $Recover){return Test-RooIndustriesTrustedOwner $Path}
     $absent=@(Read-Entry 'absent')
-    $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and $made -le $claimedAt.AddMinutes(10)
+    $absent[0] -ceq $sharedRoot -and $absent[1] -ceq $Id -and $absent[2] -and ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]'Directory,ReparsePoint') -eq [IO.FileAttributes]::Directory -and [RooIndustriesOwnedItem]::Owner($Path) -in 'S-1-5-32-544','S-1-5-18' -and ($made=[IO.Directory]::GetCreationTimeUtc($Path)) -ge [DateTime]::Parse($absent[2],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind) -and $made -le [DateTime]::Parse(@(Read-Entry 'opened')[0],[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).AddMinutes(10)
 }
 function Save-Claimed([switch]$Open){
     $entry=@(Read-Entry 'claimed');$stepOpen=$entry[2] -ceq 'started'
@@ -32,6 +32,7 @@ function Save-Claimed([switch]$Open){
     $nowTemp=if(Test-PlainShared){Get-RooIndustriesItemIdentity $shared}else{''};$keptTemp=$entry[3]
     if(-not $nowTemp -or ($stepOpen -and (Test-Claimable $shared))){$keptTemp=$nowTemp}
     Save-Entry 'claimed' $shared,$kept,$(if($Open -or ($Recover -and $stepOpen)){'started'}else{''}),$keptTemp
+    if($Open){Save-Entry 'opened' ([DateTime]::UtcNow.ToString('o'))}
 }
 $cases=@(@{name='wide';root=(Join-Path $fixture ($wideName+'\RooIndustriesOptimizationSuite'));temp='temp'},@{name='plain';root=(Join-Path $fixture 'plain\RooIndustriesOptimizationSuite');temp='temp'},@{name='plain without a temp folder';root=(Join-Path $fixture 'bare\RooIndustriesOptimizationSuite');temp='none'})
 function Invoke-Helper($Case){
@@ -150,7 +151,6 @@ function Remove-Run{
     Save-RooIndustriesFile (Join-Path $OutDir 'result.json') ($rows|ConvertTo-Json -Depth 4)
 }
 if($Recover){
-    $claimedAt=[IO.File]::GetLastWriteTimeUtc($claimedFile)
     $entry=@(Read-Entry 'claimed');if($entry.Count -and $entry[0]){$shared=$entry[0];$sharedRoot=Split-Path $shared;$claimed=$true}
     $entry=@(Read-Entry 'fixture')
     if($entry.Count){$fixture=$entry[0];if(-not $fixture.EndsWith('\roo-industries-wide-temp-'+$Id,[StringComparison]::Ordinal)){throw ((Join-Path $Journal 'fixture')+' does not name this run''s data folder, so the check changed nothing.')}}
@@ -389,16 +389,17 @@ $cs=if(Test-Path -LiteralPath ($Out+'.cs')){([IO.File]::ReadAllText($Out+'.cs')|
         $at=[IO.Directory]::GetCreationTimeUtc($madeRoot);[IO.Directory]::SetCreationTimeUtc($madeTemp,$at)
         $madeId=[Guid]::NewGuid().ToString('N')
         Save-RooIndustriesFile (Join-Path $madeJournal 'claimed') ($madeTemp+"`n`nstarted`n")
-        if($When -ceq 'late'){[IO.File]::SetLastWriteTimeUtc((Join-Path $madeJournal 'claimed'),$at.AddMinutes(-10).AddTicks(-1));$at=$at.AddMinutes(-11)}
+        if($When -ceq 'late'){$opened=$at.AddMinutes(-10).AddTicks(-1);$at=$at.AddMinutes(-11)}else{$opened=$at}
+        Save-RooIndustriesFile (Join-Path $madeJournal 'opened') ($opened.ToString('o'))
         if($When -cne 'unrecorded'){Save-RooIndustriesFile (Join-Path $madeJournal 'absent') ($madeRoot+"`n"+$madeId+"`n"+$(if($When -ceq 'before'){$at.AddTicks(1)}else{$at}).ToString('o'))}
         $identities=(Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp)
-        $text=& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Source $Source -OutDir $madeJournal -Id $madeId -Journal $madeJournal -Recover 2>&1|Out-String
+        $text=-join(1..$(if($When -ceq 'late'){2}else{1})|ForEach-Object {& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Source $Source -OutDir $madeJournal -Id $madeId -Journal $madeJournal -Recover 2>&1|Out-String})
         @{exit=$LASTEXITCODE;text=$text;gone=-not(Test-Path -LiteralPath $madeRoot) -and -not(Test-Path -LiteralPath (Join-Path $madeJournal 'claimed'));kept=$identities -ceq (Get-RooIndustriesItemIdentity $madeRoot)+(Get-RooIndustriesItemIdentity $madeTemp) -and (Test-Path -LiteralPath (Join-Path $madeJournal 'claimed')) -and $text.Contains($madeRoot+' is not a folder this run recorded or made')}
     }
     $adopted=Invoke-Recovery 'after'
     Check ($adopted.exit -eq 0 -and $adopted.gone) 'Recovery removes the shared folders a run stopped inside the app''s helper left unrecorded, when the run recorded that folder absent and the folders were made after it started' $adopted.text
     $keptRuns=@((Invoke-Recovery 'before'),(Invoke-Recovery 'late'),(Invoke-Recovery 'unrecorded'))
-    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened, or one the run never recorded absent' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
+    Check (-not @($keptRuns|Where-Object {$_.exit -eq 0 -or -not $_.kept}).Count) 'Recovery keeps and names an unrecorded shared folder made before the run started, more than 10 minutes after its helper step opened (on two passes), or one the run never recorded absent' (@($keptRuns|ForEach-Object {$_.text}) -join ' ')
     $me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $limited='A helper either launcher starts without elevation keeps the user''s TEMP and creates no shared folder'
     $who=$me
