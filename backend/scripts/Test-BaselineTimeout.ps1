@@ -154,6 +154,7 @@ $order = Split-Path $PSScriptRoot -Leaf
 $left = Join-Path $PSScriptRoot 'left'
 if ($Recover) {
     [IO.File]::AppendAllText((Join-Path $PSScriptRoot 'recovered'), 'x')
+    if ($env:ROO_INDUSTRIES_DEADLINE_RECORDS -or $env:ROO_INDUSTRIES_DEADLINE_SIGNAL) { 'FAIL recovery got the job deadline'; exit 1 }
     if ($order -eq 'Recover') { [IO.Directory]::Delete($left); return }
     'FAIL recovery kept left'
     if ($order -eq 'RecoverLate') { Start-Sleep -Seconds 90 }
