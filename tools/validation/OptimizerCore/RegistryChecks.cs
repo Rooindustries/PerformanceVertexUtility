@@ -70,7 +70,25 @@ static class RegistryChecks
             var reviewPath = Path.Combine(files, "review.json");
             var journalPath = Path.Combine(files, "journal.json");
             OperationFiles.Write(reviewPath, preview);
-            var applied = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
+#if GOVERNOR_TEST_HOOKS
+            var backupKept = false;
+            OperationFiles.Writing = (path, bytes) =>
+            {
+                if (path != journalPath || OperationFiles.Deserialize<RegistryCleanupJournal>(bytes) is not { Status: "commitIntent" } saved) return;
+                try { File.Delete(saved.BackupPath); } catch (IOException) { backupKept = true; }
+            };
+#endif
+            RegistryCleanupJournal applied;
+            try { applied = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath); }
+            finally
+            {
+#if GOVERNOR_TEST_HOOKS
+                OperationFiles.Writing = null;
+#endif
+            }
+#if GOVERNOR_TEST_HOOKS
+            check(backupKept, "The registry backup cannot be deleted while the reviewed keys are being removed");
+#endif
             if (applied.Status != "applied") Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(applied, OperationFiles.Json));
             check(applied.Status == "applied" && hive.OpenSubKey(target.KeyPath) is null, "Reviewed registry tree deletion commits and removes the selected key");
             using (var sentinel = hive.OpenSubKey(name + "\\Sentinel")) check((string?)sentinel!.GetValue("Keep") == "unchanged", "Registry sibling sentinel survives cleanup");
@@ -102,6 +120,31 @@ static class RegistryChecks
             check(engine.Restore(valueJournal).Status == "needsReconciliation" && RawTree(hive, valueTarget.KeyPath) == foreignValue, "A recreated registry value independently blocks restoration");
             using (var values = hive.OpenSubKey(valueTarget.KeyPath, true)) values!.DeleteValue("");
             check(engine.Restore(valueJournal).Status == "restored" && RawTree(hive, valueTarget.KeyPath) == valueBefore, "Value recovery preserves the distinction between absent and empty data");
+
+#if GOVERNOR_TEST_HOOKS
+            foreach (var undo in new[] { false, true })
+            {
+                var lostPreview = engine.Preview(authority.AppId, providerHash, [valueTarget], receipt with { KeyPath = receipt.KeyPath + "-lost-" + undo }, true, false);
+                var lostPath = Path.Combine(files, "lost-review-" + undo + ".json");
+                var lostJournal = Path.Combine(files, "lost-journal-" + undo + ".json");
+                OperationFiles.Write(lostPath, lostPreview);
+                OperationFiles.Writing = (path, bytes) =>
+                {
+                    if (path == lostJournal && OperationFiles.Deserialize<RegistryCleanupJournal>(bytes) is { Status: "preparing" } saved) File.Delete(saved.BackupPath);
+                };
+                RegistryCleanupJournal refused;
+                try { refused = engine.Apply(lostPath, OperationFiles.HashFile(lostPath), lostJournal); }
+                finally { OperationFiles.Writing = null; }
+                check(refused.Status == "needsReconciliation" && RawTree(hive, valueTarget.KeyPath) == valueBefore, "A lost registry backup stops the cleanup before anything is deleted");
+                if (undo)
+                {
+                    check(engine.Restore(lostJournal).Status == "notCommitted", "Undo settles a registry cleanup that stopped before deleting anything");
+                    continue;
+                }
+                check(engine.Apply(lostPath, OperationFiles.HashFile(lostPath), lostJournal).Status == "applied" && RawTree(hive, valueTarget.KeyPath) != valueBefore, "A retry makes a new registry backup and finishes the cleanup");
+                check(engine.Restore(lostJournal).Status == "restored" && RawTree(hive, valueTarget.KeyPath) == valueBefore, "The new registry backup restores the original values");
+            }
+#endif
 
             using (var values = hive.CreateSubKey(name + "\\SharedValues"))
             {

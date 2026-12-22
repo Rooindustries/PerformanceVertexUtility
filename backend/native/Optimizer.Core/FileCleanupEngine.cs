@@ -124,6 +124,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
                         throw open is null ? new InvalidDataException(ChangedAfterReview + entry.Original.Path) : DeletePending(open.Original.Path);
                     }
                 }
+                using var backup = OperationFiles.HoldBackup(entry.BackupPath, entry.BackupHash);
                 if (entry.Status != "deleteIntent")
                 {
                     savingIntent = entry;

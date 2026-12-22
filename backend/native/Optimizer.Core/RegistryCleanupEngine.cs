@@ -45,10 +45,11 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
             var saved = ReadJournal(journalPath);
             if (saved.Preview.OperationId != preview.OperationId || saved.ReviewHash != reviewHash)
                 throw new InvalidDataException("The registry journal belongs to another review.");
-            return ReconcileReceipt(saved, journalPath);
+            saved = ReconcileReceipt(saved, journalPath);
+            if (saved.Status != "notCommitted") return saved;
         }
         var backupPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(journalPath))!, "registry-backup-" + preview.OperationId + ".json");
-        if (OperationFiles.WriteStarted<RegistrySnapshot[]>(backupPath)) throw new IOException("Registry backup path already exists.");
+        if (!OperationFiles.WriteStarted<RegistryCleanupJournal>(journalPath) && OperationFiles.WriteStarted<RegistrySnapshot[]>(backupPath)) throw new IOException("Registry backup path already exists.");
         OperationFiles.Write(backupPath, preview.Targets);
         var backupHash = OperationFiles.HashFile(backupPath);
         _ = OperationFiles.Read<RegistrySnapshot[]>(backupPath, backupHash);
@@ -68,6 +69,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
                     if (RegistryNative.Capture(target.Address, verification).Digest(false) != target.Digest(false))
                         throw new InvalidDataException("Registry recovery could not reproduce the promised data before deletion.");
             }
+            using var backup = OperationFiles.HoldBackup(backupPath, backupHash);
             using var transaction = RegistryTransaction.Begin();
             foreach (var target in preview.Targets) RegistryNative.DeleteReviewed(target, transaction);
             RegistryNative.WriteReceipt(preview.Receipt, preview.ReceiptParentNativeName, ReceiptBytes(journal, "committed"), transaction, mustCreate: true);
@@ -167,7 +169,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
         var reviewed = OperationFiles.Read<RegistryCleanupPreview>(journal.PreviewPath, journal.ReviewHash);
         if (JsonSerializer.Serialize(reviewed, OperationFiles.Json) != JsonSerializer.Serialize(journal.Preview, OperationFiles.Json))
             throw new InvalidDataException("Registry recovery is not bound to its original reviewed preview.");
-        _ = OperationFiles.Read<RegistrySnapshot[]>(journal.BackupPath, journal.BackupHash);
+        if (ReadReceipt(journal) is not null) _ = OperationFiles.Read<RegistrySnapshot[]>(journal.BackupPath, journal.BackupHash);
         return journal;
     }
 

@@ -587,6 +587,21 @@ public static partial class OperationFiles
         return Convert.ToHexString(sha.Hash!);
     }
 
+    internal static FileStream HoldBackup(string path, string? hash)
+    {
+        var backup = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (Convert.ToHexString(SHA256.HashData(backup)) == hash) return backup;
+            throw new InvalidDataException("The backup is missing or changed.");
+        }
+        catch
+        {
+            backup.Dispose();
+            throw;
+        }
+    }
+
     private static Stream OpenShared(string path, Func<byte[], bool>? accept = null, Action<long>? checkLength = null)
     {
 #if GOVERNOR_TEST_HOOKS
