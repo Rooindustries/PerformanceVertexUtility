@@ -1,6 +1,39 @@
 # Performance Vertex Utility
 
-Performance Vertex Utility is a free, source-available Windows performance and cleanup tool focused on smooth gameplay under memory pressure. It is being built around safe previews, backups, rollback, process-profile tuning, uninstall cleanup, driver/profile recommendations, and practical system diagnostics.
+Performance Vertex Utility is a free Windows app from Roo Industries for smoother games. It tunes Windows and your games, removes apps along with what they leave behind, and lets you undo most of what it changed.
+
+![Performance Vertex Utility home page](docs/images/home.png)
+
+## Download
+
+Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases), run it, then open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app tells you when a newer version is ready.
+
+- Use a Windows account that is an administrator. Windows asks for permission each time you open the app.
+- This is a beta and it isn't signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**. Only do this for a file from the Releases page, and compare its SHA256 with the one listed there: `Get-FileHash .\<setup file>`.
+- If Smart App Control is on, Windows blocks unsigned apps and the beta won't run. On many Windows versions you can't turn it back on without resetting Windows, so we don't recommend turning it off just for this.
+
+## What it does
+
+- **Games:** gives a game more CPU priority while you play and puts everything back when you stop.
+- **Windows tweaks:** shows each setting's current value and what will change before you apply anything.
+- **Remove apps:** uninstalls an app, then finds its leftover files and registry entries for you to review. It backs them up before deleting them.
+- **Graphics drivers:** helps you find and install the right driver for your card.
+- **Undo changes:** lists what the app changed and where to undo it. Apps you removed have to be installed again.
+
+![Windows tweaks page](docs/images/windows-tweaks.png)
+
+![Remove apps page](docs/images/remove-apps.png)
+
+## Before you start
+
+- Make a Windows restore point. To make one in the app, open **Windows tweaks**, tick **Show advanced options** and look under **Profiles & tools**.
+- **The FPS preset turns off Windows security protections.** It raised average FPS by about 7 to 10% in our Counter-Strike 2 tests on two PCs, and your results will differ. With those protections off, your PC is easier to attack, and WSL 2, Hyper-V and Docker stop working. Don't use it on a PC you use for banking, work or school.
+- Uninstalling the app doesn't undo your tweaks. Press **Undo all my tweaks** first if you want your old settings back.
+- The app has no telemetry. It goes online for updates, for tools you choose to download and when you send a bug report.
+
+Found a problem? Use **Report a bug** in the app, or [open an issue](https://github.com/Rooindustries/PerformanceVertexUtility/issues).
+
+## For developers
 
 The repository contains a WinUI desktop app, a PowerShell backend, native Windows helpers, and the original benchmark-and-rollback harness. Backend execution and the desktop share versioned contracts and explicit preview, approval, and recovery paths.
 
