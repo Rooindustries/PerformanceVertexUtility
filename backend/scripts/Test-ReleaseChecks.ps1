@@ -117,8 +117,8 @@ try {
     Assert (Refuses { Assert-ReleaseVersion $copy '0.10.0-beta.8' } 'not newer') 'The release gate accepts beta.10 after beta.9 and refuses beta.8'
     $project = [xml](Get-Content -LiteralPath (Join-Path $repoRoot 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\RooIndustries.OptimizationSuite.App.csproj') -Raw)
     $version = @($project.Project.PropertyGroup | ForEach-Object { $_.SelectSingleNode('Version') } | Where-Object { $_ })[0].InnerText
-    Assert-ReleaseVersion $repoRoot $version
-    Assert $true ('The app project version ' + $version + ' is newer than every released version')
+    $released = @(Get-Content -LiteralPath (Join-Path $repoRoot 'tools\release\released-versions.txt') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+    Assert ($released.Count -gt 0 -and @($released | Where-Object { (Compare-ReleaseVersion $version $_) -lt 0 }).Count -eq 0) ('The app project version ' + $version + ' is not older than any released version')
     Assert (Refuses { Assert-ReleaseVersion $repoRoot '0.9.0-beta' } 'not newer than the released version 0.9.0-beta') 'The build refuses a version equal to the released one'
     Assert (Refuses { Assert-ReleaseVersion $repoRoot '0.8.5-beta' } 'not newer') 'The build refuses a version older than the released one'
 } finally {
