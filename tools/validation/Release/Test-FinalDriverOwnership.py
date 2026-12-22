@@ -38,9 +38,9 @@ def driver_checks(out, host, machine):
     receipt_file.write_text(json.dumps(receipt))
     refuses('driver-missing-old-installer-refuses',['all'],'Set OLD_INSTALLER')
     old='C:\\retained\\RooIndustries-OptimizationSuite-'+released+'-setup.exe'
-    new='C:\\retained\\RooIndustries-OptimizationSuite-'+head+'-setup.exe'
-    refuses('driver-wrong-old-version-refuses',['all'],'Explicit old/new installers are not '+released+' and '+head,{'OLD_INSTALLER':new})
-    refuses('driver-wrong-new-version-refuses',['lifecycle',old],'Expected the '+head+' installer')
+    wrong='C:\\retained\\RooIndustries-OptimizationSuite-0.0.0-setup.exe'
+    refuses('driver-wrong-old-version-refuses',['all'],'Explicit old/new installers are not '+released+' and '+head,{'OLD_INSTALLER':wrong})
+    refuses('driver-wrong-new-version-refuses',['lifecycle',wrong],'Expected the '+head+' installer')
     for missing,expected in (('tools/release/released-versions.txt','Missing the last released version'),('docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj','Missing the head build version')):
         tree=out/('tree-'+Path(missing).stem);copy=tree/'tools/validation/Release/Run-FinalVerification.sh'
         for name in ('tools/release/released-versions.txt','docs/internal/frontend/RooIndustries.OptimizationSuite.App/RooIndustries.OptimizationSuite.App.csproj'):
