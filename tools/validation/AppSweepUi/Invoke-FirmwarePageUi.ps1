@@ -86,6 +86,7 @@ function Open-Firmware {
     Open-Nav 'Tools'
     Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page')
     [void](Wait-For { Find-Id 'FirmwareStep' } 'the BIOS page')
+    [void](Wait-For { Test-Shown 'FirmwareExperimental' } 'the experimental warning')
 }
 function Set-Choice([string]$Setting, [string]$Choice) {
     $combo = Wait-For { Find-Named $Setting $controls::ComboBox } "the $Setting picker"
