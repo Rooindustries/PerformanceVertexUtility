@@ -72,7 +72,7 @@ try {
    if($immediate -cne $later -or $later -notmatch 'CPU priority:.*not changed' -or $later -notmatch 'Disk priority:.*set to' -or $later -notmatch 'CPU cores:.*set to'){throw 'Per-control result was hidden or misreported'}
    if($after.priorityClass -ne 'Normal' -or $after.ioPriority -ne 3 -or $after.affinityMask -ne $mask){throw 'Apply once did not retain Normal CPU and change I/O + affinity'}
    $target.ProcessorAffinity=[IntPtr]1;Save 'external-affinity.json' (Read $target)
-   InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -ceq 'Left as another program set it.'} 60 'restore keeps the other value'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
+   InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -ceq 'Left as another program set it.' -and (ById 'cpuPriority').Current.IsEnabled} 60 'restore keeps the other value'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
    if($restored.affinityMask -ne 1 -or (ById 'ProcessDetail').Current.Name -notmatch 'CPU cores:.*Left as another program set it'){throw 'External affinity was overwritten or not named'}
    foreach($field in 'priorityClass','ioPriority','memoryPriority'){if([string]$restored.$field -cne [string]$before.$field){throw ('Running process Restore did not return '+$field)}}
    if((ById 'ProcessRestore').Current.IsEnabled){throw 'Restore is still offered after everything was put back'}
