@@ -190,6 +190,8 @@ static class RegistryChecks
             Rejected(() => engine.Preview(authority.AppId, providerHash, [malformedTarget], receipt with { KeyPath = receipt.KeyPath + "-malformed" }, true, true), "Malformed registry string data is retained without pretending it can be restored normally");
             check(RawTree(hive, malformedTarget.KeyPath) == malformedBefore, "Unsupported registry representations remain byte-for-byte unchanged");
 
+            using (var open = RegistryTransaction.Begin())
+                check(GetTransactionInformation(open, out _, out _, out _, out var timeout, 0, null) && (timeout is 0 or uint.MaxValue), "A registry transaction stays open however long the reviewed settings take to read");
             using (var rolled = RegistryTransaction.Begin()) RegistryNative.DeleteReviewed(RegistryNative.Capture(atomicFirst), rolled);
             check(RawTree(hive, atomicFirst.KeyPath) == atomicBefore, "Closing an uncommitted registry transaction restores the staged deletion");
         }
@@ -233,6 +235,7 @@ static class RegistryChecks
         finally { Marshal.FreeHGlobal(buffer); }
     }
     [StructLayout(LayoutKind.Sequential)] private struct UnicodeString { public ushort Length, MaximumLength; public IntPtr Buffer; }
+    [DllImport("ktmw32.dll", CharSet=CharSet.Unicode, SetLastError=true)] private static extern bool GetTransactionInformation(RegistryTransaction transaction, out uint outcome, out uint isolation, out uint isolationFlags, out uint timeout, uint length, StringBuilder? description);
     [DllImport("ntdll.dll")] private static extern int NtSetValueKey(IntPtr key, ref UnicodeString name, uint title, uint type, byte[] bytes, uint size);
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] private static extern int RegSetValueEx(IntPtr key, string name, uint reserved, uint type, byte[] bytes, uint length);
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] private static extern int RegQueryValueEx(IntPtr key, string name, IntPtr reserved, out uint type, [Out] byte[]? bytes, ref uint length);

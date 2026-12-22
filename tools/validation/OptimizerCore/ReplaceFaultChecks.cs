@@ -25,6 +25,24 @@ static class ReplaceFaultChecks
             recovered = OperationFiles.Read<Snapshot>(path);
             check(recovered.Generation == 4 && !File.Exists(orphan), "A write left under the writer's short temporary name is recovered the same way");
             File.Delete(path);
+            var torn = OperationFiles.TemporaryPath(path);
+            Aged(torn, "{\"torn\":", 30);
+            lost = null;
+            using (var holding = new ManualResetEventSlim())
+            {
+                var reader = new Thread(() =>
+                {
+                    using var held = new FileStream(torn, FileMode.Open, FileAccess.Read, FileShare.None);
+                    holding.Set();
+                    Thread.Sleep(100);
+                });
+                reader.Start();
+                holding.Wait();
+                try { recovered = OperationFiles.ReadIfPresent<Snapshot>(path); } catch (Exception error) { lost = error; }
+                reader.Join();
+            }
+            check(lost is null && recovered is null, "A read waits while another reader looks at a leftover temporary file: " + lost?.Message);
+            File.Delete(torn);
             var stranger = Path.Combine(root, OperationFiles.TemporaryPrefix(path) + "backup-copy.tmp");
             var strangerBytes = Aged(stranger, JsonSerializer.Serialize(new Snapshot(5, "another program"), OperationFiles.Json), 30);
             lost = null;
