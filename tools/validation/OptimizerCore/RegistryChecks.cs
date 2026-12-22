@@ -70,7 +70,25 @@ static class RegistryChecks
             var reviewPath = Path.Combine(files, "review.json");
             var journalPath = Path.Combine(files, "journal.json");
             OperationFiles.Write(reviewPath, preview);
-            var applied = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
+#if GOVERNOR_TEST_HOOKS
+            var backupKept = false;
+            OperationFiles.Writing = (path, bytes) =>
+            {
+                if (path != journalPath || OperationFiles.Deserialize<RegistryCleanupJournal>(bytes) is not { Status: "commitIntent" } saved) return;
+                try { File.Delete(saved.BackupPath); } catch (IOException) { backupKept = true; }
+            };
+#endif
+            RegistryCleanupJournal applied;
+            try { applied = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath); }
+            finally
+            {
+#if GOVERNOR_TEST_HOOKS
+                OperationFiles.Writing = null;
+#endif
+            }
+#if GOVERNOR_TEST_HOOKS
+            check(backupKept, "The registry backup cannot be deleted while the reviewed keys are being removed");
+#endif
             if (applied.Status != "applied") Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(applied, OperationFiles.Json));
             check(applied.Status == "applied" && hive.OpenSubKey(target.KeyPath) is null, "Reviewed registry tree deletion commits and removes the selected key");
             using (var sentinel = hive.OpenSubKey(name + "\\Sentinel")) check((string?)sentinel!.GetValue("Keep") == "unchanged", "Registry sibling sentinel survives cleanup");
