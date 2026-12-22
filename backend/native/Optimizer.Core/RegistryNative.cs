@@ -16,7 +16,7 @@ public sealed class RegistryTransaction : SafeHandleZeroOrMinusOneIsInvalid
     private RegistryTransaction() : base(true) { }
     public static RegistryTransaction Begin()
     {
-        var transaction = CreateTransaction(IntPtr.Zero, IntPtr.Zero, 0, 0, 0, 60000, "Reviewed application cleanup");
+        var transaction = CreateTransaction(IntPtr.Zero, IntPtr.Zero, 0, 0, 0, 0, "Reviewed application cleanup");
         if (transaction.IsInvalid) { var error = Marshal.GetLastWin32Error(); transaction.Dispose(); throw new Win32Exception(error, "CreateTransaction failed: " + error); }
         return transaction;
     }

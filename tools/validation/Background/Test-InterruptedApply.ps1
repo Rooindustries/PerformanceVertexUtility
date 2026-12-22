@@ -171,7 +171,7 @@ try {
       if([RooIndustriesBackgroundOracle]::Gpu($fixtures[0]) -ne $expected){throw ('The cut did not observe the real GPU priority write at '+$point)}
      }
      if($point -in 'backup-before','backup-flushed' -and -not(Same $atCut $before[$fixtures[0].Id])){throw 'An apply killed before its backup left changes'}
-     if($point -eq 'backup-before'){
+     if($point -in 'backup-before','backup-flushed'){
       $inspect=Service 'inspect' $settings ($name+'-relaunch');if($inspect.pending -or $inspect.recovery -or -not(Same $atCut $before[$fixtures[0].Id])){throw 'An apply killed before its backup left changes or blocked Apply'}
      }else{
       $null=Offered $settings ($name+'-relaunch');$null=RestoreAll $fixtures $before $settings ($name+'-restore') @{} 'Restore completed for 1 app(s).'

@@ -87,6 +87,20 @@ foreach($feature in $features){
  if($output -match 'FIXTURE SETTER RAN' -or ($output|ConvertFrom-Json).error -cne (Unavailable $feature)){throw ('An apply or undo without '+$feature+'''s getter must stop as not available before any setter runs: '+$output)}
 }
 Write-Host ('PASS applies and undos of all '+$features.Count+' command-backed kinds stop as not available before any setter runs')
+$folder=Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-launcher-'+[guid]::NewGuid().ToString('N'))
+try{
+ [IO.Directory]::CreateDirectory($folder)|Out-Null
+ foreach($file in 'backend/native/Optimizer.Core/Invoke-RooIndustriesScript.ps1','backend/scripts/FullLanguage.Common.ps1'){Copy-Item -LiteralPath (Join-Path $root $file) -Destination $folder}
+ [IO.File]::WriteAllText((Join-Path $folder 'Fixture.psm1'),'function Get-FixtureValue {Write-Warning ''The fixture module warned.'';1}')
+ [IO.File]::WriteAllText((Join-Path $folder 'Read.ps1'),'Import-Module (Join-Path $PSScriptRoot ''Fixture.psm1'');[Console]::Out.Write((@{value=Get-FixtureValue}|ConvertTo-Json -Compress))')
+ $env:ROO_INDUSTRIES_VALUE_COUNT='1';$env:ROO_INDUSTRIES_VALUE_0=Join-Path $folder 'Read.ps1'
+ $output=(& (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $folder 'Invoke-RooIndustriesScript.ps1')) -join [Environment]::NewLine
+ if($output -cne '{"value":1}'){throw ('A Windows warning changed the result the app reads: '+$output)}
+}finally{
+ $env:ROO_INDUSTRIES_VALUE_COUNT=$null;$env:ROO_INDUSTRIES_VALUE_0=$null
+ if([IO.Directory]::Exists($folder)){[IO.Directory]::Delete($folder,$true)}
+}
+Write-Host 'PASS a warning from a Windows module stays out of the result the app reads'
 $defender=[ordered]@{kind='defender';target='system';property='SubmitSamplesConsent'}
 $notInstalled='Microsoft Defender Antivirus is not installed.'
 $stopped='Microsoft Defender Antivirus is not available with its service stopped. Windows stops it when another antivirus takes over.'

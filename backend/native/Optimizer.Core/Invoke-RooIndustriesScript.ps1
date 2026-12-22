@@ -2,6 +2,7 @@ if($env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE){$ExecutionContext.SessionState.Langua
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
 $env:PSModulePath=(Join-Path $PSHOME 'Modules')+';'+(Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsPowerShell\Modules')
 $ProgressPreference='SilentlyContinue'
+$global:WarningPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $rooIndustriesValues=@(for($rooIndustriesIndex=0;$rooIndustriesIndex -lt [int]$env:ROO_INDUSTRIES_VALUE_COUNT;$rooIndustriesIndex++){
     [string][Environment]::GetEnvironmentVariable('ROO_INDUSTRIES_VALUE_'+$rooIndustriesIndex)
