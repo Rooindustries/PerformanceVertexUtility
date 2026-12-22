@@ -121,6 +121,31 @@ static class RegistryChecks
             using (var values = hive.OpenSubKey(valueTarget.KeyPath, true)) values!.DeleteValue("");
             check(engine.Restore(valueJournal).Status == "restored" && RawTree(hive, valueTarget.KeyPath) == valueBefore, "Value recovery preserves the distinction between absent and empty data");
 
+#if GOVERNOR_TEST_HOOKS
+            foreach (var undo in new[] { false, true })
+            {
+                var lostPreview = engine.Preview(authority.AppId, providerHash, [valueTarget], receipt with { KeyPath = receipt.KeyPath + "-lost-" + undo }, true, false);
+                var lostPath = Path.Combine(files, "lost-review-" + undo + ".json");
+                var lostJournal = Path.Combine(files, "lost-journal-" + undo + ".json");
+                OperationFiles.Write(lostPath, lostPreview);
+                OperationFiles.Writing = (path, bytes) =>
+                {
+                    if (path == lostJournal && OperationFiles.Deserialize<RegistryCleanupJournal>(bytes) is { Status: "preparing" } saved) File.Delete(saved.BackupPath);
+                };
+                RegistryCleanupJournal refused;
+                try { refused = engine.Apply(lostPath, OperationFiles.HashFile(lostPath), lostJournal); }
+                finally { OperationFiles.Writing = null; }
+                check(refused.Status == "needsReconciliation" && RawTree(hive, valueTarget.KeyPath) == valueBefore, "A lost registry backup stops the cleanup before anything is deleted");
+                if (undo)
+                {
+                    check(engine.Restore(lostJournal).Status == "notCommitted", "Undo settles a registry cleanup that stopped before deleting anything");
+                    continue;
+                }
+                check(engine.Apply(lostPath, OperationFiles.HashFile(lostPath), lostJournal).Status == "applied" && RawTree(hive, valueTarget.KeyPath) != valueBefore, "A retry makes a new registry backup and finishes the cleanup");
+                check(engine.Restore(lostJournal).Status == "restored" && RawTree(hive, valueTarget.KeyPath) == valueBefore, "The new registry backup restores the original values");
+            }
+#endif
+
             using (var values = hive.CreateSubKey(name + "\\SharedValues"))
             {
                 Write(values, "First", 4, [1, 0, 0, 0]);
