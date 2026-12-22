@@ -14,7 +14,7 @@ Get the setup file from the [Releases page](https://github.com/Rooindustries/Per
 
 ## What it does
 
-- **Games:** gives a game more CPU priority. The settings stay on until you press **Stop and restore**. If you save them for next time, they turn back on whenever that launcher opens, until you turn them off.
+- **Games:** gives a game more CPU priority. The settings stay on until you press **Stop and restore**. If you save them for next time, they turn back on whenever the game's launcher (such as Steam) opens, until you turn them off.
 - **Windows tweaks:** pick the settings you want, press **1. Check** to see the old and new values, then apply.
 - **Remove apps:** uninstalls an app, then finds its leftover files and registry entries for you to review. It backs them up before deleting them.
 - **Graphics drivers:** shows your card and driver version and points you to the maker's newest driver.
