@@ -6,7 +6,7 @@ Performance Vertex Utility is a free, source-available Windows app from Roo Indu
 
 ## Download
 
-Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases) and check that its SHA256 matches the one listed there: `Get-FileHash .\<setup file>`. Then run it and open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app downloads new versions by itself and asks before it installs one.
+Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases) and check that its SHA256 matches the one listed there: `Get-FileHash .\<setup file>`. If it doesn't match, don't run the file. If it does, run it and open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app downloads new versions by itself and asks before it installs one.
 
 - Use a Windows account that is an administrator. Windows asks for permission each time you open the app.
 - This is a beta and it isn't signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**. Only do this for a file from the Releases page with a matching SHA256.
