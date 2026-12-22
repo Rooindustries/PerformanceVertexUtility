@@ -71,12 +71,11 @@ try {
    Save 'result-display-check.json' @{immediate=$immediate;afterTenSeconds=$later;immediateNamesControls=($immediate -match 'CPU priority:' -and $immediate -match 'Disk priority:' -and $immediate -match 'CPU cores:');retained=($immediate -ceq $later)}
    if($immediate -cne $later -or $later -notmatch 'CPU priority:.*not changed' -or $later -notmatch 'Disk priority:.*set to' -or $later -notmatch 'CPU cores:.*set to'){throw 'Per-control result was hidden or misreported'}
    if($after.priorityClass -ne 'Normal' -or $after.ioPriority -ne 3 -or $after.affinityMask -ne $mask){throw 'Apply once did not retain Normal CPU and change I/O + affinity'}
-   $target.ProcessorAffinity=[IntPtr]3;Save 'external-affinity.json' (Read $target)
-   InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -match "weren't restored"} 60 'partial restore'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
-   if($restored.affinityMask -ne 3 -or (ById 'ProcessDetail').Current.Name -notmatch 'CPU cores:.*not restored'){throw 'External affinity was overwritten or its conflict was hidden'}
+   $target.ProcessorAffinity=[IntPtr]1;Save 'external-affinity.json' (Read $target)
+   InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -ceq 'Left as another program set it.'} 60 'restore keeps the other value'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
+   if($restored.affinityMask -ne 1 -or (ById 'ProcessDetail').Current.Name -notmatch 'CPU cores:.*Left as another program set it'){throw 'External affinity was overwritten or not named'}
    foreach($field in 'priorityClass','ioPriority','memoryPriority'){if([string]$restored.$field -cne [string]$before.$field){throw ('Running process Restore did not return '+$field)}}
-   $target.ProcessorAffinity=[IntPtr]$mask;InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -eq 'Original controls restored.' -and (ById 'cpuPriority').Current.IsEnabled} 60 'fixture restoration completed'|Out-Null;Save 'restored-after-conflict-cleared.json' (Read $target)
-   if($target.ProcessorAffinity.ToInt64() -ne $before.affinityMask){throw 'Fixture affinity was not restored after the conflict was cleared'}
+   if((ById 'ProcessRestore').Current.IsEnabled){throw 'Restore is still offered after everything was put back'}
    $restoreDetail=(ById 'ProcessDetail').Current.Name;ChooseId 'cpuPriority' 'Above normal';WaitFor {(ById 'ProcessDetail').Current.Name -cne $restoreDetail} 15 'result invalidated after edit'|Out-Null;$editedDetail=(ById 'ProcessDetail').Current.Name;Save 'result-invalidation.json' @{beforeEdit=$restoreDetail;afterEdit=$editedDetail;control='CPU priority';value='AboveNormal'}
    $dacl=[RooIndustriesBackgroundOracle]::DenySetInformation($denied)
    InvokeId 'ProcessRefresh';ChooseId 'ProcessPicker' ('*RooFixtureDenied*PID '+$denied.Id);WaitFor {$c=ById 'cpuPriority';$c -and -not$c.Current.IsEnabled} 60 'blocked rows'|Out-Null;Shot 'blocked'
