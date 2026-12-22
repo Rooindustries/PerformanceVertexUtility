@@ -19,7 +19,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Image Width="26" Height="26" Source="ms-appx:///Assets/Icons/cpu.svg" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel Grid.Column="1" Spacing="3">
-                    <TextBlock Text="BIOS settings" FontWeight="SemiBold"/>
+                    <TextBlock Text="BIOS settings (experimental)" FontWeight="SemiBold"/>
                     <TextBlock Text="View and edit motherboard settings." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12"/>
                 </StackPanel>
                 <Button Grid.Column="2" Content="Open BIOS settings" Click="OpenFirmware" AutomationProperties.AutomationId="OpenFirmware"/>

@@ -39,6 +39,7 @@
                 <TextBlock Text="BIOS settings" FontSize="24" FontWeight="SemiBold" />
                 <TextBlock Text="{x:Bind ViewModel.Board, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" />
                 <TextBlock Text="{x:Bind ViewModel.Bios, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
+                <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimental" Message="A wrong BIOS setting can stop your PC from starting. Before you apply changes, make sure you know how to reset the BIOS on your motherboard." Margin="0,8,0,0" AutomationProperties.AutomationId="FirmwareExperimental" />
             </StackPanel>
         </Grid>
         </Border>
