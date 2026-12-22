@@ -68,6 +68,7 @@ public sealed class RegistryCleanupEngine(Func<CleanupAuthority> currentAuthorit
                     if (RegistryNative.Capture(target.Address, verification).Digest(false) != target.Digest(false))
                         throw new InvalidDataException("Registry recovery could not reproduce the promised data before deletion.");
             }
+            using var backup = OperationFiles.HoldBackup(backupPath, backupHash);
             using var transaction = RegistryTransaction.Begin();
             foreach (var target in preview.Targets) RegistryNative.DeleteReviewed(target, transaction);
             RegistryNative.WriteReceipt(preview.Receipt, preview.ReceiptParentNativeName, ReceiptBytes(journal, "committed"), transaction, mustCreate: true);
