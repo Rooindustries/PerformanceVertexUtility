@@ -587,6 +587,21 @@ public static partial class OperationFiles
         return Convert.ToHexString(sha.Hash!);
     }
 
+    internal static FileStream HoldBackup(string path, string? hash)
+    {
+        var backup = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (Convert.ToHexString(SHA256.HashData(backup)) == hash) return backup;
+            throw new InvalidDataException("The backup is missing or changed.");
+        }
+        catch
+        {
+            backup.Dispose();
+            throw;
+        }
+    }
+
     private static Stream OpenShared(string path, Func<byte[], bool>? accept = null, Action<long>? checkLength = null)
     {
 #if GOVERNOR_TEST_HOOKS
@@ -600,7 +615,10 @@ public static partial class OperationFiles
                 if (attempt >= 41) throw new OperationStillFinishingException();
                 if (attempt < 2 || Published(path) || attempt < 40 && WriteInProgress(path)) { Thread.Sleep(5); continue; }
                 var pending = accept is null && Temporaries(path).Any();
-                if (accept is not null && ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength) is { } bytes)
+                byte[]? bytes;
+                try { bytes = accept is null ? null : ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength); }
+                catch (OperationStillFinishingException error) when (attempt < 40 && error.InnerException is null) { Thread.Sleep(5); continue; }
+                if (bytes is not null)
                 {
                     if (ReadOnlyHost) return new MemoryStream(bytes, writable: false);
                     continue;

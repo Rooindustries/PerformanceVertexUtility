@@ -43,6 +43,8 @@ try {
  $profile=[Text.Encoding]::UTF8.GetString($profileBytes).TrimStart([char]0xfeff)|ConvertFrom-Json;$profile.profileId='roo655-interrupted-apply-ui';$profile.foregroundGame.processNames=@();$profile.targetGames=@()
  $profile.rules=@([pscustomobject]@{ruleId='fixture';enabled=$true;match=@{processNames=@($fixtures|ForEach-Object {$_.ProcessName+'.exe'})};action=@{actionType='setPriority';priorityClass='BelowNormal'}})
  [IO.File]::WriteAllText($profilePath,($profile|ConvertTo-Json -Depth 30),$utf8)
+ $first=Start-Process (Join-Path $AppStage 'app\RooIndustries.OptimizationSuite.App.exe') -PassThru;$firstReceipt=New-OwnedProcess $first
+ try{$window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$first.Id))} 120 'first app window';WaitFor {@(Texts) -contains 'Start here'} 90 'first Home'|Out-Null}finally{Stop-OwnedValidationApp $first $firstReceipt;$window=$null}
  $arguments=@((Join-Path $directory 'probe\ClientBoundary.dll'),'--recovery-slot','apply',(Join-Path $directory 'cut-apply.json'),$AppStage,$settings)|ForEach-Object {'"'+$_+'"'}
  $runner=Own (Start-Process $dotnet -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory 'cut-apply.log'))
  $launcher='*'+[WildcardPattern]::Escape((Join-Path $directory 'probe\Invoke-RooIndustriesScript.ps1'))+'*'

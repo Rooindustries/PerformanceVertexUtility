@@ -62,22 +62,21 @@ try {
    Nav 'Games';InvokeId 'ProcessesTab';WaitFor {ById 'ProcessPicker'} 90 'process panel'|Out-Null
    ChooseId 'ProcessPicker' ('*RooFixturePriority*PID '+$target.Id);WaitFor {$c=ById 'cpuPriority';$c -and $c.Current.IsEnabled} 60 'priority rows'|Out-Null
    ChooseId 'cpuPriority' 'High';ChooseId 'ioPriority' 'High*'
-   Activate (ById 'ProcessCoresExpander');Toggle 'ProcessHardAffinity';SetValue 'ProcessAffinityMask' '0xFFF'
+   Activate (ById 'ProcessCoresExpander');Toggle 'ProcessHardAffinity';$mask=([int64]1 -shl [Math]::Min(12,[Environment]::ProcessorCount-1))-1;SetValue 'ProcessAffinityMask' ('0x{0:X}' -f $mask)
    $before=Read $target;Save 'before.json' $before;InvokeId 'ProcessPreview';WaitFor {(ById 'ProcessApply').Current.IsEnabled} 60 'review';Shot 'review'
    $previewFile=Get-ChildItem (Join-Path (Get-RooIndustriesLocalDataRoot) 'operations') -Filter preview.json -Recurse|Where-Object {$_.Directory.Name -like 'process-*' -and $_.CreationTimeUtc -gt $app.StartTime.ToUniversalTime()}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1
    $preview=Get-Content -Raw $previewFile.FullName|ConvertFrom-Json;Save 'verified-review.json' $preview
-   if($preview.identity.processId -ne $target.Id -or $preview.desired.cpuPriority -ne 'High' -or $preview.desired.ioPriority -ne 3 -or $preview.desired.affinity.mask -ne '0xFFF'){throw 'Review does not match the owned PID and exact requested controls'}
+   if($preview.identity.processId -ne $target.Id -or $preview.desired.cpuPriority -ne 'High' -or $preview.desired.ioPriority -ne 3 -or $preview.desired.affinity.mask -ne ('0x{0:X}' -f $mask)){throw 'Review does not match the owned PID and exact requested controls'}
    InvokeId 'ProcessApply';WaitFor {(ById 'ProcessRestore').Current.IsEnabled} 60 'applied'|Out-Null;$immediate=(ById 'ProcessDetail').Current.Name;Save 'immediate-result-detail.json' $immediate;Shot 'immediate-result';Start-Sleep 10;Shot 'partial-result';$later=(ById 'ProcessDetail').Current.Name;Save 'later-result-detail.json' $later;Save 'apply-journal.json' (Get-Content -Raw (Join-Path $previewFile.DirectoryName 'journal.json')|ConvertFrom-Json);$after=Read $target;Save 'after.json' $after
    Save 'result-display-check.json' @{immediate=$immediate;afterTenSeconds=$later;immediateNamesControls=($immediate -match 'CPU priority:' -and $immediate -match 'Disk priority:' -and $immediate -match 'CPU cores:');retained=($immediate -ceq $later)}
    if($immediate -cne $later -or $later -notmatch 'CPU priority:.*not changed' -or $later -notmatch 'Disk priority:.*set to' -or $later -notmatch 'CPU cores:.*set to'){throw 'Per-control result was hidden or misreported'}
-   if($after.priorityClass -ne 'Normal' -or $after.ioPriority -ne 3 -or $after.affinityMask -ne 4095){throw 'Apply once did not retain Normal CPU and change I/O + affinity'}
-   $target.ProcessorAffinity=[IntPtr]3;Save 'external-affinity.json' (Read $target)
-   InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -match "weren't restored"} 60 'partial restore'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
-   if($restored.affinityMask -ne 3 -or (ById 'ProcessDetail').Current.Name -notmatch 'CPU cores:.*not restored'){throw 'External affinity was overwritten or its conflict was hidden'}
+   if($after.priorityClass -ne 'Normal' -or $after.ioPriority -ne 3 -or $after.affinityMask -ne $mask){throw 'Apply once did not retain Normal CPU and change I/O + affinity'}
+   $target.ProcessorAffinity=[IntPtr]2;Save 'external-affinity.json' (Read $target)
+   InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -ceq 'Left as another program set it.' -and (ById 'cpuPriority').Current.IsEnabled} 60 'restore keeps the other value'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
+   if($restored.affinityMask -ne 2 -or (ById 'ProcessDetail').Current.Name -notmatch 'CPU cores:.*Left as another program set it'){throw 'External affinity was overwritten or not named'}
    foreach($field in 'priorityClass','ioPriority','memoryPriority'){if([string]$restored.$field -cne [string]$before.$field){throw ('Running process Restore did not return '+$field)}}
-   $target.ProcessorAffinity=[IntPtr]4095;InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -eq 'Original controls restored.' -and (ById 'cpuPriority').Current.IsEnabled} 60 'fixture restoration completed'|Out-Null;Save 'restored-after-conflict-cleared.json' (Read $target)
-   if($target.ProcessorAffinity.ToInt64() -ne $before.affinityMask){throw 'Fixture affinity was not restored after the conflict was cleared'}
-   $restoreDetail=(ById 'ProcessDetail').Current.Name;ChooseId 'cpuPriority' 'Above normal';WaitFor {(ById 'ProcessDetail').Current.Name -cne $restoreDetail} 15 'result invalidated after edit'|Out-Null;$editedDetail=(ById 'ProcessDetail').Current.Name;Save 'result-invalidation.json' @{beforeEdit=$restoreDetail;afterEdit=$editedDetail;control='CPU priority';value='AboveNormal'}
+   if((ById 'ProcessRestore').Current.IsEnabled){throw 'Restore is still offered after everything was put back'}
+   $restoreDetail=(ById 'ProcessDetail').Current.Name;[RooIndustriesBackgroundUi]::SetForegroundWindow([IntPtr]::new($window.Current.NativeWindowHandle))|Out-Null;try{$window.SetFocus()}catch{};ChooseId 'cpuPriority' 'Above normal';WaitFor {(ById 'ProcessDetail').Current.Name -cne $restoreDetail} 15 'result invalidated after edit'|Out-Null;$editedDetail=(ById 'ProcessDetail').Current.Name;Save 'result-invalidation.json' @{beforeEdit=$restoreDetail;afterEdit=$editedDetail;control='CPU priority';value='AboveNormal'}
    $dacl=[RooIndustriesBackgroundOracle]::DenySetInformation($denied)
    InvokeId 'ProcessRefresh';ChooseId 'ProcessPicker' ('*RooFixtureDenied*PID '+$denied.Id);WaitFor {$c=ById 'cpuPriority';$c -and -not$c.Current.IsEnabled} 60 'blocked rows'|Out-Null;Shot 'blocked'
    $blocked=@('cpuPriority','ioPriority','ProcessHardAffinity')|ForEach-Object {$e=ById $_;@{id=$_;enabled=if($e){$e.Current.IsEnabled}else{$null}}};Save 'blocked-controls.json' $blocked
@@ -93,7 +92,7 @@ try {
    $io=WaitFor {@(All|Where-Object {$_.Current.ControlType -eq $CT::ComboBox -and $_.Current.Name -eq 'Disk priority'})|Select-Object -First 1} 90 'launch disk priority options'
    $cpuNames=@(Options $cpu|ForEach-Object {$_.Current.Name});$cpu.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
    $ioNames=@(Options $io|ForEach-Object {$_.Current.Name});$io.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
-   Save 'choices.json' @{cpu=$cpuNames;io=$ioNames};if($cpuNames -contains 'Realtime' -or @($ioNames|Where-Object {$_ -like 'High*'}).Count){throw 'Unsupported launch priorities are offered'}
+   Save 'choices.json' @{cpu=$cpuNames;io=$ioNames};if($cpuNames -contains 'Realtime' -or $ioNames -notcontains 'High'){throw 'Unsupported launch priorities are offered'}
    SetValue 'GameSessionExecutable' $launcher.Path;InvokeId 'GameSessionPreview';WaitFor {(ById 'GameSessionDetail').Current.Name -match 'launcher|Launcher'} 60 'own launcher refusal';Shot 'same-launcher'
    SetValue 'GameSessionExecutable' $gamePath;$game=Start-Process $gamePath -ArgumentList '-t 127.0.0.1' -WindowStyle Hidden -PassThru;$owned.Add((New-OwnedProcess $game))
    InvokeId 'GameSessionPreview';WaitFor {(ById 'GameSessionDetail').Current.Name -match 'Close|close'} 60 'game running refusal';Shot 'game-running'

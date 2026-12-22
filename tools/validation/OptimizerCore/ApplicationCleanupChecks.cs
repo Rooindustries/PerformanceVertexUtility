@@ -16,6 +16,51 @@ static class ApplicationCleanupChecks
         new ApplicationCleanup(() => context).Apply(review, OperationFiles.HashFile(review), journal);
     }
 
+    static void LostBackup(Action<bool, string> check, ApplicationCleanup engine, CleanupContext context, string operation)
+    {
+        var source = context.Application.InstallLocation!;
+        var original = Path.Combine(source, "settings.txt");
+        foreach (var scenario in new[] { "file removed", "file changed", "folder removed", "held" })
+        {
+            var review = Path.Combine(operation, scenario + ".json");
+            var journal = Path.Combine(operation, scenario + "-journal.json");
+            var item = engine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == source);
+            var files = engine.Preview(review, [item.ItemId], true, true).Files!;
+            var reached = false;
+            var refused = 0;
+            OperationFiles.Writing = (path, bytes) =>
+            {
+                if (reached || path != files.JournalPath) return;
+                var saved = OperationFiles.Deserialize<FileCleanupJournal>(bytes);
+                var file = saved.Entries.Single(entry => !entry.Original.Directory);
+                var folder = saved.Entries.Single(entry => entry.Original.Directory);
+                var moment = scenario switch { "folder removed" => "deleted", "held" => "deleteIntent", _ => "backedUp" };
+                if (saved.Status != "deleting" || file.Status != moment) return;
+                reached = true;
+                if (scenario == "file removed") File.Delete(file.BackupPath);
+                if (scenario == "file changed") File.AppendAllText(file.BackupPath, "changed");
+                if (scenario == "folder removed") File.Delete(folder.BackupPath);
+                if (scenario != "held") return;
+                try { File.Delete(file.BackupPath); } catch (IOException) { refused++; }
+                try { File.AppendAllText(file.BackupPath, "changed"); } catch (IOException) { refused++; }
+            };
+            ApplicationCleanupJournal applied;
+            try { applied = engine.Apply(review, OperationFiles.HashFile(review), journal); }
+            finally { OperationFiles.Writing = null; }
+            var stoppedAt = FileCleanupEngine.StoppedAt + (scenario == "folder removed" ? source : original) + ": ";
+            check(reached && (scenario == "held" ? refused == 2 && applied.Status == "applied" && !Directory.Exists(source) :
+                    applied.Status == "needsReconciliation" && Directory.Exists(source) && File.Exists(original) == (scenario != "folder removed") &&
+                    applied.Errors.Any(error => error.StartsWith(stoppedAt, StringComparison.Ordinal))),
+                $"Nothing is deleted without its own intact backup ({scenario}): {applied.Status}, refused {refused}, {string.Join("; ", applied.Errors)}");
+            if (scenario.StartsWith("file", StringComparison.Ordinal))
+                check(engine.Apply(review, OperationFiles.HashFile(review), journal).Status == "applied" && !Directory.Exists(source),
+                    $"Trying again after a lost backup makes a new one and finishes ({scenario})");
+            var undo = engine.Restore(journal);
+            check(undo.Status == "restored" && File.ReadAllText(original) == "original settings",
+                $"Undo after a lost backup ({scenario}): {undo.Status}, {string.Join("; ", undo.Errors)}");
+        }
+    }
+
     static void InterruptedDelete(Action<bool, string> check, ApplicationCleanup engine, CleanupContext context, string operation)
     {
         var source = context.Application.InstallLocation!;
@@ -135,6 +180,7 @@ static class ApplicationCleanupChecks
                 check(restored.Status == "restored" && key?.GetValue("Setting") as string == "original registry" && File.ReadAllText(Path.Combine(source, "settings.txt")) == "original settings", "Combined recovery restores independent original file and registry data");
             check(engine.Apply(reviewPath, hash, journalPath).Status == "restored" && Directory.Exists(source), "A duplicate apply cannot restart deletion after restoration begins");
 #if GOVERNOR_TEST_HOOKS
+            LostBackup(check, engine, context, operation);
             InterruptedDelete(check, engine, context, operation);
             var original = Path.Combine(source, "settings.txt");
             var extra = Path.Combine(source, "new.txt");
