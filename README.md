@@ -1,12 +1,12 @@
 # Performance Vertex Utility
 
-Performance Vertex Utility is a free Windows app from Roo Industries for smoother games. It tunes Windows and your games, removes apps along with what they leave behind, and lets you undo most of what it changed.
+Performance Vertex Utility is a free, source-available Windows app from Roo Industries for smoother games. It tunes Windows and your games, removes apps along with what they leave behind, and lets you undo most of what it changed.
 
 ![Performance Vertex Utility home page](docs/images/home.png)
 
 ## Download
 
-Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases), run it, then open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app tells you when a newer version is ready.
+Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases), run it, then open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app downloads new versions by itself and asks before it installs one.
 
 - Use a Windows account that is an administrator. Windows asks for permission each time you open the app.
 - This is a beta and it isn't signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**. Only do this for a file from the Releases page, and compare its SHA256 with the one listed there: `Get-FileHash .\<setup file>`.
@@ -14,10 +14,10 @@ Get the setup file from the [Releases page](https://github.com/Rooindustries/Per
 
 ## What it does
 
-- **Games:** gives a game more CPU priority while you play and puts everything back when you stop.
-- **Windows tweaks:** shows each setting's current value and what will change before you apply anything.
+- **Games:** gives a game more CPU priority. The settings stay on until you press **Stop and restore**. If you save them for next time, they turn back on whenever that launcher opens, until you turn them off.
+- **Windows tweaks:** pick the settings you want, press **1. Check** to see the old and new values, then apply.
 - **Remove apps:** uninstalls an app, then finds its leftover files and registry entries for you to review. It backs them up before deleting them.
-- **Graphics drivers:** helps you find and install the right driver for your card.
+- **Graphics drivers:** shows your card and driver version and points you to the maker's newest driver.
 - **Undo changes:** lists what the app changed and where to undo it. Apps you removed have to be installed again.
 
 ![Windows tweaks page](docs/images/windows-tweaks.png)
@@ -26,9 +26,9 @@ Get the setup file from the [Releases page](https://github.com/Rooindustries/Per
 
 ## Before you start
 
-- Make a Windows restore point. To make one in the app, open **Windows tweaks**, tick **Show advanced options** and look under **Profiles & tools**.
-- **The FPS preset turns off Windows security protections.** It raised average FPS by about 7 to 10% in our Counter-Strike 2 tests on two PCs, and your results will differ. With those protections off, your PC is easier to attack, and WSL 2, Hyper-V and Docker stop working. Don't use it on a PC you use for banking, work or school.
-- Uninstalling the app doesn't undo your tweaks. Press **Undo all my tweaks** first if you want your old settings back.
+- Make a Windows restore point. To make one in the app, open **Windows tweaks**, tick **Show advanced options**, open **Profiles & tools**, then choose **Restore points** > **Create restore point**.
+- **The FPS preset turns off Windows security protections.** It raised average FPS by about 7 to 10% in our Counter-Strike 2 tests on two PCs, and your results will differ. With those protections off, your PC is easier to attack, and WSL 2, Hyper-V, Windows Sandbox and Docker stop working. It needs a restart. Some games with anti-cheat may not start afterwards; if that happens, undo the preset. Don't use it on a PC you use for banking, work or school.
+- Uninstalling the app doesn't undo your tweaks. To get your old settings back, first press **Undo all my tweaks** in **Windows tweaks**, check the list, tick **2. Yes, these changes look right** and press **Restore settings**. Some settings need a restart.
 - The app has no telemetry. It goes online for updates, for tools you choose to download and when you send a bug report.
 
 Found a problem? Use **Report a bug** in the app, or [open an issue](https://github.com/Rooindustries/PerformanceVertexUtility/issues).
