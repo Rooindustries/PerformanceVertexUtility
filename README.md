@@ -6,10 +6,10 @@ Performance Vertex Utility is a free, source-available Windows app from Roo Indu
 
 ## Download
 
-Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases), run it, then open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app downloads new versions by itself and asks before it installs one.
+Get the setup file from the [Releases page](https://github.com/Rooindustries/PerformanceVertexUtility/releases) and check that its SHA256 matches the one listed there: `Get-FileHash .\<setup file>`. Then run it and open Performance Vertex Utility from the Start menu. You don't need to install anything else. The app downloads new versions by itself and asks before it installs one.
 
 - Use a Windows account that is an administrator. Windows asks for permission each time you open the app.
-- This is a beta and it isn't signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**. Only do this for a file from the Releases page, and compare its SHA256 with the one listed there: `Get-FileHash .\<setup file>`.
+- This is a beta and it isn't signed yet, so Windows may show "Windows protected your PC". Click **More info**, then **Run anyway**. Only do this for a file from the Releases page with a matching SHA256.
 - If Smart App Control is on, Windows blocks unsigned apps and the beta won't run. On many Windows versions you can't turn it back on without resetting Windows, so we don't recommend turning it off just for this.
 
 ## What it does
@@ -29,7 +29,7 @@ Get the setup file from the [Releases page](https://github.com/Rooindustries/Per
 
 - Make a Windows restore point. To make one in the app, open **Windows tweaks**, tick **Show advanced options**, open **Profiles & tools**, then choose **Restore points** > **Create restore point**.
 - **The FPS preset turns off Windows security protections.** It raised average FPS by about 7 to 10% in our Counter-Strike 2 tests on two PCs, and your results will differ. With those protections off, your PC is easier to attack, and WSL 2, Hyper-V, Windows Sandbox and Docker stop working. It needs a restart. Some games with anti-cheat may not start afterwards; if that happens, undo the preset. Don't use it on a PC you use for banking, work or school.
-- Uninstalling the app doesn't undo your tweaks. To get your old settings back, first press **Undo all my tweaks** in **Windows tweaks**, check the list, tick **2. Yes, these changes look right** and press **Restore settings**. Some settings need a restart.
+- Uninstalling the app doesn't undo your tweaks. To get your old settings back, first press **Undo all my tweaks** in **Windows tweaks**, check the list, tick **2. Yes, these changes look right** and press **Restore settings**. This covers one saved profile. If you made more, tick **Show advanced options**, open **Profiles & tools**, and do the same for each one under **Saved profiles**. Some settings need a restart.
 - **The BIOS settings page is experimental.** A wrong BIOS setting can stop your PC from starting. Before you apply changes there, make sure you know how to reset the BIOS on your motherboard.
 - The app has no telemetry. It goes online to update itself, and to download the BIOS tool when you use the BIOS settings page. Bug reports are saved to a file on your PC, and the app doesn't send them.
 
