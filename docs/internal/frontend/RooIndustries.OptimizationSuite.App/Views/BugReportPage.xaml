@@ -3,7 +3,7 @@
         <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1100" /></Grid.ColumnDefinitions>
-            <StackPanel x:Name="ReportContent" Spacing="18">
+            <StackPanel Spacing="18">
                 <TextBlock Text="Report a bug" Style="{StaticResource PageTitleTextBlockStyle}" />
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="12">

@@ -43,7 +43,7 @@
         </DataTemplate>
     </Page.Resources>
 
-    <Grid x:Name="CleanupRoot" Padding="{StaticResource RooIndustriesPageMargin}">
+    <Grid Padding="{StaticResource RooIndustriesPageMargin}">
 
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12"
                     Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
@@ -62,7 +62,7 @@
             </StackPanel>
         </Border>
 
-        <Grid x:Name="CleanupContent" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+        <Grid Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -75,7 +75,7 @@
             <views:BulkRemovalPanel x:Name="BulkRemoval" Grid.Row="2" />
             <Grid x:Name="MasterDetail" Grid.Row="2" Visibility="Collapsed" ColumnSpacing="24" RowSpacing="12" SizeChanged="MasterDetail_SizeChanged">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="ListColumn" Width="1*" />
+                    <ColumnDefinition Width="1*" />
                     <ColumnDefinition x:Name="DetailColumn" Width="1.05*" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
@@ -96,7 +96,7 @@
                             </Grid.RowDefinitions>
                             <TextBlock Text="Installed apps" Style="{StaticResource SectionHeaderTextBlockStyle}" Margin="0,0,0,8" />
                             <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.InventoryNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Padding="0,0,0,8" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.InventoryNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="AppsCleanupInventoryNotice" />
-                            <ListView x:Name="AppsList" Grid.Row="2" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
+                            <ListView Grid.Row="2" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
                                       AutomationProperties.AutomationId="AppsCleanupInstalledAppsList"
                                       IsItemClickEnabled="True" ItemClick="AppsList_ItemClick"
                                       SelectedItem="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}"
