@@ -185,8 +185,8 @@ function Set-SimpleMode([bool]$simple) {
     Nav 'Settings' | Out-Null
     $toggle = WaitFor { ById 'SimpleModeToggle' } 20 'simple mode toggle'
     $state = [string]$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-    if (($state -eq 'On') -ne $simple) { $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep 2 }
-    return $state -eq 'On'
+    if (($state -eq 'Off') -ne $simple) { $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep 2 }
+    return $state -eq 'Off'
 }
 
 $procmon = $null

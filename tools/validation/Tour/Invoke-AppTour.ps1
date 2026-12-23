@@ -128,7 +128,7 @@ function CapturePage([string]$page,[string]$tab='main',[switch]$TopOnly){
  }
  if($scroll.pattern.Current.VerticalScrollPercent -lt 99.8){throw 'Page scroll did not reach the bottom'};SetScroll $scroll 0
 }
-function Simple([bool]$value){Nav Settings;$toggle=FindId 'SimpleModeToggle';$old=$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On;if($old -ne $value){Action simple 'SimpleModeToggle';WaitFor {((FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -eq $value} 10 'simple mode'|Out-Null}}
+function Simple([bool]$value){Nav Settings;$toggle=FindId 'SimpleModeToggle';$old=$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off;if($old -ne $value){Action simple 'SimpleModeToggle';WaitFor {((FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) -eq $value} 10 'simple mode'|Out-Null}}
 function Theme([string]$value){
  Nav Settings;$picker=FindId 'ThemePicker';$selected=$picker.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name;if($selected -ceq $value){return}
  Action theme 'ThemePicker';Write-HarnessResult $directory 'theme-expanded.json' @{elements=@(WindowTree);matches=@($script:window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'ThemePicker'))|ForEach-Object {$parent=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($_);@{id=$_.Current.AutomationId;name=$_.Current.Name;class=$_.Current.ClassName;runtimeId=($_.GetRuntimeId() -join ',');parentId=$parent.Current.AutomationId;parentName=$parent.Current.Name;parentClass=$parent.Current.ClassName;parentRuntimeId=($parent.GetRuntimeId() -join ',')}})}|Out-Null;Action theme-choice $value
@@ -159,7 +159,7 @@ try{
  $script:app=Start-OwnedProcess -FilePath (Get-HarnessToolPath $exe) -WindowStyle Normal -WorkingDirectory (Get-HarnessToolPath ([IO.Path]::GetDirectoryName($exe))) -Purpose tour-app
  $win=WaitFor {AppWindow} 30 'app window';AttachWindow $win;FitApp
  $tourFrames=Join-Path $directory 'tour-frames';New-HarnessDirectory $tourFrames 'tour-video-frames'|Out-Null;$script:recorder=[RooIndustriesTour.Recorder]::new((Get-HarnessLongPath $tourFrames));AttachWindow $win;Nav Settings
- $originalSimple=(FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On
+ $originalSimple=(FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off
  $originalTheme=(FindId 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name
  $captureError=$null
  try{foreach($requestedPass in $Passes){Simple ($requestedPass -eq 'A');if($requestedPass -eq 'C'){Theme 'Blackout Gold'};CapturePass $requestedPass}}
