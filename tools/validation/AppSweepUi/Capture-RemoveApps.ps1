@@ -34,8 +34,8 @@ function Nav([string]$Name){
 }
 function SimpleMode([bool]$On){
  Nav 'Settings'
- $toggle=(WaitFor {ById $script:window 'SimpleModeToggle'} 30 'the Simple mode switch').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
- if(($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $On){$toggle.Toggle();Start-Sleep -Seconds 1}
+ $toggle=(WaitFor {ById $script:window 'SimpleModeToggle'} 30 'the Advanced options switch').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+ if(($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) -ne $On){$toggle.Toggle();Start-Sleep -Seconds 1}
  Nav 'Remove apps'
 }
 function Busy{(Texts $script:window|Where-Object {$_ -match '^(Checking|Looking for|Scanning)'}).Count -gt 0}

@@ -1103,9 +1103,9 @@ try {
                 $simple=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'SimpleModeToggle'))
                 if(-not $simple){return $false}
                 $toggle=$simple.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off -and (Select-Page 'Remove apps')
-            } {'Simple mode did not turn off. || shown: '+((Get-Texts) -join ' | ')}
+                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
+                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On -and (Select-Page 'Remove apps')
+            } {'Advanced options did not turn on. || shown: '+((Get-Texts) -join ' | ')}
             $ready={
                 $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
                 $button -and $button.Current.IsEnabled
