@@ -42,14 +42,14 @@ function Find([string]$Id){$script:window.FindFirst($TS::Descendants,(New-Is $A:
 function Find-Kind($Root,$Kind){@($Root.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $Kind)))}
 function Test-Title([string]$Name){@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty $Name))|Where-Object {$_.GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1 -and -not $_.Current.IsOffscreen}).Count -eq 1}
 function Test-Shown([string]$Id){$found=Find $Id;[bool]($found -and -not $found.Current.IsOffscreen)}
-function Get-Item([string]$Name){(Find 'Nav').FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((New-Is $A::NameProperty $Name),(New-Is $A::ControlTypeProperty $CT::ListItem)))}
+function Get-Item([string]$Name){if($nav=Find 'Nav'){$nav.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((New-Is $A::NameProperty $Name),(New-Is $A::ControlTypeProperty $CT::ListItem)))}}
 function Select-Element($Element){$Element.GetCurrentPattern($selection).Select()}
 function Test-Selected($Element){[bool]($Element -and $Element.GetCurrentPattern($selection).Current.IsSelected)}
 function Open-Page([string]$Name){Select-Element (Get-Item $Name)}
 function Test-Loaded{-not (@($script:window.FindAll($TS::Descendants,(New-Is $A::ClassNameProperty 'Microsoft.UI.Xaml.Controls.ProgressRing')))|Where-Object {$_.Current.Name -like 'Busy*' -and -not $_.Current.IsOffscreen})}
 function Test-NoTabs{-not (Find 'TabsTitle') -and -not (Find 'CleanupTabs') -and -not (Find 'HardwareTabs') -and -not (Find 'ShowAdvancedTabs')}
 function Test-Plain([string]$Name){(Test-Selected (Get-Item $Name)) -and (Test-NoTabs) -and (-not $markers[$Name] -or (Find $markers[$Name]))}
-function Test-Advanced{(Find 'ShowAdvancedTabs').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On}
+function Test-Advanced{($box=Find 'ShowAdvancedTabs') -and $box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On}
 function Test-Strip([string]$Group,[string]$Tab){
     if($Group -eq 'Hardware' -or (Test-Advanced)){return (Test-Shown $bars[$Group]) -and (Test-Selected (Find $Tab))}
     $Tab -eq 'RemovalTab' -and -not (Find $bars[$Group]) -and (Test-Shown 'RemovalSearch')
