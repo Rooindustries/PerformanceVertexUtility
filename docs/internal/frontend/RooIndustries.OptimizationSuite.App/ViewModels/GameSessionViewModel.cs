@@ -287,7 +287,7 @@ public partial class GameSessionViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         var presets = LoadPresetsAsync();
-        await RefreshAsync();
+        await RefreshThrough(TryRefreshAsync);
         await RefreshProfilesAsync();
         await presets;
         if (SelectedSession is null && Sessions.Count > 0 && Untouched)
