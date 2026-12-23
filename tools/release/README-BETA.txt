@@ -44,8 +44,8 @@ no "Run anyway" button. The beta can't run while it's on.
 
 4. Before you change anything
 -----------------------------
-- Make a Windows restore point first. The Windows tweaks page has a Restore
-  points button that does it for you.
+- Make a Windows restore point first. The Windows page has a Restore points
+  button that does it for you.
 - Close your games before you apply tweaks.
 - Some tweaks need a restart. The app tells you when.
 - The BIOS settings page is experimental. A wrong BIOS setting can stop your PC
@@ -97,7 +97,7 @@ the FPS preset on a PC you use for banking, work or school.
 7. Undo
 -------
 - The app saves the original value of every setting before it changes it.
-- To go back, open the Windows tweaks page and click "Undo all my tweaks",
+- To go back, open the Windows page and click "Undo all my tweaks",
   check the list, tick "2. Yes, these changes look right", then press
   "Restore settings". Some settings come back only after a restart.
 - Uninstalling the app does NOT undo your tweaks, and it keeps your undo

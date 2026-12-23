@@ -371,7 +371,7 @@ identities or values:
 python3 tools/catalogs/compile_tweak_presentation.py --check
 ```
 
-Remove apps connects Widgets, Copilot, Edge and OneDrive to the existing
+The Apps tab in Clean up connects Widgets, Copilot, Edge and OneDrive to the existing
 installed-app removal queue. Each remover and subsequent leftover cleanup has
 its own review. The other-account option inventories exact installed AppX
 registrations by SID; removal does not claim to deprovision future accounts.

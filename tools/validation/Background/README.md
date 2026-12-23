@@ -26,7 +26,7 @@ controls. The Game priority and Background limits checks also restore High I/O;
 Game priority additionally restores Realtime CPU. Independent token reads check
 that restoring High I/O leaves its temporary privilege at the original value.
 
-The desktop journey covers the merged Running process, Games, Windows tweaks,
+The desktop journey covers the merged Running process, Games, Windows,
 Memory guides and Background apps UI on <COMPUTERNAME>. The CCD preset is also
 checked on <COMPUTERNAME> without touching unrelated scheduled tasks. Test builds use
 an empty or tailnet test update feed. No test sends bug reports or production
