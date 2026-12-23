@@ -418,6 +418,9 @@ static class GameSessionPresetChecks
             check(quiet.ShowList && quiet.Status == "Saved settings turned off" && quiet.Detail == "fixture result", "Coming back to Games with nothing new keeps the last result");
             App.Operations.LaunchProfiles = [];
 
+            var unread = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-unread", new ProtectedSessionStatus(Session(Game(4300, reviewed)), null, "fixture unread")), earlier);
+            check(unread.Active && unread.CanStop && !unread.CanRecover, "Stop and restore stays usable when the background worker couldn't be checked");
+
             foreach (var ending in new[] { "switch", "session", "end" })
             {
                 var live = Session(Game(4300, reviewed));

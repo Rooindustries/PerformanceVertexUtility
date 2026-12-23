@@ -481,7 +481,11 @@ public sealed class ProcessPolicyStore
         }
         catch (ArgumentException) { return true; }
         catch (InvalidOperationException) { return true; }
-        catch (System.ComponentModel.Win32Exception) { return false; }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            try { return !ProcessSnapshot.Take().TryGetValue(host.ProcessId, out var listed) || listed.CreationTimeFileTimeUtc != host.CreationTimeFileTimeUtc; }
+            catch (InvalidOperationException) { return false; }
+        }
     }
 
     public bool RequestStop()
