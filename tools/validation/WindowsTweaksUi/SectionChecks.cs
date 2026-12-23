@@ -39,7 +39,7 @@ static class SectionChecks
             "All catalog settings remain present exactly once under All settings, and the search box counts them");
         model.ShowAdvanced = false;
         check(model.Rows.Count < catalog.Settings.Length && model.Rows.Count > 0 && model.SearchHint == "Search " + model.Rows.Count + " settings", "With advanced options off the search box counts only the settings the list shows: " + model.SearchHint);
-        CheckTitles(model, check); CheckEffects(model, new SettingEffects(repo), check);
+        CheckTitles(model, check); CheckEffects(model, new SettingEffects(repo), check); ProtectionChecks.Run(catalog, repo, check);
         var page = File.ReadAllText(Path.Combine(repo, "docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/WindowsTweaksPage.xaml.cs"));
         var constructorStart = page.IndexOf("public WindowsTweaksPage()", StringComparison.Ordinal);
         var constructor = page[constructorStart..page.IndexOf("Loaded +=", constructorStart, StringComparison.Ordinal)];

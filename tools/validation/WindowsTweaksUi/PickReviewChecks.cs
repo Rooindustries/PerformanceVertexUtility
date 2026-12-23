@@ -42,7 +42,7 @@ static class PickReviewChecks
         check(both.StartsWith("Turns off SmartScreen for apps and files and User Account Control" + less, StringComparison.Ordinal), "Several picks that lower security share one warning: " + both);
         check(await Warning(("explorer.file-extensions", Row("explorer.file-extensions").Definition.Options[0].Name)) == "", "A pick that keeps every protection shows no warning");
         var named = catalog.Settings.Where(setting => WindowsTweakPresentation.Protections([setting.Id]).Length > 0).ToArray();
-        check(named.Length == 42 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == 1), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
+        check(named.Length == 62 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == 1), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
 
         model.ClearSelectionCommand.Execute(null); var profile = model.ProfileId;
         check(model.CanShowFpsPreset, "The preset's changes can be reviewed after a clean load");
