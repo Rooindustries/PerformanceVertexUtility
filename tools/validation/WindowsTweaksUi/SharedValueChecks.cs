@@ -57,6 +57,26 @@ static class SharedValueChecks
         await pair.ReviewCommand.ExecuteAsync(null);
         check(Lines(pair) == rate + ": On → Off", "A setting that already matches is not listed beside its neighbor: " + Lines(pair));
 
+        var reordered = 0; var raw = new List<string>(); var shares = catalog.Settings.Single(setting => setting.Id == RefreshRate).Options[0].Changes[0].Address;
+        string[][] sets = [[RefreshRate], [WindowedGames], [RefreshRate, WindowedGames]];
+        foreach (var start in new[] { null, "", "VRROptimizeEnable=0;" })
+            foreach (var steps in sets.SelectMany(first => sets.SelectMany(second => sets.SelectMany(third => new[] { "Other", "Windows settings" }.Select(last => new[] { ("Other", first), ("Windows settings", second), (last, third) })))))
+            {
+                (var twice, pair) = await Open([RefreshRate, WindowedGames], graphics: start);
+                string Text() => twice.Windows.Read(shares).Value is { } value ? System.Text.Encoding.Unicode.GetString(value.Bytes).TrimEnd('\0') : "";
+                foreach (var (profile, picks) in steps)
+                {
+                    pair.SelectedProfile = pair.Profiles.FirstOrDefault(item => item.ToString() == profile); pair.ProfileName = profile;
+                    foreach (var id in picks) Pick(pair, id, Option(pair, id, id == RefreshRate ? "Off" : "On"));
+                    await pair.ReviewCommand.ExecuteAsync(null); var (text, lines) = (Text(), Lines(pair));
+                    pair.Approved = true; await pair.ApplyCommand.ExecuteAsync(null);
+                    var moved = text != Text() && text.Split(';').Order().SequenceEqual(Text().Split(';').Order());
+                    if (moved) reordered++;
+                    if (lines.Contains('=') || (moved && lines != "")) raw.Add(lines + " for " + text + " to " + Text());
+                }
+            }
+        check(raw.Count == 0 && reordered > 0, "A value that only gets its parts in another order has no review line: " + reordered + " reordered; " + string.Join("; ", raw.Distinct()));
+
         var (_, power) = await Open([FastStartup, Hibernation]);
         Pick(power, FastStartup, catalog.Settings.Single(setting => setting.Id == FastStartup).Options.Single(option => option.Name == "Disabled").Id); Pick(power, Hibernation, Option(power, Hibernation, "Full"));
         await power.ReviewCommand.ExecuteAsync(null);

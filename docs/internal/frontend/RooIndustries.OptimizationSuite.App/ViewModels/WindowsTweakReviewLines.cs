@@ -19,7 +19,8 @@ public partial class WindowsTweaksViewModel
         if (!ShowAdvanced) { before = WindowsTweakPresentation.PlainChoice(before); after = WindowsTweakPresentation.PlainChoice(after); }
         var index = settingId is null ? -1 : Changes.Select(change => change.SettingId).ToList().IndexOf(settingId);
         if (index < 0) { Changes.Add(new(settingId, name, before, after, target)); return; }
-        static string Both(string first, string second) => (", " + first + ", ").Contains(", " + second + ", ") ? first : first + ", " + second;
+        static bool Bare(string text) => text.Split(", ").All(part => part == "Not set" || part.All(char.IsDigit));
+        static string Both(string first, string second) => Bare(first) && !Bare(second) ? second : (Bare(second) && !Bare(first)) || (", " + first + ", ").Contains(", " + second + ", ") ? first : first + ", " + second;
         Changes[index] = Changes[index] with { Before = Both(Changes[index].Before, before), After = Both(Changes[index].After, after) };
     }
 
@@ -40,7 +41,7 @@ public partial class WindowsTweaksViewModel
             AddChange(row.Id, row.Name, before, after, row.Scope);
             shown = true;
         }
-        if (shown) return;
+        if (shown || (claims.Length > 0 && claims.All(claim => claim.Token is not null) && Parts(read.Value).SequenceEqual(Parts(change.After)))) return;
         var id = claims.FirstOrDefault()?.SettingId;
         AddChange(id, SettingName(id), Describe(read.Value), Describe(change.After), read.Address.Hive == "CurrentUser" ? "This user" : "Entire PC");
     }
@@ -73,6 +74,8 @@ public partial class WindowsTweaksViewModel
         catch (InvalidDataException) { return "Custom value"; }
         return field.Bits is not null ? "Custom value" : WindowsTweakPresentation.For(definition).Section == "network" ? "Custom preference" : Describe(value);
     }
+
+    private static IEnumerable<string> Parts(RegistryValueData? value) => Describe(value).Split(';', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal);
 
     private static string Describe(RegistryValueData? value) => value is null ? "Not set" : value.Type == 4 ? BitConverter.ToUInt32(value.Bytes).ToString()
         : value.Type is 1 or 2 ? System.Text.Encoding.Unicode.GetString(value.Bytes).TrimEnd('\0') : "Type " + value.Type + " · " + value.Bytes.Length + " bytes";
