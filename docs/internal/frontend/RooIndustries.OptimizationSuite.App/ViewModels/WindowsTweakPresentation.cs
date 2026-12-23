@@ -66,18 +66,24 @@ public static class WindowsTweakPresentation
     private static readonly (string Setting, string Option, string Protection)[] Weaker =
     [
         ("windows.a37f2d7904b12d56", "choice-95a6ed84299d0109", "Memory Integrity"),
+        ("windows.1d01b65657d5e690", "choice-c4697634bc8964cb", "Memory Integrity"),
         ("windows.ebcb7d7c938e041a", "choice-95a6ed84299d0109", "VBS"),
+        ("windows.ae43ec1ad4d18806", "choice-c4697634bc8964cb", "VBS"),
         ("windows.1a312f189b5815d5", "choice-6b253977ea5987f3", "VBS for Hyper-V"),
         ("windows.22bf56124768d4a0", "choice-95a6ed84299d0109", "the VBS hardware requirement"),
+        ("windows.3d74ed5a692c3882", "choice-c4697634bc8964cb", "the VBS hardware requirement"),
         ("windows.828d4b1f887bfaad", "choice-95a6ed84299d0109", "Credential Guard"),
         ("windows.ebdd8782dfaaa8f9", "choice-95a6ed84299d0109", "Credential Guard"),
         ("windows.f6deda9293f22576", "choice-95a6ed84299d0109", "Credential Guard"),
+        ("windows.fc77ad1ae7fd45fa", "choice-c4697634bc8964cb", "Credential Guard"),
+        ("windows.b10f431287eb9ff8", "choice-c4697634bc8964cb", "Credential Guard"),
         ("windows.d47c42ef436fb54a", "choice-95a6ed84299d0109", "Secure Launch"),
         ("windows.bd24cb899aeebe80", "choice-95a6ed84299d0109", "Secure Launch"),
         ("windows.f621c6877f2af1d1", "choice-8a82bd73e2e93338", "the Windows hypervisor"),
         ("windows.0c2df5b4c9887da8", "choice-dc6b5cc8eae3dd25", "Spectre and Meltdown protections"),
         ("windows.6eec44b714e4d017", "choice-8dec51f655aab290", "Control Flow Guard"),
         ("windows.dadbb9f2b31a9392", "choice-95a6ed84299d0109", "graphics memory isolation (IOMMU)"),
+        ("windows.dadbb9f2b31a9392", "choice-c4697634bc8964cb", "graphics memory isolation (IOMMU)"),
         ("windows.eebc9f3fde48834c", "choice-5a2b45fa154b0ead", "memory randomization"),
         ("windows.feed5b43081ccd87", "choice-469cfe8a8a4f4b3c", "wider memory randomization for 64-bit programs"),
         ("windows.ff7c1955e9c48cfa", "choice-96716c2fb599b6fc", "crash handler checks"),
@@ -132,7 +138,8 @@ public static class WindowsTweakPresentation
     ];
     private static readonly HashSet<string> OffUntilSet = new(StringComparer.Ordinal)
     {
-        "windows.22bf56124768d4a0", "windows.dadbb9f2b31a9392", "windows.adc94ec3386b09e3", "windows.28146ee0c1c01a41", "windows.425c7c122debad41",
+        "windows.1d01b65657d5e690", "windows.ae43ec1ad4d18806", "windows.fc77ad1ae7fd45fa", "windows.b10f431287eb9ff8", "windows.3d74ed5a692c3882",
+        "windows.dadbb9f2b31a9392", "windows.adc94ec3386b09e3", "windows.28146ee0c1c01a41", "windows.425c7c122debad41",
         "windows.4e370476ec7da1d5", "windows.edfcc4d1ab758ab8", "windows.f906140db3b12805", "windows.fb2a5a0a4f1642de",
     };
     public static bool Weakens(string setting, string option) => Weaker.Any(item => item.Setting == setting && item.Option == option);

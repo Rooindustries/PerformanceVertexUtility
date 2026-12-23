@@ -47,7 +47,7 @@ static class PickReviewChecks
             check(warning == "", "Turning off a protection that was never on shows no warning: " + Row(Full(id)).Name + " " + warning);
         }
         var named = catalog.Settings.Where(setting => WindowsTweakPresentation.Protections([setting.Id]).Length > 0).ToArray();
-        check(named.Length == 63 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == (setting.Id.StartsWith("windows.adc94ec3", StringComparison.Ordinal) ? 2 : 1)), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
+        check(named.Length == 68 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == (setting.Id is "windows.adc94ec3386b09e3" or "windows.dadbb9f2b31a9392" ? 2 : 1)), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
 
         model.ClearSelectionCommand.Execute(null); var profile = model.ProfileId;
         check(model.CanShowFpsPreset, "The preset's changes can be reviewed after a clean load");
