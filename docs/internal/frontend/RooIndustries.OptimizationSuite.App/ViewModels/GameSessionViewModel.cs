@@ -153,7 +153,7 @@ public partial class GameSessionViewModel : ObservableObject
     public bool CanPreview => CanEdit && _launcher is not null && SelectedLauncher?.Id == _launcher.Identity.ProcessId &&
         !string.IsNullOrWhiteSpace(GamePath) && _coreMask != 0;
     public bool CanStart => CanEdit && _review is not null;
-    public bool CanStop => !Busy && HasSession && _current?.HostRunning != null && !GameSessionDisplay.Restored(_current);
+    public bool CanStop => !Busy && Active;
     public bool CanRecover => !Busy && HasSession && _current?.HostRunning == false && _current.State is not null && !GameSessionDisplay.Restored(_current);
     private bool SessionTakesCores => !Busy && _pendingAffinity is null && _current is { HostRunning: true, Error: null, State: not null } current &&
         DateTime.UtcNow - current.State.UpdatedAtUtc <= TimeSpan.FromSeconds(15) && current.State.Preview.Controls.ContainsKey("affinity") && _launcher is not null;

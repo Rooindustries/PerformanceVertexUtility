@@ -100,7 +100,7 @@ internal sealed class LaunchGpuHandles : IDisposable
                 }
                 else
                 {
-                    if (!target.HasExited) transfer.Target.Verify(ProtectedSessions.ReadIdentity(target));
+                    if (!target.HasExited) transfer.Target.Verify(target.Identity());
                     if (!_targets.TryAdd(transfer.Target, target)) throw new InvalidDataException("Duplicate retained GPU handoff.");
                 }
             }
@@ -163,11 +163,11 @@ internal sealed class LaunchGpuHandles : IDisposable
                         if (target is null || (target.Granted() & ProcessTarget.CaptureAccess) != ProcessTarget.CaptureAccess)
                         {
                             using var query = new ProcessTarget(process.Pid);
-                            var refused = ProtectedSessions.ReadIdentity(query);
+                            var refused = query.Identity();
                             if (Reviewed(refused)) _refused.TryAdd(refused, true);
                             continue;
                         }
-                        var identity = ProtectedSessions.ReadIdentity(target);
+                        var identity = target.Identity();
                         if (!Reviewed(identity)) continue;
                         var copy = target.CopyTo(receiver);
                         var transfer = new GpuHandleTransfer(_state.Preview.Owner, _state.Preview.OperationId, _state.Host, _watcher, identity, copy);

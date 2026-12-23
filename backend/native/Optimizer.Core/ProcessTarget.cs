@@ -101,7 +101,7 @@ public sealed class ProcessTarget : IDisposable
             if (CpuApi.QueryFullProcessImageName(_handle, 0, path, ref length))
                 return new(_pid, creation.ToString(CultureInfo.InvariantCulture), path.ToString());
             var error = Marshal.GetLastWin32Error();
-            if (error != 122 || capacity == 32768) throw new CpuFailure("QueryFullProcessImageName", error, _access);
+            if (error != 122 || capacity == 32768) { EnsureRunning(); throw new CpuFailure("QueryFullProcessImageName", error, _access); }
             capacity = Math.Min(capacity * 2, 32768);
         }
     }
@@ -112,9 +112,19 @@ public sealed class ProcessTarget : IDisposable
         {
             var state = WaitForSingleObject(_handle, 0);
             if (state == 0) return true;
-            if (state == 258) return false;
+            if (state == 258) return Closing;
             Fail("WaitForSingleObject");
             return false;
+        }
+    }
+
+    private bool Closing
+    {
+        get
+        {
+            var information = new byte[64];
+            BitConverter.TryWriteBytes(information, (long)information.Length);
+            return NtQueryBasicInformation(_handle, 0, information, information.Length, IntPtr.Zero) == 0 && (BitConverter.ToUInt32(information, 56) & 4) != 0;
         }
     }
 
