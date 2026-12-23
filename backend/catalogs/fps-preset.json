@@ -1,5 +1,5 @@
 {
-  "name": "FPS preset (turns off Memory Integrity, VBS, Credential Guard, Secure Launch, the Windows hypervisor, Spectre and Meltdown protections, Control Flow Guard and graphics memory isolation (IOMMU))",
+  "name": "FPS preset (turns off Memory Integrity, VBS, Credential Guard, Secure Launch, the Windows hypervisor, Spectre and Meltdown protections and Control Flow Guard)",
   "selections": [
     {
       "settingId": "windows.a37f2d7904b12d56",

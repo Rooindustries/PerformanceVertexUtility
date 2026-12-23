@@ -117,6 +117,7 @@ public static class WindowsTweakPresentation
         ("windows.171a004ed11767da", "choice-abe3c9cd2753a893", "automatic sample sending in Microsoft Defender"),
         ("windows.f869659084b9cfa8", "choice-959723ea7b62f95c", "automatic sample sending in Microsoft Defender"),
         ("windows.adc94ec3386b09e3", "choice-95a6ed84299d0109", "updates for other Microsoft products"),
+        ("windows.adc94ec3386b09e3", "choice-c4697634bc8964cb", "updates for other Microsoft products"),
         ("windows.a14cd3ba30a7851b", "choice-959723ea7b62f95c", "automatic installation of Windows updates"),
         ("windows.9ab8a7d6d516ec18", "choice-f7f5bee3238a418e", "new Windows versions until 2033"),
         ("windows.89bbc1696582864f", "choice-959723ea7b62f95c", "automatic updates for Microsoft Store apps"),
@@ -124,18 +125,26 @@ public static class WindowsTweakPresentation
         ("windows.28146ee0c1c01a41", "choice-5d2fc10b38b64fc2", "the check for misused system handles"),
         ("windows.425c7c122debad41", "choice-c40ff98b4b385d37", "the block on old-style add-ins"),
         ("windows.4e370476ec7da1d5", "choice-becc1f1ad15a3fd1", "mandatory memory randomization"),
-        ("windows.edfcc4d1ab758ab8", "choice-af6083940d1a7fef", "the strict mode of Control Flow Guard"),
+        ("windows.edfcc4d1ab758ab8", "choice-af6083940d1a7fef", "the block on jumps into shared functions a program never asked for"),
         ("windows.f906140db3b12805", "choice-4da5f609ee854f17", "the block on code created while programs run"),
         ("windows.fb2a5a0a4f1642de", "choice-e36f4c3110949957", "the block on program files from network shares"),
+        ("windows.75800f3d9de3671e", "choice-6b253977ea5987f3", "automatic maintenance, which includes malware scans"),
     ];
+    private static readonly HashSet<string> OffUntilSet = new(StringComparer.Ordinal)
+    {
+        "windows.22bf56124768d4a0", "windows.dadbb9f2b31a9392", "windows.adc94ec3386b09e3", "windows.28146ee0c1c01a41", "windows.425c7c122debad41",
+        "windows.4e370476ec7da1d5", "windows.edfcc4d1ab758ab8", "windows.f906140db3b12805", "windows.fb2a5a0a4f1642de",
+    };
     public static bool Weakens(string setting, string option) => Weaker.Any(item => item.Setting == setting && item.Option == option);
     public static bool Weakens(TweakDefinition setting, TweakPlan plan) => setting.Options.Where(option => Weakens(setting.Id, option.Id)).Any(option =>
         option.Changes.Any(change => plan.Changes.Any(planned => TweakRead.SameValue(TweakEngine.Desired(change), planned.After) && change.Address.Hive == planned.Before.Address.Hive && change.Address.View == planned.Before.Address.View
-            && string.Equals(change.Address.KeyPath, planned.Before.Address.KeyPath, StringComparison.OrdinalIgnoreCase) && string.Equals(change.Address.ValueName, planned.Before.Address.ValueName, StringComparison.OrdinalIgnoreCase)))
+            && string.Equals(change.Address.KeyPath, planned.Before.Address.KeyPath, StringComparison.OrdinalIgnoreCase) && string.Equals(change.Address.ValueName, planned.Before.Address.ValueName, StringComparison.OrdinalIgnoreCase)
+            && (!OffUntilSet.Contains(setting.Id) || planned.Before.Value?.Bytes.Any(part => part != 0) == true)))
         || (option.Controls ?? []).Any(control => plan.Controls?.Changes.Any(planned =>
         {
             var claim = new ControlClaim(setting.Id, option.Id, planned.Before, control.Value, control.Patch);
-            return planned.Before.Address == control.Address && !ControlComposition.Matches(claim, planned.Before.Value) && ControlComposition.Matches(claim, planned.After);
+            return planned.Before.Address == control.Address && !ControlComposition.Matches(claim, planned.Before.Value) && ControlComposition.Matches(claim, planned.After)
+                && (!OffUntilSet.Contains(setting.Id) || control.Value.EnumerateObject().Any(field => planned.Before.Value.TryGetProperty(field.Name, out var before) && before.ValueKind == JsonValueKind.String && before.GetString() == "ON"));
         }) == true));
     public static string[] Protections(IEnumerable<string> settings)
     {

@@ -29,7 +29,7 @@ static class PickReviewChecks
             (Full("windows.72fcf05d"), "On (1)", "Turns off access to Windows Update" + less),
             (Full("windows.b3078176"), "2033-01-01T00:00:00Z", "Turns off Windows updates until 2033" + less),
             (Full("windows.ca210708"), "Off (0)", "Turns off the block on remote connections to this PC" + less),
-            (Full("windows.dadbb9f2"), "Off (0)", "Turns off graphics memory isolation (IOMMU)" + less),
+            (Full("windows.75800f"), "On (1)", "Turns off automatic maintenance, which includes malware scans" + less),
             (Full("windows.65a494ab"), "Stopped", "Turns off the Windows Update service" + less),
             (Full("windows.baef2bd5"), "Block listed addresses", "Turns off connections to the listed Windows Update addresses" + less),
             (hypervisor, "Off", "Turns off the Windows hypervisor. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker stop working. Undo puts it all back"),
@@ -41,8 +41,13 @@ static class PickReviewChecks
         var both = await Warning((Full(smartScreen), "Off"), (Full("windows.53f9e4a9"), "Off (0)"));
         check(both.StartsWith("Turns off SmartScreen for apps and files and User Account Control" + less, StringComparison.Ordinal), "Several picks that lower security share one warning: " + both);
         check(await Warning(("explorer.file-extensions", Row("explorer.file-extensions").Definition.Options[0].Name)) == "", "A pick that keeps every protection shows no warning");
+        foreach (var (id, option) in new[] { ("windows.dadbb9f2", "Off (0)"), ("windows.adc94ec3", "Off (0)"), ("windows.28146ee0", "Disabled") })
+        {
+            var warning = await Warning((Full(id), option));
+            check(warning == "", "Turning off a protection that was never on shows no warning: " + Row(Full(id)).Name + " " + warning);
+        }
         var named = catalog.Settings.Where(setting => WindowsTweakPresentation.Protections([setting.Id]).Length > 0).ToArray();
-        check(named.Length == 62 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == 1), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
+        check(named.Length == 63 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == (setting.Id.StartsWith("windows.adc94ec3", StringComparison.Ordinal) ? 2 : 1)), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
 
         model.ClearSelectionCommand.Execute(null); var profile = model.ProfileId;
         check(model.CanShowFpsPreset, "The preset's changes can be reviewed after a clean load");
