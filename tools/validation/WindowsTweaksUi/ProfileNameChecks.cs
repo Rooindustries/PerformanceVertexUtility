@@ -1,0 +1,53 @@
+using RooIndustries.OptimizationSuite;
+using RooIndustries.OptimizationSuite.Services;
+using RooIndustries.OptimizationSuite.ViewModels;
+using RooIndustries.Optimizer;
+
+static class ProfileNameChecks
+{
+    const string Own = "Windows settings", BuiltIn = "my-settings";
+
+    public static async Task Run(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        async Task<(Fixture Fixture, WindowsTweaksViewModel Model)> Open(string name, params (string Profile, string Setting)[] active)
+        {
+            var fixture = new Fixture(Path.Combine(root, "profile-names-" + name), catalog) { Missing = false };
+            foreach (var (profile, setting) in active)
+            {
+                var file = Path.Combine(root, "profile-names-" + name, "plan.json"); OperationFiles.Write(file, fixture.Engine.Preview(profile, [new(setting, "on")]));
+                using (DataGeneration.BeginChange()) fixture.Engine.Apply(file, OperationFiles.HashFile(file));
+            }
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
+            return (fixture, model);
+        }
+        static string Names(WindowsTweaksViewModel model) => string.Join(", ", model.Profiles.Select(profile => profile + " = " + profile.Id).Order(StringComparer.Ordinal));
+        static string Active(Fixture fixture) => string.Join(", ", fixture.Engine.Detect().State!.Profiles.Select(profile => profile.Id + " " + string.Join("+", profile.Selections.Select(item => item.SettingId + ":" + item.OptionId))).Order(StringComparer.Ordinal));
+        static void Pick(WindowsTweaksViewModel model, string setting, string option) { var row = model.Rows.Single(item => item.Id == setting); row.Selected = row.Choices.Single(choice => choice.Id == option); }
+
+        foreach (var id in new[] { Own, BuiltIn })
+        {
+            var (fixture, model) = await Open("both-" + id.Length, (BuiltIn, "first"), (Own, "second"), ("Other", "second"));
+            check(Names(model) == "Other = Other, Windows settings = Windows settings, my-settings = my-settings" && model.ProfileId == BuiltIn && model.ProfileName == BuiltIn,
+                "The built-in profile shows as my-settings beside a saved profile called Windows settings: " + Names(model) + "; " + model.ProfileName);
+            model.SelectedProfile = model.Profiles.Single(profile => profile.Id == "Other"); model.ProfileName = Own;
+            check(model.ProfileId == Own && model.ProfileName == Own, "Typing Windows settings from another profile means the saved profile with that name: " + model.ProfileId);
+            Pick(model, "first", "on"); Pick(model, "second", "on");
+            await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+            var saved = string.Join(", ", fixture.Choices.Read().Profiles.Select(profile => profile.Id));
+            check(Active(fixture) == "Other second:on, Windows settings first:on+second:on, my-settings first:on" && saved == Own, "Saving under Windows settings leaves the built-in profile alone: " + Active(fixture) + "; choices for " + saved + "; " + model.Status + " " + model.Detail);
+            model.SelectedProfile = model.Profiles.Single(profile => profile.Id == id);
+            await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+            check(!Active(fixture).Contains(id) && Active(fixture).Contains(id == Own ? BuiltIn : Own), "Undoing " + id + " removes that profile only: " + Active(fixture) + "; " + model.Status + " " + model.Detail);
+            if (id == Own) check(Names(model) == "Other = Other, Windows settings = my-settings" && model.ProfileId == BuiltIn && model.ProfileName == Own, "Once the saved profile is gone, Windows settings means the built-in one again: " + Names(model) + "; " + model.ProfileId);
+        }
+
+        var (choices, listed) = await Open("choices", (BuiltIn, "first"));
+        check(Names(listed) == "Windows settings = my-settings", "Without such a profile the built-in one is called Windows settings: " + Names(listed));
+        listed.ProfileName = "Other"; listed.ProfileName = Own + " ";
+        check(listed.ProfileId == BuiltIn, "Without such a profile the typed name means the built-in one, also with a space after it: " + listed.ProfileId);
+        listed.ProfileName = "Other"; Pick(listed, "first", "off"); await listed.ReviewCommand.ExecuteAsync(null);
+        check(listed.Detail.Contains("\"Windows settings\" profile") && !listed.Detail.Contains(BuiltIn), "A clash names the built-in profile the way the list does: " + listed.Detail);
+        choices.Choices.Save(choices.Catalog, Own, [new("second", "on")], null); await listed.RefreshCommand.ExecuteAsync(null);
+        check(Names(listed) == "Windows settings · saved choices = Windows settings, my-settings = my-settings", "A profile that only has saved choices keeps its name too: " + Names(listed));
+    }
+}

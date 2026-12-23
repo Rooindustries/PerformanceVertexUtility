@@ -49,6 +49,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var rulesRead = ReadRulesAsync();
         var biosRead = ReadBiosAsync();
         var savedRead = Task.Run(ReadSaved);
+        var choicesRead = ReadChoiceNamesAsync();
         var windows = await windowsRead;
         var rules = await rulesRead;
         var sessionResult = await sessionRead;
@@ -58,6 +59,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var games = await gamesRead;
         var bios = await biosRead;
         var saved = await savedRead;
+        string[] profiles = [.. await choicesRead, .. (windows?.State?.Profiles ?? []).Select(profile => profile.Id), .. (windows?.State?.History ?? []).Select(entry => entry.ProfileId)];
         _shownRules = rules;
         _sessionRefusal = AppLog.Refusal(sessionResult.Error);
         _governorRefusal = AppLog.Refusal(governorResult.Error);
@@ -65,14 +67,19 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
         BuildRestore(
             session?.DryRun == false || session?.Status == "notFound" ? RecoveryAvailable(session.Status, session.Restorable) : null,
-            governor?.DryRun == false || governor?.Status == "notFound" ? RecoveryAvailable(governor.Status, governor.Restorable) : null, games, windows, rules, bios, saved);
-        BuildHistory(session, governor, games, windows, rules);
+            governor?.DryRun == false || governor?.Status == "notFound" ? RecoveryAvailable(governor.Status, governor.Restorable) : null, games, windows, rules, bios, saved, profiles);
+        BuildHistory(session, governor, games, windows, rules, profiles);
         IsEmpty = false;
     }
 
     private async Task<TweakRecovery?> ReadWindowsAsync()
     {
         try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception error) { _windowsRefusal = AppLog.Refusal(error.Message); return null; }
+    }
+
+    private static async Task<string[]> ReadChoiceNamesAsync()
+    {
+        try { return (await App.Operations.ReadWindowsChoicesAsync()).Profiles.Select(profile => profile.Id).ToArray(); } catch (Exception error) { AppLog.Write("undo", "Saved Windows choices couldn't be read: " + error.Message); return []; }
     }
 
     private static async Task<bool?> ReadBiosAsync()
@@ -85,7 +92,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         try { return await App.Operations.ReadGovernorAsync(); } catch (Exception error) { _rulesRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
-    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios, SavedRows saved)
+    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios, SavedRows saved, string[] profiles)
     {
         RestoreRows.Clear();
         void Row(string label, string value, UndoKind kind = UndoKind.None, string? target = null, string state = "safe") => RestoreRows.Add(new UndoRow(label, value, state, kind, target));
@@ -106,7 +113,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         if (windows is null) Row("Windows", Unchecked(_windowsRefusal), state: "medium");
         else if (windows.Pending is not null) Row("Windows", restart ? "Restart your PC, then select Review recovery in Windows" : "A change didn't finish · select Review recovery in Windows", UndoKind.OpenWindowsRecovery, state: "medium");
         foreach (var profile in windows?.State?.Profiles ?? [])
-            Row(WindowsTweakPresentation.ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings"),
+            Row(WindowsTweakPresentation.ProfileName(profile.Id, profiles, profile.Controls?.Select(claim => claim.Target)), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings"),
                 windows!.Pending is null ? UndoKind.OpenWindowsProfile : UndoKind.None, profile.Id);
 
         if (bios != false) Row("BIOS", bios == true ? "BIOS settings changed" : CouldNotCheck, UndoKind.OpenBios, state: bios == true ? "safe" : "medium");
@@ -211,7 +218,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
     private static (string Status, string Detail) Titled(string label, (string Status, string Detail) result) => (label + ": " + result.Status, result.Detail);
 
-    private void BuildHistory(GameTuneSessionStatus? session, ProcessGovernorSessionStatus? governor, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules)
+    private void BuildHistory(GameTuneSessionStatus? session, ProcessGovernorSessionStatus? governor, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, string[] profiles)
     {
         HistoryRows.Clear();
 
@@ -268,7 +275,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             var changes = entry.Changes.Length + (entry.Controls?.Length ?? 0);
             var active = windows!.State!.Profiles.FirstOrDefault(profile => profile.Id == entry.ProfileId);
             HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", "Windows",
-                WindowsTweakPresentation.ProfileName(entry.ProfileId, active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before)) + " · " + changes + (changes == 1 ? " change" : " changes"),
+                WindowsTweakPresentation.ProfileName(entry.ProfileId, profiles, active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before)) + " · " + changes + (changes == 1 ? " change" : " changes"),
                 active is not null ? "Undo in Windows" : Nothing, "neutral"));
         }
         OnPropertyChanged(nameof(HasHistory));

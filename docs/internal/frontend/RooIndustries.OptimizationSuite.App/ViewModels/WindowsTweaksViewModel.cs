@@ -348,9 +348,10 @@ public partial class WindowsTweaksViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ProfileName))] private string _profileId = WindowsTweakPresentation.DefaultProfileId;
     public string ProfileName
     {
-        get => WindowsTweakPresentation.ProfileName(ProfileId);
-        set { if (value != ProfileName) ProfileId = value == WindowsTweakPresentation.DefaultProfileName ? WindowsTweakPresentation.DefaultProfileId : value; }
+        get => WindowsTweakPresentation.ProfileName(ProfileId, SavedIds);
+        set { if (value != ProfileName) ProfileId = WindowsTweakPresentation.ProfileId(value, SavedIds); }
     }
+    private IEnumerable<string> SavedIds => Profiles.Select(profile => profile.Id);
     [ObservableProperty] private WindowsProfileChoice? _selectedProfile;
     [ObservableProperty] private TweakChoice? _selectedPreset;
     [ObservableProperty] private bool _busy;
@@ -551,9 +552,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private void FillProfiles(TweakInspection inspection)
     {
+        var saved = (inspection.State?.Profiles ?? []).Select(profile => profile.Id).Concat((_savedChoices?.Profiles ?? []).Select(profile => profile.Id)).ToArray();
         SelectedProfile = null; Profiles.Clear(); foreach (var profile in inspection.State?.Profiles ?? [])
-            Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target))));
-        foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id) + " · saved choices"));
+            Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, saved, profile.Controls?.Select(claim => claim.Target))));
+        foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, saved) + " · saved choices"));
+        ProfileId = WindowsTweakPresentation.ProfileId(ProfileId, saved); _profileLoaded = WindowsTweakPresentation.ProfileId(_profileLoaded, saved);
+        OnPropertyChanged(nameof(ProfileName));
     }
     [RelayCommand]
     private Task RefreshAsync() => LoadAsync(fresh: true);
@@ -786,7 +790,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             {
                 if (revision != _revision) return;
                 Status = "Couldn't review Windows changes";
-                Detail = "You can still save these choices, but no Windows settings will change.\n" + error.Message;
+                Detail = "You can still save these choices, but no Windows settings will change.\n" + error.Message.Replace("\"" + WindowsTweakPresentation.DefaultProfileId + "\"", "\"" + WindowsTweakPresentation.ProfileName(WindowsTweakPresentation.DefaultProfileId, SavedIds) + "\"");
                 Notify(); return;
             }
             if (revision != _revision) return;

@@ -74,7 +74,7 @@ if (args is ["--type-twins", var twinsRepo])
 }
 if (args is ["--review-labels", var labelsRepo])
 {
-    try { await ReviewLabelChecks.Run(root, Path.GetFullPath(labelsRepo), Check); await SharedValueChecks.Run(root, OperationFiles.Read<TweakCatalog>(Path.Combine(labelsRepo, "backend/catalogs/windows-tweaks.json")), Check); Console.WriteLine($"Completed {count} review label UI checks."); }
+    try { await ReviewLabelChecks.Run(root, Path.GetFullPath(labelsRepo), Check); await SharedValueChecks.Run(root, OperationFiles.Read<TweakCatalog>(Path.Combine(labelsRepo, "backend/catalogs/windows-tweaks.json")), Check); await ProfileNameChecks.Run(root, TwoSettingCatalog(), Check); Console.WriteLine($"Completed {count} review label UI checks."); }
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }
@@ -459,6 +459,7 @@ try
         await SectionChecks.Run(root, Path.GetFullPath(repo), Check);
         await ReviewLabelChecks.Run(root, Path.GetFullPath(repo), Check);
         await SharedValueChecks.Run(root, OperationFiles.Read<TweakCatalog>(Path.Combine(repo, "backend/catalogs/windows-tweaks.json")), Check);
+        await ProfileNameChecks.Run(root, TwoSettingCatalog(), Check);
     }
     Console.WriteLine($"Completed {count} Windows settings UI checks.");
 }

@@ -26,12 +26,14 @@ static class UndoChangesChecks
         var savedGovernor = App.Operations.Governor;
         var savedSessions = App.Operations.GameSessions;
         var savedWindows = App.Operations.WindowsRecovery;
+        var savedChoices = App.Operations.WindowsChoices;
         var savedBios = RestoreLogsViewModel.BiosChanged;
         try
         {
             RestoreLogsViewModel.BiosChanged = () => true;
             await BusyPcAsync(check);
             RestoreLogsViewModel.BiosChanged = () => false;
+            await ProfileNamesAsync(check);
             await FromRowAsync(check);
             await OutcomesAsync(check);
             await ReloadsAsync(check);
@@ -46,6 +48,7 @@ static class UndoChangesChecks
             App.Operations.Governor = savedGovernor;
             App.Operations.GameSessions = savedSessions;
             App.Operations.WindowsRecovery = savedWindows;
+            App.Operations.WindowsChoices = savedChoices;
             RestoreLogsViewModel.BiosChanged = savedBios;
         }
     }
@@ -142,6 +145,32 @@ static class UndoChangesChecks
                 ("CPU priority Normal → Above normal", "Done"), ("CPU priority Below normal → Idle", "Nothing to undo"), ("CPU priority back to Normal", "Done"),
                 ("Lower priority while your game runs", "Nothing to undo"),
             }), "A finished Game priority or Background limits run with no backup left never offers Undo in Games for its old changes\n    got: " + string.Join(" | ", finished));
+    }
+
+    private static async Task ProfileNamesAsync(Action<bool, string> check)
+    {
+        static async Task<(string Rows, string History)> Shown(string[] active, string[] history, string[] choices)
+        {
+            App.Operations.WindowsRecovery = new TweakRecovery(new TweakState
+            {
+                SchemaVersion = 1, Context = FakeOptimizerService.WindowsContext, Revision = "fixture-revision", Held = [], CreatedKeys = [], Notices = [],
+                Profiles = active.Select(id => Profile(id, 1)).ToArray(), History = history.Select(id => History(id, id, 1, null)).ToArray(),
+            }, null, null);
+            App.Operations.WindowsChoices = new(1, FakeOptimizerService.WindowsContext.Owner, "fixture-revision", choices.Select(id => new TweakSavedChoices(id, [])).ToArray());
+            var page = new RestoreLogsViewModel();
+            await page.InitializeAsync();
+            return (string.Join(", ", page.RestoreRows.Where(row => row.Kind == UndoKind.OpenWindowsProfile).Select(row => row.Label + " = " + row.Target)),
+                string.Join(", ", page.HistoryRows.Where(row => row.Action == "Windows").Select(row => row.Change)));
+        }
+        const string Own = "Windows settings", BuiltIn = "my-settings";
+        var both = await Shown([BuiltIn, Own], [BuiltIn, Own], []);
+        check(both == ("my-settings = my-settings, Windows settings = Windows settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo tells the built-in profile from a saved one called Windows settings: " + both);
+        var saved = await Shown([BuiltIn], [BuiltIn], [Own]);
+        check(saved == ("my-settings = my-settings", "my-settings · 1 change"), "Undo keeps the name Windows settings for a profile that only has saved choices: " + saved);
+        var undone = await Shown([BuiltIn], [BuiltIn, Own], []);
+        check(undone == ("my-settings = my-settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo keeps the two apart while its history still lists the removed profile: " + undone);
+        var alone = await Shown([BuiltIn], [BuiltIn], [BuiltIn]);
+        check(alone == ("Windows settings = my-settings", "Windows settings · 1 change"), "Without such a profile the built-in one is called Windows settings: " + alone);
     }
 
     private static async Task FromRowAsync(Action<bool, string> check)
