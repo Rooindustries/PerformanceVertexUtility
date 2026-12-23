@@ -939,7 +939,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var status = ExtractString(root, "status") ?? ExtractString(root, "sessionStatus") ?? "ready";
             if (status == "notFound")
             {
-                return "Nothing active or saved to undo yet.";
+                return "";
             }
 
             var changed = ExtractInt(root, "summary", "changedItemCount") ?? CountArray(root, "changedItems") ?? CountArray(root, "result", "changedItems") ?? 0;

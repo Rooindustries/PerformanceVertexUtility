@@ -6,7 +6,7 @@
         </Grid.RowDefinitions>
         <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="32,16,32,24">
             <StackPanel Spacing="16">
-                <Grid ColumnSpacing="12">
+                <Grid ColumnSpacing="12" MinHeight="36">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />

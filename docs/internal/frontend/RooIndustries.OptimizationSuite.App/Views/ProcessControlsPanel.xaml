@@ -17,7 +17,7 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:ProcessControlRow">
-                    <StackPanel Spacing="5" Margin="0,0,14,12">
+                    <StackPanel Spacing="5" Margin="0,0,0,12">
                         <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                         <ComboBox ItemsSource="{x:Bind Options}" SelectedItem="{x:Bind Selected, Mode=TwoWay}" IsEnabled="{x:Bind Available, Mode=OneWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="{x:Bind Name}" AutomationProperties.Name="{x:Bind Label}" />
                         <TextBlock Text="{x:Bind Current, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind Current, Mode=OneWay}" FontSize="11" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -61,9 +61,9 @@
         <TextBlock Text="{x:Bind ViewModel.Detail, Mode=OneWay}" Visibility="{x:Bind ViewModel.Detail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="ProcessDetail" />
         <TextBlock Text="{x:Bind ViewModel.ReviewSummary, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" TextWrapping="Wrap" LineHeight="22" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" AutomationProperties.AutomationId="ProcessReview" />
         <views:AdaptivePanel MinColumnWidth="170" MaxColumns="4" Compact="True">
-            <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" AutomationProperties.AutomationId="ProcessPreview" />
-            <Button Content="Apply once" Command="{x:Bind ViewModel.ApplyCommand}" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" AutomationProperties.AutomationId="ProcessApply" Style="{StaticResource AccentButtonStyle}" />
-            <Button Content="Undo" Command="{x:Bind ViewModel.RestoreCommand}" IsEnabled="{x:Bind ViewModel.CanRestore, Mode=OneWay}" AutomationProperties.AutomationId="ProcessRestore" />
+            <Button HorizontalAlignment="Stretch" Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" AutomationProperties.AutomationId="ProcessPreview" />
+            <Button HorizontalAlignment="Stretch" Content="Apply once" Command="{x:Bind ViewModel.ApplyCommand}" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" AutomationProperties.AutomationId="ProcessApply" Style="{StaticResource AccentButtonStyle}" />
+            <Button HorizontalAlignment="Stretch" Content="Undo" Command="{x:Bind ViewModel.RestoreCommand}" IsEnabled="{x:Bind ViewModel.CanRestore, Mode=OneWay}" AutomationProperties.AutomationId="ProcessRestore" />
         </views:AdaptivePanel>
         <Expander Header="Saved rules" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="ProcessSavedRules">
             <StackPanel Spacing="12">
@@ -75,9 +75,9 @@
                 <ComboBox Header="Existing rules" ItemsSource="{x:Bind ViewModel.Rules}" SelectedItem="{x:Bind ViewModel.SelectedRule, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ProcessRulesList" />
                 <TextBlock Text="{x:Bind ViewModel.RuleDetail, Mode=OneWay}" Visibility="{x:Bind ViewModel.RuleDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                 <views:AdaptivePanel MinColumnWidth="170" MaxColumns="4" Compact="True">
-                    <Button Content="Edit rule" Command="{x:Bind ViewModel.EditRuleCommand}" IsEnabled="{x:Bind ViewModel.CanManageRule, Mode=OneWay}" AutomationProperties.AutomationId="ProcessEditRule" />
-                    <Button Content="Toggle rule" Command="{x:Bind ViewModel.ToggleRuleCommand}" IsEnabled="{x:Bind ViewModel.CanManageRule, Mode=OneWay}" AutomationProperties.AutomationId="ProcessToggleRule" />
-                    <Button Content="Delete rule" Command="{x:Bind ViewModel.DeleteRuleCommand}" IsEnabled="{x:Bind ViewModel.CanManageRule, Mode=OneWay}" AutomationProperties.AutomationId="ProcessDeleteRule" />
+                    <Button HorizontalAlignment="Stretch" Content="Edit rule" Command="{x:Bind ViewModel.EditRuleCommand}" IsEnabled="{x:Bind ViewModel.CanManageRule, Mode=OneWay}" AutomationProperties.AutomationId="ProcessEditRule" />
+                    <Button HorizontalAlignment="Stretch" Content="Toggle rule" Command="{x:Bind ViewModel.ToggleRuleCommand}" IsEnabled="{x:Bind ViewModel.CanManageRule, Mode=OneWay}" AutomationProperties.AutomationId="ProcessToggleRule" />
+                    <Button HorizontalAlignment="Stretch" Content="Delete rule" Command="{x:Bind ViewModel.DeleteRuleCommand}" IsEnabled="{x:Bind ViewModel.CanManageRule, Mode=OneWay}" AutomationProperties.AutomationId="ProcessDeleteRule" />
                 </views:AdaptivePanel>
             </StackPanel>
         </Expander>
@@ -88,9 +88,9 @@
             <TextBlock Text="{x:Bind ViewModel.GovernorHeadline, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" AutomationProperties.AutomationId="GovernorStatus" />
             <TextBlock Text="{x:Bind ViewModel.GovernorDetail, Mode=OneWay}" Visibility="{x:Bind ViewModel.GovernorDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GovernorDetail" />
             <views:AdaptivePanel MinColumnWidth="170" MaxColumns="4" Compact="True">
-                <Button Content="Pause rules" Command="{x:Bind ViewModel.PauseGovernorCommand}" IsEnabled="{x:Bind ViewModel.CanPauseGovernor, Mode=OneWay}" AutomationProperties.AutomationId="GovernorPause" />
-                <Button Content="Start rules" Command="{x:Bind ViewModel.StartGovernorCommand}" IsEnabled="{x:Bind ViewModel.CanStartGovernor, Mode=OneWay}" AutomationProperties.AutomationId="GovernorStart" />
-                <Button Content="Undo settings" Command="{x:Bind ViewModel.RetryRestoreCommand}" IsEnabled="{x:Bind ViewModel.CanRetryRestore, Mode=OneWay}" Visibility="{x:Bind ViewModel.RetryAvailable, Mode=OneWay}" AutomationProperties.AutomationId="GovernorRetryRestore" />
+                <Button HorizontalAlignment="Stretch" Content="Pause rules" Command="{x:Bind ViewModel.PauseGovernorCommand}" IsEnabled="{x:Bind ViewModel.CanPauseGovernor, Mode=OneWay}" AutomationProperties.AutomationId="GovernorPause" />
+                <Button HorizontalAlignment="Stretch" Content="Start rules" Command="{x:Bind ViewModel.StartGovernorCommand}" IsEnabled="{x:Bind ViewModel.CanStartGovernor, Mode=OneWay}" AutomationProperties.AutomationId="GovernorStart" />
+                <Button HorizontalAlignment="Stretch" Content="Undo settings" Command="{x:Bind ViewModel.RetryRestoreCommand}" IsEnabled="{x:Bind ViewModel.CanRetryRestore, Mode=OneWay}" Visibility="{x:Bind ViewModel.RetryAvailable, Mode=OneWay}" AutomationProperties.AutomationId="GovernorRetryRestore" />
             </views:AdaptivePanel>
             <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.HasDamagedRules, Mode=OneWay}">
                 <ComboBox Header="Broken rule files" ItemsSource="{x:Bind ViewModel.DamagedRules}" SelectedItem="{x:Bind ViewModel.SelectedDamagedRule, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="GovernorDamagedRules" />

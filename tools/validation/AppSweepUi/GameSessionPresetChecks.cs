@@ -126,9 +126,9 @@ static class GameSessionPresetChecks
             check(model.CanStart && App.Operations.GameReviewScope == true, "Review works with no launcher checkbox to tick and still tells the backend the launcher's other apps are covered");
             check(model.CanStart && !model.ReviewSummary.Contains("Preset:", StringComparison.Ordinal), "A custom review makes no preset claim even when the values happen to match one");
             var lines = Lines(model);
-            check(lines.Contains("Cores: all") && !model.ReviewSummary.Contains("0x", StringComparison.OrdinalIgnoreCase) && !lines.Any(line => line.StartsWith("Other apps", StringComparison.Ordinal))
+            check(lines.Contains("Cores: All") && !model.ReviewSummary.Contains("0x", StringComparison.OrdinalIgnoreCase) && !lines.Any(line => line.StartsWith("Other apps", StringComparison.Ordinal))
                 && !model.ReviewSummary.Contains("Launch priorities apply", StringComparison.Ordinal) && lines[^1] == SavedLine,
-                "Review says Cores: all for the launcher's own cores, shows no hex, adds no other-apps line when nothing reaches them, and ends with the plain saved-for-next-time line");
+                "Review says Cores: All for the launcher's own cores, shows no hex, adds no other-apps line when nothing reaches them, and ends with the plain saved-for-next-time line");
             model.SelectedPreset = picked;
             check(!model.CanStart && model.ReviewSummary.Length == 0, "Picking a preset after a custom review requires a new review even when its values are identical");
             foreach (var setting in model.Settings)
@@ -233,7 +233,7 @@ static class GameSessionPresetChecks
                 "A custom review lists each setting, the cores by number, and everything other apps this launcher opens also get");
             manual.AllCores = true;
             await manual.PreviewCommand.ExecuteAsync(null);
-            check(Lines(manual).Contains("Cores: all") && Lines(manual)[^1] == "Other apps this launcher opens get the same disk priority and memory priority.",
+            check(Lines(manual).Contains("Cores: All") && Lines(manual)[^1] == "Other apps this launcher opens get the same disk priority and memory priority.",
                 "With all cores the review names only disk and memory priority for the launcher's other apps");
             Setting(manual, "ioPriority").Selected = Setting(manual, "ioPriority").Options[0];
             await manual.PreviewCommand.ExecuteAsync(null);

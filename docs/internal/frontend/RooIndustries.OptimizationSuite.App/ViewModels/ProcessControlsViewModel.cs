@@ -298,7 +298,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     [ObservableProperty] private bool _cpuSetsAvailable;
     [ObservableProperty] private bool _affinityAvailable;
     [ObservableProperty] private string _ruleName = "";
-    [ObservableProperty] private string _status = "Pick a running app to view its settings.";
+    [ObservableProperty] private string _status = "";
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private string _reviewSummary = "";
     [ObservableProperty] private string _governorHeadline = "Checking app rules…";

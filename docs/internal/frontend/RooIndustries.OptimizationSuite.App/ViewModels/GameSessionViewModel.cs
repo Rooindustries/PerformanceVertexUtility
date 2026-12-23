@@ -538,7 +538,7 @@ public partial class GameSessionViewModel : ObservableObject
             var rows = new List<GameReviewRow> { new("Game", Naming.FriendlyName(Path.GetFileNameWithoutExtension(_review.Plan.GamePath))) };
             if (SelectedPreset is { } preset) rows.Add(new("Preset", preset.Name));
             rows.AddRange(Settings.Where(setting => setting.Selected.Value is not null).Select(setting => new GameReviewRow(setting.Label, setting.Selected.Label)));
-            rows.Add(new("Cores", CoreText(_coreMask, original)));
+            rows.Add(new("Cores", _coreMask == original ? "All" : ProcessControlsViewModel.CoreRanges(_coreMask)));
             rows.Add(new("Launcher", Naming.FriendlyName(launcher)));
             var lines = new List<string>();
             if (shared.Length > 0) lines.Add("Other apps this launcher opens get the same " + (shared.Length == 1 ? shared[0] : string.Join(", ", shared[..^1]) + " and " + shared[^1]) + ".");
