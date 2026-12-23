@@ -344,13 +344,16 @@ are named for what they do, and each exploit protection row's details say where 
 Security shows the same setting, if it does.
 With advanced options off, a row's title says what its switch does, such as Turn off
 Windows SmartScreen, and text beside the switch appears only when something needs
-attention. Advanced options show the setting's plain name with a list of its values.
+attention. A category with nothing to show is left out, and the list follows the titles
+it shows. Turning advanced options off clears the source and group filters. The review
+names the protections its picks turn off. Advanced options show the setting's plain name with a list of its values.
 Choose a value, then turn on the row's switch to select that action for review;
 turning it back off clears that selection. Before another choice is selected, a row
 reads on when Windows has its starting choice, or any of its choices if the row has
 a Windows default choice, and the choice beside the switch is the one Windows has.
 Turning that row off selects the Windows default for review, or the other value of
-a two-value row without one; it does not restore a backup. Rows without a Windows
+a two-value row without one; it does not restore a backup. The row keeps its title
+once that is applied, and its switch selects the same choice again. Rows without a Windows
 default choice, such as service startup, read on only for their starting choice or
 a selected choice Windows already has, because one of their values always matches.
 Use Windows default explicitly removes the local override, and another policy may

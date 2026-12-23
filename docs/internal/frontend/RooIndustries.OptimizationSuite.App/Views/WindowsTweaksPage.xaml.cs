@@ -18,6 +18,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     private WindowsRestorePointReview? _pendingRestorePoint;
     private bool _simpleMode;
     private bool _reviewing;
+    private bool _focusWaiting;
     public WindowsTweaksPage()
     {
         _simpleMode = App.Theme.SimpleMode;
@@ -45,13 +46,16 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     private string SettingCount(int count) => count == 1 ? "1 setting" : count + " settings";
     private void MoveFocusWithReview(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (args.PropertyName != nameof(ViewModel.HasReview) || _reviewing == ViewModel.HasReview) return;
-        _reviewing = ViewModel.HasReview;
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (ViewModel.HasReview) { ReviewView.ChangeView(null, 0, null, true); ReviewView.Focus(FocusState.Programmatic); }
-            else if (!ViewModel.Busy) ReviewButton.Focus(FocusState.Programmatic);
-        });
+        if (args.PropertyName is not (nameof(ViewModel.HasReview) or nameof(ViewModel.Busy))) return;
+        if (_reviewing != ViewModel.HasReview) { _reviewing = ViewModel.HasReview; _focusWaiting = true; }
+        if (_focusWaiting && !ViewModel.Busy) DispatcherQueue.TryEnqueue(PlaceFocus);
+    }
+    private void PlaceFocus()
+    {
+        if (!_focusWaiting || ViewModel.Busy) return;
+        _focusWaiting = false;
+        if (ViewModel.HasReview) { ReviewView.ChangeView(null, 0, null, true); ReviewHeading.Focus(FocusState.Programmatic); }
+        else if (!ReviewButton.Focus(FocusState.Programmatic) && !SettingsList.Focus(FocusState.Programmatic)) SearchBox.Focus(FocusState.Programmatic);
     }
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Thickness SectionMargin(bool advanced) => new(0, advanced ? 0 : 14, 0, 0);

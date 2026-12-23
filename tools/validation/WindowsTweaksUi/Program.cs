@@ -132,6 +132,8 @@ try
         await DeniedReleaseChecks.Run(root, catalog, Check, catalogRepo);
         await RetainedRequirementChecks.Run(root, catalog, Check);
         ActionChecks.Run(catalog, Check);
+        await SwitchRoundTripChecks.Run(root, catalog, Check);
+        await PickReviewChecks.Run(root, catalog, Check);
         await PolicyProfileChecks.Run(root, catalog, Check);
         await NoWayBackChecks.Run(root, catalog, Check);
         await NewerBuildChecks.Run(root, catalog, Check);

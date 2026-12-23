@@ -138,7 +138,7 @@ static class FeatureChecks
             }
             check(Refusal(() => engine.Preview("both", [new(platform, platformOn), new(launch, launchOff)])) == "Hyper-V features and the Windows hypervisor can't change in the same apply. Apply one, restart Windows, then apply the other.", "One review cannot change a Hyper-V feature and Windows hypervisor together, and says to apply them separately");
             Apply("fps", new TweakSelection(launch, launchOff));
-            check(Refusal(() => engine.Preview("mine", [new(platform, platformOn)])) == "Undo the FPS preset (or set the Windows hypervisor back to Not set) first, apply, restart Windows, then change Hyper-V features. Windows resets the Windows hypervisor setting when it finishes Hyper-V changes.", "A Hyper-V feature change is refused while a profile owns Windows hypervisor, and says to undo the FPS preset first");
+            check(Refusal(() => engine.Preview("mine", [new(platform, platformOn)])) == "Undo the FPS preset (or set the Windows hypervisor back to Automatic) first, apply, restart Windows, then change Hyper-V features. Windows resets the Windows hypervisor setting when it finishes Hyper-V changes.", "A Hyper-V feature change is refused while a profile owns Windows hypervisor, and says to undo the FPS preset first");
             Apply("fps");
             Apply("mine", new TweakSelection(platform, platformOn));
             var pending = OperationFiles.Read<TweakFixture>(path);

@@ -117,7 +117,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="Windows" Style="{StaticResource PageTitleTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"/>
                 <Grid Grid.Column="1" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBox Width="340" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
+                    <TextBox x:Name="SearchBox" Width="340" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
                     <Image Source="{x:Bind services:ThemeIcons.Idle('search')}" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                 </Grid>
                 <Button Grid.Column="2" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
@@ -159,13 +159,13 @@
                 </StackPanel>
             </Expander>
             <Grid x:Name="CompactSections" Grid.Row="3" Margin="0,14,0,0" ColumnSpacing="16" Visibility="Collapsed"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <ComboBox ItemsSource="{x:Bind ViewModel.Sections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakCompactSection"/>
+                <ComboBox ItemsSource="{x:Bind ViewModel.ShownSections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakCompactSection"/>
                 <CheckBox Grid.Column="1" Content="Show advanced" IsChecked="{x:Bind ViewModel.ShowAdvanced, Mode=TwoWay}"/>
             </Grid>
             <Grid x:Name="SectionLayout" Grid.Row="4" Margin="0,14,0,0" ColumnSpacing="24">
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="SectionColumn" Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Grid x:Name="SectionPane" MinWidth="176" MaxWidth="260" RowSpacing="8" Padding="0,0,0,12"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <ListView Margin="{x:Bind SectionMargin(ViewModel.ShowAdvanced), Mode=OneWay}" ItemsSource="{x:Bind ViewModel.Sections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" SelectionMode="Single" IsItemClickEnabled="False" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemTemplate="{StaticResource SectionTemplate}" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakSections"/>
+                    <ListView Margin="{x:Bind SectionMargin(ViewModel.ShowAdvanced), Mode=OneWay}" ItemsSource="{x:Bind ViewModel.ShownSections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" SelectionMode="Single" IsItemClickEnabled="False" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemTemplate="{StaticResource SectionTemplate}" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakSections"/>
                     <CheckBox Grid.Row="1" Content="Show advanced" IsChecked="{x:Bind ViewModel.ShowAdvanced, Mode=TwoWay}"/>
                 </Grid>
                 <Grid Grid.Column="1">
@@ -181,15 +181,15 @@
                         <TextBlock Grid.Column="2" Text="Change to" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
                     </Grid></Grid>
                     <Grid Grid.Row="3">
-                        <ListView IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" ItemsSource="{x:Bind ViewModel.Rows, Mode=OneWay}" ItemTemplate="{x:Bind RowTemplate(ViewModel.ShowAdvanced), Mode=OneWay}" SelectionMode="None" HorizontalAlignment="Stretch" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" AutomationProperties.Name="{x:Bind ViewModel.SectionTitle, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind SettingCount(ViewModel.Rows.Count), Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksList"/>
+                        <ListView x:Name="SettingsList" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" ItemsSource="{x:Bind ViewModel.Rows, Mode=OneWay}" ItemTemplate="{x:Bind RowTemplate(ViewModel.ShowAdvanced), Mode=OneWay}" SelectionMode="None" HorizontalAlignment="Stretch" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" AutomationProperties.Name="{x:Bind ViewModel.SectionTitle, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind SettingCount(ViewModel.Rows.Count), Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksList"/>
                         <TextBlock Text="No settings match your search." HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.ShowEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"/>
                     </Grid>
                 </Grid>
             </Grid>
         </Grid>
-        <ScrollViewer x:Name="ReviewView" Padding="22,18,22,0" IsTabStop="True" UseSystemFocusVisuals="True" AutomationProperties.Name="Review changes" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+        <ScrollViewer x:Name="ReviewView" Padding="22,18,22,0" AutomationProperties.Name="Review changes" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <StackPanel Spacing="14" Padding="0,0,0,18">
-                <TextBlock Text="Review changes" Style="{StaticResource PageTitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1"/>
+                <TextBlock x:Name="ReviewHeading" Text="Review changes" Style="{StaticResource PageTitleTextBlockStyle}" HorizontalAlignment="Left" IsTabStop="True" UseSystemFocusVisuals="True" AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="WindowsTweaksReviewHeading"/>
                 <InfoBar IsOpen="{x:Bind HasText(ViewModel.SecurityWarning), Mode=OneWay}" IsClosable="False" Severity="Warning" Message="{x:Bind ViewModel.SecurityWarning, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksSecurityWarning"/>
                 <InfoBar IsOpen="{x:Bind ViewModel.HasDataLoss, Mode=OneWay}" IsClosable="False" Severity="Warning" Title="{x:Bind ViewModel.DataLossText, Mode=OneWay}">
                     <InfoBar.Content><CheckBox Content="I understand that deleted data cannot be restored" Margin="0,0,0,12" IsChecked="{x:Bind ViewModel.AcceptedDataLoss, Mode=TwoWay}" AutomationProperties.AutomationId="WindowsTweaksDataLossApproval"/></InfoBar.Content>

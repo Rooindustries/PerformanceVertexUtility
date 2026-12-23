@@ -94,7 +94,7 @@ public partial class WindowsTweakRow : ObservableObject
             if (!SetProperty(ref _selected, value)) { if (_pendingOff != turningOff) { _pendingOff = turningOff; SyncToggle(); NotifyPending(); } return; }
             _pendingOff = turningOff;
             if (!_pendingOff) AppliedChoice = FindApplied(_observed);
-            if (value.Id.Length > 0 && !_pendingOff && ActionChoices.Contains(value)) _action = value;
+            if (value.Id.Length > 0 && !_pendingOff && ActionChoices.Contains(value) && (value == AppliedChoice || !IsSet(value.Id))) _action = value;
             else if (value.Id.Length == 0 && AppliedChoice is not null) _action = AppliedChoice;
             UpdatePicker(); SyncToggle(); NotifyPending(); OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote)); OnPropertyChanged(nameof(CanApplySelected)); OnPropertyChanged(nameof(ChoiceStatus));
         }
@@ -110,6 +110,7 @@ public partial class WindowsTweakRow : ObservableObject
     private bool _queuingRevert;
     private readonly TweakChoice _recommended;
     private readonly HashSet<string> _resetIds;
+    private readonly HashSet<string> _alreadyDefault;
     private TweakSettingStatus? _observed;
     public TweakChoice? AppliedChoice { get; private set; }
     public bool IsApplied => AppliedChoice is not null;
@@ -157,7 +158,7 @@ public partial class WindowsTweakRow : ObservableObject
     public RelayCommand RetryCommand { get; }
     public string RetryAutomationId => Id + ".retry";
     public bool UnavailableHere => !CouldNotCheck && _observed is { } status && (status.Supported == false || status.Error is { } error && PcLacks(error) || _onlyDefaultHere);
-    public bool HasPendingChange => Selected.Id.Length > 0 && Selected != AppliedChoice && !(_resetIds.Contains(Selected.Id) && _observed is { Supported: true, Error: null } status && status.ConfiguredChoices.Contains(Selected.Id));
+    public bool HasPendingChange => Selected.Id.Length > 0 && Selected != AppliedChoice && !IsSet(Selected.Id);
     public TweakChoice? RevertChoice => ActionChoices.FirstOrDefault(choice => _resetIds.Contains(choice.Id) && choice != AppliedChoice && !HiddenHere(choice.Id))
         ?? (ActionChoices.Length == 2 && AppliedChoice is not null ? ActionChoices.First(choice => choice != AppliedChoice) : null);
     public string StateLabel => _pendingOff ? "Will turn off" : HasPendingChange ? "Will turn on" : IsApplied ? "On" : "Off";
@@ -183,6 +184,7 @@ public partial class WindowsTweakRow : ObservableObject
     [NotifyPropertyChangedFor(nameof(SimpleState))]
     [NotifyPropertyChangedFor(nameof(StateText))]
     private bool _showDetails = true;
+    partial void OnShowDetailsChanged(bool value) { if (!value && Selected.Id.Length == 0) SettleAction(); }
     public bool ShowValuePicker => ShowDetails && HasValuePicker;
     public bool ShowValueText => ShowDetails && !HasValuePicker;
     public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : _pendingOff ? "Will go back to " + (_resetIds.Contains(Selected.Id) ? "Windows default" : WindowsTweakPresentation.PlainChoice(Selected.Name)) : NeedsRepair ? "Needs repair" : UnavailableHere ? "Not available here" : "";
@@ -218,11 +220,24 @@ public partial class WindowsTweakRow : ObservableObject
     {
         OnPropertyChanged(nameof(HasPendingChange)); OnPropertyChanged(nameof(StateLabel)); OnPropertyChanged(nameof(ChoiceStatus)); OnPropertyChanged(nameof(SimpleState)); OnPropertyChanged(nameof(StateText));
     }
+    public void Load(TweakChoice choice)
+    {
+        _queuingRevert = AppliedChoice is not null && choice == RevertChoice && !IsSet(choice.Id) && (_resetIds.Contains(choice.Id) || IsOpposite(choice));
+        Selected = choice;
+        if (choice.Id.Length == 0 || IsSet(choice.Id) || _pendingOff) SettleAction();
+    }
+    private bool IsOpposite(TweakChoice choice) => _resetIds.Count == 0 && ActionChoices.Length == 2 && !Definition.Advanced && choice != _recommended;
+    private void SettleAction()
+    {
+        if (_action == AppliedChoice || !_pendingOff && !IsSet(_action.Id)) return;
+        _action = AppliedChoice ?? _recommended; _actionPicked = false;
+        UpdatePicker(); OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote));
+    }
     private TweakChoice? FindApplied(TweakSettingStatus? status)
     {
         if (status is not { Supported: true, Error: null }) return null;
-        var configured = ActionChoices.Where(choice => (!_resetIds.Contains(choice.Id) || ActionChoices.All(other => _resetIds.Contains(other.Id))) && status.ConfiguredChoices.Contains(choice.Id)).ToArray();
-        return configured.FirstOrDefault(choice => choice == _selected) ?? configured.FirstOrDefault(choice => choice == _recommended) ?? (_resetIds.Count > 0 ? configured.FirstOrDefault() : null);
+        var configured = ActionChoices.Where(choice => (!_resetIds.Contains(choice.Id) || ActionChoices.All(other => _resetIds.Contains(other.Id))) && !_alreadyDefault.Contains(choice.Id) && status.ConfiguredChoices.Contains(choice.Id)).ToArray();
+        return configured.FirstOrDefault(choice => choice == _selected && !IsOpposite(choice)) ?? configured.FirstOrDefault(choice => choice == _recommended) ?? (_resetIds.Count > 0 ? configured.FirstOrDefault() : null);
     }
     public WindowsTweakRow(TweakDefinition definition, IReadOnlyDictionary<string, TweakDefinition> definitions, Action<string> showSetting, Action? retry = null)
     {
@@ -235,7 +250,9 @@ public partial class WindowsTweakRow : ObservableObject
         ActionChoices = Choices.Skip(1).ToArray();
         _pickerChoices = ActionChoices;
         _resetIds = definition.Options.Where(option => IsDefaultAction(option.Name) || IsDefaultAction(WindowsTweakPresentation.Choice(definition, option))).Select(option => option.Id).ToHashSet();
-        _action = ActionChoices.FirstOrDefault(choice => !_resetIds.Contains(choice.Id)) ?? ActionChoices.First();
+        _alreadyDefault = definition.Options.Where(option => Presentation.Defaults is { } defaults && option.Changes.Length > 0 && (option.Controls ?? []).Length == 0
+            && option.Changes.All(change => change.Dword is { } number && defaults.TryGetValue(change.Address.ValueName!, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Number && value.TryGetUInt32(out var standard) && standard == number)).Select(option => option.Id).ToHashSet();
+        _action = ActionChoices.FirstOrDefault(choice => !_resetIds.Contains(choice.Id) && !_alreadyDefault.Contains(choice.Id)) ?? ActionChoices.First();
         _recommended = _action;
         _selected = Choices[0];
     }
@@ -250,6 +267,7 @@ public partial class WindowsTweakRow : ObservableObject
         OnPropertyChanged(nameof(Scope)); OnPropertyChanged(nameof(Context));
         AppliedChoice = FindApplied(status);
         _cannotRevert = false;
+        if (Selected.Id.Length == 0) SettleAction();
         if (AppliedChoice is not null && Selected.Id.Length == 0 && _action != AppliedChoice) { _action = AppliedChoice; OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote)); }
         else if (AppliedChoice is null && Selected.Id.Length == 0 && !_actionPicked && _action == _recommended && OfferedHere is { } available && !available.Contains(_action.Id)
             && ActionChoices.FirstOrDefault(choice => available.Contains(choice.Id) && Definition.Options.Any(option => option.Id == choice.Id && option.Replaces == _action.Id)) is { } usable) { _action = usable; OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote)); }
@@ -316,6 +334,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private string? _focusedSetting;
     [ObservableProperty] private ObservableCollection<WindowsTweakRow> _rows = new();
     public TweakSection[] Sections { get; } = WindowsTweakPresentation.Sections();
+    public ObservableCollection<TweakSection> ShownSections { get; }
     public ObservableCollection<string> Categories { get; } = new();
     public ObservableCollection<string> Sources { get; } = new();
     public ObservableCollection<WindowsProfileChoice> Profiles { get; } = new();
@@ -336,13 +355,13 @@ public partial class WindowsTweaksViewModel : ObservableObject
     [ObservableProperty] private string _staleNotice = "";
     [ObservableProperty] private string _detail = "";
     public TweakSection AllSettings => Sections[^1];
-    public WindowsTweaksViewModel() { _selectedSection = Sections[0]; _selectedSection.IsSelected = true; }
+    public WindowsTweaksViewModel() { ShownSections = new(Sections); _selectedSection = Sections[0]; _selectedSection.IsSelected = true; }
     public const string FpsPresetId = "fps-boost";
     private TweakSelection[] FpsSelections => _catalog?.Presets.FirstOrDefault(preset => preset.Id == FpsPresetId)?.Selections ?? [];
     public bool ShowFpsPreset => _catalog is null || FpsSelections.Length > 0;
     public bool HasFpsPreset => !Busy && !HasPendingRecovery && FpsSelections.Length > 0;
     private int FpsChanges => FpsSelections.Count(selection => _all.Any(row => row.Id == selection.SettingId && row.WouldChange(selection.OptionId)));
-    public bool CanShowFpsPreset => HasFpsPreset && FpsChanges > 0;
+    public bool CanShowFpsPreset => HasFpsPreset && CanStartReview && _inspection is not null && FpsChanges > 0;
     public string FpsPresetLabel => FpsChanges switch
     {
         0 when _catalog is null => "See the changes",
@@ -350,12 +369,18 @@ public partial class WindowsTweaksViewModel : ObservableObject
         1 => "See 1 change",
         var count => "See the " + count + " changes",
     };
-    public string SecurityWarning => FpsSelections.Count(selection => _reviewedChoices?.Any(item => item.SettingId == selection.SettingId && item.OptionId == selection.OptionId) == true) switch
+    public string SecurityWarning
     {
-        0 => "",
-        var count when count == FpsSelections.Length => "Turns off Memory Integrity, VBS, Credential Guard, Secure Launch, the Windows hypervisor, Spectre and Meltdown protections and Control Flow Guard. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker stop working. Undo puts it all back after a restart.",
-        _ => "Turns off some Windows security features. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker can stop working. Undo puts it all back after a restart.",
-    };
+        get
+        {
+            var weakened = (_reviewedChoices ?? []).SelectMany(item => _all.Where(row => row.Id == item.SettingId && row.WouldChange(row.ChoiceId(item.OptionId)) && WindowsTweakPresentation.Weakens(row.Id, row.ChoiceId(item.OptionId)))).ToArray();
+            if (weakened.Length == 0) return "";
+            var names = WindowsTweakPresentation.Protections(weakened.Select(row => row.Id));
+            return "Turns off " + (names.Length == 1 ? names[0] : string.Join(", ", names[..^1]) + " and " + names[^1]) + ". Windows is less protected"
+                + (weakened.Any(row => row.Id == WindowsTweakPresentation.HypervisorId) ? ", and Hyper-V, WSL 2, Windows Sandbox and Docker stop working" : "")
+                + ". Undo puts it all back" + (weakened.Any(row => row.NeedsRestart) ? " after a restart." : ".");
+        }
+    }
     [RelayCommand]
     private void SelectFpsPreset()
     {
@@ -384,7 +409,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool CanReviewRecovery => !Busy && HasPendingRecovery;
     public bool CanApproveReview => !Busy && (!HasPendingRecovery || _reviewingRecovery);
     public bool ShowProfileName => !ProfileId.StartsWith("file-permissions-", StringComparison.Ordinal) && !ProfileId.StartsWith("restore-point-", StringComparison.Ordinal);
-    public bool CanReview => !Busy && !_staleLoad && !HasPendingRecovery && _catalog is not null && !string.IsNullOrWhiteSpace(ProfileId) && _all.Any(row => row.Selected.Id.Length > 0);
+    private bool CanStartReview => !Busy && !_staleLoad && !HasPendingRecovery && _catalog is not null && !string.IsNullOrWhiteSpace(ProfileId);
+    public bool CanReview => CanStartReview && _all.Any(row => row.Selected.Id.Length > 0);
     public bool CanApply => !Busy && (_review is not null || _reviewedChoices is not null || _reviewingRecovery && _recovery?.Pending is not null) && Approved && (!HasDataLoss || AcceptedDataLoss);
     public bool HasDataLoss => _review?.Plan.DataLoss.Length > 0;
     public string DataLossText => string.Join("\n", _review?.Plan.DataLoss ?? []);
@@ -399,7 +425,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool CheckingRestart => _recovery?.Pending is { Phase: "awaiting-restart" } pending && _recovery.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
     public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Undo changes" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Restore == true ? "Undo changes" : _review is not null && Changes.Count == 0 ? "Save profile" : "Apply changes";
     public string SelectionText => _all.Count(row => row.HasPendingChange) switch { 0 => "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
-    partial void OnShowAdvancedChanged(bool value) { foreach (var row in _all) row.ShowDetails = value; Filter(); Notify(); }
+    partial void OnShowAdvancedChanged(bool value)
+    {
+        foreach (var row in _all) row.ShowDetails = value;
+        if (!value) { Source = "All sources"; Category = "All groups"; }
+        Filter(); Notify();
+    }
     partial void OnSearchChanged(string value) { _focusedSetting = null; Filter(); }
     partial void OnCategoryChanged(string value) { _focusedSetting = null; Filter(); }
     partial void OnSourceChanged(string value) { _focusedSetting = null; Filter(); }
@@ -582,8 +613,9 @@ public partial class WindowsTweaksViewModel : ObservableObject
             {
                 var row = new WindowsTweakRow(definition, definitions, id =>
                 {
+                    ShowAdvanced = true;
                     SelectedSection = Sections.Single(section => section.Id == WindowsTweakPresentation.For(definitions[id]).Section);
-                    Category = "All groups"; Source = "All sources"; ShowAdvanced = true; Search = WindowsTweakPresentation.For(definitions[id]).Name ?? definitions[id].Name;
+                    Category = "All groups"; Source = "All sources"; Search = WindowsTweakPresentation.For(definitions[id]).Name ?? definitions[id].Name;
                     _focusedSetting = id; Filter();
                 }, () => _ = RefreshAsync());
                 row.ShowDetails = ShowAdvanced; row.PropertyChanged += RowChanged; _all.Add(row);
@@ -630,7 +662,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         _loading = true; _profileLoaded = ProfileId.Trim();
         var selected = _savedChoices?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? _inspection?.State?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? [];
-        foreach (var row in _all) row.Selected = row.Choices.FirstOrDefault(choice => selected.Any(item => item.SettingId == row.Id && row.ChoiceId(item.OptionId) == choice.Id)) ?? row.Choices[0];
+        foreach (var row in _all) row.Load(row.Choices.FirstOrDefault(choice => selected.Any(item => item.SettingId == row.Id && row.ChoiceId(item.OptionId) == choice.Id)) ?? row.Choices[0]);
         _loading = false; Invalidate(); Notify();
     }
     private void RowChanged(object? sender, PropertyChangedEventArgs args)
@@ -982,12 +1014,21 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     public void FindSetting(string query) { CloseReview(); SelectedSection = AllSettings; Search = query; }
     private bool Listed(WindowsTweakRow row) => ShowAdvanced || row.HasPendingChange || !row.Definition.Advanced && !row.UnavailableHere;
+    private void ShowSections()
+    {
+        var shown = Sections.Where(section => ShowAdvanced || _all.Count == 0 || section == AllSettings || _all.Any(row => row.SectionId == section.Id && Listed(row))).ToArray();
+        if (shown.SequenceEqual(ShownSections)) return;
+        if (SelectedSection is { } selected && !shown.Contains(selected)) SelectedSection = shown[0];
+        for (var index = ShownSections.Count - 1; index >= 0; index--) if (!shown.Contains(ShownSections[index])) ShownSections.RemoveAt(index);
+        for (var index = 0; index < shown.Length; index++) if (index == ShownSections.Count || ShownSections[index] != shown[index]) ShownSections.Insert(index, shown[index]);
+    }
     private void Filter()
     {
+        ShowSections();
         var searching = Searching;
         Rows = new(_all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && Listed(row) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
             (!searching || (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase));
+            .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => ShowAdvanced ? row.Name : row.Title, StringComparer.OrdinalIgnoreCase));
         OnPropertyChanged(nameof(HasRows)); OnPropertyChanged(nameof(ShowEmpty)); OnPropertyChanged(nameof(Searching)); OnPropertyChanged(nameof(SectionTitle)); OnPropertyChanged(nameof(SearchHint));
     }
     public async Task ReviewOwnershipAsync(string path)

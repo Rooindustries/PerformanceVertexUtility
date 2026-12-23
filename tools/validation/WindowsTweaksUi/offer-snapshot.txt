@@ -3832,9 +3832,9 @@ effect Block all apps (choice-959723ea7b62f95c) | LocalMachine\Software\Policies
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\Software\Policies\Microsoft\Windows\AppPrivacy\LetAppsAccessGazeInput = removed
 == windows.4712976559ce2855 · Consumer Features: Subscribed Content-338389 Enabled · 12 combinations
 inputs · builds 10239 10240 14392 14393 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200 borrowed for build 14392, server borrowed for build 14392, client above 26200 borrowed for build 14393, server borrowed for build 14393, client above 26200, server borrowed for build 26201
-base | advanced | On (1) · Off (0) · Use Windows default | advanced toggle on → On (1)
-build 10239 | advanced | not available here | advanced toggle on → On (1) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → On (1) (Picked · save for later)
+base | advanced | On (1) · Off (0) · Use Windows default | advanced toggle on → Off (0)
+build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
 effect On (1) (choice-6b253977ea5987f3) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338389Enabled = dword 1
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338389Enabled = dword 0
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338389Enabled = removed
@@ -7614,9 +7614,9 @@ effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Policies\Micros
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Biometrics\Enabled = removed
 == windows.8e26b01782e8e151 · Consumer Features: Soft Landing Enabled · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | On (1) · Off (0) | advanced toggle on → On (1)
-build 10239 | advanced | not available here | advanced toggle on → On (1) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → On (1) (Picked · save for later)
+base | advanced | On (1) · Off (0) | advanced toggle on → Off (0)
+build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
 effect On (1) (choice-6b253977ea5987f3) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SoftLandingEnabled = dword 1
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SoftLandingEnabled = dword 0
 == windows.8e36f8919bda1782 · WpnService: running state · 8 combinations

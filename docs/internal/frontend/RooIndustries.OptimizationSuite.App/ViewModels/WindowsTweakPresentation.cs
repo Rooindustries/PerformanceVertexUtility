@@ -62,6 +62,52 @@ public static class WindowsTweakPresentation
         "Gaming and display" => "gaming", "Devices" => "devices", "Windows Update" => "updates", "Apps and browsers" => "apps", _ => "windows",
     });
     public static string Choice(TweakDefinition definition, TweakOption option) => For(definition).Choices?.GetValueOrDefault(option.Id) ?? option.Name;
+    public const string HypervisorId = "windows.f621c6877f2af1d1";
+    private static readonly (string Setting, string Option, string Protection)[] Weaker =
+    [
+        ("windows.a37f2d7904b12d56", "choice-95a6ed84299d0109", "Memory Integrity"),
+        ("windows.ebcb7d7c938e041a", "choice-95a6ed84299d0109", "VBS"),
+        ("windows.1a312f189b5815d5", "choice-6b253977ea5987f3", "VBS for Hyper-V"),
+        ("windows.22bf56124768d4a0", "choice-95a6ed84299d0109", "the VBS hardware requirement"),
+        ("windows.828d4b1f887bfaad", "choice-95a6ed84299d0109", "Credential Guard"),
+        ("windows.ebdd8782dfaaa8f9", "choice-95a6ed84299d0109", "Credential Guard"),
+        ("windows.f6deda9293f22576", "choice-95a6ed84299d0109", "Credential Guard"),
+        ("windows.d47c42ef436fb54a", "choice-95a6ed84299d0109", "Secure Launch"),
+        ("windows.bd24cb899aeebe80", "choice-95a6ed84299d0109", "Secure Launch"),
+        ("windows.f621c6877f2af1d1", "choice-8a82bd73e2e93338", "the Windows hypervisor"),
+        ("windows.0c2df5b4c9887da8", "choice-dc6b5cc8eae3dd25", "Spectre and Meltdown protections"),
+        ("windows.6eec44b714e4d017", "choice-8dec51f655aab290", "Control Flow Guard"),
+        ("windows.eebc9f3fde48834c", "choice-5a2b45fa154b0ead", "memory randomization"),
+        ("windows.feed5b43081ccd87", "choice-469cfe8a8a4f4b3c", "wider memory randomization for 64-bit programs"),
+        ("windows.ff7c1955e9c48cfa", "choice-96716c2fb599b6fc", "crash handler checks"),
+        ("windows.209394b3339a463a", "choice-95a6ed84299d0109", "the Vulnerable Driver Blocklist"),
+        ("windows.2bed5dfcc012b1f5", "choice-95a6ed84299d0109", "SmartScreen for apps and files"),
+        ("windows.8770c13a482bd972", "choice-de47ebe4b6969437", "SmartScreen for apps and files"),
+        ("windows.3c421799a5643233", "choice-95a6ed84299d0109", "SmartScreen for apps and files"),
+        ("windows.2c56cc57717e19c9", "choice-95a6ed84299d0109", "SmartScreen in the old Microsoft Edge"),
+        ("windows.0e29582612b9ff5d", "choice-95a6ed84299d0109", "SmartScreen in Microsoft Edge"),
+        ("windows.3c49771ddf437bdd", "choice-95a6ed84299d0109", "SmartScreen in Microsoft Edge"),
+        ("windows.193cbbce6c82b9b6", "choice-95a6ed84299d0109", "website typo protection in Microsoft Edge"),
+        ("windows.c64a4368b6d3a0f4", "choice-95a6ed84299d0109", "website typo protection in Microsoft Edge"),
+        ("windows.53f9e4a99f6dcaac", "choice-95a6ed84299d0109", "User Account Control"),
+        ("windows.03ccdfd10dd6bbc6", "choice-95a6ed84299d0109", "User Account Control prompts for administrators"),
+        ("windows.bcf993da8ddf0da3", "choice-95a6ed84299d0109", "the secure screen behind User Account Control prompts"),
+        ("windows.6b9cebfef5eca2fa", "choice-6b253977ea5987f3", "Microsoft Defender on older Windows versions"),
+        ("windows.bb5569870c963eee", "choice-95a6ed84299d0109", "cloud protection in Microsoft Defender"),
+        ("windows.e1226e6265b7dfce", "choice-bc7f049e45c0df77", "Windows Firewall on work networks"),
+        ("windows.dbbbac27259f4d9c", "choice-bc7f049e45c0df77", "Windows Firewall on private networks"),
+        ("windows.2a7d3beec5a82a37", "choice-bc7f049e45c0df77", "Windows Firewall on public networks"),
+        ("windows.11f32cc92c4077e9", "choice-6b253977ea5987f3", "automatic Windows updates"),
+        ("windows.aebfce7259b9cf2b", "choice-ee9a883679cdfeb1", "automatic Windows updates"),
+        ("windows.2a9bde13ddb649f3", "choice-ee9a883679cdfeb1", "automatic Windows updates"),
+        ("windows.f310d2c0307c90b8", "choice-cab442980235b637", "monthly Windows updates until 2033"),
+    ];
+    public static bool Weakens(string setting, string option) => Weaker.Any(item => item.Setting == setting && item.Option == option);
+    public static string[] Protections(IEnumerable<string> settings)
+    {
+        var names = Weaker.Where(item => settings.Contains(item.Setting)).Select(item => item.Protection).Distinct().ToArray();
+        return names.Contains("VBS") ? names.Where(name => name is not ("VBS for Hyper-V" or "the VBS hardware requirement")).ToArray() : names;
+    }
     private static readonly HashSet<string> ProperNames = new(StringComparer.Ordinal)
     {
         "Windows", "Microsoft", "Microsoft's", "Edge", "Office", "Cortana", "Copilot", "Bing", "Adobe", "Defender", "Recall", "Xbox", "Bluetooth", "Outlook", "Spectre",
