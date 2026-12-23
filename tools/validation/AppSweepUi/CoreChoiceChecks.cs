@@ -80,7 +80,7 @@ static class CoreChoiceChecks
             check(Ticked(page).SequenceEqual(Enumerable.Range(0, 8)) && ProcessTarget.ParseMask(page.AffinityMask) == 0xFFFFFFFF,
                 "With preferred logical CPUs chosen, turning on Restrict keeps those ticks and leaves the Restrict mask at the app's current CPUs" + " | ticked " + string.Join(",", Ticked(page)) + " mask " + page.AffinityMask);
             page.UseCheckedAffinityCommand.Execute(null);
-            check(ProcessTarget.ParseMask(page.AffinityMask) == 0xFF, "Use selected CPUs copies the preferred CPUs into the Restrict mask" + " | " + page.AffinityMask);
+            check(ProcessTarget.ParseMask(page.AffinityMask) == 0xFF, "Use picked CPU cores copies the preferred CPUs into the Restrict mask" + " | " + page.AffinityMask);
             page.Cpus.Single(cpu => cpu.Cpu.Index == 8).Selected = true;
             page.AffinityMask = "0xF0";
             check(Ticked(page).SequenceEqual(Enumerable.Range(0, 9)) && ProcessTarget.ParseMask(page.AffinityMask) == 0xF0 && page.CanPreview,

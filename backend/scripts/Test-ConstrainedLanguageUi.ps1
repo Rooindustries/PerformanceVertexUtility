@@ -198,10 +198,18 @@ function Test-SavedSettingsOff([switch]$WithSession){
         $saved=New-SavedSettings
         if($WithSession){
             $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
-            New-ActiveSession $saved $worker|Out-Null
+            Open-App 'profiles'
+            foreach($step in 'GameSessionNew','GameSessionBack'){
+                Wait-Until {
+                    $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $step))
+                    if(-not $button -or -not $button.Current.IsEnabled){return $false}
+                    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $true
+                } {'The page did not offer '+$step+'. Texts: '+((Get-Texts) -join ' | ')}
+                if($step -ceq 'GameSessionNew'){New-ActiveSession $saved $worker|Out-Null;$before=Get-Contents $operations}
+            }
         }
-        $before=Get-Contents $operations
-        Open-App 'profiles'
+        if(-not $WithSession){$before=Get-Contents $operations;Open-App 'profiles'}
         $script:clicked=$false
         $script:status=''
         $script:detail=''
@@ -483,10 +491,10 @@ try {
         Open-App 'restore'
         $script:rows=@()
         Wait-Until {
-            $script:rows=@((Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
-                $texts=@(Get-Names $_ $CT::Text)
-                if($texts.Count -and $texts[0] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$texts[0];value=$texts[1]}}
-            })
+            $titles=@((Get-Window).FindAll($TS::Descendants,(Has $A::AutomationIdProperty 'UndoRowTitle'))|ForEach-Object {$_.Current.Name})
+            $states=@((Get-Window).FindAll($TS::Descendants,(Has $A::AutomationIdProperty 'UndoRowState'))|ForEach-Object {$_.Current.Name})
+            if($titles.Count -ne $states.Count){return $false}
+            $script:rows=@(for($i=0;$i -lt $titles.Count;$i++){if($titles[$i] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$titles[$i];value=$states[$i]}}})
             $script:rows.Count -eq 2
         } {'Rows: '+(($script:rows|ForEach-Object {$_.label+' = '+$_.value}) -join ' | ')}
         foreach($row in $script:rows){if($row.value -cne $sentence){throw ('The row does not say why: '+$row.label+' = '+$row.value)}}
@@ -643,14 +651,14 @@ try {
             $files={@(Get-Tree $freshData|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
             Set-LanguageMode 'FullLanguage'
             Open-App 'profiles'
-            Wait-Until {Invoke-ById 'BackgroundTab'} {'The Background apps tab did not open.'}
+            Wait-Until {Invoke-ById 'BackgroundTab'} {'The Background limits tab did not open.'}
             $script:apply=$null
             Wait-Until {
                 $script:apply=$null
-                $panel=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Review process changes'),(Has $A::ControlTypeProperty $CT::Button)))
+                $panel=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Review changes'),(Has $A::ControlTypeProperty $CT::Button)))
                 while($panel -and -not $script:apply){
                     $panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($panel)
-                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply'),(Has $A::ControlTypeProperty $CT::Button)))})
+                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply changes'),(Has $A::ControlTypeProperty $CT::Button)))})
                     if($found.Count -eq 1){$script:apply=$found[0]}
                 }
                 $script:apply -and $script:apply.Current.IsEnabled
@@ -664,7 +672,7 @@ try {
             $waited=Wait-Result {
                 if((Test-Path -LiteralPath $lock) -or (-not $hadSettings -and (Test-Path -LiteralPath $settings))){$script:made=$true}
                 $script:texts=@(Get-Texts)
-                $script:texts -ccontains 'Process priorities not confirmed' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
+                $script:texts -ccontains 'Couldn''t confirm changes' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
             } {'Texts: '+($script:texts -join ' | ')}
             Close-App
             $after=& $files
@@ -693,10 +701,10 @@ try {
             Wait-Until {Invoke-ById 'ProcessesTab'} {'The Processes tab did not open.'}
             Wait-Until {Invoke-ById 'ProcessRefresh'} {'The process list did not load.'}
             Select-ComboChoice (Get-Window) 'ProcessPicker' ('*'+$name+'*')|Out-Null
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Controls for*'} {'Status: '+$script:status}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Settings for*'} {'Status: '+$script:status}
             Select-ComboChoice (Get-Window) 'cpuPriority' 'Below normal'|Out-Null
             Wait-Until {Invoke-ById 'ProcessPreview'} {'Status: '+(Get-Name 'ProcessStatus')}
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review the requested controls.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review these changes.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
             (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules')).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             Wait-Until {$box=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessRuleName'));if($box){$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Constrained rule')};[bool]$box} {'The rule name box is missing.'}
             $ready={$save=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSaveRule'));$save -and $save.Current.IsEnabled}

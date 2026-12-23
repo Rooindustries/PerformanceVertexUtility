@@ -237,7 +237,7 @@ static class LaunchProfileChecks
             var script = Path.Combine(repo, "backend", "scripts", "Invoke-ProtectedGameSession.ps1");
             if (failTaskDiscovery)
             {
-                var command = "function Get-ScheduledTask { [CmdletBinding()] param([string[]]$TaskName) Write-Error 'Deliberate task discovery failure' -Category ResourceUnavailable }; & " + RooIndustriesPowerShellText.Literal(script) + " -Action RemoveAll -OperationsRoot " + RooIndustriesPowerShellText.Literal(operationsRoot ?? operations) + " -ConfirmApply";
+                var command = "Import-Module ScheduledTasks; function Get-ScheduledTask { [CmdletBinding()] param([string[]]$TaskName) Write-Error 'Deliberate task discovery failure' -Category ResourceUnavailable }; & " + RooIndustriesPowerShellText.Literal(script) + " -Action RemoveAll -OperationsRoot " + RooIndustriesPowerShellText.Literal(operationsRoot ?? operations) + " -ConfirmApply";
                 start.ArgumentList.Add("-EncodedCommand"); start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
             }
             else
@@ -367,7 +367,10 @@ static class LaunchProfileChecks
                 Check(File.ReadAllBytes(Path.Combine(saved.Root, "reviewed-preview.json")).SequenceEqual(File.ReadAllBytes(review.PreviewPath)) && choice.Matches(saved.Saved.Controls),
                     choice.Name + " Save for next time keeps the exact reviewed bytes and values");
                 game = await Applied(app, (await app.ReadGameSessionsAsync()).Single(entry => entry.SessionRoot == review.SessionRoot), first, "Save");
+                async Task<string> Row() => OptimizerService.DescribeLaunchProfile((await app.ReadLaunchProfilesAsync()).Single());
+                Check(await Row() == GameSessionDisplay.BoostOn, choice.Name + " saved settings row says the boost is on while the game runs");
                 EndGame(game);
+                await Until(async () => (await Row()).StartsWith("Ready", StringComparison.Ordinal), "The saved settings row did not go back to Ready after the game closed.");
                 await CloseLauncher(first);
                 await Until(async () => await Restored(review.SessionRoot), "Closing the launcher did not restore the preset session.");
                 Check(NoLaunchPolicy(), choice.Name + " closing the launcher removes its game launch policy");
@@ -624,7 +627,7 @@ static class LaunchProfileChecks
                 var legacyLauncher = await OpenLauncher();
                 var legacy = await NeedsReview(legacyLauncher, "Settings an earlier version saved through a junction were not sent back for review.");
                 Check(legacy.State!.Message == "These settings were saved for " + aliasGame + ", but Windows now finds the game at " + gamePath + "." &&
-                    OptimizerService.DescribeLaunchProfile(legacy) == "Not turned on this time. " + legacy.State.Message + " Turn these off and set the game up again.",
+                    OptimizerService.DescribeLaunchProfile(legacy) == "Not turned on this time. " + legacy.State.Message + " Select Turn off and restore, then set the game up again.",
                     "Settings an earlier version saved through a junction ask for a fresh review, saying where Windows now finds the game");
                 Check((await Sessions()).All(entry => GameSessionDisplay.Restored(entry.Worker)) && NoLaunchPolicy() && Affinity(legacyLauncher) == original,
                     "Settings that need a fresh review change nothing for the launcher or the game");

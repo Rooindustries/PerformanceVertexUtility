@@ -73,26 +73,26 @@ public sealed record DamagedRuleChoice(string RuleId, string Reason)
 
 public static class GovernorDisplay
 {
-    public const string Running = "The Governor is running. It keeps your rules active when this app is closed and starts when you sign in.";
+    public const string Running = "App rules are running. They stay active after you close this app and start when you sign in.";
     public const string Paused = "Paused";
     public const string Pausing = "Pausing";
     public const string Stopped = "Stopped";
     public const string NotResponding = "Not responding";
-    public const string Off = "The Governor is off. Save a rule to turn it on.";
+    public const string Off = "App rules are off. Save a rule to turn them on.";
     public const string Denied = "Windows denied access to this setting for this app";
-    public const string StoppedRestarts = "The governor stopped. It starts again by itself within a minute, or press Start governor.";
-    public const string StoppedStays = "The governor stopped and won't start again by itself. Press Start governor to start it.";
-    public const string StoppedUnknown = "The governor stopped. Press Start governor to start it.";
-    public static string StoppedFailed(int code) => "The governor stopped and its last automatic start failed (error 0x" + code.ToString("X8") + "), so it may not start again by itself. Press Start governor to start it.";
-    public const string RunningNoSignIn = "The Governor is running and keeps your rules active when this app is closed, but it won't start when you sign in. Press Start governor to fix that.";
-    public const string RunningUnconfirmed = "The Governor is running and keeps your rules active when this app is closed. The app couldn't confirm it starts when you sign in. Press Start governor to set that up again.";
+    public const string StoppedRestarts = "App rules stopped. They restart within a minute, or select Start rules.";
+    public const string StoppedStays = "App rules stopped and won't restart automatically. Select Start rules.";
+    public const string StoppedUnknown = "App rules stopped. Select Start rules to start them again.";
+    public static string StoppedFailed(int code) => "App rules stopped and automatic start failed (error 0x" + code.ToString("X8") + "), so they may not restart automatically. Select Start rules.";
+    public const string RunningNoSignIn = "App rules are running, but won't start when you sign in. Select Start rules to fix that.";
+    public const string RunningUnconfirmed = "App rules are running, but couldn't confirm they start when you sign in. Select Start rules to set that up again.";
     public const string NotRunningApp = "The app is not running right now.";
     public const string NotYetApplied = "The app is running, but this rule hasn't been applied to it.";
     public const string AppUnknown = "Can't tell whether the app is running right now.";
-    public const string PausedRule = "Not applied right now because the governor is paused.";
-    public const string StoppedRule = "Not applied right now because the governor is stopped.";
-    public const string AttentionRule = "Not checked right now because the governor needs attention.";
-    public const string RetryHint = " Press Put settings back to try again.";
+    public const string PausedRule = "Not active while rules are paused.";
+    public const string StoppedRule = "Not active while rules are stopped.";
+    public const string AttentionRule = "Not checked right now because app rules need attention.";
+    public const string RetryHint = " Select Undo settings to try again.";
 
     public static string Key(RunningProcess process) => GovernorProbe.Key(process);
 
@@ -108,6 +108,8 @@ public static class GovernorDisplay
     public static int Apps(IEnumerable<PolicyInstance> instances) => instances.Select(instance => Key(instance.Process)).Distinct().Count();
     public static int Changed(GovernorSnapshot snapshot) => Apps(Holding(snapshot).Where(instance => instance.Status is "active" or "applying"));
     public static int Kept(GovernorSnapshot snapshot) => Apps(Holding(snapshot).Where(instance => instance.Status == "conflict"));
+    public static bool Enforces(GovernorSnapshot snapshot, PolicyInstance instance) => State(snapshot) == "running" && snapshot.Rules.Any(rule => rule.RuleId == instance.RuleId && rule.Enabled);
+    public static int NotPutBack(GovernorSnapshot snapshot) => Apps(Holding(snapshot).Where(instance => Outcome(instance, Enforces(snapshot, instance)) == "notPutBack"));
     public static string Count(int apps) => apps == 1 ? "1 app" : apps + " apps";
     public static string StillHave(int apps) => apps == 1 ? "1 app still has" : apps + " apps still have";
 
@@ -154,33 +156,33 @@ public static class GovernorDisplay
                 + (worker.State?.Errors.FirstOrDefault(error => summary.UnreadableRules?.Contains(error) != true) is { Length: > 0 } problem ? " " + problem.TrimEnd('.') + "." : "")
                 + (summary.UnreadableRules is { Length: > 0 } unread ? " " + string.Join(" ", unread).TrimEnd('.') + ". Those rules are not enforced." : ""),
             "pausing" => worker.HostRunning == true
-                ? "Putting the old settings back for " + Count(Changed(snapshot)) + "."
-                : StillHave(Changed(snapshot)) + " rule settings that were not put back. Press Pause governor to put them back.",
+                ? "Undoing changes for " + Count(Changed(snapshot)) + "."
+                : StillHave(Changed(snapshot)) + " rule settings that weren't undone. Select Pause rules to put them back.",
             "paused" => (Kept(snapshot) > 0
-                ? "Your rules are saved but not used. Some apps kept a setting the governor could not put back." + retry
-                : LeftAsSet(snapshot).Length > 0 ? "Your rules are saved but not used. " + ProcessControlEngine.LeftAsSet
-                : "Your rules are saved but not used. The apps got their old settings back.") + " Press Start governor to use your rules again.",
-            "off" => worker.HostRunning is null ? "The app couldn't read the governor's last state, so it can't confirm every app got its old settings back" + Reason(worker.Error) + "."
+                ? "Your rules are paused. Some apps kept a setting that couldn't be undone." + retry
+                : LeftAsSet(snapshot).Length > 0 ? "Your rules are paused. " + ProcessControlEngine.LeftAsSet
+                : "Your rules are paused. Changed apps are back to normal.") + " Select Start rules to turn them back on.",
+            "off" => worker.HostRunning is null ? "Couldn't check app rules, so not all restored settings could be confirmed" + Reason(worker.Error) + "."
                 : Kept(snapshot) > 0 ? StillHave(Kept(snapshot)) + " a setting the app could not put back." + retry
                 : Changed(snapshot) == 0 ? LeftAsSet(snapshot).Length > 0 ? ProcessControlEngine.LeftAsSet : ""
-                : worker.HostRunning == true ? "Putting the old settings back for " + Count(Changed(snapshot)) + "."
+                : worker.HostRunning == true ? "Undoing changes for " + Count(Changed(snapshot)) + "."
                 : StillHave(Changed(snapshot)) + " rule settings that were not put back." + retry,
             "stopped" => (worker.State?.Errors.FirstOrDefault() is { Length: > 0 } last ? last + " " : "")
                 + (snapshot.ScheduledTask is null ? StoppedUnknown : snapshot.ScheduledTask.LastStartFailed && snapshot.ScheduledTask is { Registered: true, Enabled: true, RestartsEveryMinute: true } ? StoppedFailed(snapshot.ScheduledTask.LastResult)
                     : snapshot.ScheduledTask.Restarts ? StoppedRestarts : StoppedStays),
             _ => worker.HostRunning is null && summary.Paused
-                    ? "Paused, but the app couldn't read the governor's state, so it can't confirm the old settings were put back" + Reason(worker.Error) + "."
+                    ? "Paused, but couldn't check whether all settings were undone" + Reason(worker.Error) + "."
                 : worker.HostRunning == true && worker.Error is not null && summary.Paused
-                    ? "Paused, but the governor is not answering, so the old settings may not be back yet. Press Pause governor to stop it and put them back."
-                : summary.SecurityProblem is { } problem && problem != "missing" ? "The rules folder is not protected: " + problem + ". Press Start governor to repair it."
+                    ? "Paused, but app rules aren't responding, so settings may still be active. Select Pause rules to stop and undo them."
+                : summary.SecurityProblem is { } problem && problem != "missing" ? "The rules folder is not protected: " + problem + ". Select Start rules to repair it."
                 : summary.RulesError is { } rulesError ? "Your saved rules could not be read: " + rulesError
                 : summary.UnreadableRules is { Length: > 0 } damaged && summary.EnabledRules == 0 ? string.Join(" ", damaged)
-                : worker.HostRunning == true && worker.Error is not null ? "The governor is not answering. Press Start governor to restart it."
+                : worker.HostRunning == true && worker.Error is not null ? "App rules aren't responding. Select Start rules to restart them."
                 : worker.HostRunning == true && worker.State?.Status == "configurationError"
                     ? (worker.State.Errors.FirstOrDefault() is { Length: > 0 } unreadable ? unreadable.TrimEnd('.') + "." : "Your saved rules could not be read.")
-                      + " The governor keeps checking and uses your rules again once they can be read."
-                : worker.HostRunning == true ? (worker.State?.Errors.FirstOrDefault() is { Length: > 0 } failure ? failure.TrimEnd('.') + "." : "The governor reported a problem.") + " Press Start governor to restart it."
-                : "The governor's status could not be read" + Reason(worker.Error) + ". Press Start governor to restart it.",
+                      + " App rules will resume once the rule files can be read."
+                : worker.HostRunning == true ? (worker.State?.Errors.FirstOrDefault() is { Length: > 0 } failure ? failure.TrimEnd('.') + "." : "App rules ran into a problem.") + " Select Start rules to restart them."
+                : "Couldn't check app rules" + Reason(worker.Error) + ". Select Start rules to restart them.",
         };
     }
 
@@ -188,6 +190,16 @@ public static class GovernorDisplay
 
     public static string Outcome(PolicyInstance instance, bool enforced)
         => instance.Status != "conflict" ? "kept" : instance.ErrorKind == "keepsChanging" || enforced ? "steppedBack" : "notPutBack";
+
+    public static (string Status, string Detail) UndoResult(GovernorSnapshot snapshot, GovernorSnapshot? before)
+    {
+        if (snapshot.Worker is { HostRunning: null } or { Error: not null }) return ("Couldn't confirm the old settings are back.", "");
+        var held = before is null ? null : Holding(before).Select(instance => instance.JournalPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var stillHeld = Holding(snapshot).Length > 0;
+        var leftAsSet = LeftAsSet(snapshot).Any(instance => held is null || held.Contains(instance.JournalPath));
+        return (stillHeld ? "Some settings still could not be put back." : leftAsSet ? "Some settings were left as another program set them." : "The old settings are back.",
+            !leftAsSet ? "" : (stillHeld ? "" : "App rules put back what they changed. ") + "Where another program changed a setting afterwards, that program's value was kept.");
+    }
 
     public static GovernorRuleRow[] Rows(GovernorSnapshot snapshot) => Rows(snapshot, State(snapshot));
 
@@ -202,7 +214,7 @@ public static class GovernorDisplay
         return snapshot.Rules.Select(rule =>
         {
             var requested = string.Join(", ", rule.Controls.Select(pair => ProcessControlsViewModel.Label(pair.Key) + " " + ProcessControlsViewModel.Describe(pair.Key, pair.Value))
-                .Concat(rule.CpuSelection is null ? Array.Empty<string>() : new[] { "Preferred CPUs " + (rule.CpuSelection.Processors is { Length: > 0 } chosen ? chosen.Length + " selected" : rule.CpuSelection.Kind switch
+                .Concat(rule.CpuSelection is null ? Array.Empty<string>() : new[] { ProcessControlsViewModel.Label("cpuSets") + " " + (rule.CpuSelection.Processors is { Length: > 0 } chosen ? chosen.Length + " selected" : rule.CpuSelection.Kind switch
                 { "windowsDefault" => "Windows default", "all" => "all", "performance" => "performance cores", "efficiency" => "efficiency cores", "core" => "one core", "cache" => "one cache group", "numa" => "one NUMA node", var kind => kind }) }));
             var enforced = rule.Enabled && state == "running";
             var mine = (enforced ? live : holding).Concat(left).Where(instance => instance.RuleId == rule.RuleId).ToArray();
@@ -289,7 +301,8 @@ public partial class ProcessControlsViewModel : ObservableObject
     [ObservableProperty] private bool _oneThreadPerCore;
     [ObservableProperty] private bool _setHardAffinity;
     [ObservableProperty] private string _affinityMask = "";
-    [ObservableProperty] private string _affinityLabel = "Hard-affinity CPU mask";
+    private const string LockedMask = "Locked CPU core mask";
+    [ObservableProperty] private string _affinityLabel = LockedMask;
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private bool _restoreAvailable;
     [ObservableProperty] private bool _hasLegacyCpuRecovery;
@@ -298,10 +311,10 @@ public partial class ProcessControlsViewModel : ObservableObject
     [ObservableProperty] private bool _cpuSetsAvailable;
     [ObservableProperty] private bool _affinityAvailable;
     [ObservableProperty] private string _ruleName = "";
-    [ObservableProperty] private string _status = "Choose an application to inspect its controls.";
-    [ObservableProperty] private string _detail = "Changes use Windows process controls. Applications that deny access remain unchanged.";
+    [ObservableProperty] private string _status = "";
+    [ObservableProperty] private string _detail = "";
     [ObservableProperty] private string _reviewSummary = "";
-    [ObservableProperty] private string _governorHeadline = "Checking the Governor…";
+    [ObservableProperty] private string _governorHeadline = "Checking app rules…";
     [ObservableProperty] private string _governorDetail = "";
     [ObservableProperty] private string _governorState = "unknown";
     [ObservableProperty] private bool _retryAvailable;
@@ -429,13 +442,22 @@ public partial class ProcessControlsViewModel : ObservableObject
         catch (OperationStillFinishingException)
         {
             _finishing = RestoreAvailable = true;
-            Status = "A previous process change has recovery data.";
+            Status = "An earlier change can be undone.";
             Detail = OperationFiles.Finishing;
             return;
         }
         _finishing = false;
         RestoreAvailable = state.Status is not ("restored" or "expired");
-        if (RestoreAvailable) { Status = "A previous process change has recovery data."; Detail = "Restore it before making another direct change. Saved rules are managed separately."; }
+        if (RestoreAvailable) { Status = "An earlier change can be undone."; Detail = "Select Undo before making another one-time change. Saved rules work separately."; }
+    }
+
+    public void CatchUpUndo()
+    {
+        if (Busy || !RestoreAvailable || _journal is null || ProcessControlEngine.ReadJournal(_journal).Status is not ("restored" or "expired")) return;
+        ReadSavedChange();
+        if (RestoreAvailable) return;
+        Invalidate();
+        (Status, Detail) = _snapshot is not null && SelectedProcess is not null ? ("Settings for " + SelectedProcess.Name, ReadDetail(_snapshot)) : ("", "");
     }
 
     public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
@@ -453,13 +475,13 @@ public partial class ProcessControlsViewModel : ObservableObject
         try
         {
             var inventory = await App.Live.GetProcessInventoryAsync();
-            if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "The process list is unavailable.");
+            if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "Couldn't list running apps. Select Refresh to try again.");
             SelectedProcess = null;
             Processes.Clear();
             foreach (var process in inventory.Processes.Where(item => item.Pid > 0 && item.Pid != Environment.ProcessId && item.Category != "windowsCore" && !item.Protected && !item.Blocked).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
                 Processes.Add(new(process.Pid, process.Name ?? "Process"));
         }
-        catch (Exception error) { Status = "Couldn't refresh applications."; Detail = error.Message; refreshed = false; }
+        catch (Exception error) { Status = "Couldn't refresh running apps."; Detail = error.Message; refreshed = false; }
         try { if (saved) await ReadSavedAsync(); }
         finally { Busy = false; }
         return refreshed;
@@ -469,14 +491,14 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         _resultShown = false;
         _snapshot = null; Controls.Clear(); Cpus.Clear(); _editingRuleId = null; SelectedCpuMode = CpuModes[0]; SetHardAffinity = false; OneThreadPerCore = false;
-        CpuSetsAvailable = false; AffinityAvailable = false; _affinityGroup = 0; AffinityMask = ""; AffinityLabel = "Hard-affinity CPU mask";
+        CpuSetsAvailable = false; AffinityAvailable = false; _affinityGroup = 0; AffinityMask = ""; AffinityLabel = LockedMask;
         if (process is null) { NotifyState(); return; }
         Busy = true;
         try
         {
             var snapshot = await App.Operations.ReadProcessControlsAsync(process.Id);
             if (version != _selectionVersion) return;
-            if (snapshot.Protection.Require().GetUInt32() != 0xfffffffe) throw new InvalidOperationException("Windows reports a protected application. Choose another process.");
+            if (snapshot.Protection.Require().GetUInt32() != 0xfffffffe) throw new InvalidOperationException("Windows protects this app from changes. Pick another app.");
             _snapshot = snapshot;
             var affinity = snapshot.Controls["affinity"];
             CpuSetsAvailable = Readable(snapshot.Controls["cpuSets"]) && !IsBlocked(snapshot, "cpuSets");
@@ -486,7 +508,7 @@ public partial class ProcessControlsViewModel : ObservableObject
                 var value = affinity.Require().Deserialize<AffinityState>(OperationFiles.Json)!;
                 _affinityGroup = value.Group;
                 AffinityMask = value.Mask;
-                AffinityLabel = "Hard-affinity mask · group " + value.Group;
+                AffinityLabel = LockedMask + " · group " + value.Group;
             }
             foreach (var name in new[] { "cpuPriority", "ioPriority", "gpuPriority", "memoryPriority", "executionQoS", "priorityBoost" })
             {
@@ -501,10 +523,10 @@ public partial class ProcessControlsViewModel : ObservableObject
                 Cpus.Add(choice);
             }
             RuleName = Path.GetFileNameWithoutExtension(snapshot.Identity.ExecutablePath);
-            Status = "Controls for " + process.Name;
-            Detail = BlockedNotice(snapshot) + "Preferred CPUs: " + DescribeRead("cpuSets", snapshot.Controls["cpuSets"]) + ". Hard affinity: " + DescribeRead("affinity", affinity) + ".";
+            Status = "Settings for " + process.Name;
+            Detail = ReadDetail(snapshot);
         }
-        catch (Exception error) { if (version == _selectionVersion) { Status = "Process controls are unavailable."; Detail = error.Message; } }
+        catch (Exception error) { if (version == _selectionVersion) { Status = "Couldn't read settings for this app."; Detail = error.Message; } }
         finally { if (version == _selectionVersion) Busy = false; NotifyState(); }
     }
 
@@ -553,20 +575,20 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     private (Dictionary<string, JsonElement> Controls, CpuSelection? Selection) Desired()
     {
-        var snapshot = _snapshot ?? throw new InvalidOperationException("Choose a running process.");
+        var snapshot = _snapshot ?? throw new InvalidOperationException("Pick a running app first.");
         var controls = Controls.Where(row => row.Available && row.Selected.Value is not null).ToDictionary(row => row.Name, row => row.Selected.Value!.Value);
         if (controls.TryGetValue("executionQoS", out var qos))
             controls["executionQoS"] = Value(snapshot.Controls["executionQoS"].Require().Deserialize<PowerThrottling>(OperationFiles.Json)!.WithExecutionMode(qos.GetString()!));
         var selected = Cpus.Where(cpu => cpu.Selected && cpu.Cpu.Available).Select(cpu => cpu.Cpu).ToArray();
         if (SetHardAffinity)
         {
-            if (!AffinityAvailable) throw new InvalidOperationException("The process affinity could not be read.");
+            if (!AffinityAvailable) throw new InvalidOperationException("Couldn't read CPU cores for this app.");
             controls["affinity"] = Value(new AffinityState(_affinityGroup, AffinityMask.Trim()));
         }
         CpuSelection? selection = null;
         if (SelectedCpuMode.Kind != "unchanged")
         {
-            if (!CpuSetsAvailable) throw new InvalidOperationException("The preferred CPU state could not be read.");
+            if (!CpuSetsAvailable) throw new InvalidOperationException("Couldn't read preferred CPU cores for this app.");
             selection = new CpuSelection
             {
                 Kind = SelectedCpuMode.Kind, TopologyHash = CpuSelection.Fingerprint(snapshot.Topology),
@@ -585,10 +607,10 @@ public partial class ProcessControlsViewModel : ObservableObject
         try
         {
             var selected = Cpus.Where(cpu => cpu.Selected && cpu.Cpu.Available).Select(cpu => cpu.Cpu).ToArray();
-            if (selected.Length == 0 || selected.Any(cpu => cpu.Group != _affinityGroup)) throw new InvalidOperationException("Select CPUs in the process's current processor group for hard affinity.");
+            if (selected.Length == 0 || selected.Any(cpu => cpu.Group != _affinityGroup)) throw new InvalidOperationException("Pick cores in this app's current CPU group.");
             AffinityMask = "0x" + selected.Aggregate(0ul, (mask, cpu) => mask | (1ul << cpu.Index)).ToString("X");
         }
-        catch (Exception error) { Status = "Couldn't build the hard-affinity mask."; Detail = error.Message; }
+        catch (Exception error) { Status = "Couldn't update locked CPU cores."; Detail = error.Message; }
     }
 
     [RelayCommand]
@@ -603,10 +625,10 @@ public partial class ProcessControlsViewModel : ObservableObject
             _review = await App.Operations.PreviewControlsAsync(SelectedProcess!.Id, desired.Controls, desired.Selection);
             ReviewSummary = string.Join("\n", _review.Plan.Desired.Select(pair => Label(pair.Key) + ": " + Describe(pair.Key, _review.Plan.Original[pair.Key].Require()) + " → " + Describe(pair.Key, pair.Value))
                 .Concat((_review.Plan.Blocked?.Keys ?? Enumerable.Empty<string>()).Select(name => Label(name) + ": won't change. " + ProcessTarget.WriteBlocked)));
-            Status = "Review the requested controls.";
-            Detail = "Apply once changes this process instance. Save rule applies to matching launches while the rule worker runs.";
+            Status = "Review these changes.";
+            Detail = "Apply once changes this app until it closes. Save rule applies every time it opens, even after you close Performance Vertex Utility.";
         }
-        catch (Exception error) { Invalidate(); Status = "Couldn't prepare these controls."; Detail = error.Message; }
+        catch (Exception error) { Invalidate(); Status = "Couldn't review these changes."; Detail = error.Message; }
         finally { Busy = false; }
     }
 
@@ -616,7 +638,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (!CanApply || _review is null) return;
         Busy = true;
         try { using var running = RunningChanges.Begin(); _journal = _review.JournalPath; var result = await App.Operations.ApplyControlsAsync(_review); Invalidate(); ShowResult(result, restoring: false); }
-        catch (Exception error) { Status = "The change was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && OperationFiles.WriteStarted<ProcessControlJournal>(_journal); }
+        catch (Exception error) { Status = "Couldn't confirm the change."; Detail = error.Message; RestoreAvailable = _journal is not null && OperationFiles.WriteStarted<ProcessControlJournal>(_journal); }
         finally { Busy = false; }
     }
 
@@ -626,7 +648,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (!CanRestore || _journal is null) return;
         Busy = true;
         try { using var running = RunningChanges.Begin(); var result = await App.Operations.RestoreControlsAsync(_journal); Invalidate(); ShowResult(result, restoring: true); }
-        catch (Exception error) { Status = "Recovery needs attention."; Detail = error.Message; }
+        catch (Exception error) { Status = "Undo needs attention."; Detail = error.Message; }
         finally { Busy = false; }
     }
 
@@ -634,23 +656,28 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         _resultShown = true;
         RestoreAvailable = result.Status is not ("restored" or "expired");
+        if (restoring || result.Status is "restored" or "expired") { (Status, Detail) = UndoResult(result); return; }
         Status = result.Status switch
         {
-            "restored" => result.Changes.Any(change => change.Status == "leftAsSet") ? ProcessControlEngine.LeftAsSet : "Original controls restored.",
-            "expired" => "The process exited; its instance controls have ended.",
-            _ when restoring => "Some controls weren't restored. Another app changed them or Windows refused.",
-            "applied" when result.Preview.Blocked is { Count: > 0 } => "Done. Every control Windows allowed was changed and checked.",
-            "applied" => "Done. Every control was changed and checked.",
-            _ when result.Changes.Any(change => change.Error is null && change.Status is "applied" or "unchanged") => "Some controls didn't change. The others were applied.",
-            _ => "The controls didn't change.",
+            "applied" when result.Preview.Blocked is { Count: > 0 } => "Done. Every setting Windows allowed was updated.",
+            "applied" => "Done. Every setting was updated.",
+            _ when result.Changes.Any(change => change.Error is null && change.Status is "applied" or "unchanged") => "Some settings didn't change. The rest were applied.",
+            _ => "No settings were changed.",
         };
-        var lines = result.Changes.Select(change => Outcome(change, restoring)).ToList();
-        if (!restoring && result.Changes.Any(change => change.Name == "affinity" && change.Status == "applied" && change.Error is null))
+        var lines = result.Changes.Select(change => Outcome(change, restoring: false)).ToList();
+        if (result.Changes.Any(change => change.Name == "affinity" && change.Status == "applied" && change.Error is null))
             lines.Add("To check CPU cores in Task Manager: Details, right-click the app, Set affinity.");
-        if (!restoring && result.Changes.Any(change => change.Name == "cpuSets" && change.Status == "applied" && change.Error is null))
+        if (result.Changes.Any(change => change.Name == "cpuSets" && change.Status == "applied" && change.Error is null))
             lines.Add("Preferred CPU cores don't show in Task Manager's Set affinity. The app checks them for you.");
         Detail = string.Join("\n", lines);
     }
+
+    public static (string Status, string Detail) UndoResult(ProcessControlJournal result) => (result.Status switch
+    {
+        "restored" => result.Changes.Any(change => change.Status == "leftAsSet") ? ProcessControlEngine.LeftAsSet : "Original settings restored.",
+        "expired" => "That app closed, so its temporary settings ended.",
+        _ => "Some settings couldn't be restored. Another app changed them or Windows blocked it.",
+    }, result.Status == "expired" ? "" : string.Join("\n", result.Changes.Select(change => Outcome(change, restoring: true))));
 
     private static string Outcome(ControlChange change, bool restoring) => Label(change.Name) + ": " + (
         change.Status == "leftAsSet" ? "left as another program set it"
@@ -666,7 +693,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     private static bool IsBlocked(ProcessControlSnapshot snapshot, string name) => snapshot.Blocked?.ContainsKey(name) == true;
     private static string BlockedNotice(ProcessControlSnapshot snapshot)
         => snapshot.Blocked is { Count: > 0 } blocked
-            ? "This app doesn't let other apps change " + string.Join(", ", blocked.Keys.Select(ProcessControlBlockedException.Label)) + " while it runs. If it's a game with anti-cheat, use the Games tab to set its priority and CPU cores before you start the game.\n"
+            ? "This app doesn't let other apps change " + string.Join(", ", blocked.Keys.Select(ProcessControlBlockedException.Label)) + " while it runs. If it's a game with anti-cheat, use Boost a game to set its priority and CPU cores before starting it.\n"
             : "";
 
     [RelayCommand]
@@ -691,12 +718,12 @@ public partial class ProcessControlsViewModel : ObservableObject
                 if ((await App.Operations.ReadGovernorAsync()).Summary.SecurityProblem is not (null or "missing")) await App.Operations.PolicyWorkerAsync("Sync");
                 var saved = await App.Operations.SaveRuleAsync(rule);
                 _editingRuleId = saved.RuleId;
-                Status = "Rule saved. Starting the Governor…";
+                Status = "Rule saved. Starting app rules…";
                 registration = await App.Operations.PolicyWorkerAsync("Sync");
             }
             await RefreshRulesAsync();
-            Status = registration.Paused ? "Rule saved. The governor is paused, so press Start governor to use it." : "Rule saved and on.";
-            Detail = "The Governor keeps this rule on after you close the app. If another app changes the same setting, the Governor puts it back up to three times and then steps back for that app.";
+            Status = registration.Paused ? RulePaused : RuleOn;
+            Detail = "App rules keep this active after you close the app. If another app changes the same setting, it puts it back up to three times, then leaves it alone.";
             Invalidate();
         }
         catch (Exception error) { Status = "Saved rules need attention."; Detail = error.Message; await TryRefreshRulesAsync(); }
@@ -716,9 +743,12 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     private GovernorSnapshot? _shownGovernor;
 
+    private const string RuleOn = "Rule saved and on.", RulePaused = "Rule saved. App rules are paused, so select Start rules to use it.";
+
     private void ShowGovernor(GovernorSnapshot snapshot)
     {
         _shownGovernor = snapshot;
+        if (snapshot.Summary.Paused && Status == RuleOn) Status = RulePaused;
         GovernorState = GovernorDisplay.State(snapshot);
         GovernorHeadline = GovernorDisplay.Headline(GovernorState, snapshot);
         GovernorDetail = GovernorDisplay.Detail(GovernorState, snapshot);
@@ -758,7 +788,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         ShowSignIn(false);
         GovernorState = "notResponding";
         GovernorHeadline = GovernorDisplay.NotResponding;
-        GovernorDetail = AppLog.Refusal(error.Message) ?? "The governor's status could not be read: " + error.Message.TrimEnd('.') + ".";
+        GovernorDetail = AppLog.Refusal(error.Message) ?? "Couldn't check app rules: " + error.Message.TrimEnd('.') + ".";
         RetryAvailable = false;
         GovernorRules.Clear();
     }
@@ -784,17 +814,17 @@ public partial class ProcessControlsViewModel : ObservableObject
             var fresh = await App.Operations.ReadProcessControlsAsync(_snapshot.Identity.ProcessId);
             if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot.Identity.Verify(fresh.Identity);
-            if (CpuSelection.Fingerprint(_snapshot.Topology) != CpuSelection.Fingerprint(fresh.Topology)) throw new InvalidOperationException("CPU topology changed. Refresh the application before reviewing another selection.");
+            if (CpuSelection.Fingerprint(_snapshot.Topology) != CpuSelection.Fingerprint(fresh.Topology)) throw new InvalidOperationException("Your CPU layout changed. Select Refresh before reviewing again.");
             if (_review is not null && _review.Plan.Original.Any(pair => !fresh.Controls[pair.Key].Known || fresh.Controls[pair.Key].Error is not null ||
                 !ProcessTarget.Equivalent(pair.Key, pair.Value.Require(), fresh.Controls[pair.Key].Require())))
             {
                 Invalidate();
-                Status = "Controls changed after review. Preview again.";
+                Status = "Settings changed after review. Select Review changes again.";
             }
             _snapshot = fresh;
             CpuSetsAvailable = Readable(fresh.Controls["cpuSets"]) && !IsBlocked(fresh, "cpuSets");
             AffinityAvailable = Readable(fresh.Controls["affinity"]) && !IsBlocked(fresh, "affinity");
-            if (!_resultShown) Detail = BlockedNotice(fresh) + "Preferred CPUs: " + DescribeRead("cpuSets", fresh.Controls["cpuSets"]) + ". Hard affinity: " + DescribeRead("affinity", fresh.Controls["affinity"]) + ".";
+            if (!_resultShown) Detail = ReadDetail(fresh);
             foreach (var row in Controls) row.Update(fresh.Controls[row.Name], IsBlocked(fresh, row.Name));
             NotifyState();
         }
@@ -803,7 +833,7 @@ public partial class ProcessControlsViewModel : ObservableObject
             if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot = null;
             Invalidate();
-            Status = "Live controls need refreshing.";
+            Status = "App settings need refreshing.";
             Detail = error.Message;
         }
         finally { _observing = false; }
@@ -820,7 +850,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         {
             var candidates = Processes.Where(item => string.Equals(Path.GetFileNameWithoutExtension(item.Name), Path.GetFileNameWithoutExtension(rule.ExecutablePath), StringComparison.OrdinalIgnoreCase))
                 .OrderBy(item => item == SelectedProcess ? 0 : 1).ToArray();
-            if (candidates.Length == 0) throw new InvalidOperationException("Start the rule's application and refresh the process list to review changed controls.");
+            if (candidates.Length == 0) throw new InvalidOperationException("Open the app for this rule and select Refresh before editing it.");
             foreach (var process in candidates)
             {
                 if (Equals(SelectedProcess, process)) OnSelectedProcessChanged(process); else SelectedProcess = process;
@@ -828,7 +858,7 @@ public partial class ProcessControlsViewModel : ObservableObject
                 if (_snapshot is not null && (rule.MatchMode != "path" || string.Equals(_snapshot.Identity.ExecutablePath, rule.ExecutablePath, StringComparison.OrdinalIgnoreCase))) break;
             }
             if (_snapshot is null || rule.MatchMode == "path" && !string.Equals(_snapshot.Identity.ExecutablePath, rule.ExecutablePath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Choose a running instance from the saved executable path before editing this rule.");
+                throw new InvalidOperationException("Open the app from its saved folder before editing this rule.");
             _editingRuleId = rule.RuleId;
             RuleName = rule.Name;
             MatchFilename = rule.MatchMode == "filename";
@@ -850,14 +880,14 @@ public partial class ProcessControlsViewModel : ObservableObject
                 if (SetHardAffinity)
                 {
                     var affinity = rule.Controls["affinity"].Deserialize<AffinityState>(OperationFiles.Json)!;
-                    if (affinity.Group != _affinityGroup) throw new InvalidOperationException("The process is in another processor group. Review its hard affinity before saving.");
+                    if (affinity.Group != _affinityGroup) throw new InvalidOperationException("This app is in another CPU group. Check its locked cores before saving.");
                     AffinityMask = affinity.Mask;
                 }
             }
             finally { _syncingCpus = false; }
             if (SetHardAffinity && SelectedCpuMode.Kind != "logical") CpusFromAffinity();
             Status = "Editing " + rule.Name;
-            Detail = "Change the controls, then preview and save to replace this rule.";
+            Detail = "Adjust the settings, then select Review changes and Save rule.";
         }
         catch (Exception error) { Status = "This rule needs review."; Detail = error.Message; }
     }
@@ -909,17 +939,17 @@ public partial class ProcessControlsViewModel : ObservableObject
                 await App.Operations.PolicyWorkerAsync("Sync");
             }
             await RefreshRulesAsync();
-            Status = "Damaged rule removed.";
-            Detail = "Deleted the damaged rule file. Your other rules are unchanged.";
+            Status = "Broken rule deleted.";
+            Detail = "Deleted the broken rule file. Your other rules are untouched.";
         }
-        catch (Exception error) { Status = "Couldn't remove the damaged rule."; Detail = error.Message; await TryRefreshRulesAsync(); }
+        catch (Exception error) { Status = "Couldn't delete the broken rule."; Detail = error.Message; await TryRefreshRulesAsync(); }
         finally { Busy = false; }
     }
 
     [RelayCommand]
-    private async Task PauseGovernorAsync() => await GovernorAsync("Pause", "Governor paused.");
+    private async Task PauseGovernorAsync() => await GovernorAsync("Pause", "App rules paused.");
     [RelayCommand]
-    private async Task StartGovernorAsync() => await GovernorAsync("Resume", "Governor started.");
+    private async Task StartGovernorAsync() => await GovernorAsync("Resume", "App rules started.");
     [RelayCommand]
     private async Task RetryRestoreAsync()
     {
@@ -927,16 +957,11 @@ public partial class ProcessControlsViewModel : ObservableObject
         Busy = true;
         try
         {
-            var held = _shownGovernor is { } shown ? GovernorDisplay.Holding(shown).Select(instance => instance.JournalPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+            var before = _shownGovernor;
             await App.Operations.RetryGovernorRestoreAsync();
             var snapshot = await App.Operations.ReadGovernorAsync();
             await RefreshRulesAsync();
-            var stillHeld = RetryAvailable || GovernorDisplay.Holding(snapshot).Length > 0;
-            var leftAsSet = snapshot.Worker.HostRunning is not null && GovernorDisplay.LeftAsSet(snapshot).Any(instance => held is null || held.Contains(instance.JournalPath));
-            Status = snapshot.Worker.HostRunning is null ? "Couldn't confirm the old settings are back."
-                : stillHeld ? "Some settings still could not be put back."
-                : leftAsSet ? "Some settings were left as another program set them." : "The old settings are back.";
-            Detail = !leftAsSet ? "" : (stillHeld ? "" : "The governor put back what it changed. ") + "Where another program changed a setting afterwards, that program's value was kept.";
+            (Status, Detail) = GovernorDisplay.UndoResult(snapshot, before);
         }
         catch (Exception error) { Status = "Couldn't put the settings back."; Detail = error.Message; }
         finally { Busy = false; }
@@ -952,11 +977,15 @@ public partial class ProcessControlsViewModel : ObservableObject
             Status = done;
             Detail = "";
         }
-        catch (Exception error) { Status = "The governor needs attention."; Detail = error.Message; }
+        catch (Exception error) { Status = "App rules need attention."; Detail = error.Message; }
         finally { Busy = false; }
     }
 
-    private void Invalidate() { _review = null; ReviewSummary = ""; _resultShown = false; NotifyState(); }
+    private void Invalidate()
+    {
+        if (_resultShown && _snapshot is not null && SelectedProcess is not null) { Status = "Settings for " + SelectedProcess.Name; Detail = ReadDetail(_snapshot); }
+        _review = null; ReviewSummary = ""; _resultShown = false; NotifyState();
+    }
     private void NotifyState()
     {
         foreach (var property in new[] { nameof(CanEdit), nameof(CanEditCpuSelection), nameof(CanEditAffinity), nameof(CanEditCpuChoices), nameof(HasProcess), nameof(ShowLogicalCpus), nameof(ShowTopology), nameof(CanPreview), nameof(CanApply), nameof(CanRestore), nameof(HasReview), nameof(RuleBlocker), nameof(HasRuleBlocker), nameof(CanSaveRule), nameof(CanManageRule), nameof(CanPauseGovernor), nameof(CanStartGovernor), nameof(CanRetryRestore), nameof(CanRemoveDamagedRule) }) OnPropertyChanged(property);
@@ -976,9 +1005,11 @@ public partial class ProcessControlsViewModel : ObservableObject
     public static string Label(string name) => name switch
     {
         "cpuPriority" => "CPU priority", "ioPriority" => "Disk priority", "gpuPriority" => "GPU priority", "memoryPriority" => "Memory priority",
-        "executionQoS" => "Power mode", "priorityBoost" => "Priority boost", "cpuSets" => "Preferred CPUs", "affinity" => "CPU cores", _ => name,
+        "executionQoS" => "Power mode", "priorityBoost" => "Priority boost", "cpuSets" => "Preferred cores", "affinity" => "CPU cores", _ => name,
     };
     private static bool Readable(ControlRead read) => read.Known && read.Error is null && read.Value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) };
+    private static string ReadDetail(ProcessControlSnapshot snapshot) => BlockedNotice(snapshot) + Label("cpuSets") + ": " + DescribeRead("cpuSets", snapshot.Controls["cpuSets"])
+        + ". Locked cores: " + DescribeRead("affinity", snapshot.Controls["affinity"]) + ".";
     private static string DescribeRead(string name, ControlRead read)
     {
         if (Readable(read)) return Describe(name, read.Value!.Value);

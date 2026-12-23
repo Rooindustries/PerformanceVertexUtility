@@ -90,6 +90,7 @@ public abstract partial class PageViewModelBase : ObservableObject
     }
 
     public Task ReloadAsync() => RunAsync(quiet: false);
+    protected Task ReloadQuietlyAsync() => RunAsync(quiet: true);
 
     [RelayCommand]
     private Task RetryAsync() => ReloadAsync();

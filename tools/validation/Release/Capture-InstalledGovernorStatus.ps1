@@ -36,7 +36,7 @@ public static class RooIndustriesGovernorCaptureWindow {
 $checks=[Collections.Generic.List[object]]::new()
 $script:App=$null;$script:AppReceipt=$null;$script:Win=$null;$script:cleanupFailed=$false
 $passed=$false;$failure=$null;$headline=$null;$detail=$null;$shot=$null;$appHash=$null;$captureBounds=$null;$windowHandle=[IntPtr]::Zero
-$expected='The Governor is running. It keeps your rules active when this app is closed and starts when you sign in.'
+$expected='App rules are running. They stay active after you close this app and start when you sign in.'
 $leasePath=Join-Path $RunRoot 'recovery\epoch-installed\lease.json';$leaseHash=(Read-HandoffJson $leasePath).hash
 $cleanupPath=Join-Path $Source 'tools\validation\LoadTimes\Test-ElevatedLaunchers.ps1'
 function Check([bool]$Ok,[string]$Name){$checks.Add(@{passed=$Ok;check=$Name});if(-not$Ok){throw $Name};'PASS '+$Name}

@@ -216,7 +216,7 @@ try{
    if(Alive){Change $other $theme $theme}
   }
   if($FailBeforeUndo){throw 'Stopped on purpose before Undo (FailBeforeUndo) to prove the cleanup.'}
-  if(Alive){Nav 'Games';if(($e=ById 'ProcessRestore') -and $e.Current.IsEnabled){Press 'ProcessRestore';try{WaitFor {(Text 'ProcessStatus') -eq 'Original controls restored.'} 60 'undo'|Out-Null}catch{}}}
+  if(Alive){Nav 'Games';if(($e=ById 'ProcessRestore') -and $e.Current.IsEnabled){Press 'ProcessRestore';try{WaitFor {(Text 'ProcessStatus') -eq 'Original settings restored.'} 60 'undo'|Out-Null}catch{}}}
   Check ('Undo on the Games page restores the fixture'+$where) ((Priority) -eq 'Normal') (Priority)
   $next=if($i+1 -lt $themes.Count){$themes[$i+1]}else{$theme}
   if((Alive) -and $next.id -ne $theme.id){try{Theme $next.name}catch{}}

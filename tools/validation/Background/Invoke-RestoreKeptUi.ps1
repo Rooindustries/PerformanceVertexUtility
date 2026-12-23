@@ -115,15 +115,15 @@ try{
  [RooIndustriesRestoreKeptUi]::SetForegroundWindow($handle)|Out-Null
  if(ById 'UpdateLaterButton'){Activate (ById 'UpdateLaterButton')}
  WaitFor {@(Texts) -contains 'Start here'} 90 'Home'|Out-Null
- Nav 'Games';Activate (WaitFor {ById 'BackgroundTab'} 60 'Background apps tab')
- $restore=WaitFor {$b=Button 'Restore game priority';if($b -and $b.Current.IsEnabled){$b}} 90 'Restore game priority enabled'
+ Nav 'Games';Activate (WaitFor {ById 'BackgroundTab'} 60 'Background limits tab')
+ $restore=WaitFor {$b=Button 'Undo game priority';if($b -and $b.Current.IsEnabled){$b}} 90 'Undo game priority enabled'
  try{$restore.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{}
  Start-Sleep -Milliseconds 800
  $ready=Card;Save 'card-ready.json' $ready;Shot 'ready'
  for($i=0;$i -lt 12;$i++){Frame;Start-Sleep -Milliseconds 60}
  $clicked=$clock.ElapsedMilliseconds;Activate $restore
  $deadline=[DateTime]::UtcNow.AddSeconds(60);$done=$null
- while([DateTime]::UtcNow -lt $deadline){Frame;$card=Card;if($card -contains 'Game priorities restored' -or $card -contains 'Game restore needs attention' -or $card -contains 'Game restore not confirmed'){$done=$clock.ElapsedMilliseconds;break}}
+ while([DateTime]::UtcNow -lt $deadline){Frame;$card=Card;if($card -contains 'Game priority undone' -or $card -contains 'Undo needs attention' -or $card -contains "Couldn't confirm undo"){$done=$clock.ElapsedMilliseconds;break}}
  if(-not$done){throw 'The game restore result did not appear.'}
  $settle=[DateTime]::UtcNow.AddSeconds(3);while([DateTime]::UtcNow -lt $settle){Frame}
  $result=Card;Save 'card-result.json' $result;Shot 'result'
@@ -133,11 +133,11 @@ try{
  if($after.affinityMask -ne $before.affinityMask){throw ('Restore did not return the affinity it changed: '+$after.affinityMask)}
  if($Scenario -eq 'saved-change'){
   if($after.priorityClass -ne 'High'){throw ('Restore overwrote the priority the saved one-time change holds: '+$after.priorityClass)}
-  if($result -notcontains 'Game restore needs attention' -or $detail -notmatch ([regex]::Escape($process.ProcessName)+'(\.exe)? \(CPU priority\): Another saved change still uses this control\. Restore that change first, then try again\.')){throw 'The restore result does not name the setting another saved change holds.'}
-  if($detail -match 'Undo that change first|Run Undo again|Undo couldn'){throw ('The Game priority card uses Undo wording on a page whose button says Restore: '+$detail)}
+  if($result -notcontains 'Undo needs attention' -or $detail -notmatch ([regex]::Escape($process.ProcessName)+'(\.exe)? \(CPU priority\): Another saved change still uses this control\. Undo that change first, then try again\.')){throw 'The restore result does not name the setting another saved change holds.'}
+  if($detail -match 'Restore that change first|Run Undo again|Restore couldn'){throw ('The Game priority card uses Restore wording on a page whose button says Undo: '+$detail)}
  }else{
   if($after.priorityClass -ne 'BelowNormal'){throw ('Restore overwrote the priority another program set: '+$after.priorityClass)}
-  if($result -notcontains 'Game priorities restored' -or $detail -notmatch ([regex]::Escape($process.ProcessName)+'(\.exe)? CPU priority \(BelowNormal\)') -or $detail -notmatch 'Left as another program set it'){throw 'The restore result does not name the priority it left.'}
+  if($result -notcontains 'Game priority undone' -or $detail -notmatch ([regex]::Escape($process.ProcessName)+'(\.exe)? CPU priority \(BelowNormal\)') -or $detail -notmatch 'Left as another program set it'){throw 'The restore result does not name the priority it left.'}
  }
 }catch{
  Save 'failure.json' @{error=$_.Exception.Message;stack=$_.ScriptStackTrace}

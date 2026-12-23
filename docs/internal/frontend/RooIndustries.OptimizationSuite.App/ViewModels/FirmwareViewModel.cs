@@ -67,6 +67,7 @@ public partial class FirmwareViewModel : ObservableObject
         "restartRequired" => "Changes saved. Restart when ready.",
         "applied" => "Settings confirmed after restart.",
         "needsAttention" => "BIOS update needs attention.",
+        "returned" => "Every setting already has its old value.",
         "importing" => "The last BIOS update was interrupted.",
         _ => "Couldn't finish checking your BIOS settings."
     };
@@ -334,7 +335,11 @@ public partial class FirmwareViewModel : ObservableObject
     {
         if (_sessionDirectory is null) return;
         var workflow = Workflow();
-        var directory = await Task.Run(() => workflow.ReviewUndo(_sessionDirectory));
+        if (await Task.Run(() => workflow.ReviewUndo(_sessionDirectory)) is not { } directory)
+        {
+            ResultStatus = "returned"; Message = "Nothing was written.";
+            return;
+        }
         _sessionDirectory = directory;
         await LoadEditorAsync(await Task.Run(() => workflow.Read(directory)));
         _reviewHash = OperationFiles.HashFile(Path.Combine(_sessionDirectory, "review.json"));

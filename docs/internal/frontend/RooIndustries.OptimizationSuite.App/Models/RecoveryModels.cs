@@ -27,23 +27,23 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
 
     public string? ValidationError()
     {
-        if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
+        if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The saved backup record is incomplete. Reopen the app to check again.";
         try { return ValidationError(RooIndustries.Optimizer.OperationFiles.ReadAllText(Path)); }
         catch (RooIndustries.Optimizer.OperationStillFinishingException)
         {
             if (RooIndustries.Optimizer.OperationFiles.HasMatchingTemporary(Path, Matches)) return null;
             throw;
         }
-        catch (FileNotFoundException) { return "The process backup is missing."; }
-        catch (DirectoryNotFoundException) { return "The process backup is missing."; }
-        catch (ArgumentException) { return "The process backup path is invalid."; }
+        catch (FileNotFoundException) { return "The saved backup is missing, so this change can't be undone here."; }
+        catch (DirectoryNotFoundException) { return "The saved backup is missing, so this change can't be undone here."; }
+        catch (ArgumentException) { return "The saved backup path isn't valid, so this change can't be undone here."; }
     }
 
     private bool Matches(byte[] bytes) => ValidationError(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF')) is null;
 
     private string? ValidationError(string json)
     {
-        if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The recovery reference is incomplete.";
+        if (string.IsNullOrWhiteSpace(Path) || string.IsNullOrWhiteSpace(Id)) return "The saved backup record is incomplete. Reopen the app to check again.";
         try
         {
             using var document = JsonDocument.Parse(json);
@@ -52,9 +52,9 @@ public sealed record ProcessProfileRecovery(string Path, string Id, string? Gene
                 && Text(root, "backupId") == Id
                 && !string.IsNullOrWhiteSpace(Text(root, "profileId"))
                 && Boolean(root, "dryRun") == false
-                && Count(root, "snapshots") is > 0 ? null : "The process backup does not match its recovery reference.";
+                && Count(root, "snapshots") is > 0 ? null : "The saved backup doesn't match its record, so it can't be undone safely.";
         }
-        catch (JsonException) { return "The process backup contains invalid JSON."; }
+        catch (JsonException) { return "The saved backup file is damaged, so it can't be undone here."; }
     }
 
     public bool RestoreCompleted(string? json)

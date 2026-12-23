@@ -27,7 +27,7 @@ internal static class GovernorClaims
 
     private static readonly Dictionary<string, string> Labels = new(StringComparer.Ordinal)
     {
-        ["cpuPriority"] = "CPU priority", ["affinity"] = "CPU affinity", ["cpuSets"] = "Preferred CPUs", ["ioPriority"] = "I/O priority",
+        ["cpuPriority"] = "CPU priority", ["affinity"] = "CPU affinity", ["cpuSets"] = "Preferred cores", ["ioPriority"] = "I/O priority",
         ["gpuPriority"] = "GPU priority", ["memoryPriority"] = "Memory priority", ["executionQoS"] = "Power mode", ["priorityBoost"] = "Priority boost",
     };
 

@@ -60,8 +60,9 @@ namespace RooIndustries.OptimizationSuite.Services
             if (JournalGate is { } gate) await gate();
             return await Task.Run(() => OperationFiles.Read<JsonElement>(path).Deserialize<T>(OperationFiles.Json));
         }
-        public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
-            : "Turned off, but a session still needs restoring. Pick it under Previous sessions and select Recover settings.";
+        public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled && App.Operations.GameSessions.Any(session => session.ProfileId == Path.GetFileName(entry.Root) && GameSessionDisplay.GameOpen(session.Worker)) ? GameSessionDisplay.BoostOn
+            : entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
+            : "Turned off, but a session still needs undoing. Select " + (App.Operations.GameSessions.FirstOrDefault(session => session.ProfileId == Path.GetFileName(entry.Root) && !GameSessionDisplay.Restored(session.Worker)) is { } unfinished ? GameSessionDisplay.WayOut(unfinished.Worker) : "Recover settings") + " in Games.";
     }
 
     public static class LiveDataService
@@ -355,7 +356,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public ProcessControlSnapshot? ProcessSnapshot { get; set; }
         public GameSessionEntry[] GameSessions { get; set; } = [];
         public TweakRecovery? WindowsRecovery { get; set; } = new(null, null, null);
-        public string? FindLastJournal(string kind) => kind == "process" ? ProcessPointer : kind == "cpu" ? CpuPointer : null;
+        public Action? JournalRead { get; set; }
+        public string? FindLastJournal(string kind) { JournalRead?.Invoke(); return kind == "process" ? ProcessPointer : kind == "cpu" ? CpuPointer : null; }
         public Func<int, ProcessControlSnapshot>? ProcessReads { get; set; }
         public TaskCompletionSource? ProcessReadGate { get; set; }
         public Task<ProcessControlSnapshot> ReadProcessControlsAsync(int processId)
@@ -399,8 +401,9 @@ namespace RooIndustries.OptimizationSuite.Services
         public Action<string>? RuleDeleted { get; set; }
         public Task<JsonElement> DeleteRuleAsync(string ruleId) => ServiceSteps.Then("rule delete", () => { DeletedRules.Add(ruleId); RuleDeleted?.Invoke(ruleId); return JsonSerializer.SerializeToElement(new { }); });
         public Exception? PolicyWorkerError { get; set; }
+        public Action<string>? PolicyWorkerRan { get; set; }
         public Task<PolicyWorkerRegistration> PolicyWorkerAsync(string action)
-            => ServiceSteps.Then("governor " + action, () => PolicyWorkerError is { } failure ? throw failure : new PolicyWorkerRegistration("fixture", false, false, false, false, false, 0, 0, false, "missing", null, new PolicyWorkerStatus(null, false, null)));
+            => ServiceSteps.Then("governor " + action, () => { if (PolicyWorkerError is { } failure) throw failure; PolicyWorkerRan?.Invoke(action); return new PolicyWorkerRegistration("fixture", false, false, false, false, false, 0, 0, false, "missing", null, new PolicyWorkerStatus(null, false, null)); });
         public GovernorSnapshot Governor { get; set; } = new(new PolicySummary(false, "missing", false, 0, 0, null), new PolicyWorkerStatus(null, false, null), [], new());
         public Exception? GovernorError { get; set; }
         public Func<Task<GovernorSnapshot>>? GovernorRead { get; set; }
@@ -408,7 +411,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<Task<PolicyHostState>> RetryRestore { get; set; } = () => throw new InvalidOperationException("Unexpected governor restore retry.");
         public int RetryCalls { get; private set; }
         public Task<PolicyHostState> RetryGovernorRestoreAsync() { RetryCalls++; return RetryRestore(); }
-        public Task<GameSessionEntry[]> ReadGameSessionsAsync() => Task.FromResult(GameSessions);
+        public Task<GameSessionEntry[]> ReadGameSessionsAsync() => GameSessionsError is { } error ? Task.FromException<GameSessionEntry[]>(error) : Task.FromResult(GameSessions);
+        public Exception? GameSessionsError { get; set; }
         public Func<Dictionary<string, JsonElement>, GameSessionReview>? GameReview { get; set; }
         public bool? GameReviewScope { get; set; }
         public Task<GameSessionReview> PreviewGameSessionAsync(int launcherId, string gamePath, Dictionary<string, JsonElement> controls, bool acceptLauncherScope)
@@ -442,7 +446,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<ProtectedSessionStatus> ReadGameSessionAsync(string sessionRoot) => RemovedSessions.Contains(sessionRoot) ? Task.FromResult(new ProtectedSessionStatus(null, false, null)) : Task.FromResult(GameSessions.FirstOrDefault(entry => entry.SessionRoot == sessionRoot)?.Worker ?? new ProtectedSessionStatus(null, null, "No fixture session."));
         public Func<string, ProtectedSessionStatus>? GameStop { get; set; }
         public Task<ProtectedSessionStatus> StopGameSessionAsync(string sessionRoot) => GameStop is { } stop ? Task.FromResult(stop(sessionRoot)) : throw new InvalidOperationException("Unexpected game session stop.");
-        public Task<ProtectedSessionStatus> RecoverGameSessionAsync(string sessionRoot) => throw new InvalidOperationException("Unexpected game session recovery.");
+        public Func<string, ProtectedSessionStatus>? GameRecover { get; set; }
+        public Task<ProtectedSessionStatus> RecoverGameSessionAsync(string sessionRoot) => GameRecover is { } recover ? Task.FromResult(recover(sessionRoot)) : throw new InvalidOperationException("Unexpected game session recovery.");
         public Func<string, string, ProtectedSessionStatus>? GameSwitch { get; set; }
         public Task<ProtectedSessionStatus> SwitchGameCoresAsync(string sessionRoot, string affinityMask)
             => GameSwitch is { } change ? Task.FromResult(change(sessionRoot, affinityMask)) : throw new InvalidOperationException("Unexpected core switch.");

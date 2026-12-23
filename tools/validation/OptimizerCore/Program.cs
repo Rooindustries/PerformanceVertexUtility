@@ -259,7 +259,7 @@ try
     Check(applied.Status == "applied" && Oracle.Memory(probe.Handle) == desiredMemory && Oracle.Boost(probe.Handle) != boostBefore, "Reviewed memory and priority-boost changes reach Windows");
     var repeat = engine.Apply(previewPath, reviewHash, journalPath);
     Check(repeat.Status == "applied", "Duplicate apply observes the existing assignment without a second dispatch");
-    var foreignMemory = desiredMemory == 4 ? 1u : 4u;
+    var foreignMemory = memoryBefore == 4 ? 1u : 4u;
     Oracle.SetMemory(probe.Handle, foreignMemory);
     var conflict = engine.RestoreApplyOnce(journalPath, root, null);
     var left = conflict.Changes.Single(change => change.Name == "memoryPriority");

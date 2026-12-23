@@ -25,14 +25,7 @@ sealed class GpuWorkload : IDisposable
     public GpuWorkload(uint vendorId, uint deviceId, int elements, int iterations)
     {
         Elements = elements; Iterations = iterations;
-        using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
-        IDXGIAdapter1? adapter = null;
-        for (uint index = 0; factory.EnumAdapters1(index, out var candidate).Success; index++)
-        {
-            if (candidate.Description1.VendorId == vendorId && candidate.Description1.DeviceId == deviceId) { adapter = candidate; break; }
-            candidate.Dispose();
-        }
-        using var selected = adapter ?? throw new InvalidOperationException("The requested hardware GPU was not found.");
+        using var selected = Find(vendorId, deviceId) ?? throw new InvalidOperationException("The requested hardware GPU was not found.");
         var description = selected.Description1;
         if ((description.Flags & AdapterFlags.Software) != 0) throw new InvalidOperationException("Software adapters cannot establish GPU performance.");
         Adapter = new(description.Description, description.VendorId, description.DeviceId, description.Luid);
@@ -49,6 +42,23 @@ sealed class GpuWorkload : IDisposable
         _begin = _device.CreateQuery(new QueryDescription(QueryType.Timestamp));
         _end = _device.CreateQuery(new QueryDescription(QueryType.Timestamp));
         _context.CSSetShader(_shader); _context.CSSetUnorderedAccessView(0, _view);
+    }
+
+    static IDXGIAdapter1? Find(uint vendorId, uint deviceId)
+    {
+        using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        for (uint index = 0; factory.EnumAdapters1(index, out var candidate).Success; index++)
+        {
+            if (candidate.Description1.VendorId == vendorId && candidate.Description1.DeviceId == deviceId) return candidate;
+            candidate.Dispose();
+        }
+        return null;
+    }
+
+    public static bool Present(uint vendorId, uint deviceId)
+    {
+        using var adapter = Find(vendorId, deviceId);
+        return adapter is not null;
     }
 
     public double Run(int dispatches)

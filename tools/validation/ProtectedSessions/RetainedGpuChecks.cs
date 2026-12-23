@@ -26,6 +26,7 @@ static class RetainedGpuChecks
 
     internal static void Run(string repo, string dotnet, bool highIo = false)
     {
+        if (!GpuWorkload.Present(0x1002, 0x7550)) throw new InvalidOperationException("The requested hardware GPU was not found.");
         Environment.SetEnvironmentVariable("DOTNET_ROOT_X64", Path.GetDirectoryName(dotnet));
         var root = Path.Combine(Path.GetTempPath(), "roo-industries-retained-gpu-check-" + Guid.NewGuid().ToString("N"));
         var launcherPath = Path.Combine(Bin, "RooIndustriesRetainedLauncher.exe");
@@ -205,10 +206,10 @@ static class RetainedGpuChecks
         Until(() => File.Exists(transfer) && File.Exists(Path.Combine(root, "oracle-ready")), "Handles were not captured before fixture restriction.");
         DenyNewGpuHandles(self);
         OperationFiles.Write(Path.Combine(root, "locked.json"), new { atUtc = DateTime.UtcNow });
-        using var gpu = new GpuWorkload(0x1002, 0x7550, 16384, 256);
+        using var gpu = GpuWorkload.Present(0x1002, 0x7550) ? new GpuWorkload(0x1002, 0x7550, 16384, 256) : null;
         var until = DateTime.UtcNow.AddMinutes(5);
-        while (!File.Exists(Path.Combine(root, "stop")) && DateTime.UtcNow < until) { gpu.Run(1); Thread.Sleep(10); }
-        OperationFiles.Write(Path.Combine(root, "gpu-result.json"), new { gpu.Adapter, gpu.Dispatches, verified = gpu.VerifyOutput() });
+        while (!File.Exists(Path.Combine(root, "stop")) && DateTime.UtcNow < until) { gpu?.Run(1); Thread.Sleep(10); }
+        OperationFiles.Write(Path.Combine(root, "gpu-result.json"), new { gpu?.Adapter, gpu?.Dispatches, verified = gpu?.VerifyOutput() });
     }
 
     internal static void DenyNewGpuHandles(Process self)
