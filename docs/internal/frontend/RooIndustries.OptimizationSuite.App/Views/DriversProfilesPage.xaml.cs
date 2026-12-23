@@ -17,13 +17,9 @@ public sealed partial class DriversProfilesPage : Page, IRevalidatingPage
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
-            ResizeContent();
             await ViewModel.InitializeAsync();
-            ResizeContent();
         };
-        SizeChanged += (_, _) => ResizeContent();
     }
 
-    private void ResizeContent() => ResponsiveContentSizer.Apply(this, DriversContent);
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await ViewModel.ReloadAsync();
 }

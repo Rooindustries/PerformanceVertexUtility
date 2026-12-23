@@ -6,18 +6,25 @@
     <Border Style="{StaticResource PanelBorderStyle}">
         <StackPanel Spacing="10">
             <TextBlock Text="{x:Bind Guides.Title}" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-            <TextBlock Text="{x:Bind Guides.Intro}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
             <ItemsControl ItemsSource="{x:Bind Guides.Guides}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="models:MemoryGuide">
-                        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,0,8" AutomationProperties.Name="{x:Bind Title}">
+                        <Border BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,0,0,1">
+                        <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{x:Bind Title}">
+                            <Expander.Resources>
+                                <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+                                <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
+                                <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+                                <Thickness x:Key="ExpanderContentDownBorderThickness">0</Thickness>
+                                <Thickness x:Key="ExpanderHeaderPadding">0</Thickness>
+                                <Thickness x:Key="ExpanderContentPadding">0,0,0,14</Thickness>
+                                <Thickness x:Key="ExpanderChevronMargin">12,0,0,0</Thickness>
+                            </Expander.Resources>
                             <Expander.Header>
-                                <StackPanel Spacing="2" Padding="0,6">
-                                    <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                    <TextBlock Text="{x:Bind Summary}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                </StackPanel>
+                                <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                             </Expander.Header>
                             <StackPanel Spacing="8">
+                                <TextBlock Text="{x:Bind Summary}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                 <ItemsControl ItemsSource="{x:Bind NumberedSteps}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="x:String">
@@ -28,6 +35,7 @@
                                 <TextBlock Text="{x:Bind NoteText}" FontSize="12" LineHeight="17" TextWrapping="Wrap" FontStyle="Italic" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind NoteText, Converter={StaticResource StringToVisibility}}" />
                             </StackPanel>
                         </Expander>
+                        </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

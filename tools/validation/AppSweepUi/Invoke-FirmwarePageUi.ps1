@@ -175,7 +175,7 @@ function Add-Check([string]$Name, [bool]$Passed) {
     Write-Output (($(if ($Passed) { 'PASS ' } else { 'FAIL ' })) + $Name)
 }
 function Wait-Load {
-    Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load settings' 60)
+    Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load BIOS settings' 60)
 }
 function Wait-Written {
     [void](Wait-For { @(Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\journal.json') -ErrorAction SilentlyContinue | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json).status -ne 'importing' }).Count } 'the fixture write to finish')
@@ -201,7 +201,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $package 'package.json'))) { throw 'Could not prepare the fixture SCEWIN package.' }
     $hold = Join-Path $package 'fixture-import-hold.txt'
     $version = (Get-Content -Raw -LiteralPath (Join-Path $package 'package.json') | ConvertFrom-Json).version
-    $expectedPackage = $(if ($version -eq 'Not specified') { 'SCEWIN' } else { 'SCEWIN ' + $version }) + ' ' + [char]0x00B7 + ' Ready to load settings'
+    $expectedPackage = $(if ($version -eq 'Not specified') { 'SCEWIN' } else { 'SCEWIN ' + $version }) + ' ' + [char]0x00B7 + ' Ready'
 
     [void](Wait-For { -not (Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue) } 'another app window to close' 600)
     $env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT = $firmwareRoot
@@ -211,7 +211,7 @@ try {
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
     Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page' 90)
-    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First use*' } 'the SCEWIN package status' 60)
+    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First time*' } 'the SCEWIN package status' 60)
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 
@@ -256,7 +256,7 @@ try {
     Remove-Item -LiteralPath $hold
     Wait-Written
     $result = Add-Checkpoint '06-result'
-    Add-Check 'The write result and restart prompt appear once on the page' ($result.step -eq '4  Verify and restart' -and $result.restartShown -and [bool](Find-Named 'Changes saved. Restart when ready.' $controls::Text) -and (Get-Calls '/i') -eq 1)
+    Add-Check 'The write result and restart prompt appear once on the page' ($result.step -eq '4  Restart and check' -and $result.restartShown -and [bool](Find-Named 'Changes saved. Restart when ready.' $controls::Text) -and (Get-Calls '/i') -eq 1)
     Stop-Frames
 
     Open-Nav 'Tools'

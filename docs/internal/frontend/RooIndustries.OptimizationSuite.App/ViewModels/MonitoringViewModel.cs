@@ -15,9 +15,8 @@ namespace RooIndustries.OptimizationSuite.ViewModels;
 
 public partial class MonitoringViewModel : PageViewModelBase
 {
-    [ObservableProperty] private string _subtitle = "Timer settings, shader cache review, and performance readings.";
-    [ObservableProperty] private string _stutterActionTitle = "Timer and shader cache";
-    [ObservableProperty] private string _stutterActionDetail = "Review the settings before running a temporary timer change or checking the shader cache.";
+    [ObservableProperty] private string _stutterActionTitle = "";
+    [ObservableProperty] private string _stutterActionDetail = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRunStutterAction))]
     [NotifyPropertyChangedFor(nameof(CanRunTimerSession))]
@@ -25,14 +24,11 @@ public partial class MonitoringViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(CanRestoreShaderCache))]
     private bool _stutterBusy;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StutterGateSummary))]
     [NotifyPropertyChangedFor(nameof(CanRunTimerSession))]
     private bool _latencySessionApproved;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StutterGateSummary))]
     [NotifyPropertyChangedFor(nameof(CanPrepareShaderCache))]
     private bool _shaderCacheApproved;
-    [ObservableProperty] private string _shaderRestoreHint = "Restore becomes available after a cache backup is saved.";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRestoreShaderCache))]
     private bool _shaderRestoreAvailable;
@@ -46,9 +42,8 @@ public partial class MonitoringViewModel : PageViewModelBase
     public bool CanRunTimerSession => !StutterBusy && LatencySessionApproved;
     public bool CanPrepareShaderCache => !StutterBusy && ShaderCacheApproved;
     public bool CanRestoreShaderCache => !StutterBusy && ShaderRestoreAvailable;
-    public string StutterGateSummary => LatencySessionApproved && ShaderCacheApproved
-            ? "Ready: timer and cache cleanup are approved."
-            : "Select the action you want to allow.";
+    public bool StutterPlanReviewed { get; private set; }
+    public void ClearStutterStatus() => StutterActionTitle = StutterActionDetail = "";
 
     protected override async Task LoadCoreAsync()
     {
@@ -59,22 +54,22 @@ public partial class MonitoringViewModel : PageViewModelBase
         var summary = inventoryResult.Value?.Summary;
         if (summary is null)
         {
-            ErrorMessage = AppLog.Refusal(inventoryResult.Error) ?? "We couldn't read this PC yet. Close and reopen to try again.";
+            ErrorMessage = AppLog.Refusal(inventoryResult.Error) ?? "Couldn't check your PC. Close and reopen the app to try again.";
             return;
         }
 
         var total = hardware?.Memory?.TotalPhysicalBytes ?? 0;
         var percent = MemoryUsage.UsedPercent(total, summary.AvailableMemoryBytes);
         var used = percent is not null ? Format.Bytes(total - summary.AvailableMemoryBytes!.Value) : "Unavailable";
-        var usedPct = percent is not null ? percent + "% of physical memory" : "physical memory reading missing";
+        var usedPct = percent is not null ? percent + "% of physical memory" : "couldn't read total RAM";
         var gpu = hardware?.Gpus?.Count > 0 ? hardware.Gpus[0].Name : "graphics";
 
         LiveTiles.Clear();
-        LiveTiles.Add(new MetricTile("Processes", summary.ProcessCount.ToString(CultureInfo.InvariantCulture),
+        LiveTiles.Add(new MetricTile("Running apps", summary.ProcessCount.ToString(CultureInfo.InvariantCulture),
             summary.BackgroundProcessCount + " background"));
         LiveTiles.Add(new MetricTile("Available memory", summary.AvailableMemoryBytes is >= 0 ? Format.Bytes(summary.AvailableMemoryBytes.Value) : "Unavailable", "available now"));
         LiveTiles.Add(new MetricTile("Memory in use", used, usedPct));
-        LiveTiles.Add(new MetricTile("Committed memory", Format.Bytes(summary.CommitUsedBytes), "commit charge"));
+        LiveTiles.Add(new MetricTile("Reserved memory", Format.Bytes(summary.CommitUsedBytes), "reserved by Windows"));
 
         PendingTiles.Clear();
         PendingTiles.Add(new MetricTile("Average FPS", "Unavailable", "frame capture not connected"));
@@ -97,19 +92,21 @@ public partial class MonitoringViewModel : PageViewModelBase
         }
 
         StutterBusy = true;
-        StutterActionTitle = "Checking timer and cache settings";
-        StutterActionDetail = "Reading the plan. No timer, power, cache, or service setting changes from this.";
+        StutterPlanReviewed = false;
+        StutterActionTitle = "Reviewing timer and cache";
+        StutterActionDetail = "Checking what can be tested. Nothing is changing yet.";
         try
         {
             var response = await App.Live.PreviewStutterOptimizationResultAsync();
             if (response.Value is null || response.Error is not null)
             {
-                StutterActionTitle = "Settings review not confirmed";
-                StutterActionDetail = response.Error ?? "The timer and cache review returned no result.";
+                StutterActionTitle = "Couldn't review settings";
+                StutterActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
-            StutterActionTitle = "Settings reviewed";
-            StutterActionDetail = SummarizeStutterAction(response.Value, "Checked the timer and cache settings. Nothing changed.");
+            StutterPlanReviewed = true;
+            StutterActionTitle = "Review ready";
+            StutterActionDetail = SummarizeStutterAction(response.Value, "Review finished. Nothing changed.");
         }
         finally
         {
@@ -126,21 +123,19 @@ public partial class MonitoringViewModel : PageViewModelBase
         }
 
         StutterBusy = true;
-        StutterActionTitle = "Running latency session";
-        StutterActionDetail = LatencySessionApproved
-            ? "Asking Windows for a short timer session. It restores when the helper exits."
-            : "Approval is still missing, so the app will stop before changing the timer.";
+        StutterActionTitle = "Running timer test";
+        StutterActionDetail = "Testing a faster Windows timer. It returns to normal when the test ends.";
         try
         {
             var response = await App.Live.CheckTimerResolutionResultAsync(LatencySessionApproved);
             if (response.Value is null || response.Error is not null)
             {
-                StutterActionTitle = "Latency session not confirmed";
-                StutterActionDetail = response.Error ?? "The latency session returned no result.";
+                StutterActionTitle = "Timer test didn't finish";
+                StutterActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
-            StutterActionTitle = "Latency session finished";
-            StutterActionDetail = SummarizeStutterAction(response.Value, "Latency session finished. Nothing stayed changed.");
+            StutterActionTitle = "Timer test finished";
+            StutterActionDetail = SummarizeStutterAction(response.Value, "Timer test finished and Windows returned to normal.");
         }
         finally
         {
@@ -157,10 +152,8 @@ public partial class MonitoringViewModel : PageViewModelBase
         }
 
         StutterBusy = true;
-        StutterActionTitle = "Preparing cache cleanup";
-        StutterActionDetail = ShaderCacheApproved
-            ? "Checking the shader-cache plan, backup path, and restore path."
-            : "Approval is still missing, so the app will stop before touching cache files.";
+        StutterActionTitle = "Reviewing shader cache";
+        StutterActionDetail = "Checking shader cache folders and backup space.";
         try
         {
             var response = await App.Live.CheckShaderCacheCleanupResultAsync(ShaderCacheApproved);
@@ -169,14 +162,13 @@ public partial class MonitoringViewModel : PageViewModelBase
             ShaderRestoreAvailable = ValidShaderBackup(_lastShaderRollbackPath);
             if (response.Value is null || response.Error is not null)
             {
-                StutterActionTitle = "Cache cleanup not confirmed";
-                StutterActionDetail = response.Error ?? "The cache cleanup check returned no result.";
+                StutterActionTitle = "Couldn't review shader cache";
+                StutterActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
 
-            ShaderRestoreHint = ShaderRestoreAvailable ? "Cache rollback is ready." : "No cache rollback file was written.";
-            StutterActionTitle = "Cache cleanup checked";
-            StutterActionDetail = SummarizeStutterAction(response.Value, "Cache cleanup checked. Nothing changed.");
+            StutterActionTitle = "Shader cache reviewed";
+            StutterActionDetail = SummarizeStutterAction(response.Value, "Shader cache checked. Nothing was deleted.");
         }
         finally
         {
@@ -194,34 +186,47 @@ public partial class MonitoringViewModel : PageViewModelBase
 
         if (!ValidShaderBackup(_lastShaderRollbackPath))
         {
-            StutterActionTitle = "No cache restore yet";
-            StutterActionDetail = "The app only restores shader cache after a cleanup run writes a rollback file.";
+            StutterActionTitle = "Nothing to undo";
+            StutterActionDetail = "Undo unlocks after a shader cache cleanup saves a backup.";
             ShaderRestoreAvailable = false;
-            ShaderRestoreHint = "No rollback file yet.";
             return;
         }
 
         StutterBusy = true;
-        StutterActionTitle = "Restoring shader cache";
-        StutterActionDetail = "Reading the rollback file and putting cache files back.";
+        StutterActionTitle = "Undoing shader cache cleanup";
+        StutterActionDetail = "Putting your shader cache files back from backup.";
         try
         {
             var response = await App.Live.RestoreShaderCacheCleanupResultAsync(_lastShaderRollbackPath!);
-            if (response.Value is null || response.Error is not null)
+            if (response.Error is not null || !ShaderRestored(response.Value))
             {
-                StutterActionTitle = "Cache restore not confirmed";
-                StutterActionDetail = response.Error ?? "The cache restore returned no result.";
-                ShaderRestoreHint = "The existing rollback remains available.";
+                StutterActionTitle = "Couldn't confirm undo";
+                StutterActionDetail = (response.Error ?? (response.Value is null ? "Didn't get a result." : "Windows didn't put the files back.")) + " Your backup is still saved so you can try Undo again.";
                 return;
             }
-            StutterActionTitle = "Cache restore checked";
-            StutterActionDetail = SummarizeStutterAction(response.Value, "Cache restore checked.");
-            ShaderRestoreHint = "Restore path checked.";
+            _lastShaderRollbackPath = null;
+            ShaderRestoreAvailable = false;
+            StutterActionTitle = "Shader cache cleanup undone";
+            StutterActionDetail = "Your shader cache files are back.";
         }
         finally
         {
             StutterBusy = false;
         }
+    }
+
+    private static bool ShaderRestored(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            return ExtractString(root, "actionId") == "performance.stutterOptimization.restore"
+                && ExtractString(root, "status") == "success"
+                && ExtractInt(root, "summary", "restoredCount") > 0;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static string? ShaderRecovery(string? json)
@@ -285,8 +290,8 @@ public partial class MonitoringViewModel : PageViewModelBase
             var statusText = status switch
             {
                 "success" => "Ready",
-                "blocked" => "Held",
-                "preview" => "Preview",
+                "blocked" => "Waiting",
+                "preview" => "Review",
                 _ => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(status.Replace("-", " ")),
             };
 
@@ -295,13 +300,13 @@ public partial class MonitoringViewModel : PageViewModelBase
                 if (status == "success")
                 {
                     return timerRestored
-                        ? "Ran: latency session completed and restored on exit."
-                        : "Ran: latency session completed. Restore proof was not returned.";
+                        ? "Done: timer test finished and returned to normal."
+                        : "Done: timer test finished, but couldn't confirm it returned to normal.";
                 }
 
                 if (blocking > 0)
                 {
-                    return "Held: approve the short timer run first. Nothing changed.";
+                    return "The timer test wasn't approved. Nothing changed.";
                 }
             }
 
@@ -309,26 +314,26 @@ public partial class MonitoringViewModel : PageViewModelBase
             {
                 if (status == "success" || executionMode == "real-path-readiness-preview")
                 {
-                    return "Ready: cache cleanup path checked. No real cache files were deleted.";
+                    return "Ready: shader cache checked. No files were deleted.";
                 }
 
                 if (blocking > 0)
                 {
-                    return "Held: approve shader-cache cleanup first. Nothing changed.";
+                    return "The shader cache check wasn't approved. Nothing changed.";
                 }
             }
 
             if (contractCount > 0)
             {
                 return statusText + ": " + contractCount.ToString(CultureInfo.InvariantCulture)
-                    + " fixes checked, " + readyCount.ToString(CultureInfo.InvariantCulture)
-                    + " controlled paths ready. Nothing changed.";
+                    + " items checked, " + readyCount.ToString(CultureInfo.InvariantCulture)
+                    + " ready. Nothing changed.";
             }
 
             if (blocking > 0)
             {
                 return statusText + ": " + blocking.ToString(CultureInfo.InvariantCulture)
-                    + " approval step" + (blocking == 1 ? "" : "s") + " still closed. Nothing changed.";
+                    + " check" + (blocking == 1 ? "" : "s") + " not passed. Nothing changed.";
             }
 
             return statusText + (willChangeSystem ? ": system change requested." : ": nothing changed.");

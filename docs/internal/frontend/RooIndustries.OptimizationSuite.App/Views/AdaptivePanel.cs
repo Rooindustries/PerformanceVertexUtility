@@ -14,6 +14,7 @@ public sealed class AdaptivePanel : Panel
         nameof(MaxColumns), typeof(int), typeof(AdaptivePanel), new PropertyMetadata(3, LayoutChanged));
 
     public bool Compact { get; set; }
+    private double _labelWidth;
 
     public double MinColumnWidth { get => (double)GetValue(MinColumnWidthProperty); set => SetValue(MinColumnWidthProperty, value); }
     public int MaxColumns { get => (int)GetValue(MaxColumnsProperty); set => SetValue(MaxColumnsProperty, value); }
@@ -30,10 +31,12 @@ public sealed class AdaptivePanel : Panel
     private Size Layout(double availableWidth, bool arrange)
     {
         const double gap = 12;
-        var width = double.IsInfinity(availableWidth) ? MinColumnWidth : Math.Max(0, availableWidth);
-        var columns = Math.Max(1, Math.Min(MaxColumns, (int)((width + gap) / (Math.Max(1, MinColumnWidth) + gap))));
+        if (!arrange) _labelWidth = WidestButtonLabel();
+        var minimum = Math.Max(MinColumnWidth, _labelWidth);
+        var width = double.IsInfinity(availableWidth) ? minimum : Math.Max(0, availableWidth);
+        var columns = Math.Max(1, Math.Min(MaxColumns, (int)((width + gap) / (Math.Max(1, minimum) + gap))));
         var cellWidth = Math.Max(0, (width - gap * (columns - 1)) / columns);
-        if (Compact) cellWidth = Math.Min(cellWidth, MinColumnWidth);
+        if (Compact) cellWidth = Math.Min(cellWidth, minimum);
         if (!arrange)
             foreach (var child in Children) child.Measure(new Size(cellWidth, double.PositiveInfinity));
         var children = Children.Where(child => child.Visibility == Visibility.Visible).ToArray();
@@ -51,5 +54,16 @@ public sealed class AdaptivePanel : Panel
             y += height + (end < children.Length ? gap : 0);
         }
         return new Size(width, y);
+    }
+
+    private double WidestButtonLabel()
+    {
+        var widest = 0d;
+        foreach (var button in Children.OfType<Button>().Where(button => button.Visibility == Visibility.Visible && button.Content is string))
+        {
+            button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, button.DesiredSize.Width);
+        }
+        return widest;
     }
 }

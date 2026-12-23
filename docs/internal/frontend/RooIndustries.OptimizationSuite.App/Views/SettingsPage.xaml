@@ -1,73 +1,61 @@
 <Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:views="using:RooIndustries.OptimizationSuite.Views" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="RooIndustries.OptimizationSuite.Views.SettingsPage" mc:Ignorable="d" xmlns:models="using:RooIndustries.OptimizationSuite.Models" xmlns:vm="using:RooIndustries.OptimizationSuite.ViewModels" xmlns:d="http://schemas.microsoft.com/expression/blend/2008">
     <Grid Padding="{StaticResource RooIndustriesPageMargin}">
-        <ScrollViewer x:Name="SettingsScroller">
-            <StackPanel x:Name="SettingsContent" Spacing="18" MaxWidth="1600" HorizontalAlignment="Center">
+        <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" x:Name="SettingsScroller">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1100" /></Grid.ColumnDefinitions>
+            <StackPanel x:Name="SettingsContent" Spacing="18">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                <Border Style="{StaticResource CommandHeaderBorderStyle}">
-                    <Grid ColumnSpacing="20">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="7">
-                            <TextBlock Text="Settings" Style="{StaticResource PageTitleTextBlockStyle}" />
-                            <TextBlock Text="Appearance and app information." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
+                <TextBlock Text="Settings" Style="{StaticResource PageTitleTextBlockStyle}" />
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="12">
                         <TextBlock Text="Updates" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" AutomationProperties.AutomationId="UpdateStatusText" />
                         <TextBlock x:Name="UpdateNotesText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="UpdateNotesText" />
-                        <ToggleSwitch x:Name="AutomaticUpdatesToggle" Header="Download updates automatically" Toggled="AutomaticUpdates_Toggled" AutomationProperties.AutomationId="AutomaticUpdatesToggle" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="Download updates automatically" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <ToggleSwitch x:Name="AutomaticUpdatesToggle" Grid.Column="1" Width="44" MinWidth="0" OnContent="" OffContent="" HorizontalAlignment="Right" VerticalAlignment="Center" AutomationProperties.Name="Download updates automatically" Toggled="AutomaticUpdates_Toggled" AutomationProperties.AutomationId="AutomaticUpdatesToggle" />
+                        </Grid>
+                        <views:AdaptivePanel MinColumnWidth="190" MaxColumns="3" Compact="True">
                             <Button x:Name="UpdateCheckButton" Content="Check for updates" Click="UpdateCheck_Click" AutomationProperties.AutomationId="UpdateCheckButton" />
-                            <Button x:Name="UpdateDownloadButton" Content="Download" Click="UpdateDownload_Click" AutomationProperties.AutomationId="UpdateDownloadButton" />
-                            <Button x:Name="UpdateInstallButton" Content="Install update" Click="UpdateInstall_Click" AutomationProperties.AutomationId="UpdateInstallButton" />
-                        </StackPanel>
+                            <Button x:Name="UpdateDownloadButton" Content="Download update" Click="UpdateDownload_Click" AutomationProperties.AutomationId="UpdateDownloadButton" />
+                            <Button x:Name="UpdateInstallButton" Content="Install update" Click="UpdateInstall_Click" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="UpdateInstallButton" />
+                        </views:AdaptivePanel>
                     </StackPanel>
                 </Border>
                 <Border x:Name="Appearance" Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="14">
                         <TextBlock Text="Appearance" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                        <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">
-                            <StackPanel Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="Simple mode" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                <TextBlock Text="Show only the essentials. Turn off to see every tool and detail." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <ToggleSwitch AutomationProperties.AutomationId="SimpleModeToggle" AutomationProperties.Name="Simple mode" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.SimpleMode, Mode=TwoWay}" />
-                        </views:AdaptivePanel>
-                        <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">
-                            <StackPanel Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="Theme" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                <TextBlock Text="Choose a blue or gold accent." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </StackPanel>
-                            <ComboBox AutomationProperties.AutomationId="ThemePicker" AutomationProperties.Name="Theme" MinWidth="220" VerticalAlignment="Center" ItemsSource="{x:Bind ViewModel.Themes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{x:Bind ViewModel.SelectedThemeId, Mode=TwoWay}" />
-                        </views:AdaptivePanel>
-                        <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">
-                            <StackPanel Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="Reduced effects" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                <TextBlock Text="Hide the background accent." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </StackPanel>
-                            <ToggleSwitch AutomationProperties.AutomationId="EffectsToggle" AutomationProperties.Name="Reduce visual effects" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.ReducedEffects, Mode=TwoWay}" />
-                        </views:AdaptivePanel>
+                        <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="Advanced options" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <ToggleSwitch Grid.Column="1" Width="44" MinWidth="0" OnContent="" OffContent="" HorizontalAlignment="Right" AutomationProperties.AutomationId="SimpleModeToggle" AutomationProperties.Name="Advanced options" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.AdvancedOptions, Mode=TwoWay}" />
+                        </Grid>
+                        <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="Theme" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ThemePicker" AutomationProperties.Name="Theme" VerticalAlignment="Center" ItemsSource="{x:Bind ViewModel.Themes}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{x:Bind ViewModel.SelectedThemeId, Mode=TwoWay}" />
+                        </Grid>
+                        <Grid ColumnSpacing="20">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                            <TextBlock Text="Reduced effects" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <ToggleSwitch Grid.Column="1" Width="44" MinWidth="0" OnContent="" OffContent="" HorizontalAlignment="Right" AutomationProperties.AutomationId="EffectsToggle" AutomationProperties.Name="Reduced effects" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.ReducedEffects, Mode=TwoWay}" />
+                        </Grid>
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="About" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                        <TextBlock Text="{x:Bind ViewModel.ProductName, Mode=OneWay}" FontSize="16" LineHeight="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.ProductName, Mode=OneWay}" FontSize="16" LineHeight="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                         <TextBlock Text="{x:Bind ViewModel.VersionText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
                         <TextBlock Text="Source code and license: github.com/Rooindustries/PerformanceVertexUtility" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutSource" />
-                        <TextBlock Text="This is a beta. If something goes wrong, use Report a bug in the menu." Margin="0,8,0,0" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <TextBlock Text="{x:Bind ViewModel.LogFolder}" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="LogFolderPath" />
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                            <Button Content="Open logs folder" Click="OpenLogs_Click" AutomationProperties.AutomationId="OpenLogsFolder" />
-                        </StackPanel>
+                        <Button Content="Open logs folder" Click="OpenLogs_Click" AutomationProperties.AutomationId="OpenLogsFolder" />
                     </StackPanel>
                 </Border>
             </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </Page>

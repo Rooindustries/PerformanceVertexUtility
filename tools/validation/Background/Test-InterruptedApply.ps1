@@ -340,7 +340,7 @@ try {
    if(-not$first.process.WaitForExit(300000) -or -not$second.process.WaitForExit(300000)){throw 'Racing applies did not finish'}
    $outcomes=@('race-a','race-b'|ForEach-Object {Get-Content -Raw (Join-Path $directory ($_+'.json'))|ConvertFrom-Json})
    $winners=@($outcomes|Where-Object {$_.result.RecoveryPath});$losers=@($outcomes|Where-Object {-not$_.result.RecoveryPath})
-   if($winners.Count -ne 1 -or $losers[0].result.Error -notin 'Another process profile action is already in progress.','Restore the last change first'){throw 'Two applies at once did not leave exactly one restore point'}
+   if($winners.Count -ne 1 -or $losers[0].result.Error -notin 'Another process profile action is already in progress.','Undo the last change first'){throw 'Two applies at once did not leave exactly one restore point'}
    $backupFolder=Join-Path $settings 'process-profile-backups'
    if(-not(Test-Path -LiteralPath $backupFolder)){throw 'Racing applies did not keep the app-owned backup folder'}
    if(@(Get-ChildItem -LiteralPath $backupFolder -Directory).Count -ne 1){throw 'Two applies at once wrote more than one backup'}

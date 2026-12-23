@@ -42,9 +42,9 @@ public sealed class RecommendedAction
 
     public string DisplayStatus => (Risk ?? string.Empty).ToLowerInvariant() switch
     {
-        "medium" => "Review First",
-        "safe" or "low" => "Safe Check",
-        "high" => "Needs Attention",
+        "medium" => "Review first",
+        "safe" or "low" => "Safe check",
+        "high" => "Needs attention",
         _ => "Review",
     };
 }
@@ -58,8 +58,8 @@ public sealed class ProviderStatus
 
     public string DisplayName => (ProviderId ?? string.Empty).ToLowerInvariant() switch
     {
-        "built-in-windows" => "Windows Sensors",
-        "hwinfo64" => "HWiNFO64 Sensors",
+        "built-in-windows" => "Windows sensors",
+        "hwinfo64" => "HWiNFO64 sensors",
         "presentmon" => "PresentMon",
         _ => string.IsNullOrWhiteSpace(ProviderId) ? "Sensor" : ProviderId,
     };
@@ -67,8 +67,8 @@ public sealed class ProviderStatus
     public string DisplayState => (State ?? string.Empty).ToLowerInvariant() switch
     {
         "available" => "Connected",
-        "optional-not-detected" => "Not Connected",
-        "missing" => "Not Connected",
+        "optional-not-detected" => "Not connected",
+        "missing" => "Not connected",
         "disabled" => "Off",
         _ => string.IsNullOrWhiteSpace(State) ? "Unknown" : State.Replace('-', ' '),
     };
