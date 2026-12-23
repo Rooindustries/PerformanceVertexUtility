@@ -3,20 +3,18 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
-using Windows.UI.ViewManagement;
 
 namespace RooIndustries.OptimizationSuite.Views;
 
 public sealed class AdaptivePanel : Panel
 {
-    private static readonly UISettings Text = new();
-
     public static readonly DependencyProperty MinColumnWidthProperty = DependencyProperty.Register(
         nameof(MinColumnWidth), typeof(double), typeof(AdaptivePanel), new PropertyMetadata(280d, LayoutChanged));
     public static readonly DependencyProperty MaxColumnsProperty = DependencyProperty.Register(
         nameof(MaxColumns), typeof(int), typeof(AdaptivePanel), new PropertyMetadata(3, LayoutChanged));
 
     public bool Compact { get; set; }
+    private double _labelWidth;
 
     public double MinColumnWidth { get => (double)GetValue(MinColumnWidthProperty); set => SetValue(MinColumnWidthProperty, value); }
     public int MaxColumns { get => (int)GetValue(MaxColumnsProperty); set => SetValue(MaxColumnsProperty, value); }
@@ -33,7 +31,8 @@ public sealed class AdaptivePanel : Panel
     private Size Layout(double availableWidth, bool arrange)
     {
         const double gap = 12;
-        var minimum = Compact ? MinColumnWidth * Text.TextScaleFactor : MinColumnWidth;
+        if (!arrange) _labelWidth = WidestButtonLabel();
+        var minimum = Math.Max(MinColumnWidth, _labelWidth);
         var width = double.IsInfinity(availableWidth) ? minimum : Math.Max(0, availableWidth);
         var columns = Math.Max(1, Math.Min(MaxColumns, (int)((width + gap) / (Math.Max(1, minimum) + gap))));
         var cellWidth = Math.Max(0, (width - gap * (columns - 1)) / columns);
@@ -55,5 +54,16 @@ public sealed class AdaptivePanel : Panel
             y += height + (end < children.Length ? gap : 0);
         }
         return new Size(width, y);
+    }
+
+    private double WidestButtonLabel()
+    {
+        var widest = 0d;
+        foreach (var button in Children.OfType<Button>().Where(button => button.Visibility == Visibility.Visible && button.Content is string))
+        {
+            button.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, button.DesiredSize.Width);
+        }
+        return widest;
     }
 }
