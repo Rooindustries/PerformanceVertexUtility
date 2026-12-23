@@ -29,7 +29,7 @@ public sealed partial class OptimizerService
             if (folderLeft is not null) AppLog.Write("windows-settings", "The saved choices were put back, but their empty settings folder could not be removed: " + folderLeft.Message);
             return putBack;
         });
-    private readonly SharedReads _tweakReads = new();
+    private readonly SharedReads _tweakReads = new(ageFromEnd: true);
     private static readonly TimeSpan TweakStateAge = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan HomeStateAge = TimeSpan.FromSeconds(10);
     private readonly PreloadPriorities _backgroundTweakReads = new();

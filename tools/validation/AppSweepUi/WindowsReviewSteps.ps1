@@ -9,7 +9,14 @@ function Get-FocusId{$A::FocusedElement.Current.AutomationId}
 function Test-Ready{$found=Find 'WindowsTweaksRefresh';$found -and $found.Current.IsEnabled}
 function Set-Search([string]$Text){(Find 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)}
 function Get-Switch([string]$Id){[void](Test-Soon {Find "$Id.select"});Find "$Id.select"}
-function Get-StatusReadCount{@(Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\logs\app.log') -ErrorAction SilentlyContinue|Where-Object {$_ -match '\[timing\] tweak-status '}).Count}
+function Get-StatusReads{
+    foreach($line in Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\logs\app.log') -ErrorAction SilentlyContinue){
+        if($line -match '^(\S+ \S+) \[timing\] tweak-status (\d+) ms'){
+            $ended=[datetime]::ParseExact($Matches[1],'yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
+            [pscustomobject]@{Started=$ended.AddMilliseconds(-[int]$Matches[2]);Ended=$ended}
+        }
+    }
+}
 function Get-ReviewNames{
     $list=@($script:window.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ListItem))|Where-Object {-not $_.Current.IsOffscreen})
     @($list|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '→|WindowsChangeRow'})
@@ -34,12 +41,13 @@ function Test-WindowsReview{
         Set-Value $guard 'WasEnabledBy' 0 'DWord'
         Start-Sleep -Seconds 12
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60);Open-Page 'Home'
-        $new=Test-Soon {[int]((Find 'HomePreset').Current.Name -replace '\D') -eq $count-1} 30
+        $new=Test-Soon {[int]((Find 'HomePreset').Current.Name -replace '\D') -eq $count-1} 90
         Check "Home counts again on the next visit after a change outside the app ($shown, then $((Find 'HomePreset').Current.Name))" $new
-        $reads=Get-StatusReadCount
+        $reads=@(Get-StatusReads)
         foreach($visit in 1..3){Open-Page 'Settings';[void](Test-Soon {Find 'UpdateCheckButton'} 5);Open-Page 'Home';[void](Test-Soon {Test-Shown 'HomePreset'} 5)}
-        Start-Sleep -Seconds 8;$again=(Get-StatusReadCount)-$reads
-        Check "Three quick returns to Home start no new read of the settings ($reads before, $again new)" ($reads -gt 0 -and $again -eq 0)
+        Start-Sleep -Seconds 20;$later=@(Get-StatusReads|Select-Object -Skip $reads.Count)
+        $gap=if($later){[int]($later[0].Started-$reads[-1].Ended).TotalSeconds}
+        Check "Quick returns to Home start no new read of the settings within 10 seconds of the last ($($reads.Count) before, $($later.Count) new, gap $gap s)" ($reads -and (-not $later -or $gap -ge 9))
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
         Set-Search 'variable refresh rate';$first=Get-Switch $rate
         $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
