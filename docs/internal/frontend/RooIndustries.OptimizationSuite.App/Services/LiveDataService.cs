@@ -222,16 +222,16 @@ public sealed partial class LiveDataService
         try
         {
             if (ReadProcessRecovery(discardInvalid: true) is not null || ProcessProfileRecovery.Saved(ProcessRecoveryPath))
-                return new(null, "Restore the last change first");
+                return new(null, "Undo the last change first");
             if (ProcessProfileApplyJournal.Saved(ProcessApplyPath))
             {
-                if (SettleProcessApply(TimeSpan.Zero).Recovery is not null) return new(null, "Restore the last change first");
+                if (SettleProcessApply(TimeSpan.Zero).Recovery is not null) return new(null, "Undo the last change first");
                 if (ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
         catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (error.InnerException is not UnauthorizedAccessException)
         {
-            return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Restore the last change first" : error.Message);
+            return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Undo the last change first" : error.Message);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
