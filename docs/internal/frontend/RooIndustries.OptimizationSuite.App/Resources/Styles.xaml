@@ -18,6 +18,7 @@
             <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="RooIndustriesBorderBrush" />
             <StaticResource x:Key="AccentButtonBackground" ResourceKey="RooIndustriesNavCtaBrush" />
             <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="RooIndustriesDisabledCtaBrush" />
             <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="RooIndustriesNavCtaHoverBrush" />
             <StaticResource x:Key="AccentButtonForeground" ResourceKey="RooIndustriesOnCtaBrush" />
             <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="RooIndustriesOnCtaBrush" />
@@ -120,7 +121,14 @@
             <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
             <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
         </ResourceDictionary>
-        <ResourceDictionary x:Key="HighContrast" />
+        <ResourceDictionary x:Key="HighContrast">
+            <StaticResource x:Key="ButtonBackground" ResourceKey="RooIndustriesSecondaryButtonBrush" />
+            <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="RooIndustriesSecondaryButtonBrush" />
+            <StaticResource x:Key="AccentButtonBackground" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="RooIndustriesDisabledCtaBrush" />
+            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceElevatedBrush" />
+            <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
+        </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
     <conv:RiskToBrushConverter x:Key="RiskToBrush" />

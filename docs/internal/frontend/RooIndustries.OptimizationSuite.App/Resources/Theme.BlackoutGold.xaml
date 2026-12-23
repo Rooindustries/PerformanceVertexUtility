@@ -68,6 +68,7 @@
     </LinearGradientBrush>
     <SolidColorBrush x:Key="RooIndustriesNavCtaBorderBrush" Color="#66FFF0A6" />
     <SolidColorBrush x:Key="RooIndustriesOnCtaBrush" Color="#171003" />
+    <SolidColorBrush x:Key="RooIndustriesDisabledCtaBrush" Color="#28FFFFFF" />
     <SolidColorBrush x:Key="RooIndustriesSecondaryButtonBrush" Color="#590C0C0C" />
 
     <SolidColorBrush x:Key="RiskSafeBrush" Color="#34D399" />
