@@ -111,6 +111,10 @@ var
   ReplacingFiles: Boolean;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function RmStartSession(var Session: DWORD; Flags: DWORD; Key: String): DWORD; external 'RmStartSession@rstrtmgr.dll stdcall';
+function RmRegisterResources(Session, FileCount: DWORD; Files: TArrayOfString; AppCount, Apps, ServiceCount, Services: DWORD): DWORD; external 'RmRegisterResources@rstrtmgr.dll stdcall';
+function RmGetList(Session: DWORD; var Needed, Count: DWORD; Apps: String; var Reasons: DWORD): DWORD; external 'RmGetList@rstrtmgr.dll stdcall';
+function RmEndSession(Session: DWORD): DWORD; external 'RmEndSession@rstrtmgr.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -330,14 +334,36 @@ begin
   end;
 end;
 
+function SetupCanClose(const Files: TArrayOfString): Boolean;
+var
+  Session, Needed, Count, Reasons: DWORD;
+  Key, Apps: String;
+begin
+  Result := False;
+  SetLength(Key, 33);
+  if RmStartSession(Session, 0, Key) <> 0 then
+    exit;
+  try
+    if RmRegisterResources(Session, GetArrayLength(Files), Files, 0, 0, 0, 0) <> 0 then
+      exit;
+    Count := 100;
+    SetLength(Apps, Count * 334);
+    Result := (RmGetList(Session, Needed, Count, Apps, Reasons) = 0) and (Count > 0) and (Reasons = 0);
+  finally
+    RmEndSession(Session);
+  end;
+end;
+
 function FileInUse(const Root: String; const Files: TStringList): String;
 var
   Attempt, Index: Integer;
   Handle: Longint;
+  Locked, One: TArrayOfString;
 begin
   for Attempt := 1 to 20 do
   begin
     Result := '';
+    SetArrayLength(Locked, 0);
     for Index := 0 to Files.Count - 1 do
     begin
       Handle := CloseOpenFile(Root + Files[Index], $10002, 7, 0, 3, 0, 0);
@@ -345,12 +371,20 @@ begin
         CloseHandle(Handle)
       else if DLLGetLastError = 32 then
       begin
-        Result := Root + Files[Index];
-        break;
+        SetArrayLength(Locked, GetArrayLength(Locked) + 1);
+        Locked[GetArrayLength(Locked) - 1] := Root + Files[Index];
       end;
     end;
-    if Result = '' then
+    if (GetArrayLength(Locked) = 0) or SetupCanClose(Locked) then
       exit;
+    SetArrayLength(One, 1);
+    for Index := 0 to GetArrayLength(Locked) - 1 do
+    begin
+      One[0] := Locked[Index];
+      Result := One[0];
+      if not SetupCanClose(One) then
+        break;
+    end;
     Sleep(250);
   end;
 end;
@@ -430,7 +464,7 @@ begin
       begin
         if not FileExists(Root + 'previous\ready') then
           DropPreviousVersion;
-        SuppressibleMsgBox('Setup could not keep a copy of the installed version, so nothing was changed; free some disk space and run setup again.', mbError, MB_OK, IDOK);
+        SuppressibleMsgBox('Setup could not keep a copy of ' + Root + Files[Index] + ', so nothing was changed; close programs that use it or free some disk space, then run setup again.', mbError, MB_OK, IDOK);
         Abort;
       end;
     end;
