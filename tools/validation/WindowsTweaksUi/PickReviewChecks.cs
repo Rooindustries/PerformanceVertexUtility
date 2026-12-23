@@ -26,6 +26,12 @@ static class PickReviewChecks
             (Full("windows.53f9e4a9"), "Off (0)", "Turns off User Account Control" + less),
             (Full("windows.209394b3"), "Off (0)", "Turns off the Vulnerable Driver Blocklist" + less),
             (guard, "Disabled", "Turns off Control Flow Guard" + less),
+            (Full("windows.72fcf05d"), "On (1)", "Turns off access to Windows Update" + less),
+            (Full("windows.b3078176"), "2033-01-01T00:00:00Z", "Turns off Windows updates until 2033" + less),
+            (Full("windows.ca210708"), "Off (0)", "Turns off the block on remote connections to this PC" + less),
+            (Full("windows.dadbb9f2"), "Off (0)", "Turns off graphics memory isolation (IOMMU)" + less),
+            (Full("windows.65a494ab"), "Stopped", "Turns off the Windows Update service" + less),
+            (Full("windows.baef2bd5"), "Block listed addresses", "Turns off connections to the listed Windows Update addresses" + less),
             (hypervisor, "Off", "Turns off the Windows hypervisor. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker stop working. Undo puts it all back"),
         })
         {
@@ -36,7 +42,7 @@ static class PickReviewChecks
         check(both.StartsWith("Turns off SmartScreen for apps and files and User Account Control" + less, StringComparison.Ordinal), "Several picks that lower security share one warning: " + both);
         check(await Warning(("explorer.file-extensions", Row("explorer.file-extensions").Definition.Options[0].Name)) == "", "A pick that keeps every protection shows no warning");
         var named = catalog.Settings.Where(setting => WindowsTweakPresentation.Protections([setting.Id]).Length > 0).ToArray();
-        check(named.Length == 36 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == 1), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
+        check(named.Length == 42 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == 1), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
 
         model.ClearSelectionCommand.Execute(null); var profile = model.ProfileId;
         check(model.CanShowFpsPreset, "The preset's changes can be reviewed after a clean load");
@@ -69,6 +75,8 @@ static class PickReviewChecks
             check(!row.ToggleOn && row.Action.Name == "Off (0)", row.Name + " stays off when Windows' default is written out");
         }
 
+        await Outside(root, catalog, check);
+
         var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
         var drift = new WindowsTweakRow(drifted, catalog.Settings.ToDictionary(setting => setting.Id), _ => { }); drift.ShowDetails = false;
         var title = drift.Title; var applied = drift.Action; var reset = drift.ActionChoices.Single(choice => choice != applied);
@@ -77,5 +85,32 @@ static class PickReviewChecks
         check(drift.Title == title && !drift.ToggleOn && drift.StateLabel == "Will turn off", "A setting changed outside the app after it was turned off keeps its title and shows that it will turn off: " + drift.Title + " " + drift.StateLabel);
         drift.ToggleOn = true;
         check(drift.ToggleOn && !drift.HasPendingChange && drift.Title == title, "Turning that setting back on keeps what Windows has");
+    }
+    private static async Task Outside(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var kept = App.Operations; var folder = Path.Combine(root, "pick-outside"); var fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture;
+        var control = catalog.Settings.Single(setting => setting.Id.StartsWith("windows.53f9e4a9", StringComparison.Ordinal)); var address = control.Options[0].Changes[0].Address;
+        void Set(uint value)
+        {
+            var path = Path.Combine(folder, "windows.json"); var data = OperationFiles.Read<TweakFixture>(path); var parts = address.KeyPath.Split('\\');
+            for (var count = 1; count <= parts.Length; count++) { var key = @"\REGISTRY\MACHINE\" + string.Join('\\', parts.Take(count)); data.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", [])); }
+            data.Keys[(@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, 4, BitConverter.GetBytes(value)); OperationFiles.Write(path, data);
+        }
+        async Task<WindowsTweaksViewModel> Open() { var opened = Fixture.OpenPage(); await opened.RefreshCommand.ExecuteAsync(null); return opened; }
+        void Pick(WindowsTweaksViewModel page, string id, string option) { var row = page.Rows.Single(item => item.Id == id); row.Selected = row.Choices.Single(choice => row.Definition.Options.Any(item => item.Id == choice.Id && item.Name == option)); }
+        async Task Apply(WindowsTweaksViewModel page) { var before = fixture.Applies; page.Approved = true; await page.ApplyCommand.ExecuteAsync(null); if (fixture.Applies != before + 1) check(false, "The fixture change was applied: " + page.Status + " " + page.Detail); }
+        Set(1); var model = await Open(); Pick(model, control.Id, "Off (0)"); await model.ReviewCommand.ExecuteAsync(null); await Apply(model);
+        Set(1); Pick(model, "explorer.file-extensions", "Show"); await model.ReviewCommand.ExecuteAsync(null);
+        check(model.SecurityWarning.StartsWith("Turns off User Account Control. ", StringComparison.Ordinal), "A protection turned back on outside the app is named when another change turns it off again: " + model.SecurityWarning);
+        model.CloseReviewCommand.Execute(null); await model.ReviewRestoreCommand.ExecuteAsync(null);
+        check(model.HasReview && model.SecurityWarning == "", "Undoing a choice that lowered security shows no warning: " + model.SecurityWarning);
+        model.CloseReviewCommand.Execute(null);
+
+        folder = Path.Combine(root, "pick-outside-off"); fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture;
+        Set(0); model = await Open(); Pick(model, control.Id, "On (1)"); await model.ReviewCommand.ExecuteAsync(null);
+        check(model.HasReview && model.SecurityWarning == "", "Turning a protection on shows no warning: " + model.SecurityWarning);
+        await Apply(model); await model.ReviewRestoreCommand.ExecuteAsync(null);
+        check(model.SecurityWarning == "Turns off User Account Control. Windows is less protected.", "Undoing a choice that raised security names what goes off again and offers no undo of its own: " + model.SecurityWarning);
+        App.Operations = kept;
     }
 }

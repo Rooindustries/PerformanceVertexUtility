@@ -373,12 +373,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         get
         {
-            var weakened = (_reviewedChoices ?? []).SelectMany(item => _all.Where(row => row.Id == item.SettingId && row.WouldChange(row.ChoiceId(item.OptionId)) && WindowsTweakPresentation.Weakens(row.Id, row.ChoiceId(item.OptionId)))).ToArray();
+            var weakened = _review is { } review ? _all.Where(row => WindowsTweakPresentation.Weakens(row.Definition, review.Plan)).ToArray() : [];
             if (weakened.Length == 0) return "";
             var names = WindowsTweakPresentation.Protections(weakened.Select(row => row.Id));
             return "Turns off " + (names.Length == 1 ? names[0] : string.Join(", ", names[..^1]) + " and " + names[^1]) + ". Windows is less protected"
                 + (weakened.Any(row => row.Id == WindowsTweakPresentation.HypervisorId) ? ", and Hyper-V, WSL 2, Windows Sandbox and Docker stop working" : "")
-                + ". Undo puts it all back" + (weakened.Any(row => row.NeedsRestart) ? " after a restart." : ".");
+                + (_restoringChoices ? "." : ". Undo puts it all back" + (weakened.Any(row => row.NeedsRestart) ? " after a restart." : "."));
         }
     }
     [RelayCommand]

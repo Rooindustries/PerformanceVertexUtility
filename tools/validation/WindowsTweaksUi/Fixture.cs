@@ -56,6 +56,9 @@ namespace RooIndustries.OptimizationSuite.Services
             var mitigations = new ControlAddress("mitigations", "system", "policy"); var launch = new ControlAddress("boot-configuration", "current", "hypervisorlaunchtype");
             data.Controls[mitigations.Key] = new(mitigations, "mitigations:fixture", "fixture-binding", MitigationControl.Snapshot(null, null, null), "Fixture mitigations");
             data.Controls[launch.Key] = new(launch, "boot-configuration:fixture", "fixture-binding", ControlValues.From(1), "Fixture boot configuration");
+            var updates = new ControlAddress("service", "wuauserv", "running"); var addresses = Catalog.Settings.Single(setting => setting.Id == "windows.baef2bd52b7956ed").Options[0].Controls![0].Address;
+            data.Controls[updates.Key] = new(updates, "service:wuauserv", "fixture-binding", ControlValues.From(true), "Fixture service");
+            data.Controls[addresses.Key] = new(addresses, "firewall-blocklist:fixture", "fixture-binding", ControlValues.From(new { enabled = false, addresses = Array.Empty<string>() }), "Fixture addresses");
             OperationFiles.Write(path, data); return this;
         }
         public TweakEngine EngineFor(TweakCatalog catalog) => new(catalog, new FaultingStore(Path.Combine(_root, "windows.json"), this));

@@ -77,6 +77,7 @@ public static class WindowsTweakPresentation
         ("windows.f621c6877f2af1d1", "choice-8a82bd73e2e93338", "the Windows hypervisor"),
         ("windows.0c2df5b4c9887da8", "choice-dc6b5cc8eae3dd25", "Spectre and Meltdown protections"),
         ("windows.6eec44b714e4d017", "choice-8dec51f655aab290", "Control Flow Guard"),
+        ("windows.dadbb9f2b31a9392", "choice-95a6ed84299d0109", "graphics memory isolation (IOMMU)"),
         ("windows.eebc9f3fde48834c", "choice-5a2b45fa154b0ead", "memory randomization"),
         ("windows.feed5b43081ccd87", "choice-469cfe8a8a4f4b3c", "wider memory randomization for 64-bit programs"),
         ("windows.ff7c1955e9c48cfa", "choice-96716c2fb599b6fc", "crash handler checks"),
@@ -101,8 +102,21 @@ public static class WindowsTweakPresentation
         ("windows.aebfce7259b9cf2b", "choice-ee9a883679cdfeb1", "automatic Windows updates"),
         ("windows.2a9bde13ddb649f3", "choice-ee9a883679cdfeb1", "automatic Windows updates"),
         ("windows.f310d2c0307c90b8", "choice-cab442980235b637", "monthly Windows updates until 2033"),
+        ("windows.b30781766994f66e", "choice-10bf53c358fa5c3d", "Windows updates until 2033"),
+        ("windows.72fcf05d8d3eb1d2", "choice-6b253977ea5987f3", "access to Windows Update"),
+        ("windows.65a494abd30751df", "choice-01c43a1bb3484ba2", "the Windows Update service"),
+        ("windows.baef2bd52b7956ed", "choice-d077b674552aa05a", "connections to the listed Windows Update addresses"),
+        ("windows.ca21070803421d26", "choice-95a6ed84299d0109", "the block on remote connections to this PC"),
     ];
     public static bool Weakens(string setting, string option) => Weaker.Any(item => item.Setting == setting && item.Option == option);
+    public static bool Weakens(TweakDefinition setting, TweakPlan plan) => setting.Options.Where(option => Weakens(setting.Id, option.Id)).Any(option =>
+        option.Changes.Any(change => plan.Changes.Any(planned => TweakRead.SameValue(TweakEngine.Desired(change), planned.After) && change.Address.Hive == planned.Before.Address.Hive && change.Address.View == planned.Before.Address.View
+            && string.Equals(change.Address.KeyPath, planned.Before.Address.KeyPath, StringComparison.OrdinalIgnoreCase) && string.Equals(change.Address.ValueName, planned.Before.Address.ValueName, StringComparison.OrdinalIgnoreCase)))
+        || (option.Controls ?? []).Any(control => plan.Controls?.Changes.Any(planned =>
+        {
+            var claim = new ControlClaim(setting.Id, option.Id, planned.Before, control.Value, control.Patch);
+            return planned.Before.Address == control.Address && !ControlComposition.Matches(claim, planned.Before.Value) && ControlComposition.Matches(claim, planned.After);
+        }) == true));
     public static string[] Protections(IEnumerable<string> settings)
     {
         var names = Weaker.Where(item => settings.Contains(item.Setting)).Select(item => item.Protection).Distinct().ToArray();
