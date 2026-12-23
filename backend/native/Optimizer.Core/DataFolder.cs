@@ -144,6 +144,8 @@ public static class DataFolder
         Registry.LocalMachine.DeleteSubKey(SuspendKey, false);
     });
 
+    internal static bool TimerWaiting(string root) => Load(PolicyRootSecurity.MarkerName(root)) is { Timer: true };
+
     internal static void ForgetTimer(string root)
     {
         var marker = PolicyRootSecurity.MarkerName(root);

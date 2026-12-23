@@ -1175,6 +1175,8 @@ static partial class DataFolderChecks
         var state = Path.Combine(H.Local, H.Name("resumestate"));
         var marker = PolicyRootSecurity.MarkerName(root);
         var started = typeof(TimerControl).GetProperty("WorkerStartedForTest", flags);
+        var local = typeof(BrandCompatibility).GetField("_local", flags)!;
+        var known = local.GetValue(null);
         var starts = 0;
         object? Record() => typeof(DataFolder).GetMethod("Load", flags)!.Invoke(null, [marker]);
         void Interrupt()
@@ -1206,7 +1208,12 @@ static partial class DataFolderChecks
             check(Record() is not null && starts == 1, "The helper starts the timer and keeps the record when that fails");
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", Path.Combine(operations, OperationsFolder.TimerFolder));
             var store = new WindowsControlStore();
-            store.Write(store.Read(new ControlAddress("timer", "system", "half-millisecond")), ControlValues.From(false));
+            var timer = new ControlAddress("timer", "system", "half-millisecond");
+            File.Delete(Path.Combine(state, "session.json"));
+            check(store.Read(timer).LostLease, "A timer that is waiting to start again still counts as owned, so undoing it writes the change");
+            local.SetValue(null, root);
+            store.Write(store.Read(timer), ControlValues.From(false));
+            check(Record() is null && starts == 1 && !store.Read(timer).LostLease, "Turning off a waiting timer works the first time and does not start it");
             DataFolder.ResumeInterrupted(root);
             check(Record() is null && starts == 1, "Turning the timer off clears the record, so the next start leaves the timer off");
         }
@@ -1215,6 +1222,7 @@ static partial class DataFolderChecks
         {
             var killed = new List<Exception>();
             Cleanup(resumeFailure, "timer resume check",
+                () => local.SetValue(null, known),
                 () => TimerControl.HostsWorker = true,
                 () => started?.SetValue(null, null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
