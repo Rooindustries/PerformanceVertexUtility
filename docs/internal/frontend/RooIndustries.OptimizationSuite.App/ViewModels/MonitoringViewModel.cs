@@ -198,19 +198,35 @@ public partial class MonitoringViewModel : PageViewModelBase
         try
         {
             var response = await App.Live.RestoreShaderCacheCleanupResultAsync(_lastShaderRollbackPath!);
-            if (response.Value is null || response.Error is not null)
+            if (response.Error is not null || !ShaderRestored(response.Value))
             {
                 StutterActionTitle = "Couldn't confirm undo";
-                StutterActionDetail = (response.Error ?? "Didn't get a result.") + " Your backup is still saved so you can try Undo again.";
+                StutterActionDetail = (response.Error ?? (response.Value is null ? "Didn't get a result." : "Windows didn't put the files back.")) + " Your backup is still saved so you can try Undo again.";
                 return;
             }
-            StutterActionTitle = "Shader cache undo checked";
-            StutterActionDetail = SummarizeStutterAction(response.Value, "Checked shader cache undo.");
+            _lastShaderRollbackPath = null;
+            ShaderRestoreAvailable = false;
+            StutterActionTitle = "Shader cache cleanup undone";
+            StutterActionDetail = "Your shader cache files are back.";
         }
         finally
         {
             StutterBusy = false;
         }
+    }
+
+    private static bool ShaderRestored(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            return ExtractString(root, "actionId") == "performance.stutterOptimization.restore"
+                && ExtractString(root, "status") == "success"
+                && ExtractInt(root, "summary", "restoredCount") > 0;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static string? ShaderRecovery(string? json)

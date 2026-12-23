@@ -1310,6 +1310,19 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         await monitoring.RestoreShaderCacheCommand.ExecuteAsync(null);
         Check(monitoring.ShaderRestoreAvailable && monitoring.StutterActionTitle == "Couldn't confirm undo",
             "A missing shader restore response preserves the current rollback without claiming completion");
+        string ShaderRestore(string status, int restored) => JsonSerializer.Serialize(new { actionId = "performance.stutterOptimization.restore", optimizationId = "shader-cache-cleanup", status, summary = new { restoredCount = restored, blockingGateCount = status == "success" ? 0 : 1 } });
+        App.Live.LastError = null;
+        App.Live.ShaderRestoreText = ShaderRestore("blocked", 0);
+        await monitoring.RestoreShaderCacheCommand.ExecuteAsync(null);
+        Check(monitoring.CanRestoreShaderCache && monitoring.StutterActionTitle == "Couldn't confirm undo",
+            "A blocked shader restore keeps Undo and doesn't claim completion");
+        App.Live.ShaderRestoreText = ShaderRestore("success", 1);
+        await monitoring.RestoreShaderCacheCommand.ExecuteAsync(null);
+        Check(!monitoring.ShaderRestoreAvailable && monitoring.StutterActionTitle == "Shader cache cleanup undone",
+            "Shader cache Undo goes away after it worked");
+        App.Live.ShaderText = JsonSerializer.Serialize(new { actionId = "performance.stutterOptimization.realExecutor", optimizationId = "shader-cache-cleanup", status = "success" });
+        await monitoring.PrepareShaderCacheCommand.ExecuteAsync(null);
+        Check(!monitoring.ShaderRestoreAvailable, "A later shader cache check doesn't bring a used Undo back");
     }
     finally { File.Delete(shaderRollback); File.Delete(shaderBackup); }
     }
