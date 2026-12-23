@@ -31,6 +31,7 @@ $ProgressPreference='SilentlyContinue'
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $schtasks=Join-Path $system 'schtasks.exe'
+$suspendKey='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
 $powershell=Join-Path $PSHOME 'powershell.exe'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
@@ -439,6 +440,50 @@ function Update-TimerStartup([string]$HostAction){
     }
 }
 
+$AppRoot=$AppRoot.TrimEnd('\')
+$hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
+
+function Get-Workers {
+    $script:WorkersKnown=$true
+    try {$all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction Stop)}
+    catch {$script:WorkersKnown=$false;Write-Log ('Windows could not list processes ('+$_.Exception.Message+')');return @()}
+    return @($all|Where-Object {
+        $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
+        $_.ExecutablePath -ieq $hostExe -and $parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -cin @('policy-run','--timer-worker')
+    })
+}
+
+function Get-TimerWorkers {
+    return @(Get-Workers|Where-Object {@(Get-GovernorArguments ([string]$_.CommandLine))[1] -ceq '--timer-worker'}|ForEach-Object {@{processId=$_.ProcessId;ownerSid=(Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid}})
+}
+
+function Get-TimerRecord {
+    $root=if($script:SetupCommonLoaded){Get-RooIndustriesLocalDataRoot}else{Join-Path $localAppData 'RooIndustriesOptimizationSuite'}
+    $marker=if($script:SetupCommonLoaded){Get-RooIndustriesDataRootMarkerName $root}else{(Get-Item -LiteralPath $root -Force).FullName.ToUpperInvariant()}
+    $text=(Get-ItemProperty -LiteralPath $suspendKey -ErrorAction SilentlyContinue).$marker
+    return @{root=$root;marker=$marker;saved=$(if($text){$text|ConvertFrom-Json}else{$null})}
+}
+
+function Save-TimerRecord($Workers){
+    try {
+        $ended=@($Workers|Where-Object {$_.ownerSid -eq $me -and -not (Get-Process -Id $_.processId -ErrorAction SilentlyContinue)})
+        if($ended.Count -eq 0){return}
+        $record=Get-TimerRecord
+        $json=@{tasks=@($record.saved.tasks|Where-Object {$_});timer=$true;operations=(Join-Path $record.root 'operations')}|ConvertTo-Json -Compress
+        if(-not (Test-Path -LiteralPath $suspendKey)){$null=New-Item -Path $suspendKey -Force}
+        $null=New-ItemProperty -LiteralPath $suspendKey -Name $record.marker -Value $json -PropertyType String -Force
+        Write-Log 'Stopped the timer; it starts again after setup'
+    } catch {Write-Log ('The timer stays off after setup: '+$_.Exception.Message)}
+}
+
+function Resume-Timer {
+    try {
+        if(-not (Get-TimerRecord).saved.timer){return}
+        Update-TimerStartup 'data-secure'
+        Write-Log $(if((Get-TimerRecord).saved.timer){'The timer could not start yet; the app starts it when it next opens'}else{'Started the timer again'})
+    } catch {Write-Log ('The timer could not start again: '+$_.Exception.Message)}
+}
+
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
 if($full){try {$visible=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue)} catch {$visible=$null}}
@@ -458,6 +503,9 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             Invoke-Schtasks /End /TN ($task.taskPath+$task.taskName)|Out-Null
             Write-Log ('Disabled and ended governor task '+$task.taskName+'; its apps keep the rule settings until they close or the governor starts again')
         }
+        $timers=@(Get-TimerWorkers)
+        foreach($timer in $timers){Stop-Process -Id $timer.processId -Force -ErrorAction SilentlyContinue;Wait-Process -Id $timer.processId -Timeout 10 -ErrorAction SilentlyContinue}
+        Save-TimerRecord $timers
         Write-Log ('Suspended '+$tasks.Count+' governor tasks')
     } elseif($Action -eq 'Resume'){
         $saved=@()
@@ -471,6 +519,7 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /ENABLE|Out-Null
             if($script:SchtasksExit -eq 0){Write-Log ('Enabled governor task '+$task.taskName+' again')}else{$failures++;Write-Log ('Could not enable governor task '+$task.taskName)}
         }
+        Resume-Timer
         Update-TimerStartup 'timer-refresh-installed'
         Write-Log ('Resumed '+$resumed+' governor tasks with '+$failures+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
@@ -490,8 +539,6 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
 }
 
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
-$AppRoot=$AppRoot.TrimEnd('\')
-$hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 
 function Save-Records($Records){
@@ -561,16 +608,6 @@ function New-AdminOnlyDirectory([string]$Path){
     return $Path
 }
 
-function Get-Workers {
-    $script:WorkersKnown=$true
-    try {$all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction Stop)}
-    catch {$script:WorkersKnown=$false;Write-Log ('Windows could not list processes ('+$_.Exception.Message+')');return @()}
-    return @($all|Where-Object {
-        $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
-        $_.ExecutablePath -ieq $hostExe -and $parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -ceq 'policy-run'
-    })
-}
-
 function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
     foreach($outcome in @(Stop-RooIndustriesProcesses $Targets $TimeoutMilliseconds)){
         [pscustomobject]@{result=$outcome.result;failure=$(if($outcome.exception){$outcome.exception}elseif($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code)})}
@@ -597,7 +634,7 @@ function Stop-Leftovers($Tasks){
                     $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
                     if($worker.CreationDate -and $process.Path -ieq $hostExe -and ($created-($created%10)) -eq $worker.CreationDate.ToUniversalTime().ToFileTimeUtc()){
                         $process.Kill()
-                        Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
+                        Write-Log ('Ended leftover helper process '+$worker.ProcessId+': '+$worker.CommandLine)
                     }
                 } finally {$process.Dispose()}
             } catch {}
@@ -606,7 +643,7 @@ function Stop-Leftovers($Tasks){
     else {
         for($index=0;$index -lt $workers.Count;$index++){
             $worker=$workers[$index];$attempt=$attempts[$index]
-            if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)}
+            if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover helper process '+$worker.ProcessId+': '+$worker.CommandLine)}
             elseif($attempt.result -ne 'Gone'){$failed+=$attempt}
         }
     }
@@ -723,7 +760,8 @@ switch($Action){
                 Stop-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -ErrorAction SilentlyContinue
             }
         }
-        Stop-Leftovers $tasks
+        $timers=@(Get-TimerWorkers)
+        try {Stop-Leftovers $tasks} finally {Save-TimerRecord $timers}
         Write-Log ('Suspended '+$records.Count+' governor tasks')
     }
     'Resume' {
@@ -778,6 +816,7 @@ switch($Action){
                 if($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null}
             }
         }
+        Resume-Timer
         Update-TimerStartup 'timer-refresh-installed'
         $total=$failures+$repairs
         Write-Log ('Resumed '+$records.Count+' governor tasks with '+$total+' failures')

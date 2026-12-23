@@ -223,11 +223,11 @@ try{
         }
     }
     Remove-Item -LiteralPath Function:\Test-Alive
-    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time','refused, then gone','no start time, then gone','refused, one error then gone','no start time, one error then gone'){
+    foreach($order in 'at kill','not confirmed','refused','no start time','gone, no start time','refused, then gone','no start time, then gone','refused, one error then gone','no start time, one error then gone','timer worker'){
         $governor=Start-Held $hostExe @('wait')
         $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$governor.Id)
         $start=if($order -like '*no start time*'){$null}else{$row.CreationDate}
-        $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run request');CreationDate=$start}
+        $script:workerRow=[pscustomobject]@{ProcessId=$governor.Id;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" '+$(if($order -eq 'timer worker'){'--timer-worker'}else{'policy-run'})+' request');CreationDate=$start}
         $found=Microsoft.PowerShell.Management\Get-Process -Id $governor.Id
         switch($order){
             'at kill' {$found=Add-EndAtKill $found;Set-StopHooks 0 $governor.Id 0}
@@ -245,7 +245,7 @@ try{
             Set-StopHooks 0 0 0
             if($null -ne $debug){[RooIndustriesProcessFixture]::RestoreDebug($debug);$debug=$null}
         }
-        $label='Setup ends leftover governors while Windows stops listing processes ('+$order+'): '+$thrown.Message
+        $label='Setup ends leftover helpers while Windows stops listing processes ('+$order+'): '+$thrown.Message
         switch($order){
             'not confirmed' {Expect (Win32 $thrown 1460) $label}
             'refused' {Expect ((Win32 $thrown 5) -and -not $governor.HasExited) $label}
@@ -254,6 +254,21 @@ try{
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
+    . (Read-Function 'Invoke-GovernorSetup.ps1' 'Get-TimerRecord','Save-TimerRecord','Resume-Timer')
+    $localAppData=$base;$me='S-1-5-21-1-1-1-1001';$dataRoot=Join-Path $base 'RooIndustriesOptimizationSuite'
+    $suspendKey='HKCU:\Software\RooIndustriesSetupTimer-'+[Guid]::NewGuid().ToString('N')
+    [void][IO.Directory]::CreateDirectory($dataRoot)
+    $script:started=@()
+    function Update-TimerStartup([string]$HostAction){$script:started+=$HostAction;Remove-ItemProperty -LiteralPath $suspendKey -Name (Get-TimerRecord).marker}
+    try {
+        Save-TimerRecord @(@{processId=$PID;ownerSid=$me},@{processId=0x7FFFFFFC;ownerSid='S-1-5-21-1-1-1-1002'})
+        Resume-Timer
+        Expect (-not (Test-Path -LiteralPath $suspendKey) -and $script:started.Count -eq 0) 'Setup starts no timer when its own is still running or another user''s was stopped'
+        Save-TimerRecord @(@{processId=0x7FFFFFFC;ownerSid=$me})
+        $saved=(Get-TimerRecord).saved
+        Resume-Timer
+        Expect ($saved.timer -and @($saved.tasks).Count -eq 0 -and $saved.operations -eq (Join-Path $dataRoot 'operations') -and ($script:started -join ',') -eq 'data-secure' -and -not (Get-TimerRecord).saved) 'Setup records the timer it stopped and starts it once'
+    } finally {Remove-Item -LiteralPath $suspendKey -Recurse -Force -ErrorAction SilentlyContinue}
     $stopType='RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]
     $timed=$stopType -and $stopType.GetField('SlowExitForTests') -and $stopType::SlowExitForTests -is [Collections.IDictionary]
     foreach($exits in @(@(3000,3000),@(25000,3000))){
