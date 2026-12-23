@@ -168,10 +168,11 @@ try{
     try{
         [IO.File]::WriteAllText($owned,'x')
         [void](Start-Process -FilePath $App -ArgumentList '--ownership-review',('"'+$owned+'"') -PassThru).WaitForExit(30000)
-        $asked=Test-Soon {(Get-Status) -eq 'Review file ownership' -and (Find-Back)} 60
+        if(Test-Soon {Find 'PrimaryButton'}){(Find 'PrimaryButton').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+        $owns=Test-Soon {(Get-Status) -eq 'Review file ownership' -and (Find-Back)} 60
         Click-Element (Get-Item 'Home')
         if(Wait-Preset){Click-Element $script:preset}
-        Check "Home's preset button replaces an open file ownership review" ($asked -and (Test-Soon {Test-PresetReview} 60))
+        Check "Home's preset button replaces an open file ownership review" ($owns -and (Test-Soon {Test-PresetReview} 60))
         Close-Review
     }finally{[IO.File]::Delete($owned)}
     foreach($name in $plain){
