@@ -24,6 +24,15 @@ each page. Neither applies a change. Both need a disposable test machine:
 ./tools/validation/AppSweepUi/Invoke-PagesUi.ps1 -App <path to the built .exe>
 ```
 
+`Test-RowAlignment.ps1` checks that the rows on Games and Undo share their
+columns. It starts and undoes a boost on its own test programs, so build the
+helper together with its session program first:
+
+```powershell
+./backend/scripts/Build-OptimizerHost.ps1
+./tools/validation/AppSweepUi/Test-RowAlignment.ps1 -App <path to the built .exe> -OutRoot <folder for results>
+```
+
 ## Interface
 
 - **Home:** opens the FPS preset for review, shows your hardware and any running game, and links to the next steps.
