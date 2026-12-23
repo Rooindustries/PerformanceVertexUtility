@@ -62,6 +62,7 @@
     <SolidColorBrush x:Key="RooIndustriesNavCtaBorderBrush" Color="#4D67E8F9" />
     <SolidColorBrush x:Key="RooIndustriesOnCtaBrush" Color="#000000" />
     <SolidColorBrush x:Key="RooIndustriesDisabledCtaBrush" Color="#28FFFFFF" />
+    <SolidColorBrush x:Key="RooIndustriesButtonHoverBrush" Color="#1A22D3EE" />
     <SolidColorBrush x:Key="RooIndustriesSecondaryButtonBrush" Color="#400F172A" />
 
     <SolidColorBrush x:Key="RiskSafeBrush" Color="#34D399" />

@@ -28,10 +28,11 @@
     <SolidColorBrush x:Key="RooIndustriesAccentStrongBrush" Color="{ThemeResource SystemColorHighlightColor}" />
     <SolidColorBrush x:Key="RooIndustriesOnAccentBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesNavCtaBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-    <SolidColorBrush x:Key="RooIndustriesNavCtaHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+    <SolidColorBrush x:Key="RooIndustriesNavCtaHoverBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesNavCtaBorderBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesOnCtaBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesDisabledCtaBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+    <SolidColorBrush x:Key="RooIndustriesButtonHoverBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesSecondaryButtonBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
     <SolidColorBrush x:Key="RiskSafeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
     <SolidColorBrush x:Key="RiskSafeSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />

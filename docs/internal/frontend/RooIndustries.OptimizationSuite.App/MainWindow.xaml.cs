@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(string navTag, string? ownershipPath = null)
     {
+        App.Theme.RefreshContrast();
         InitializeComponent();
         Title = "Performance Vertex Utility Beta";
         _pendingTag = navTag;

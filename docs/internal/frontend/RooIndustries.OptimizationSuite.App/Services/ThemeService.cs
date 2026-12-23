@@ -61,7 +61,9 @@ public sealed class ThemeService
 
     public void RefreshContrast()
     {
+        var before = HighContrast;
         HighContrast = new AccessibilitySettings().HighContrast;
+        if (!before && !HighContrast) return;
         Repaint(LiveTheme(), Options.First(o => o.Id == CurrentThemeId));
         ThemeChanged?.Invoke();
     }
@@ -182,6 +184,10 @@ public sealed class ThemeService
                 to.Opacity = from.Opacity;
                 return true;
             case (SolidColorBrush from, GradientBrush to):
+                to.Opacity = from.Opacity;
+                foreach (var stop in to.GradientStops) stop.Color = from.Color;
+                return true;
+            case (SolidColorBrush from, RadialGradientBrush to):
                 to.Opacity = from.Opacity;
                 foreach (var stop in to.GradientStops) stop.Color = from.Color;
                 return true;
