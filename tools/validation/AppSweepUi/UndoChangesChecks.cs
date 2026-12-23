@@ -393,7 +393,7 @@ static class UndoChangesChecks
             await page.RevalidateAsync();
             check(page.UndoStatus == "" && page.UndoDetail == "", "A later reload clears the last undo's result\n    got: " + page.UndoStatus);
 
-            var stop = App.Operations.GameStop;
+            var priorStop = App.Operations.GameStop;
             var sessions = App.Operations.GameSessions;
             App.Operations.GameSessions = [Session("away", "active", "applied", "applied", "applied", true)];
             App.Operations.GameStop = target =>
@@ -422,7 +422,7 @@ static class UndoChangesChecks
             away.Opened();
             await Reload();
             check(away.UndoStatus == "" && away.UndoDetail == "", "That result goes away after it has been shown once\n    got: " + away.UndoStatus);
-            App.Operations.GameStop = stop; App.Operations.GameSessions = sessions;
+            App.Operations.GameStop = priorStop; App.Operations.GameSessions = sessions;
 
             var context = SynchronizationContext.Current;
             var lookups = new List<bool>();
