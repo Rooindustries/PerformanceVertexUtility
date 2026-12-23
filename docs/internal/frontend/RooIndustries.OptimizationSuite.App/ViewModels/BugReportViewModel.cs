@@ -209,7 +209,7 @@ public partial class BugReportViewModel : ObservableObject
         {
             await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(path, select: true);
         }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             AppLog.Write("bug-report", error.ToString());
         }
