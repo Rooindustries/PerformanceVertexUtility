@@ -23,7 +23,7 @@ public static class GameSessionDisplay
 
     public static string Reason(string? error) => AppLog.Refusal(error) ?? (error is null || Raw.Any(mark => error.Contains(mark, StringComparison.Ordinal)) ? "" : error);
 
-    private static readonly string[] Raw = ["JSON", "Win32", "Exception", "0x", ":\\"];
+    private static readonly string[] Raw = ["JSON", "LineNumber:", "Win32", "Exception", "0x", ":\\"];
 
     public static bool Unresponsive(ProtectedSessionStatus status) => status.HostRunning == true && (status.Error is not null || status.State is { } state && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15));
 

@@ -484,6 +484,7 @@ static class GameSessionPresetChecks
                 (new(Session(Game(4300, reviewed)), false, "The worker exited; saved state requires recovery."), "The boost stopped unexpectedly"),
                 (new(Session(Game(4300, reviewed)), true, "The worker heartbeat is stale."), "The boost isn't responding"),
                 (new(null, null, "Expected depth to be zero at the end of the JSON payload. Path: $ | LineNumber: 0"), "The saved boost can't be read"),
+                (new(null, null, "Expected end of string, but instead reached end of data. Path: $.status | LineNumber: 3 | BytePositionInLine: 14."), "The saved boost can't be read"),
             })
             {
                 var broken = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-broken", worker));
