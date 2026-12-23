@@ -734,7 +734,7 @@ try {
             Close-App
             $after=Get-Contents @($folder,$removal)
             if($waited){Assert-Unchanged 'The cleanup journal' $before $after $waited}
-            if($script:status -cne 'Couldn''t restore this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
+            if($script:status -cne 'Couldn''t undo this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
             Assert-Unchanged 'The cleanup journal' $before $after
         } finally {
             try{Close-App}finally{
