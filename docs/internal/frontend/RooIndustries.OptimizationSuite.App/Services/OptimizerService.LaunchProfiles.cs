@@ -123,7 +123,7 @@ public sealed partial class OptimizerService
                 try
                 {
                     var result = session.Worker.HostRunning == true ? await StopGameSessionAsync(session.SessionRoot).ConfigureAwait(false) : await RecoverGameSessionAsync(session.SessionRoot).ConfigureAwait(false);
-                    if (!GameSessionDisplay.Restored(result)) problems.Add(GameSessionDisplay.Title(result) + ": " + session);
+                    if (!GameSessionDisplay.Restored(result)) problems.Add(result.LauncherOpen ? GameSessionDisplay.Reason(result) : GameSessionDisplay.Title(result) + ": " + session);
                 }
                 catch (Exception error) { AppLog.Write("games", error.Message); problems.Add(GameSessionDisplay.Reason(error.Message) is { Length: > 0 } reason ? reason : "Couldn't stop the boost: " + session); }
             }
@@ -219,14 +219,15 @@ public sealed partial class OptimizerService
         var session = Live(state.SessionRoot);
         if (session is not null && GameSessionDisplay.GameOpen(session)) return GameSessionDisplay.BoostOn;
         var running = Running(state.Launcher);
+        var reason = state.Status == "changed" ? state.Message : GameSessionDisplay.Reason(state.Message);
         return state.Status switch
         {
             "armed" when running && session is not null => "Ready. Start the game from " + launcher + " as usual.",
             "armed" when running => "Stopped until " + launcher + " opens again.",
-            "retrying" when running => "Not on yet. Trying again: " + state.Message,
-            "changed" when running => "Not turned on this time. " + state.Message + " Select " + GameSessionDisplay.TurnOff("") + ", then set the game up again.",
-            "failed" when running => "Not turned on this time. " + state.Message,
-            "changed" or "failed" => "Waiting for " + launcher + " to open. Last time they didn't turn on: " + state.Message,
+            "retrying" when running => string.IsNullOrEmpty(reason) ? "Not on yet. Trying again." : "Not on yet. Trying again: " + reason,
+            "changed" when running => "Not turned on this time. " + reason + " Select " + GameSessionDisplay.TurnOff("") + ", then set the game up again.",
+            "failed" when running => ("Not turned on this time. " + reason).TrimEnd(),
+            "changed" or "failed" => "Waiting for " + launcher + " to open. Last time they didn't turn on" + (string.IsNullOrEmpty(reason) ? "." : ": " + reason),
             _ => "Waiting for " + launcher + " to open.",
         };
     }
@@ -262,7 +263,7 @@ public sealed partial class OptimizerService
             if (!entry.Profile.Enabled || !Due(entry.State, launcher)) return false;
             var attempts = entry.State?.Launcher == launcher ? entry.State.Attempts + 1 : 1;
             try { SaveProfileState(root, await ArmProfileAsync(entry, launcher).ConfigureAwait(false)); }
-            catch (Exception error) { SaveProfileState(root, new(launcher, attempts < ProfileAttempts && error.Message != AppLog.FullLanguageRequired ? "retrying" : "failed", null, error.Message, attempts, DateTime.UtcNow)); }
+            catch (Exception error) { AppLog.Write("profiles", "Saved launch settings didn't turn on: " + error.Message); SaveProfileState(root, new(launcher, attempts < ProfileAttempts && error.Message != AppLog.FullLanguageRequired ? "retrying" : "failed", null, error.Message, attempts, DateTime.UtcNow)); }
             return true;
         }
     }
@@ -325,7 +326,7 @@ public sealed partial class OptimizerService
 
     private static ProtectedSessionStatus? Live(string? sessionRoot)
     {
-        try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot) is { HostRunning: true } status ? status : null; }
+        try { return sessionRoot is not null && new ProtectedSessions(_ => false).SavedStatus(sessionRoot) is { HostRunning: true } status ? status : null; }
         catch (Exception error) when (error is not OperationStillFinishingException) { return null; }
     }
 

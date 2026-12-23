@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using RooIndustries.OptimizationSuite.Models;
 using RooIndustries.Optimizer;
@@ -71,27 +72,36 @@ public sealed partial class OptimizerService
         return status;
     }
 
-    public Task<GameSessionEntry[]> ReadGameSessionsAsync() => Task.Run(ReadGameSessions);
+    public Task<GameSessionEntry[]> ReadGameSessionsAsync() => Task.Run(ReadGameSessionsCoreAsync);
 
-    private GameSessionEntry[] ReadGameSessions()
+    private async Task<GameSessionEntry[]> ReadGameSessionsCoreAsync()
     {
         if (!Directory.Exists(_storage)) return [];
         var sessions = new ProtectedSessions(_ => false);
-        return Directory.EnumerateDirectories(_storage, "game-session-*").OrderByDescending(Directory.GetLastWriteTimeUtc)
-            .Select(directory => Path.Combine(directory, "session")).Where(Directory.Exists).Select(root =>
-            {
-                ProtectedSessionStatus status;
-                try { status = sessions.Status(root); }
-                catch (Exception error) { status = new(null, null, error.Message); }
-                return new GameSessionEntry(root, Logged(root, status), ProfileOf(root));
-            }).ToArray();
+        var roots = Directory.EnumerateDirectories(_storage, "game-session-*").OrderByDescending(Directory.GetLastWriteTimeUtc)
+            .Select(directory => Path.Combine(directory, "session")).Where(Directory.Exists).ToArray();
+        using var slots = new SemaphoreSlim(4);
+        return await Task.WhenAll(roots.Select(async root =>
+        {
+            ProtectedSessionStatus status;
+            try { status = sessions.SavedStatus(root) ?? await LookUp(root).ConfigureAwait(false); }
+            catch (Exception error) { status = new(null, null, error.Message); }
+            return new GameSessionEntry(root, Logged(root, status), ProfileOf(root));
+        })).ConfigureAwait(false);
+
+        async Task<ProtectedSessionStatus> LookUp(string root)
+        {
+            await slots.WaitAsync().ConfigureAwait(false);
+            try { return await ReadGameSessionAsync(root).ConfigureAwait(false); }
+            finally { slots.Release(); }
+        }
     }
 
     public async Task<bool> RecoverStaleGameSessionsAsync()
     {
         var stale = await Task.Run(() => Directory.Exists(_storage) ? Directory.EnumerateDirectories(_storage, "game-session-*").Select(directory => Path.Combine(directory, "session")).Where(root =>
         {
-            try { return File.Exists(Path.Combine(root, "session.json")) && new ProtectedSessions(_ => false).Status(root) is { HostRunning: false, State: not null } status && !GameSessionDisplay.Restored(status) && !PolicyRootSecurity.SavedBeforeProtection(Path.Combine(root, "session.json")); }
+            try { return File.Exists(Path.Combine(root, "session.json")) && new ProtectedSessions(_ => false).SavedStatus(root) is { HostRunning: false, State: not null } status && !GameSessionDisplay.Restored(status) && !PolicyRootSecurity.SavedBeforeProtection(Path.Combine(root, "session.json")); }
             catch (Exception) { return false; }
         }).ToArray() : []).ConfigureAwait(false);
         foreach (var root in stale)
@@ -129,7 +139,7 @@ public sealed partial class OptimizerService
         if (result.Status != "completed" || operation.Worker is null || string.IsNullOrWhiteSpace(operation.SessionRoot) ||
             !string.Equals(Path.GetFullPath(operation.SessionRoot), Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Couldn't confirm the game session. Check Undo before trying again.");
-        return operation.Worker;
+        return Logged(sessionRoot, operation.Worker);
     }
 
     private void ValidateGameSessionRoot(string sessionRoot)

@@ -104,6 +104,28 @@ static class ProcessUndoChecks
             check(ReferenceEquals(page.SelectedProcess, chosen) && page.Controls.Single(row => row.Name == "cpuPriority").Selected.Value?.GetString() == "BelowNormal",
                 "The picked app and its picked settings stay after that | got: " + page.SelectedProcess?.Name);
             await Review("BelowNormal");
+            await page.ApplyCommand.ExecuteAsync(null);
+            var undone = App.Operations.ProcessPointer!;
+            await App.Operations.RestoreControlsAsync(undone);
+            App.Operations.ProcessPointer = undone;
+            using var reading = new ManualResetEventSlim();
+            using var answer = new ManualResetEventSlim();
+            App.Operations.JournalRead = () => { App.Operations.JournalRead = null; reading.Set(); answer.Wait(TimeSpan.FromSeconds(30)); };
+            var catching = page.CatchUpUndoAsync();
+            while (!reading.IsSet && !catching.IsCompleted) await Task.Delay(10);
+            App.Operations.JournalRead = null;
+            (string Status, string Detail) newest;
+            try
+            {
+                await page.RestoreCommand.ExecuteAsync(null);
+                newest = (page.Status, page.Detail);
+            }
+            finally { answer.Set(); }
+            await catching;
+            check(newest.Status == "Original settings restored." && (page.Status, page.Detail) == newest,
+                "An undo that finishes while the page catches up keeps its result | got: " + newest + " | " + (page.Status, page.Detail));
+            await page.CatchUpUndoAsync();
+            await Review("BelowNormal");
             page.RuleName = "Undo fixture";
             await page.SaveRuleCommand.ExecuteAsync(null);
             var saved = page.Status;

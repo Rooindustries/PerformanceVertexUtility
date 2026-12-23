@@ -515,6 +515,17 @@ static class GameSessionPresetChecks
                 check(restoredNow ? stoppedView.Status == GameSessionDisplay.Stopped && stoppedView.Detail == "" && !stoppedView.ShowHistory : stoppedView.Status == "Some settings weren't put back" && stoppedView.Detail == "" && stoppedView.CanStop,
                     (restoredNow ? "A session read back as restored doesn't show its earlier errors and leaves Previous sessions" : "A session with settings left to put back says so in plain words and keeps Stop and restore") + "\n    got: " + stoppedView.Status + " / " + stoppedView.Detail);
             }
+            var held = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-held", new ProtectedSessionStatus(Session(Game(4300, reviewed)), true, null)));
+            App.Operations.GameStop = target =>
+            {
+                var stopped = Ended(Game(4300, reviewed));
+                stopped.Status = "recoveryRequired"; stopped.JobStatus = "applied"; stopped.Errors.Add("The session job is unavailable; recovery cannot confirm its limits were cleared.");
+                App.Operations.GameSessions = [new(target, new ProtectedSessionStatus(stopped, false, "The boost stopped unexpectedly.") { LauncherOpen = true })];
+                return App.Operations.GameSessions[0].Worker;
+            };
+            await held.StopCommand.ExecuteAsync(null);
+            check(held.Status == "Some settings weren't put back" && held.Detail == "Close Launcher, then select Stop and restore." && held.CanStop,
+                "A stop refused because the launcher is still open says to close it first\n    got: " + held.Status + " / " + held.Detail);
             App.Operations.GameStop = null;
             foreach (var (worker, title) in new (ProtectedSessionStatus, string)[]
             {
@@ -522,6 +533,8 @@ static class GameSessionPresetChecks
                 (new(Session(Game(4300, reviewed)), true, "The worker heartbeat is stale."), "The boost isn't responding"),
                 (new(null, null, "Expected depth to be zero at the end of the JSON payload. Path: $ | LineNumber: 0"), "The saved boost can't be read"),
                 (new(null, null, "Expected end of string, but instead reached end of data. Path: $.status | LineNumber: 3 | BytePositionInLine: 14."), "The saved boost can't be read"),
+                (new(null, false, @"C:\Fixture is recorded for another Windows account (S-1-5-21-1), so this account cannot take its save lock."), "This boost was started from another Windows account"),
+                (new(null, null, "This operation belongs to another PC or Windows user."), "This boost was started from another PC or Windows account"),
             })
             {
                 var broken = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-broken", worker));
@@ -542,6 +555,22 @@ static class GameSessionPresetChecks
             var again = await refreshing.TryRefreshAsync();
             check(quick && refused.StartsWith("Couldn't refresh game sessions", StringComparison.Ordinal) && again && refreshing.Status == "" && refreshing.Detail == "",
                 "The games list refreshes without reading running apps, and a failed refresh message goes away after a good one\n    got: " + quick + " / " + refused + " / " + refreshing.Status);
+            App.Live.Inventory = null;
+            var emptyList = await Opened();
+            var quickEmpty = await emptyList.TryRefreshAsync();
+            App.Live.Inventory = apps;
+            check(quickEmpty && emptyList.Status == "", "The games list with no game picked refreshes without reading running apps\n    got: " + quickEmpty + " / " + emptyList.Status);
+            var loadingProfiles = new TaskCompletionSource();
+            App.Operations.GameSessions = [earlier];
+            App.Operations.LaunchProfilesGate = () => loadingProfiles.Task;
+            var early = new GameSessionViewModel();
+            var opening = early.InitializeAsync();
+            await early.NewSessionCommand.ExecuteAsync(null);
+            var earlyStep = early.Step;
+            App.Operations.LaunchProfilesGate = null;
+            loadingProfiles.SetResult();
+            await opening;
+            check(earlyStep == 1 && early.Step == 1 && early.SelectedSession is null, "Add a game picked while the list loads stays open\n    got: " + earlyStep + " / " + early.Step);
             var adding = await Opened(earlier);
             await adding.NewSessionCommand.ExecuteAsync(null);
             var step = adding.Step;

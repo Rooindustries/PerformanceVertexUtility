@@ -194,7 +194,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             case UndoKind.StopGame:
                 var session = await App.Operations.StopGameSessionAsync(row.Target!);
                 var text = SessionText(session);
-                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, GameSessionDisplay.Reason(session));
+                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, GameSessionDisplay.Reason(session, "Undo"));
             case UndoKind.PauseRules:
                 await App.Operations.PolicyWorkerAsync("Pause");
                 var paused = await App.Operations.ReadGovernorAsync();
@@ -286,7 +286,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     private static string SessionText(ProtectedSessionStatus status)
     {
         if (AppLog.Refusal(status.Error) is { } refusal) return refusal;
-        if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session" : status.Error is not null && GameSessionDisplay.Reason(status).Length == 0 ? GameSessionDisplay.Unreadable : CouldNotCheck;
+        if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session" : GameSessionDisplay.OtherOwner(status.Error) ?? (status.Error is not null && GameSessionDisplay.Reason(status).Length == 0 ? GameSessionDisplay.Unreadable : CouldNotCheck);
         if (status.HostRunning is null) return "Couldn't check this session";
         if (GameSessionDisplay.Restored(status)) return (GameSessionDisplay.LeftAsSet(state) ? "Some settings were left as another program set them" : PutBack)
             + (GameSessionDisplay.NeedsRestart(state) ? " · restart the game to clear its launch priorities" : "");

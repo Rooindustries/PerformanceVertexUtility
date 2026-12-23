@@ -289,7 +289,7 @@ public partial class GameSessionViewModel : ObservableObject
         await RefreshThrough(TryRefreshAsync);
         await RefreshProfilesAsync();
         await presets;
-        if (SelectedSession is null && Sessions.Count > 0 && Untouched)
+        if (SelectedSession is null && Step == 0 && Sessions.Count > 0 && Untouched)
         {
             SelectedSession = Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) ?? Sessions[0];
             if (!Active) Status = Detail = "";
@@ -593,7 +593,7 @@ public partial class GameSessionViewModel : ObservableObject
         if (keep)
         {
             try { App.Operations.RequireNoLaunchProfile(review.Plan); }
-            catch (Exception error) { Status = "Couldn't save these settings for next time."; Detail = error.Message; return; }
+            catch (Exception error) { Status = "Couldn't save these settings for next time."; Detail = Reason(error); return; }
         }
         Busy = true; _sessionRoot = review.SessionRoot;
         string? saved = null;
@@ -603,7 +603,7 @@ public partial class GameSessionViewModel : ObservableObject
             if (keep)
             {
                 try { await App.Operations.SaveLaunchProfileAsync(review); saved = "Saved for next time. These settings turn on automatically whenever " + Path.GetFileName(review.Plan.Launcher.ExecutablePath) + " opens, also after a restart."; }
-                catch (Exception error) { saved = "The session started, but its settings weren't saved for next time: " + error.Message; }
+                catch (Exception error) { saved = "The session started, but its settings weren't saved for next time" + (Reason(error) is { Length: > 0 } reason ? ": " + reason : "."); }
             }
         }
         catch (Exception error)

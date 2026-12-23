@@ -62,6 +62,7 @@ public sealed class ProtectedSessionState
 }
 public sealed record ProtectedSessionStatus(ProtectedSessionState? State, bool? HostRunning, string? Error)
 {
+    public bool LauncherOpen { get; init; }
     public bool Restored => HostRunning == false && Error is null && (State is null || ProtectedSessions.IsRestored(State));
 }
 public sealed record ProtectedSessionCommand(OperationOwner Owner, string OperationId, RunningProcess Host, string Action, AffinityState? Affinity);
@@ -89,8 +90,6 @@ public sealed class ProtectedSessions
     // is a start that ended early: Start or its worker stopped before saving anything, or an earlier version left it behind.
     private static ProtectedSessionStatus StartStatus(string root)
     {
-        if (!File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) ||
-            File.Exists(FailurePath(root)) || File.Exists(CancelPath(root))) return new(null, false, null);
         if (ScheduledTasks.Registered(StartTaskName(root)) is not false ||
             ScheduledTasks.Registered(BrandCompatibility.LegacyGameTaskPrefix + TaskSuffix(root)) is not false)
             return new(null, true, null);
@@ -222,12 +221,15 @@ public sealed class ProtectedSessions
             return "The launcher's I/O or memory defaults changed since you saved these settings.";
         return null;
     }
-    public ProtectedSessionStatus Status(string root)
+    public ProtectedSessionStatus Status(string root) => SavedStatus(root) ?? StartStatus(root);
+    public ProtectedSessionStatus? SavedStatus(string root)
     {
         var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root));
-        if (state is null) return StartStatus(root);
+        if (state is null) return !File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) ||
+            File.Exists(FailurePath(root)) || File.Exists(CancelPath(root)) ? new(null, false, null) : null;
         VerifyReviewedState(root, state);
-        try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The boost stopped unexpectedly." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The boost isn't responding." : null); }
+        try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The boost stopped unexpectedly." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The boost isn't responding." : null)
+            { LauncherOpen = !alive && state.Status == "recoveryRequired" && state.JobStatus is "attachIntent" or "applied" && Alive(state.Preview.Launcher) }; }
         catch (Exception error) { return new(state, null, error.Message); }
     }
     public void Command(string root, string action, AffinityState? affinity = null)

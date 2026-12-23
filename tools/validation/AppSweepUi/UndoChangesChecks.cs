@@ -238,6 +238,10 @@ static class UndoChangesChecks
                     await past.InitializeAsync();
                     check(past.HistoryRows.All(item => !item.Change.Contains("fixture earlier error", StringComparison.Ordinal)), name + " that ends as " + state + " keeps raw errors out of Past changes");
                 }
+                await Game(" while its launcher is open says to close it", _ => Session("game", "recoveryRequired", "restored", "applied", "restored", false).Worker with { Error = "The boost stopped unexpectedly.", LauncherOpen = true },
+                    "Game: Didn't finish undoing", "Close Game, then select Undo.");
+                await Game(" of another Windows account says so", _ => new(null, false, @"C:\Fixture is recorded for another Windows account (S-1-5-21-1), so this account cannot take its save lock."),
+                    "Game: This boost was started from another Windows account", "");
                 await Game(" that can't be checked says so", _ => Session("game", "stopped", "restored", "cleared", "restored", null).Worker, "Game: Couldn't check this session");
                 await Game(" that is refused says why", _ => throw new InvalidOperationException("fixture refusal"), "Couldn't undo Game", "fixture refusal");
             }

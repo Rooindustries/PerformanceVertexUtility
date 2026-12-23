@@ -454,7 +454,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         var status = (await Task.Run(() => ProcessControlEngine.ReadJournal(journal))).Status;
         if (outcome != _outcomes || status == _journalStatus || status is not ("restored" or "expired" or "needsReconciliation")) return;
         await ReadSavedChangeAsync();
-        if (RestoreAvailable) return;
+        if (outcome != _outcomes || RestoreAvailable) return;
         Invalidate();
         _outcomes++;
         (Status, Detail) = (SelectedProcess is not { } process ? "" : _snapshot is null ? NeedsRefresh : "Settings for " + process.Name, "");
