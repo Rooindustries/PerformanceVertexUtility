@@ -294,7 +294,8 @@ public sealed partial class MainWindow : Window
         foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).Append(Nav.SettingsItem).OfType<NavigationViewItem>())
         {
             var name = ReferenceEquals(item, Nav.SettingsItem) ? "settings" : NavIcons[(string)item.Tag];
-            item.Icon = new ImageIcon { Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem)) };
+            if (item.Icon is not ImageIcon icon) item.Icon = icon = new ImageIcon();
+            icon.Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem));
         }
     }
 

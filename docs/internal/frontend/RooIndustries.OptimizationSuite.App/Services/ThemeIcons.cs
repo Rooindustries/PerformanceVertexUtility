@@ -8,6 +8,7 @@ namespace RooIndustries.OptimizationSuite.Services;
 public static class ThemeIcons
 {
     private static readonly Dictionary<string, SvgImageSource> Shown = new();
+    private static readonly Dictionary<string, SvgImageSource> Grey = new();
 
     static ThemeIcons() => App.Theme.ThemeChanged += () =>
     {
@@ -20,7 +21,11 @@ public static class ThemeIcons
         return icon;
     }
 
-    public static ImageSource Idle(string name) => new SvgImageSource(new Uri("ms-appx:///Assets/Icons/Idle/" + name + ".svg"));
+    public static ImageSource Idle(string name)
+    {
+        if (!Grey.TryGetValue(name, out var icon)) Grey[name] = icon = new SvgImageSource(new Uri("ms-appx:///Assets/Icons/Idle/" + name + ".svg"));
+        return icon;
+    }
 
     public static ImageSource For(string name, bool selected) => selected ? Accent(name) : Idle(name);
 
