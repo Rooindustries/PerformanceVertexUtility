@@ -127,7 +127,7 @@ static class ToolLauncherChecks
             var process = ((Task<System.Diagnostics.Process?>)clicks[0]).Result!;
             if (!process.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The clicked tool fixture did not exit.");
             Thread.Sleep(120);
-            try { if (process.HasExited) usable++; } catch (InvalidOperationException) { }
+            if (process.HasExited) usable++;
         }
         var lines = File.ReadAllLines(calls);
         check(lines.Length == rounds && lines.Distinct().Count() == rounds, "Six clicks while a start is held open the tool once, in each of " + rounds + " rounds");
