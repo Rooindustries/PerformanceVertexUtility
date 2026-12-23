@@ -155,7 +155,7 @@ function Test-Pages([int]$Width){
     Assert-True "Apps at $Width offer Review before Remove" ((Find 'RemovalPreview') -and -not (Find 'RemovalApply'))
     $row=(Find-Kind $list $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
     $row.AddToSelection();Wait-For {(Find 'RemovalSelection') -and (Find 'RemovalSelection').Current.Name -eq '1 selected'} 'the picked app'|Out-Null
-    $apart=try{Wait-For {$review=Get-Box (Find 'RemovalReviewScroller');$review -and (Get-Box (Find 'RemovalApps')).Right -lt $review.Left} 'the review beside the apps' 10}catch{$false}
+    $apart=try{Wait-For {$review=Get-Box (Find 'RemovalReviewScroller');$rights=@(Get-Boxes (Find-Kind (Find 'RemovalApps') $CT::ListItem)|ForEach-Object Right);$review -and $rights.Count -and ($rights|Measure-Object -Maximum).Maximum -lt $review.Left} 'the review beside the apps' 10}catch{$false}
     Assert-True "Apps at $Width make room for the review once one is picked" $apart
     $row.RemoveFromSelection()
     Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
