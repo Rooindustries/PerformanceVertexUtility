@@ -18,7 +18,7 @@ internal static class NativeFiles
     private const uint ReadData = 0x1, ReadAttributes = 0x80, WriteAttributes = 0x100, Delete = 0x10000, ReadControl = 0x20000, Synchronize = 0x100000, GenericRead = 0x80000000, GenericWrite = 0x40000000;
     private const uint ShareAll = 0x7, CreateNew = 1, OpenExisting = 3;
     private const int FileExists = 80;
-    private const int DeletePending = unchecked((int)0xC0000056);
+    private const int DeletePending = unchecked((int)0xC0000056), AccessDenied = unchecked((int)0x80070005);
     private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, NoRecallAnonymous = 0x00100000;
     public const FileAttributes Placeholder = (FileAttributes)(0x1000 | 0x40000 | 0x400000);
     public const FileAttributes Preserved = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed | FileAttributes.Archive;
@@ -291,21 +291,34 @@ internal static class NativeFiles
 
     public static FileStream OpenLock(string path)
     {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return TryOpenLock(path); }
+            catch (Exception error) when (error.HResult == AccessDenied)
+            {
+                if (attempt >= 40)
+                {
+                    if (Probe(path) == Presence.DeletePending) throw Fail(32, path);
+                    throw;
+                }
+            }
+            Thread.Sleep(25);
+        }
+    }
+
+    private static FileStream TryOpenLock(string path)
+    {
         using var publication = new RooIndustries.Storage.Publication(path);
         using var directory = OpenDirectory(Path.GetDirectoryName(path)!);
         var directoryInfo = Info(directory);
         if (directoryInfo.IsLink || !directoryInfo.IsDirectory) throw new UnauthorizedAccessException("The folder for " + Path.GetFileName(path) + " is a link, so it is not trusted.");
         var directoryFinal = FinalPath(directory);
-        SafeFileHandle handle;
-        for (var attempt = 0; ; attempt++)
+        var handle = CreateFile(Extended(path), GenericRead | 0x40000000 | Delete, 0, IntPtr.Zero, 4, OpenReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid)
         {
-            handle = CreateFile(Extended(path), GenericRead | 0x40000000 | Delete, 0, IntPtr.Zero, 4, OpenReparsePoint, IntPtr.Zero);
-            if (!handle.IsInvalid) break;
-            var status = RtlGetLastNtStatus();
             var error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            if (error != 5 || attempt >= 40) throw Fail(error == 5 && status == DeletePending ? 32 : error, path);
-            Thread.Sleep(25);
+            throw Fail(error, path);
         }
         try
         {

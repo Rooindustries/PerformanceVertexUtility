@@ -83,11 +83,13 @@ static class OperationFileChecks
                 var busy = LockFailure(lockPath);
                 check(busy is IOException { HResult: unchecked((int)0x80070020) } && clock.ElapsedMilliseconds < 1000, "A lock another operation holds still refuses at once");
             }
-            var deleting = Path.Combine(root, "deleting");
-            var share = FileShare.ReadWrite | FileShare.Delete;
-            using (var holder = new FileStream(deleting + ".lock", FileMode.Create, FileAccess.ReadWrite, share, 4096, FileOptions.DeleteOnClose))
-            using (var watcher = new FileStream(deleting + ".lock", FileMode.Open, FileAccess.Read, share))
+            var rules = Path.Combine(root, "data", "process-rules");
+            new ProcessPolicyStore(rules).Secure();
+            foreach (var (deleting, place) in new[] { (Path.Combine(root, "deleting"), "a plain folder"), (Path.Combine(rules, "deleting"), "the saved rules folder") })
             {
+                var share = FileShare.ReadWrite | FileShare.Delete;
+                using var holder = new FileStream(deleting + ".lock", FileMode.Create, FileAccess.ReadWrite, share, 4096, FileOptions.DeleteOnClose);
+                using var watcher = new FileStream(deleting + ".lock", FileMode.Open, FileAccess.Read, share);
                 holder.Dispose();
                 var (_, seen) = DataRootHarness.Child(["--child-deleting-lock", "probe", deleting]);
                 using var child = DataRootHarness.Job(["--child-deleting-lock", "lock", deleting]);
@@ -96,11 +98,15 @@ static class OperationFileChecks
                 watcher.Dispose();
                 child.Finish(RooIndustriesJobChild.ChildDeadline, "The lock on a file being deleted");
                 var outcome = child.Output.Trim().Split('\n')[^1];
-                check(outcome == "acquired", "A lock whose file is still being deleted waits for the deletion, got " + outcome);
-                check(seen == nameof(NativeFiles.Presence.DeletePending), "The first look a program takes at a file being deleted sees that, got " + seen);
+                check(outcome == "acquired", "A lock in " + place + " whose file is still being deleted waits for the deletion, got " + outcome);
+                check(seen == nameof(NativeFiles.Presence.DeletePending), "The first look a program takes at a file being deleted in " + place + " sees that, got " + seen);
             }
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            DataRootHarness.Forget(Path.Combine(root, "data", "process-rules"), Path.Combine(root, "data"));
+        }
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
     }
     public static void Child(string what, string path)
