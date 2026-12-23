@@ -160,7 +160,7 @@ try{
         $boxes=@($rows|ForEach-Object {Get-Box $_})
         Check-Edge "$at Home's title, button, facts and rows share the left edge" (@($title.Left,(Get-Box (Find 'HomePreset')).Left,$processor.Left,$next.Left)+$boxes.Left)
         Check-Edge "$at Home's Refresh and rows end 32 px from the window edge" (@((Get-Box (Find 'DashboardRefresh')).Right,($script:right-32))+$boxes.Right)
-        $texts=@($rows|ForEach-Object {,@(Find-Kind $_ $CT::Text|ForEach-Object {Get-Box $_})})
+        $texts=@($rows|ForEach-Object {$_.SetFocus();Start-Sleep -Milliseconds 200;,@(Find-Kind $_ $CT::Text|ForEach-Object {Get-Box $_})})
         Check-Edge "$at row titles line up" @($texts|ForEach-Object {$_[0].Left})
         Check-Edge "$at row states line up" @($texts|ForEach-Object {$_[1].Left})
         foreach($group in $groups.Keys){
