@@ -56,8 +56,8 @@ static class ProcessIdentityChecks
         HeldClosing(check);
         FreeClosing(check);
         Refusing(check);
-        Unowned(check);
 #if GOVERNOR_TEST_HOOKS
+        Unowned(check);
         Claimed(check);
         Unlisted(check);
 #endif
@@ -153,26 +153,27 @@ static class ProcessIdentityChecks
         }
     }
 
+#if GOVERNOR_TEST_HOOKS
     static void Unowned(Action<bool, string> check)
     {
         using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 300 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
-        var job = CreateJobObject(IntPtr.Zero, null);
+        var refused = new System.ComponentModel.Win32Exception(5);
+        Exception? raised = null;
+        ProcessJob.Owning = () => throw refused;
         try
         {
-            var handleLimit = 1u;
-            if (job == IntPtr.Zero || !SetInformationJobObject(job, 4, ref handleLimit, sizeof(uint)) || !AssignProcessToJobObject(job, probe.Handle))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            var owned = Attempt(() => { using var read = ProcessJob.OwnRead(probe); return "owned"; });
-            check(owned.StartsWith("AssignProcessToJobObject failed", StringComparison.Ordinal) && probe.HasExited, "A read that can't be tied to the app is ended before the error is reported (got " + owned + ")");
+            try { using var read = ProcessJob.OwnRead(probe); }
+            catch (Exception error) { raised = error; }
+            var ended = probe.HasExited;
+            check(ReferenceEquals(raised, refused) && ended, "A read that can't be tied to the app is ended before the error is reported (got " + (raised?.Message ?? "no error") + ", " + (ended ? "ended" : "still running") + ")");
         }
         finally
         {
+            ProcessJob.Owning = null;
             probe.Kill();
-            if (job != IntPtr.Zero) CloseHandle(job);
         }
     }
 
-#if GOVERNOR_TEST_HOOKS
     static void Unlisted(Action<bool, string> check)
     {
         var listed = ProcessSnapshot.Take().Values.First(process => process.ImageName.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));
@@ -250,9 +251,6 @@ static class ProcessIdentityChecks
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref uint value, uint size);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool WaitForDebugEvent(byte[] debug, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
 }

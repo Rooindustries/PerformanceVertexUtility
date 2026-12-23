@@ -1202,12 +1202,13 @@ try {
         try{
             Set-LanguageMode 'FullLanguage'
             $open=$true
+            $why='it was never seen'
             $deadline=[DateTime]::UtcNow.AddSeconds(240)
             while(-not $read){
-                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held. '+(Get-Screen))}
+                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held: '+$why+'. '+(Get-Screen))}
                 if($open){Open-App 'uninstall'}
                 $found=Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,[DateTime]::MinValue)}|Select-Object -First 1
-                try{if($found -and [RooIndustriesChildEnvironment]::NtSuspendProcess($found.Handle) -eq 0 -and -not $found.HasExited){$read=$found}}catch{}
+                try{if($found){$paused=[RooIndustriesChildEnvironment]::NtSuspendProcess($found.Handle);$why='pausing returned '+$paused+', ended: '+$found.HasExited;if($paused -eq 0 -and -not $found.HasExited){$read=$found}}}catch{$why=$_.Exception.Message}
                 $open=$found -and -not $read
                 Start-Sleep -Milliseconds 20
             }
