@@ -36,11 +36,8 @@ public static class DataFolderGate
 
     private static string Protected(BackendLocator locator)
     {
-        if (!DataFolder.ResumePending)
-        {
-            try { return DataFolder.Require(); }
-            catch (UnauthorizedAccessException) { }
-        }
+        try { if (!DataFolder.ResumePending) return DataFolder.Require(); }
+        catch (UnauthorizedAccessException) { }
         using var preparing = new PreparingWindow(TimeSpan.FromSeconds(1));
         try { Task.Run(() => new OptimizerService(locator).SecureDataFolderAsync(preparing.Report)).GetAwaiter().GetResult(); }
         catch (Exception error) when (DataFolder.Secured(DataFolder.Root))
