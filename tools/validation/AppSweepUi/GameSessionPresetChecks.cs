@@ -306,6 +306,14 @@ static class GameSessionPresetChecks
             var running = new GameSessionViewModel();
             await running.InitializeAsync();
             check(running.Active && !running.ShowList && running.ShowProfiles && running.Profiles.Count == 1, "Saved launch settings keep their section and button while a boost is on");
+            check(running.Profiles[0] is { Status: "Boost is on", StopText: "Turn off and stop boost" } on && on.StopName == "Turn off and stop boost " + on.Title,
+                "While the boosted game is open, its saved settings row says the boost is on and its button says it stops the boost too");
+            state.Games[0].Exited = true;
+            await running.RefreshProfilesAsync();
+            check(running.Profiles[0] is { Status: "Waiting for launcher.exe to open.", StopText: "Stop and restore" } off && off.StopName == "Stop and restore " + off.Title,
+                "Once the boosted game closes, the saved settings row and its button go back to their old text");
+            state.Games[0].Exited = false;
+            await running.RefreshProfilesAsync();
             App.Operations.ProfileTurnOff = _ =>
             {
                 var closed = Session();

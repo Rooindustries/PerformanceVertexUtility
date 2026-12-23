@@ -68,7 +68,8 @@ public sealed record GameRow(string Name, string Launcher, bool First, GameSessi
 public sealed record GameReviewRow(string Label, string Value);
 public sealed record LaunchProfileRow(string Root, string Title, string Status)
 {
-    public string StopName => "Stop and restore " + Title;
+    public string StopText => Status == GameSessionDisplay.BoostOn ? "Turn off and stop boost" : "Stop and restore";
+    public string StopName => StopText + " " + Title;
 }
 
 public partial class GameSessionViewModel : ObservableObject

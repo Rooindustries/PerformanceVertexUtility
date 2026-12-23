@@ -367,7 +367,10 @@ static class LaunchProfileChecks
                 Check(File.ReadAllBytes(Path.Combine(saved.Root, "reviewed-preview.json")).SequenceEqual(File.ReadAllBytes(review.PreviewPath)) && choice.Matches(saved.Saved.Controls),
                     choice.Name + " Save for next time keeps the exact reviewed bytes and values");
                 game = await Applied(app, (await app.ReadGameSessionsAsync()).Single(entry => entry.SessionRoot == review.SessionRoot), first, "Save");
+                async Task<string> Row() => OptimizerService.DescribeLaunchProfile((await app.ReadLaunchProfilesAsync()).Single());
+                Check(await Row() == GameSessionDisplay.BoostOn, choice.Name + " saved settings row says the boost is on while the game runs");
                 EndGame(game);
+                await Until(async () => (await Row()).StartsWith("Ready", StringComparison.Ordinal), "The saved settings row did not go back to Ready after the game closed.");
                 await CloseLauncher(first);
                 await Until(async () => await Restored(review.SessionRoot), "Closing the launcher did not restore the preset session.");
                 Check(NoLaunchPolicy(), choice.Name + " closing the launcher removes its game launch policy");

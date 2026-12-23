@@ -216,10 +216,12 @@ public sealed partial class OptimizerService
         var state = entry.State;
         if (!entry.Profile.Enabled) return "Turned off, but a session still needs undoing. Pick it under Previous sessions and select Recover settings.";
         if (state is null) return "Waiting for " + launcher + " to open.";
+        var session = Live(state.SessionRoot);
+        if (session is not null && GameSessionDisplay.GameOpen(session)) return GameSessionDisplay.BoostOn;
         var running = Running(state.Launcher);
         return state.Status switch
         {
-            "armed" when running && Live(state.SessionRoot) => "Ready. Start the game from " + launcher + " as usual.",
+            "armed" when running && session is not null => "Ready. Start the game from " + launcher + " as usual.",
             "armed" when running => "Stopped until " + launcher + " opens again.",
             "retrying" when running => "Not on yet. Trying again: " + state.Message,
             "changed" when running => "Not turned on this time. " + state.Message + " Select Stop and restore, then set the game up again.",
@@ -321,10 +323,10 @@ public sealed partial class OptimizerService
         return found;
     }
 
-    private static bool Live(string? sessionRoot)
+    private static ProtectedSessionStatus? Live(string? sessionRoot)
     {
-        try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot).HostRunning == true; }
-        catch (Exception error) when (error is not OperationStillFinishingException) { return false; }
+        try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot) is { HostRunning: true } status ? status : null; }
+        catch (Exception error) when (error is not OperationStillFinishingException) { return null; }
     }
 
     private static bool Running(RunningProcess identity)

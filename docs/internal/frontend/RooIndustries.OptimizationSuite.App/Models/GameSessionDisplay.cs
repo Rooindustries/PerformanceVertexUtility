@@ -8,7 +8,11 @@ public static class GameSessionDisplay
 {
     public const string AutomaticSection = "Turns on when the launcher opens";
 
+    public const string BoostOn = "Boost is on";
+
     public static bool Restored(ProtectedSessionStatus status) => status.Restored;
+
+    public static bool GameOpen(ProtectedSessionStatus status) => status.HostRunning == true && status.State?.Games.Any(game => !game.Exited) == true;
 
     public static bool CoresMatch(ProtectedSessionStatus status, string mask)
     {

@@ -133,7 +133,9 @@
                                     <views:RowPanel>
                                         <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AutomationId="GameRowTitle" />
                                         <TextBlock Text="{x:Bind Status}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionProfileStatus" />
-                                        <Button Content="Stop and restore" HorizontalAlignment="Stretch" Click="TurnOff_Click" AutomationProperties.Name="{x:Bind StopName}" AutomationProperties.AutomationId="GameSessionProfileOff" />
+                                        <Button HorizontalAlignment="Stretch" Click="TurnOff_Click" AutomationProperties.Name="{x:Bind StopName}" AutomationProperties.AutomationId="GameSessionProfileOff">
+                                            <TextBlock Text="{x:Bind StopText}" TextWrapping="Wrap" TextAlignment="Center" />
+                                        </Button>
                                     </views:RowPanel>
                                 </Border>
                             </DataTemplate>
