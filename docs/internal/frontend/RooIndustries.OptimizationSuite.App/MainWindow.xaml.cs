@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private string? _ownershipPath;
     private string _currentTag;
     private bool _syncing;
+    private NavigationViewItem? _pointedItem;
     private readonly HashSet<Page> _pages = new();
     private readonly HashSet<Page> _stalePages = new();
     private bool _closeWhenIdle;
@@ -342,9 +343,24 @@ public sealed partial class MainWindow : Window
         foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).Append(Nav.SettingsItem).OfType<NavigationViewItem>())
         {
             var name = ReferenceEquals(item, Nav.SettingsItem) ? "settings" : NavIcons[(string)item.Tag];
-            if (item.Icon is not ImageIcon icon) item.Icon = icon = new ImageIcon();
-            icon.Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem));
+            if (item.Icon is not ImageIcon icon)
+            {
+                item.Icon = icon = new ImageIcon();
+                item.PointerEntered += (_, _) => PointAt(item, true);
+                item.PointerMoved += (_, _) => PointAt(item, true);
+                item.PointerExited += (_, _) => PointAt(item, false);
+                item.PointerCanceled += (_, _) => PointAt(item, false);
+                item.PointerCaptureLost += (_, _) => PointAt(item, false);
+            }
+            icon.Source = ThemeIcons.ForRow(name, ReferenceEquals(item, Nav.SelectedItem), ReferenceEquals(item, _pointedItem));
         }
+    }
+
+    private void PointAt(NavigationViewItem item, bool over)
+    {
+        if (over == ReferenceEquals(item, _pointedItem)) return;
+        _pointedItem = over ? item : null;
+        ShowNavIcons();
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)

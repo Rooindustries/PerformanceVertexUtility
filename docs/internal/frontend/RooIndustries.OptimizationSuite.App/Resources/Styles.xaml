@@ -136,6 +136,8 @@
             <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="RooIndustriesDisabledCtaBrush" />
             <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="RooIndustriesButtonHoverBrush" />
             <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="RooIndustriesNavCtaHoverBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="RooIndustriesOnCtaBrush" />
             <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceElevatedBrush" />
             <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <SolidColorBrush x:Key="InfoBarWarningSeverityIconBackground" Color="{ThemeResource SystemColorWindowTextColor}" />
@@ -181,6 +183,7 @@
     </Style>
 
     <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="HighContrastAdjustment" Value="None" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="MinHeight" Value="36" />
         <Setter Property="Padding" Value="16,7" />
@@ -208,6 +211,10 @@
     <Style TargetType="SelectorBarItem">
         <Setter Property="Padding" Value="0,10,0,7" />
         <Setter Property="Margin" Value="0,0,24,0" />
+    </Style>
+
+    <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+        <Setter Property="HighContrastAdjustment" Value="None" />
     </Style>
 
     <Style TargetType="NavigationViewItem">

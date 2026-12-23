@@ -25,6 +25,8 @@ public static class ThemeIcons
 
     public static ImageSource For(string name, bool selected) => Issue(name, selected ? Role.Selected : Role.Idle);
 
+    public static ImageSource ForRow(string name, bool selected, bool pointerOver) => For(name, selected || pointerOver && App.Theme.HighContrast);
+
     private static ImageSource Issue(string name, Role role)
     {
         if (!Issued.TryGetValue((name, role), out var icon)) Draw(Issued[(name, role)] = icon = new SvgImageSource(), name, role);
@@ -34,7 +36,7 @@ public static class ThemeIcons
     private static void Draw(SvgImageSource icon, string name, Role role)
     {
         icon.UriSource = null;
-        if (App.Theme.HighContrast) _ = DrawAsync(icon, name, (Color)Application.Current.Resources[role == Role.Selected ? "SystemColorHighlightTextColor" : "SystemColorWindowTextColor"]);
+        if (App.Theme.HighContrast) _ = DrawAsync(icon, name, (Color)Application.Current.Resources[role switch { Role.Selected => "SystemColorHighlightTextColor", Role.Idle => "SystemColorButtonTextColor", _ => "SystemColorWindowTextColor" }]);
         else icon.UriSource = new Uri("ms-appx:///Assets/Icons/" + (role == Role.Idle ? "Idle/" : App.Theme.CurrentThemeId == ThemeService.RooIndustriesBlue.Id ? "Blue/" : "") + name + ".svg");
     }
 

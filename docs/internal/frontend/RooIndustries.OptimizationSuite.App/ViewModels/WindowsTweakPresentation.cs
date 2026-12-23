@@ -15,6 +15,7 @@ public partial class TweakSection : ObservableObject
     public string Name { get; }
     public string Icon => "tweak-" + Id;
     [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private bool _isPointerOver;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Selection))]
     [NotifyPropertyChangedFor(nameof(SelectionAccessibleName))]

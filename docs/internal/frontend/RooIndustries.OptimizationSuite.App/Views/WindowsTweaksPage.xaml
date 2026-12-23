@@ -84,8 +84,8 @@
             </Grid></Border>
         </DataTemplate>
         <DataTemplate x:Key="SectionTemplate" x:DataType="vm:TweakSection">
-            <Grid Padding="10,8" ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Image Source="{x:Bind services:ThemeIcons.For(Icon, IsSelected), Mode=OneWay}" Width="18" Height="18" AutomationProperties.AccessibilityView="Raw"/>
+            <Grid Margin="-4,0" Padding="14,8" Background="Transparent" ColumnSpacing="10" PointerEntered="Section_PointerEntered" PointerExited="Section_PointerExited" PointerCanceled="Section_PointerExited"><Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Image Source="{x:Bind services:ThemeIcons.ForRow(Icon, IsSelected, IsPointerOver), Mode=OneWay}" Width="18" Height="18" AutomationProperties.AccessibilityView="Raw"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="2" Text="{x:Bind Selection, Mode=OneWay}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" Style="{ThemeResource RowAccentTextStyle}" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind Selection, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
             </Grid>
