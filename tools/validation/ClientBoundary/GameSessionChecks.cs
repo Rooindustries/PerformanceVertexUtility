@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -97,6 +98,7 @@ static class GameSessionChecks
         File.Copy(gamePath, launcherPath, false);
         Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", repo);
         var service = new OptimizerService(new BackendLocator(), Path.Combine(root, "operations"));
+        OptimizerService? reopened = null;
         Process? launcher = null, game = null;
         GameSessionReview? review = null;
         Exception? failure = null;
@@ -123,7 +125,7 @@ static class GameSessionChecks
             var armed = await service.StartGameSessionAsync(review);
             Check(armed.State?.Preview.OperationId == review.Plan.OperationId && GameSessionDisplay.Title(armed).StartsWith("Ready"), "Client arms the exact reviewed session through its scheduled worker");
             using (var key = Registry.LocalMachine.OpenSubKey(registryPath)) Check(key is null, "GPU and affinity integration creates no registry policy");
-            var reopened = new OptimizerService(new BackendLocator(), Path.Combine(root, "operations"));
+            reopened = new OptimizerService(new BackendLocator(), Path.Combine(root, "operations"));
             var history = await reopened.ReadGameSessionsAsync();
             Check(history.Length == 1 && history[0].SessionRoot == review.SessionRoot && history[0].Worker.HostRunning == true, "A new app client rediscovers the running session");
             var gameRoot = Path.Combine(root, "game"); Directory.CreateDirectory(gameRoot);
@@ -240,6 +242,8 @@ static class GameSessionChecks
                         }
                     }
                     catch (Exception error) { throw new InvalidOperationException("The fixture folder " + root + " was kept: " + error.Message, error); }
+                    foreach (var client in new[] { service, reopened }.OfType<OptimizerService>())
+                        (typeof(OptimizerService).GetField("_storageLease", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client) as IDisposable)?.Dispose();
                     if (!keepRoot) Directory.Delete(root, true);
                 }
                 catch (Exception error) when (cleanupError is not null) { throw new AggregateException(cleanupError, error); }
