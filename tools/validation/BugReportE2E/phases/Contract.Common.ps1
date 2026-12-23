@@ -52,7 +52,7 @@ function Get-RooIndustriesSceneCase([string]$Name){
   'online-offline' {return @{Suffix=' | offline';Calls=2;Status="Couldn't send the report. Check your internet connection and try again, or save the report to a file and send it yourself."}}
   'online-failed' {return @{Suffix=' | rejected';Calls=3;Status="The report couldn't be delivered. Try again later, or save the report to a file and send it yourself."}}
   'online-fallback-saved' {return @{Suffix=' | rejected';Calls=3;Status=''}}
-  'online-sent' {return @{Suffix=' | later';Calls=4;Status='Thanks! Your report was sent to the developers.'}}
+  'online-sent' {return @{Suffix=' | later';Calls=4;Status='Your report was sent. Thank you.'}}
   default {throw 'Unknown scene.'}
  }
 }

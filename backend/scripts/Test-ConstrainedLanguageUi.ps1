@@ -765,12 +765,12 @@ try {
                 if(-not $script:clicked -and (Invoke-ById 'RemovedFilesRestore')){$script:clicked=$true}
                 $script:status=Get-Name 'RemovedFilesStatus'
                 $script:shown=Get-Texts
-                $script:clicked -and $script:status -clike 'Couldn''t restore*'
+                $script:clicked -and $script:status -clike 'Couldn''t undo*'
             } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
             Close-App
             $after=Get-Contents @($folder,$removal)
             if($waited){Assert-Unchanged 'The cleanup journal' $before $after $waited}
-            if($script:status -cne 'Couldn''t restore this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
+            if($script:status -cne 'Couldn''t undo this cleanup.' -or -not ($script:shown -ccontains $sentence)){throw ('The refusal was not shown. Status: '+$script:status+' || shown: '+($script:shown -join ' | '))}
             Assert-Unchanged 'The cleanup journal' $before $after
         } finally {
             try{Close-App}finally{
@@ -816,28 +816,24 @@ try {
             try{Close-App}finally{Remove-Made $operations $start}
         }
     }
-    Test-Arm 'The first BIOS setup is refused before anything is downloaded or saved' {
+    Test-Arm 'With the motherboard read refused, the first BIOS setup stays off, says why and saves nothing' {
         $packages=Join-Path $data 'firmware\packages'
         $firmware=Join-Path $data 'firmware'
         $start=Get-Tree $firmware
         try{
             Open-App 'tools'
             $script:step=0
-            $script:seen=0
             $script:message=''
             $waited=Wait-Result {
                 if($script:step -eq 0 -and (Invoke-ById 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
-                if($script:step -eq 1 -and $script:message -ceq $sentence){
-                    $script:seen=(Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count
-                    if(Invoke-ById 'LoadFirmwareSettings'){$script:step=2}
-                }
-                $loadable=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
-                $script:step -eq 2 -and ((Test-Path -LiteralPath $packages) -or ($loadable -and $loadable.Current.IsEnabled -and (Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count -gt $script:seen))
+                $busy=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'FirmwareBusy'))
+                $script:step -eq 1 -and $script:message -ceq $sentence -and (-not $busy -or $busy.Current.IsOffscreen)
             } {'Step: '+$script:step+' || message: '+$script:message}
             if(Test-Path -LiteralPath $packages){throw ('The setup saved files: '+(@(Get-ChildItem -LiteralPath $packages -Recurse -Force).FullName -join ' | ')+$(if($waited){' || '+$waited}))}
             if($waited){throw $waited}
-            if((Get-Name 'FirmwareMessage') -cne $sentence){throw ('BIOS message: '+(Get-Name 'FirmwareMessage'))}
+            $load=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
+            if(-not $load -or $load.Current.IsEnabled){throw 'The BIOS download is missing or can be started'}
         } finally {
             try{if($script:app -and -not $script:app.HasExited){Invoke-ById 'CancelFirmwareSetup'|Out-Null}}finally{
                 try{Close-App}finally{Remove-Made $firmware $start}
@@ -1135,9 +1131,9 @@ try {
                 $simple=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'SimpleModeToggle'))
                 if(-not $simple){return $false}
                 $toggle=$simple.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off -and (Select-Page 'Remove apps')
-            } {'Simple mode did not turn off. || shown: '+((Get-Texts) -join ' | ')}
+                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
+                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On -and (Select-Page 'Remove apps')
+            } {'Advanced options did not turn on. || shown: '+((Get-Texts) -join ' | ')}
             $ready={
                 $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
                 $button -and $button.Current.IsEnabled
@@ -1158,13 +1154,13 @@ try {
             } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
             Switch-Constrained 'Remove apps' $ready
             $before=Get-Tree $run
-            $states=@('Restore failed.','Couldn''t confirm the restore.')
+            $states=@('Undo failed.','Couldn''t confirm undo.')
             $script:clicked=$false
             $script:shown=@()
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
+                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Undo complete*'}).Count
             } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             if($waited){
                 Close-App
@@ -1180,7 +1176,7 @@ try {
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and $script:shown -ccontains 'Restore complete: 1 item put back.'
+                $script:clicked -and $script:shown -ccontains 'Undo complete: 1 item put back.'
             } {'The refused restore did not finish in Full Language. Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             Close-App
             if([IO.File]::ReadAllText($target) -cne 'restored'){throw 'The removed file was not put back'}

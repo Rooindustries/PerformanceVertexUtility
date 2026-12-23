@@ -408,7 +408,7 @@ function HangingNetwork{
   if($page -eq 'Settings' -and (StatusText) -ne 'Checking for updates...'){throw 'Hanging check ended before Settings rendered.'}
   Shot ('hanging-'+$page.ToLowerInvariant())
  }
- $status=WaitStatus "Couldn't check for updates. The request timed out." ([Math]::Max(1,30-[int]$clock.Elapsed.TotalSeconds))
+ $status=WaitStatus "Couldn't check for updates because the connection timed out. Check your internet and try again." ([Math]::Max(1,30-[int]$clock.Elapsed.TotalSeconds))
  $clock.Stop();Shot 'hanging-timeout'
  Check 'navigation renders during a hanging network check' $pages ($pages.Count -eq 3) 'hanging-settings.png'
  Check 'hanging check reports timeout within 30 seconds' @{text=$status;seconds=$clock.Elapsed.TotalSeconds;alive=(-not$script:app.HasExited)} (Test-ShippedRequestTimeout $status $clock.Elapsed.TotalSeconds) 'hanging-timeout.png'
@@ -568,7 +568,7 @@ try{
    Check 'startup live download exactly signed published bytes' $download ($download.bytes -eq $item.size -and $download.sha256 -ieq $item.sha256) 'live-download.json'
    $script:governorBeforeUpgrade=GovernorRead;Save 'governor-immediately-before-upgrade.json' $script:governorBeforeUpgrade
    $prior=$script:app.Id;Click 'UpdateInstallButton'
-   WaitFor {ByName 'Install'} 30 'Install confirmation'|Out-Null;Shot 'install-confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install');Bind-UpdateSetup $script:owned $download.path
+   WaitFor {ById 'PrimaryButton'} 30 'Install confirmation'|Out-Null;Shot 'install-confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ById 'PrimaryButton');Bind-UpdateSetup $script:owned $download.path
    $until=[DateTime]::UtcNow.AddMinutes(5)
    while([DateTime]::UtcNow -lt $until){CollectStarts;$pending=Join-Path $updates 'pending-install.json';if(Test-HarnessPath $pending){try{Save 'pending-install-observed.json' ([IO.File]::ReadAllText((Get-HarnessLongPath $pending))|ConvertFrom-Json)}catch{}};if($script:app.HasExited -and (Version) -eq $release.payload.version){break};Start-Sleep -Milliseconds 100}
    Check 'alpha exits for silent setup' @{pid=$prior;exited=$script:app.HasExited} $script:app.HasExited

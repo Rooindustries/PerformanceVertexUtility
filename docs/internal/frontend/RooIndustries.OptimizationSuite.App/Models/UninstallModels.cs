@@ -95,7 +95,7 @@ public sealed class InstalledApp
         get
         {
             if (ResultWaiting) return "Finished while you were away. Pick it to see the result.";
-            if (Removed) return RemovalUnconfirmed ? "Its saved cleanup can be restored." : "Removed. Its cleanup can be restored.";
+            if (Removed) return RemovalUnconfirmed ? "Its cleanup can be undone." : "Removed. Its cleanup can be undone.";
             var pub = PublisherDisplay;
             if (!string.IsNullOrWhiteSpace(pub)
                 && !GuidLike.IsMatch(pub!.Trim('{', '}'))
