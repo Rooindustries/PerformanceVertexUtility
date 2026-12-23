@@ -201,7 +201,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $package 'package.json'))) { throw 'Could not prepare the fixture SCEWIN package.' }
     $hold = Join-Path $package 'fixture-import-hold.txt'
     $version = (Get-Content -Raw -LiteralPath (Join-Path $package 'package.json') | ConvertFrom-Json).version
-    $expectedPackage = $(if ($version -eq 'Not specified') { 'SCEWIN' } else { 'SCEWIN ' + $version }) + ' ' + [char]0x00B7 + ' Ready to load settings'
+    $expectedPackage = $(if ($version -eq 'Not specified') { 'SCEWIN' } else { 'SCEWIN ' + $version }) + ' ' + [char]0x00B7 + ' Ready'
 
     [void](Wait-For { -not (Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue) } 'another app window to close' 600)
     $env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT = $firmwareRoot
