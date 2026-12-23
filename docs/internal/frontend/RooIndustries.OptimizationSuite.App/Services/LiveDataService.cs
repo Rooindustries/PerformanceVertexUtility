@@ -1324,11 +1324,12 @@ public sealed partial class LiveDataService
 
     private async Task<LiveDataResult<string>> RunScriptResultAsync(string scriptPath, (string Name, object Value)[] parameters, CancellationToken ct)
     {
+        using var change = parameters.Any(parameter => parameter.Name == "-ConfirmApply") ? DataGeneration.BeginChange() : null;
         var elapsed = Stopwatch.StartNew();
         var outcome = "failed";
         try
         {
-            var result = await RunScriptCoreAsync(scriptPath, parameters, ct).ConfigureAwait(false);
+            var result = await Task.Run(() => RunScriptCoreAsync(scriptPath, parameters, ct)).ConfigureAwait(false);
             outcome = result.Error is null ? "completed" : result.Error == AppLog.TimedOut ? "timed out" : "failed";
             return result;
         }
@@ -1337,7 +1338,6 @@ public sealed partial class LiveDataService
 
     private async Task<LiveDataResult<string>> RunScriptCoreAsync(string scriptPath, (string Name, object Value)[] parameters, CancellationToken ct)
     {
-        using var change = parameters.Any(parameter => parameter.Name == "-ConfirmApply") ? DataGeneration.BeginChange() : null;
         var psi = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, parameters);
         psi.WorkingDirectory = _locator.RepoRoot ?? Environment.CurrentDirectory;
 
