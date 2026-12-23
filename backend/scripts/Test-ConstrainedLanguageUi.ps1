@@ -735,7 +735,7 @@ try {
                 if(-not $script:clicked -and (Invoke-ById 'RemovedFilesRestore')){$script:clicked=$true}
                 $script:status=Get-Name 'RemovedFilesStatus'
                 $script:shown=Get-Texts
-                $script:clicked -and $script:status -clike 'Couldn''t restore*'
+                $script:clicked -and $script:status -clike 'Couldn''t undo*'
             } {'Clicked: '+$script:clicked+' || status: '+$script:status+' || shown: '+($script:shown -join ' | ')}
             Close-App
             $after=Get-Contents @($folder,$removal)
