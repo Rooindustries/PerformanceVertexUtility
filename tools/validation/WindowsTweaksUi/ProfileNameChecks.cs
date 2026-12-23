@@ -31,6 +31,8 @@ static class ProfileNameChecks
                 "The built-in profile shows as my-settings beside a saved profile called Windows settings: " + Names(model) + "; " + model.ProfileName);
             model.SelectedProfile = model.Profiles.Single(profile => profile.Id == "Other"); model.ProfileName = Own;
             check(model.ProfileId == Own && model.ProfileName == Own, "Typing Windows settings from another profile means the saved profile with that name: " + model.ProfileId);
+            Pick(model, "first", "off"); await model.ReviewCommand.ExecuteAsync(null);
+            check(model.Detail.Contains("\"my-settings\" profile"), "A clash names the built-in profile my-settings while another one is called Windows settings: " + model.Detail);
             Pick(model, "first", "on"); Pick(model, "second", "on");
             await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             var saved = string.Join(", ", fixture.Choices.Read().Profiles.Select(profile => profile.Id));
@@ -45,6 +47,20 @@ static class ProfileNameChecks
         check(Names(listed) == "Windows settings = my-settings", "Without such a profile the built-in one is called Windows settings: " + Names(listed));
         listed.ProfileName = "Other"; listed.ProfileName = Own + " ";
         check(listed.ProfileId == BuiltIn, "Without such a profile the typed name means the built-in one, also with a space after it: " + listed.ProfileId);
+        foreach (var (name, id) in new[] { ("my-settings-2", "my-settings-2"), ("Windows settings-2", "Windows settings-2"), ("my-settings", BuiltIn), (Own, BuiltIn) })
+        {
+            foreach (var pasted in new[] { false, true })
+            {
+                listed.ProfileName = ""; var box = "";
+                foreach (var next in pasted ? [name] : name.Select(letter => letter.ToString())) { listed.ProfileName = box + next; box = listed.ProfileName; }
+                check(box == name && listed.ProfileId == id, (pasted ? "Pasting " : "Typing ") + name + " leaves the box as entered: " + box + " for " + listed.ProfileId);
+            }
+            Pick(listed, "first", "on"); await listed.ReviewCommand.ExecuteAsync(null);
+            check(listed.HasReview && listed.ProfileId == id && listed.ProfileName == (id == BuiltIn ? Own : name), "The review keeps the entered name: " + listed.ProfileName + " for " + listed.ProfileId + "; " + listed.Status);
+        }
+        listed.ProfileName = "my-settings-2"; Pick(listed, "first", "on"); await listed.ReviewCommand.ExecuteAsync(null); listed.Approved = true; await listed.ApplyCommand.ExecuteAsync(null);
+        check(Active(choices) == "my-settings first:on, my-settings-2 first:on" && choices.Choices.Read().Profiles.Single().Id == "my-settings-2" && listed.ProfileName == "my-settings-2", "The entered name is the one that gets saved: " + Active(choices) + "; " + listed.ProfileName + "; " + listed.Status + " " + listed.Detail);
+        await listed.ReviewRestoreCommand.ExecuteAsync(null); listed.Approved = true; await listed.ApplyCommand.ExecuteAsync(null);
         listed.ProfileName = "Other"; Pick(listed, "first", "off"); await listed.ReviewCommand.ExecuteAsync(null);
         check(listed.Detail.Contains("\"Windows settings\" profile") && !listed.Detail.Contains(BuiltIn), "A clash names the built-in profile the way the list does: " + listed.Detail);
         choices.Choices.Save(choices.Catalog, Own, [new("second", "on")], null); await listed.RefreshCommand.ExecuteAsync(null);

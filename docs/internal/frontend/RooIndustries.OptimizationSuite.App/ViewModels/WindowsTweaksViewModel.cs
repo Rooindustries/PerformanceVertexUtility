@@ -345,12 +345,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _category = "All groups";
     [ObservableProperty] private string _source = "All sources";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ProfileName))] private string _profileId = WindowsTweakPresentation.DefaultProfileId;
-    public string ProfileName
-    {
-        get => WindowsTweakPresentation.ProfileName(ProfileId, SavedIds);
-        set { if (value != ProfileName) ProfileId = WindowsTweakPresentation.ProfileId(value, SavedIds); }
-    }
+    [ObservableProperty] private string _profileId = WindowsTweakPresentation.DefaultProfileId;
+    [ObservableProperty] private string _profileName = WindowsTweakPresentation.DefaultProfileName;
     private IEnumerable<string> SavedIds => Profiles.Select(profile => profile.Id);
     [ObservableProperty] private WindowsProfileChoice? _selectedProfile;
     [ObservableProperty] private TweakChoice? _selectedPreset;
@@ -455,8 +451,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     partial void OnApprovedChanged(bool value) => Notify();
     partial void OnAcceptedDataLossChanged(bool value) => Notify();
+    private void ShowName() { if (ShowProfileName) ProfileName = WindowsTweakPresentation.ProfileName(ProfileId, SavedIds); }
+    private string NameProfile(string message) => message.Replace("\"" + WindowsTweakPresentation.DefaultProfileId + "\"", "\"" + WindowsTweakPresentation.ProfileName(WindowsTweakPresentation.DefaultProfileId, SavedIds) + "\"");
+    partial void OnProfileNameChanged(string value) => ProfileId = WindowsTweakPresentation.ProfileId(value, SavedIds);
     partial void OnProfileIdChanged(string value)
     {
+        if (WindowsTweakPresentation.ProfileId(ProfileName, SavedIds) != value) ShowName();
         if (!_loading && ShowProfileName) _changedProfile = null;
         Invalidate();
         if (!_loading) SetSelectionStatus("Profile name changed");
@@ -465,6 +465,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (_loading || value is null || !CanEdit) return;
         ProfileId = value.Id;
+        ShowName();
         if (ShowProfileName)
         {
             _changedProfile = null;
@@ -557,7 +558,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, saved, profile.Controls?.Select(claim => claim.Target))));
         foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, saved) + " · saved choices"));
         ProfileId = WindowsTweakPresentation.ProfileId(ProfileId, saved); _profileLoaded = WindowsTweakPresentation.ProfileId(_profileLoaded, saved);
-        OnPropertyChanged(nameof(ProfileName));
+        if (WindowsTweakPresentation.ProfileId(ProfileName, saved) != ProfileId) ShowName();
     }
     [RelayCommand]
     private Task RefreshAsync() => LoadAsync(fresh: true);
@@ -745,6 +746,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (restore ? !CanRestore : !CanReview) return;
         if (restore) ProfileId = UndoId; else LeaveUndoOnlyProfile();
+        ShowName();
         Busy = true; Invalidate();
         var revision = _revision;
         try
@@ -790,7 +792,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             {
                 if (revision != _revision) return;
                 Status = "Couldn't review Windows changes";
-                Detail = "You can still save these choices, but no Windows settings will change.\n" + error.Message.Replace("\"" + WindowsTweakPresentation.DefaultProfileId + "\"", "\"" + WindowsTweakPresentation.ProfileName(WindowsTweakPresentation.DefaultProfileId, SavedIds) + "\"");
+                Detail = "You can still save these choices, but no Windows settings will change.\n" + NameProfile(error.Message);
                 Notify(); return;
             }
             if (revision != _revision) return;
@@ -809,7 +811,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             }
             Detail = Detail.TrimStart('\n');
         }
-        catch (Exception error) { Invalidate(); LeaveUnchosenProfile(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = error.Message; }
+        catch (Exception error) { Invalidate(); LeaveUnchosenProfile(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = NameProfile(error.Message); }
         finally { Busy = false; }
     }
     private static string FinishNote(WindowsTweakRow[] changed) => changed.Any(row => row.NeedsRestart) ? "Restart Windows to finish."
@@ -877,7 +879,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (_inspection?.State?.Profiles.Any(profile => profile.Id == changed) == true) { _changedProfile = changed; Notify(); }
             Status = windowsApplied ? restoring ? "Windows settings restored; saved choices need attention" : "Windows settings applied; saved choices need attention"
                 : choicesSaved ? "Choices saved; Windows changes were not confirmed" : "Couldn't confirm these changes";
-            Detail = error.Message + (HasPendingRecovery ? "\nReview the interrupted change before making more changes." : "");
+            Detail = NameProfile(error.Message) + (HasPendingRecovery ? "\nReview the interrupted change before making more changes." : "");
         }
         finally { Busy = false; }
     }

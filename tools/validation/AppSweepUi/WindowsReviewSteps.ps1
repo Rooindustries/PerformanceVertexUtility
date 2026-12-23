@@ -29,6 +29,24 @@ function Confirm-Review{
     if(-not (Test-Soon {-not (Find-Back) -and (Test-Ready) -and (Get-Status) -match '^(Windows settings|Profile saved|Saved choices|Choices saved|Changes applied|Couldn)'} ($applySeconds+60))){throw "Apply did not finish: $(Get-Status)"}
     Get-Status
 }
+function Test-ProfileTyping{
+    function Find-Advanced{$script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Show advanced'))|Where-Object {-not $_.Current.IsOffscreen}|Select-Object -First 1}
+    [void](Test-Soon {Find-Advanced} 10);$toggle=Find-Advanced
+    $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    [void](Test-Soon {Find 'WindowsTweaksProfileTools'} 10);$tools=(Find 'WindowsTweaksProfileTools').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $tools.Expand();[void](Test-Soon {Find 'WindowsTweaksProfileName'} 10)
+    $box=Find 'WindowsTweaksProfileName';$value=$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    [void][NavigationWindow]::SetForegroundWindow($script:handle);$box.SetFocus();$before=$value.Current.Value
+    foreach($name in 'my-settings-2','Windows settings-2'){
+        [Windows.Forms.SendKeys]::SendWait('^a');foreach($key in $name.ToCharArray()){[Windows.Forms.SendKeys]::SendWait([string]$key);Start-Sleep -Milliseconds 80}
+        Start-Sleep -Milliseconds 400
+        Check "Typing a profile name key by key leaves it as typed ($name, shows $($value.Current.Value))" ($value.Current.Value -ceq $name)
+        [Windows.Forms.SendKeys]::SendWait('^a{DEL}');[Windows.Forms.Clipboard]::SetText($name);[Windows.Forms.SendKeys]::SendWait('^v');Start-Sleep -Milliseconds 400
+        Check "Pasting a profile name leaves it as pasted ($name, shows $($value.Current.Value))" ($value.Current.Value -ceq $name)
+    }
+    $value.SetValue($before);$tools.Collapse();(Find 'WindowsTweaksSearch').SetFocus()
+    $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+}
 function Test-WindowsReview{
     $rate='windows.670228df8894e32e';$windowed='windows.2d6f1c41f1387e03'
     $graphics='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';$field='DirectXUserGlobalSettings'
@@ -51,6 +69,7 @@ function Test-WindowsReview{
         $gap=if($later){[int]($later[0].Started-$reads[-1].Ended).TotalSeconds}
         Check "Quick returns to Home start no new read of the settings within 10 seconds of the last ($($reads.Count) before, $($later.Count) new$(if($later){", the first $gap s after"}))" ($reads -and (-not $later -or $gap -ge 9))
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
+        Test-ProfileTyping
         Set-Search 'variable refresh rate';$first=Get-Switch $rate
         $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
         while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($row)}
