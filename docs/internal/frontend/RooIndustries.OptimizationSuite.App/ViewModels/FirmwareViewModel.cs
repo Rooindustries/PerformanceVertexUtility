@@ -25,6 +25,7 @@ public partial class FirmwareViewModel : ObservableObject
     private static FirmwareViewModel? _page;
     public static FirmwareViewModel ForPage() => _page ??= new();
     private bool _initialized;
+    private bool _boardUnreadable;
     private string? _packageDirectory;
     private string? _sessionDirectory;
     private string? _reviewHash;
@@ -50,7 +51,7 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsEditing => Stage == "edit";
     public bool IsReview => Stage == "review";
     public bool IsResult => Stage == "result";
-    public bool CanLoad => !Busy;
+    public bool CanLoad => !Busy && (_packageDirectory is not null || !_boardUnreadable);
     public bool CanCancelSetup => _setupCancellation is not null;
     public string LoadLabel => _packageDirectory is null ? "Download tool and load BIOS" : "Load BIOS settings";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
@@ -114,10 +115,12 @@ public partial class FirmwareViewModel : ObservableObject
             Bios = stamp.Success && DateTime.TryParse(stamp.Groups["date"].Value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var released)
                 ? identity.Bios[..stamp.Index] + " · " + released.ToString("d MMM yyyy", CultureInfo.CurrentCulture) : identity.Bios;
             identityRead = true;
+            _boardUnreadable = false;
         }
         catch (Exception error)
         {
             AppLog.Write("Motherboard details", error.Message);
+            _boardUnreadable = true;
             Board = "Couldn't read your motherboard details";
             Message = AppLog.Refusal(error.Message) ?? "";
         }
