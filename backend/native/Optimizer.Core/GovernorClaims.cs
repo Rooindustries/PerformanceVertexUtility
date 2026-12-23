@@ -181,7 +181,7 @@ internal static class GovernorClaims
         catch (Exception)
         {
             try { target = new ProcessTarget(claim.ProcessId); }
-            catch (Exception) { return Exited(claim.ProcessId) ? null : values; }
+            catch (Exception) { return Exited(claim) ? null : values; }
         }
         using (target)
         {
@@ -189,7 +189,7 @@ internal static class GovernorClaims
             {
                 if (!Started(claim, target.Identity().CreationTimeFileTimeUtc)) return null;
             }
-            catch (Exception) { return Exited(claim.ProcessId) ? null : values; }
+            catch (Exception) { return Exited(claim) ? null : values; }
             foreach (var name in names)
             {
                 try
@@ -203,14 +203,15 @@ internal static class GovernorClaims
         return values;
     }
 
-    private static bool Exited(int processId)
+    private static bool Exited(Claim claim)
     {
         try
         {
-            using var process = System.Diagnostics.Process.GetProcessById(processId);
+            using var process = System.Diagnostics.Process.GetProcessById(claim.ProcessId);
             return process.HasExited;
         }
         catch (ArgumentException) { return true; }
+        catch (System.ComponentModel.Win32Exception) { return !ProcessSnapshot.Take().TryGetValue(claim.ProcessId, out var listed) || !Started(claim, listed.CreationTimeFileTimeUtc); }
         catch (Exception) { return false; }
     }
 

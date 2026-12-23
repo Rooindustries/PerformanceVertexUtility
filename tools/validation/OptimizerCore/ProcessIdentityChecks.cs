@@ -53,6 +53,99 @@ static class ProcessIdentityChecks
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
         check(!Directory.Exists(root), "Image-path validation removes its suspended fixture and copied executable");
+        HeldClosing(check);
+        FreeClosing(check);
+        Refusing(check);
+    }
+
+    static string Attempt(Func<object> read)
+    {
+        try { return read().ToString()!; }
+        catch (ProcessEndedException) { return "ended"; }
+        catch (Exception error) { return error.Message; }
+    }
+
+    static void HeldClosing(Action<bool, string> check)
+    {
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+        if (!CreateProcess(Path.Combine(Environment.SystemDirectory, "cmd.exe"), new StringBuilder("cmd.exe /d /c exit"), IntPtr.Zero, IntPtr.Zero, false, 0x08000002, IntPtr.Zero, null, ref startup, out var held))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            RunningProcess identity;
+            using (var target = new ProcessTarget(held.ProcessId)) identity = target.Identity();
+            check(ProtectedSessions.Alive(identity), "A running program counts as running");
+            var debug = new byte[176];
+            while (true)
+            {
+                if (!WaitForDebugEvent(debug, 10000)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                var kind = BitConverter.ToInt32(debug, 0);
+                if (kind == 5) break;
+                if (kind is 3 or 6 && BitConverter.ToInt64(debug, 16) is not 0 and var file) CloseHandle(new IntPtr(file));
+                ContinueDebugEvent(BitConverter.ToInt32(debug, 4), BitConverter.ToInt32(debug, 8), 0x10002);
+            }
+            check(WaitForSingleObject(held.Process, 0) == 258, "A program held in the middle of closing hasn't ended for Windows yet");
+            var opened = Attempt(() => { using var target = new ProcessTarget(held.ProcessId); return target.Identity(); });
+            var alive = Attempt(() => ProtectedSessions.Alive(identity));
+            check(opened == "ended" && alive == "False", "A program held in the middle of closing counts as ended (got " + opened + ", " + alive + ")");
+            ContinueDebugEvent(BitConverter.ToInt32(debug, 4), BitConverter.ToInt32(debug, 8), 0x10002);
+        }
+        finally
+        {
+            TerminateProcess(held.Process, 0);
+            CloseHandle(held.Thread); CloseHandle(held.Process);
+        }
+    }
+
+    static void FreeClosing(Action<bool, string> check)
+    {
+        var refused = new List<string>();
+        for (var run = 0; run < 40; run++)
+        {
+            using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 300 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+            using var target = new ProcessTarget(probe.Id);
+            var path = target.Identity().ExecutablePath;
+            probe.Kill();
+            string read;
+            var clock = Stopwatch.StartNew();
+            do read = Attempt(() => target.Identity().ExecutablePath); while (read == path && clock.ElapsedMilliseconds < 10000);
+            if (read != "ended") refused.Add(read);
+        }
+        check(refused.Count == 0, "Forty closing programs are each read as running or ended, never as refused (got " + refused.Count + ": " + refused.FirstOrDefault() + ")");
+    }
+
+    static void Refusing(Action<bool, string> check)
+    {
+        var listed = ProcessSnapshot.Take().Values.First(process => process.ImageName.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));
+        var opened = Attempt(() => { using var target = new ProcessTarget(listed.ProcessId); return "opened"; });
+        check(opened.Contains("OpenProcess failed with Win32 5", StringComparison.Ordinal), "A protected Windows program refuses to be opened (got " + opened + ")");
+        var live = new RunningProcess(listed.ProcessId, listed.CreationTimeFileTimeUtc, listed.ImageName);
+        var same = Attempt(() => ProtectedSessions.Alive(live));
+        check(same == "True" && !ProcessPolicyStore.Exited(live), "A program that refuses access still counts as running (got " + same + ")");
+        var earlier = live with { CreationTimeFileTimeUtc = "1" };
+        var reused = Attempt(() => ProtectedSessions.Alive(earlier));
+        check(reused == "False" && ProcessPolicyStore.Exited(earlier), "An ended program whose process number now belongs to one that refuses access counts as ended (got " + reused + ")");
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "roo-industries-reused-id-" + Guid.NewGuid().ToString("N"))).FullName;
+        using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 300 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        try
+        {
+            var engine = new ProcessControlEngine(_ => false);
+            var preview = Path.Combine(root, "preview.json");
+            var journal = Path.Combine(root, "journal.json");
+            OperationFiles.Write(preview, engine.Preview(probe.Id, new() { ["cpuPriority"] = System.Text.Json.JsonSerializer.SerializeToElement("BelowNormal") }));
+            var applied = engine.Apply(preview, OperationFiles.HashFile(preview), journal);
+            var moved = applied.Preview with { Identity = earlier with { ExecutablePath = applied.Preview.Identity.ExecutablePath } };
+            OperationFiles.Write(preview, moved);
+            OperationFiles.Write(journal, new ProcessControlJournal { SchemaVersion = applied.SchemaVersion, Preview = moved, ReviewHash = OperationFiles.HashFile(preview), PreviewPath = applied.PreviewPath, Status = applied.Status, Changes = applied.Changes, UpdatedAtUtc = applied.UpdatedAtUtc });
+            var undone = Attempt(() => engine.Restore(journal).Status);
+            check(applied.Status == "applied" && undone == "expired", "Undoing a change for an ended program whose process number was reused by one that refuses access finishes (got " + undone + ")");
+        }
+        finally
+        {
+            probe.Kill();
+            if (!probe.WaitForExit(10000)) throw new TimeoutException("The reused-number fixture did not exit 10 s after it was ended.");
+            Directory.Delete(root, true);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -73,4 +166,6 @@ static class ProcessIdentityChecks
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool WaitForDebugEvent(byte[] debug, uint milliseconds);
+    [DllImport("kernel32.dll")] static extern bool ContinueDebugEvent(int processId, int threadId, uint status);
 }
