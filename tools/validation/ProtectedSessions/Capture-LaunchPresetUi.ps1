@@ -51,7 +51,7 @@ function Shown($Box){
 function Open-FineTune{$e=WaitFor {ById 'GameSessionFineTune'} 60 'Fine-tune';$p=$e.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);if($p.Current.ExpandCollapseState -ne 'Expanded'){$p.Expand()};WaitFor {(ById 'GameSessionFineTune').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq 'Expanded'} 15 'Fine-tune to open'|Out-Null}
 function Review{$e=ById 'GameSessionReview';if($e){$e.Current.Name}else{''}}
 function Picked{$shown=Shown (ById 'GameSessionPreset');if($shown -in 'Choose a preset','Custom'){''}else{$shown}}
-function Placeholder{@((ById 'GameSessionPreset').FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Text))|ForEach-Object {$_.Current.Name})}
+function Placeholder{(ById 'GameSessionPreset').Current.HelpText}
 function Settings{$shown=[ordered]@{};foreach($key in $names.Keys){$shown[$key]=Shown (Combo $names[$key])};$shown}
 function Expected($Preset){$shown=[ordered]@{};foreach($key in $names.Keys){$value=$Preset.settings.$key;$shown[$key]=if($null -eq $value){'Keep current'}else{$labels[$key][[string]$value]}};$shown}
 function Same($Left,$Right){foreach($key in $names.Keys){if($Left[$key] -cne $Right[$key]){return $false}};return $true}
@@ -137,7 +137,7 @@ try{
  WaitFor {$e=ById 'GameSessionAllCores';if($e -and $e.Current.IsEnabled){$e}} 90 'the launcher cores'|Out-Null
  Start-Sleep -Milliseconds 800
  Shot 'fresh'
- Assert 'A fresh form has no preset picked' ((Picked) -eq '' -and (Placeholder) -ccontains 'Choose a preset') @{picked=(Picked);placeholder=(Placeholder)}
+ Assert 'A fresh form has no preset picked' ((Picked) -eq '' -and (Placeholder) -ceq 'Choose a preset') @{picked=(Picked);placeholder=(Placeholder)}
  foreach($preset in $catalog){
   Choose (ById 'GameSessionPreset') $preset.name
   WaitFor {(Picked) -ceq $preset.name} 30 ($preset.name+' to be picked')|Out-Null
@@ -148,8 +148,8 @@ try{
  Choose (ById 'GameSessionPreset') $competitive.name
  WaitFor {(Picked) -ceq $competitive.name} 30 'Competitive to be picked'|Out-Null
  Choose (Combo $names.ioPriority) 'Low'
- WaitFor {(Placeholder) -ccontains 'Custom'} 30 'Custom'|Out-Null
- Assert 'A priority edit after a preset shows Custom' ((Picked) -eq '' -and (Placeholder) -ccontains 'Custom') @{picked=(Picked);placeholder=(Placeholder);settings=(Settings)}
+ WaitFor {(Placeholder) -ceq 'Custom'} 30 'Custom'|Out-Null
+ Assert 'A priority edit after a preset shows Custom' ((Picked) -eq '' -and (Placeholder) -ceq 'Custom') @{picked=(Picked);placeholder=(Placeholder);settings=(Settings)}
  Shot 'custom'
  Choose (ById 'GameSessionPreset') $competitive.name
  WaitFor {(Picked) -ceq $competitive.name} 30 'Competitive to be picked'|Out-Null
@@ -185,8 +185,8 @@ try{
  WaitFor {(Picked) -ceq $balanced.name} 30 'Balanced to be picked'|Out-Null
  Start-Sleep -Milliseconds 1200
  Choose (Combo 'CPU priority') 'High'
- WaitFor {(Placeholder) -ccontains 'Custom'} 30 'Custom'|Out-Null
- Assert 'The video shows Custom after a priority edit' ((Picked) -eq '' -and (Placeholder) -ccontains 'Custom') @{picked=(Picked);settings=(Settings)}
+ WaitFor {(Placeholder) -ceq 'Custom'} 30 'Custom'|Out-Null
+ Assert 'The video shows Custom after a priority edit' ((Picked) -eq '' -and (Placeholder) -ceq 'Custom') @{picked=(Picked);settings=(Settings)}
  Start-Sleep -Milliseconds 1200
  Choose (ById 'GameSessionPreset') $balanced.name
  WaitFor {(Picked) -ceq $balanced.name} 30 'Balanced to be picked'|Out-Null
