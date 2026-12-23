@@ -111,6 +111,7 @@ if (args is ["--publication", var volume, var publicationLabel])
 }
 if (args is [var storageMode, var storagePath] && TestStorageExitChecks.Modes.Contains(storageMode)) { TestStorageExitChecks.Child(storageMode, storagePath); return; }
 #endif
+if (args is ["--child-deleting-lock", var deletingLook, var deletingPath]) { OperationFileChecks.Child(deletingLook, deletingPath); return; }
 if (args is ["--cut-writer-child", var cutPath, .. var cutMode]) { WriterCutChecks.Child(cutPath, cutMode is ["bytes"]); return; }
 if (args is ["--cut-writers", var cutDirectory, var cutLabel, var cutScripts, var cutGovernor, var cutSetups]) { WriterCutChecks.Run(Check, cutDirectory, cutLabel, cutScripts, cutGovernor, cutSetups == "setups"); return; }
 #if GOVERNOR_TEST_HOOKS
