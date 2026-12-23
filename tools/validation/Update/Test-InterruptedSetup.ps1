@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$OutDir,[string]$Source=(Join-Path $PSScriptRoot '..\..\..'),[ValidateSet('All','locked-middle','killed-middle','killed-last','two-setups','put-back-fails')][string]$Scenario='All')
+param([Parameter(Mandatory=$true)][string]$OutDir,[string]$Source='',[ValidateSet('All','locked-middle','killed-middle','killed-last','two-setups','put-back-fails')][string]$Scenario='All')
 $ErrorActionPreference='Stop'
+if(-not $Source){$Source=Join-Path $PSScriptRoot '..\..\..'}
 . (Join-Path $PSScriptRoot 'Harness.Common.ps1')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 Assert-RooIndustriesDisposableMachine
