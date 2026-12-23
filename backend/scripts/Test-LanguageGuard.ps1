@@ -39,8 +39,28 @@ function Invoke-Entry([string]$Path,[string]$Label,[string[]]$Arguments,[bool]$W
         Write-Output ('FAIL '+$Label+' mode='+$mode)
     }
 }
+function Invoke-Wrapper([string]$Guard,[bool]$Constrained){
+    $folder=Join-Path $work ([guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($folder)
+    Copy-Item -LiteralPath (Join-Path $root 'backend\native\Optimizer.Core\Invoke-RooIndustriesScript.ps1') -Destination $folder
+    $script=Join-Path $folder 'action.ps1'
+    [IO.File]::WriteAllText($script,"'the action ran'")
+    $guardPath=Join-Path $folder 'FullLanguage.Common.ps1'
+    if($Guard -ne 'missing'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1') -Destination $guardPath}
+    $held=if($Guard -eq 'held open'){[IO.File]::Open($guardPath,'Open','Read','None')}
+    $env:ROO_INDUSTRIES_VALUE_COUNT='1';$env:ROO_INDUSTRIES_VALUE_0=$script
+    $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=if($Constrained){'ConstrainedLanguage'}else{$null}
+    $errors=Join-Path $folder 'errors.txt'
+    try{$output=@(& {$ErrorActionPreference='Continue';& $shell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $folder 'Invoke-RooIndustriesScript.ps1') 2>$errors});$code=$LASTEXITCODE}
+    finally{if($held){$held.Dispose()};foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}}
+    $stderr=[IO.File]::ReadAllText($errors)
+    $ran=($output -join '').Trim() -ceq 'the action ran';$refused=$stderr.Contains('FULL_LANGUAGE_REQUIRED')
+    $label='The wrapper with its guard file '+$Guard+' in '+$(if($Constrained){'Constrained'}else{'Full'})+' Language '+$(if($Constrained){'refuses the action and says why'}else{'runs the action'})
+    if($(if($Constrained){$code -ne 0 -and $refused -and -not $output.Count}else{$code -eq 0 -and $ran -and -not $refused})){Write-Output ('PASS '+$label)}
+    else{$failures.Add($label+': exit '+$code+', output '+($output -join ' ')+', stderr '+$stderr.Trim());Write-Output ('FAIL '+$label)}
+}
 $saved=@{}
-foreach($name in 'TEMP','TMP','LOCALAPPDATA','APPDATA'){$saved[$name]=[Environment]::GetEnvironmentVariable($name)}
+foreach($name in 'TEMP','TMP','LOCALAPPDATA','APPDATA','ROO_INDUSTRIES_VALUE_COUNT','ROO_INDUSTRIES_VALUE_0','ROO_INDUSTRIES_TEST_LANGUAGE_MODE'){$saved[$name]=[Environment]::GetEnvironmentVariable($name)}
 try{
     $exempt=@(Get-Content -LiteralPath (Join-Path $root 'tools\validation\language-guard-exempt.txt')|ForEach-Object {$_.Trim()}|Where-Object {$_})
     $paths=@(Get-ChildItem -LiteralPath (Join-Path $root 'backend\scripts') -Filter '*.ps1' -File|Where-Object {$_.Name -notlike 'Test-*.ps1' -and $_.Name -notin $exempt}|ForEach-Object FullName)+@(Join-Path $root 'LeanClientOptimizer.ps1')
@@ -62,6 +82,7 @@ try{
     foreach($constrained in $true,$false){
         Invoke-Entry (Join-Path $folder (Split-Path $lone.Path -Leaf)) ((Split-Path $lone.Path -Leaf)+' without its guard file in '+$(if($constrained){'Constrained'}else{'Full'})+' Language') $lone.Arguments $true $constrained 'CommandNotFoundException'
     }
+    foreach($guard in 'in place','missing','held open'){foreach($constrained in $true,$false){Invoke-Wrapper $guard $constrained}}
 }finally{
     foreach($key in @($saved.Keys)){[Environment]::SetEnvironmentVariable($key,$saved[$key])}
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
