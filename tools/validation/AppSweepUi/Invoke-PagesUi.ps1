@@ -194,6 +194,8 @@ function Test-Pages([int]$Width){
         Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null
         $idle=try{Wait-For {-not (Find 'StutterStatus')} 'the timer page to settle' 5}catch{$false}
         Assert-True "$id at $Width does nothing after Cancel" $idle
+        $focused=try{Wait-For {$A::FocusedElement.Current.AutomationId -eq $id} "the focus on $id" 5}catch{$false}
+        Assert-True "$id at $Width has the focus again after Cancel" $focused
     }
     Open-Page 'Tools';Wait-For {(Find 'RefreshTools') -and (Find 'RefreshTools').Current.IsEnabled} 'the tool list' 120|Out-Null
     $left+=(Get-Box (Find-Name 'Tools')).Left;$left+=(Get-Box (Find 'ToolSearch')).Left;$right+=(Get-Box (Find 'RefreshTools')).Right
