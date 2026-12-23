@@ -90,8 +90,8 @@ function Start-Window([string]$Page){
 }
 function Click-Element($Element,[int]$Times=1){
     [void][NavigationWindow]::SetForegroundWindow($script:handle)
-    $script:still=[Windows.Rect]::Empty
-    [void](Test-Soon {$last=$script:still;$script:still=$Element.Current.BoundingRectangle;$script:still -eq $last} 5)
+    $script:still=[Windows.Rect]::Empty;$script:calm=0
+    [void](Test-Soon {$last=$script:still;$script:still=$Element.Current.BoundingRectangle;if($script:still -eq $last){$script:calm++}else{$script:calm=0};$script:calm -ge 5} 10)
     $box=$Element.Current.BoundingRectangle
     foreach($press in 1..$Times){[NavigationWindow]::Click([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2))}
 }

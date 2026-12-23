@@ -93,7 +93,8 @@ function Test-Settings{
 }
 function Get-Boxes($Elements){@($Elements|ForEach-Object {Get-Box $_}|Where-Object {$_})}
 function Test-Columns([string]$What,$List,[switch]$LastRight){
-    $rows=@(Find-Kind $List $CT::ListItem|ForEach-Object {,@(Get-Boxes (Find-Kind $_ $CT::Text))}|Where-Object {$_.Count})
+    $end=$List.Current.BoundingRectangle.Bottom
+    $rows=@(Find-Kind $List $CT::ListItem|Where-Object {-not $LastRight -or $_.Current.BoundingRectangle.Bottom -lt $end-1}|ForEach-Object {,@(Get-Boxes (Find-Kind $_ $CT::Text))}|Where-Object {$_.Count})
     $most=($rows|ForEach-Object Count|Measure-Object -Maximum).Maximum;$full=@($rows|Where-Object {$_.Count -eq $most})
     $first=@($rows|ForEach-Object {$_[0]})
     Assert-Edge "$What titles" @($first|ForEach-Object Left) 2
