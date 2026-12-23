@@ -68,7 +68,7 @@ function Assert-RooIndustriesRefreshZip([string]$Path,[string]$Cpu,[bool]$Report
  try{
   $zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
   try{
-   $wanted=@('specs.json','tweak-state.json','logs/app.log');if($Report){$wanted+=@('report.txt')}
+   $wanted=@('specs.json','tweak-state.json','logs/app.log','governor/notes.txt');if($Report){$wanted+=@('report.txt')}
    Assert-RooIndustries ($zip.Entries.Count -eq $wanted.Count -and @($zip.Entries.FullName|Sort-Object -Unique).Count -eq $wanted.Count) 'Raw ZIP entry count/uniqueness differs.'
    $texts=@{}
    foreach($name in $wanted){$entry=$zip.GetEntry($name);Assert-RooIndustries ($null -ne $entry) ('Raw ZIP entry missing: '+$name);$reader=[IO.StreamReader]::new($entry.Open(),[Text.UTF8Encoding]::new($false,$true));try{$texts[$name]=$reader.ReadToEnd()}finally{$reader.Dispose()};Assert-RooIndustriesPrivateText $texts[$name]}
@@ -79,6 +79,7 @@ function Assert-RooIndustriesRefreshZip([string]$Path,[string]$Cpu,[bool]$Report
    Assert-RooIndustriesExact $summary @{schemaVersion=1;appliedProfiles=@();pendingRecovery=$null;pendingPhase=$null;lastErrors=@('C:\Users\<user>\AppData\recovery.log','C:\Users\<user>\AppData\prior.log')} 'raw.summary'
    $log=(Get-RooIndustriesRedactedDescription)+"`n"+'%USERPROFILE%\AppData\x.log'+"`n"+'<user> <pc-name> <sid>'+"`n"
    Assert-RooIndustries ($texts['logs/app.log'] -ceq $log) 'Raw ZIP log differs.'
+   Assert-RooIndustries ($texts['governor/notes.txt'] -ceq "governor.log was not found.`ngovernor.log.1 was not found.`n") 'Raw ZIP governor notes differ.'
    if($Report){
     $nl=[Environment]::NewLine
     $reportText='Performance Vertex Utility 0.10.0-beta fixture'+$nl+'Discord or email: retain-contact@example.com'+$nl+$nl
@@ -224,9 +225,9 @@ try{
    $recorder.Window([IntPtr]::new([long]$checkpoint.windowHandle),$owned.Identity.pid)
    $uia=New-Object System.Collections.Generic.List[object]
    if($view -ceq 'top'){
-    foreach($field in @(@('BugDescription','Description'),@('BugContact','Contact'))){$elements=@(Find-RooIndustriesUi $window 'id' $field[0]);Assert-RooIndustries ($elements.Count -eq 1) 'Actual text field missing/ambiguous.';Assert-RooIndustriesVisible $elements[0];$value=$elements[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value;if($field[0] -ceq 'BugDescription'){Assert-RooIndustriesExact $value $expected.model[$field[1]] 'UIA.BugDescription'}else{Assert-RooIndustries ($value -ceq $expected.model[$field[1]]) 'Actual bound text differs.'};$uia.Add(@{id=$field[0];value=$value;visible=$true})}
     $cpu=@(Find-RooIndustriesUi $window 'name' 'Processor'|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit});Assert-RooIndustries ($cpu.Count -eq 1) 'Actual Processor binding not exposed uniquely as expected by exact XAML.';Assert-RooIndustriesVisible $cpu[0];$cpuValue=$cpu[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value;Assert-RooIndustries ($cpuValue -ceq $expected.model.Cpu) 'Processor field binding differs.';$uia.Add(@{name=$cpu[0].Current.Name;value=$cpuValue;visible=$true})
    }else{
+    foreach($field in @(@('BugDescription','Description'),@('BugContact','Contact'))){$elements=@(Find-RooIndustriesUi $window 'id' $field[0]);Assert-RooIndustries ($elements.Count -eq 1) 'Actual text field missing/ambiguous.';Assert-RooIndustriesVisible $elements[0];$value=$elements[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value;if($field[0] -ceq 'BugDescription'){Assert-RooIndustriesExact $value $expected.model[$field[1]] 'UIA.BugDescription'}else{Assert-RooIndustries ($value -ceq $expected.model[$field[1]]) 'Actual bound text differs.'};$uia.Add(@{id=$field[0];value=$value;visible=$true})}
     $uia.Add((Assert-RooIndustriesButton $window 'BugAttachLogs' $true $expected.model.CanAttach))
     $uia.Add((Assert-RooIndustriesButton $window 'BugSave' $expected.model.ShowSave $expected.model.CanSend))
     $uia.Add((Assert-RooIndustriesButton $window 'BugSend' $expected.model.OnlineAvailable $expected.model.CanSend))
