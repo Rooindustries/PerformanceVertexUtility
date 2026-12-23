@@ -85,7 +85,7 @@ public sealed partial class OptimizerService
         {
             if (entry.Profile.Enabled && (string.Equals(entry.Saved.Launcher.ExecutablePath, plan.Launcher.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(Path.GetFileName(entry.Saved.GamePath), Path.GetFileName(plan.GamePath), StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException(entry.Title + " is already listed under " + ViewModels.GameSessionViewModel.AutomaticSection + ". Select Stop and restore there first.");
+                throw new InvalidOperationException(entry.Title + " is already listed under " + GameSessionDisplay.AutomaticSection + ". Select Stop and restore there first.");
         }
     }
 

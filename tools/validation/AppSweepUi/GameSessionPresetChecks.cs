@@ -317,6 +317,8 @@ static class GameSessionPresetChecks
             await running.TurnOffProfileAsync(running.Profiles[0]);
             check(running.Status == "Saved settings turned off" && !running.Active && running.ShowList && !running.ShowProfiles && running.Profiles.Count == 0,
                 "Turning off saved launch settings while a boost is on stops the boost and goes back to the list");
+            await running.ObserveAsync();
+            check(running.Status == "Saved settings turned off" && running.Detail.Length > 0, "The next status check keeps the result of turning off saved launch settings");
             App.Operations.ProfileTurnOff = null; App.Operations.GameSessions = boosted;
 
             var pair = Session(Game(4300, reviewed), Game(4301, reviewed));

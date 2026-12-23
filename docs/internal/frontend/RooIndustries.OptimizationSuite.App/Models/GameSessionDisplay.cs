@@ -6,6 +6,8 @@ namespace RooIndustries.OptimizationSuite.Models;
 
 public static class GameSessionDisplay
 {
+    public const string AutomaticSection = "Turns on when the launcher opens";
+
     public static bool Restored(ProtectedSessionStatus status) => status.Restored;
 
     public static bool CoresMatch(ProtectedSessionStatus status, string mask)

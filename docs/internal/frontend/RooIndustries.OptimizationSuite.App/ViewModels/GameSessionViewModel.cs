@@ -127,7 +127,7 @@ public partial class GameSessionViewModel : ObservableObject
     public bool HasLauncher => _launcher is not null || HasSession;
     public bool HasSession => _sessionRoot is not null;
     public bool Active => HasSession && (_current is null || !GameSessionDisplay.Restored(_current));
-    public const string AutomaticSection = "Turns on when the launcher opens";
+    public const string AutomaticSection = GameSessionDisplay.AutomaticSection;
     public string StopName => "Stop and restore " + Heading;
     public string RecoverName => "Recover settings " + Heading;
     public bool ShowList => !Active && Step == 0;
@@ -355,7 +355,7 @@ public partial class GameSessionViewModel : ObservableObject
             }
             return true;
         }
-        catch (Exception error) { Status = "Couldn't refresh game sessions. Select Refresh to try again."; Detail = error.Message; return false; }
+        catch (Exception error) { (Status, Detail) = _shown = ("Couldn't refresh game sessions. Select Refresh to try again.", error.Message); return false; }
         finally { Busy = false; }
     }
 
@@ -701,23 +701,26 @@ public partial class GameSessionViewModel : ObservableObject
         try
         {
             var result = await App.Operations.ReadGameSessionAsync(root);
-            if (outcome == _outcomes && version == _version && root == _sessionRoot) ShowStatus(result);
+            if (outcome == _outcomes && version == _version && root == _sessionRoot) ShowStatus(result, polled: true);
         }
         catch (Exception error)
         {
-            if (outcome == _outcomes && version == _version) { _current = new(_current?.State, null, error.Message); Status = "Session status unavailable."; Detail = error.Message; Fields.Clear(); NotifyState(); }
+            if (outcome == _outcomes && version == _version) { _current = new(_current?.State, null, error.Message); (Status, Detail) = _shown = ("Session status unavailable.", error.Message); Fields.Clear(); NotifyState(); }
         }
         finally { _observing = false; }
     }
 
-    private void ShowStatus(ProtectedSessionStatus current)
+    private (string Status, string Detail) _shown;
+
+    private void ShowStatus(ProtectedSessionStatus current, bool polled = false)
     {
         if (current.HostRunning == false || _pendingAffinity is not null && GameSessionDisplay.CoresMatch(current, _pendingAffinity)) _pendingAffinity = null;
-        _current = current; Status = GameSessionDisplay.Title(current, _pendingAffinity) is var title && title != GameSessionDisplay.Stopped ? title : ""; Fields.Clear();
-        Detail = current.Error ?? (current.State is { } state ? string.Join("\n", state.Errors) : current.HostRunning == true || GameSessionDisplay.Restored(current) ? "" : "Couldn't read the session status. Select Refresh before trying again.");
+        _current = current; var status = GameSessionDisplay.Title(current, _pendingAffinity) is var title && title != GameSessionDisplay.Stopped ? title : ""; Fields.Clear();
+        var detail = current.Error ?? (current.State is { } state ? string.Join("\n", state.Errors) : current.HostRunning == true || GameSessionDisplay.Restored(current) ? "" : "Couldn't read the session status. Select Refresh before trying again.");
         if (current.State is { Refused: { Count: > 0 } refused } refusing)
-            Detail = string.Join("\n", new[] { Detail }.Where(text => text.Length != 0).Concat(refused.Select(id =>
+            detail = string.Join("\n", new[] { detail }.Where(text => text.Length != 0).Concat(refused.Select(id =>
                 Path.GetFileName(refusing.Preview.GamePath) + " (PID " + id + ") didn't let the app check it, so only the CPU limit and launch priorities reach it.")));
+        if (!polled || _shown != (status, detail)) (Status, Detail) = _shown = (status, detail);
         if (current.State is { } session)
         {
             var games = session.Games.Where(game => !game.Exited).ToArray();
