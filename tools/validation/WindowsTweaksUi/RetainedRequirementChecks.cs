@@ -22,14 +22,14 @@ static class RetainedRequirementChecks
         }
         data.Keys[(@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, 4, BitConverter.GetBytes(1u));
         OperationFiles.Write(path, data);
-        App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+        App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
         model.Rows.Single(row => row.Id == remote.Id).Selected = model.Rows.Single(row => row.Id == remote.Id).Choices.Single(choice => choice.Id == allowed.Id);
         model.Rows.Single(row => row.Id == extensions.Id).Selected = model.Rows.Single(row => row.Id == extensions.Id).Choices.Single(choice => choice.Id == "show");
         await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
         check(fixture.Windows.Read(address).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(0u)) && fixture.Windows.ReadState()!.Profiles.Single().Selections.Length == 2,
             "The remote-session fixture begins with RDP allowed and both applied claims");
         data = OperationFiles.Read<TweakFixture>(path); OperationFiles.Write(path, data with { RemoteSession = true });
-        model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+        model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
         var remoteRow = model.Rows.Single(row => row.Id == remote.Id); remoteRow.Selected = remoteRow.Choices[0];
         var extensionRow = model.Rows.Single(row => row.Id == extensions.Id); extensionRow.Selected = extensionRow.Choices.Single(choice => choice.Id == "hide");
         var before = OperationFiles.HashFile(path);

@@ -85,7 +85,7 @@ try{
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  $searchBox=ById $window 'WindowsTweaksSearch'
  WaitFor {ById $window 'WindowsTweaksList'} 120 'the Windows tweaks list'|Out-Null
- $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced options'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::CheckBox)))} 60 'the advanced options box'
+ $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::CheckBox)))} 60 'the advanced options box'
  $toggle=$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
  $evidence.advancedBefore=[string]$toggle.Current.ToggleState
  if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}

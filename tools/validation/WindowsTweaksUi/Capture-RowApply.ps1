@@ -166,7 +166,7 @@ try{
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'WindowsTweaksSearch')){$w}} 180 'the Windows tweaks page'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  WaitFor {ById $window 'WindowsTweaksList'} 120 'the Windows tweaks list'|Out-Null
- $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced options'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
+ $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
  $toggle=$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
  if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
  (ById $window 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Search)
@@ -200,7 +200,7 @@ try{
   $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
   foreach($value in $values){Mark $entries[(AddressKey $value.address)] $value.expected};SaveJournal $record
   (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  $applied=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like '*failed*'){$text}} 180 'Apply to finish'
+  $applied=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like "Couldn't *" -or $text -like '*failed*'){$text}} 180 'Apply to finish'
   Check ($applied -eq 'Windows settings saved') ('Apply finishes with Windows settings saved, saw: '+$applied)
   $current=WaitFor {$value=Current $window;if($value -ceq $Reads){$value}} 60 ('the row to read '+$Reads)
   Start-Sleep -Milliseconds 800
@@ -224,7 +224,7 @@ try{
   $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
   foreach($value in $values){Mark $entries[(AddressKey $value.address)] $seeded[(AddressKey $value.address)].state};SaveJournal $record
   (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  $undone=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved','Saved choices removed' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like '*failed*'){$text}} 180 'Undo to finish'
+  $undone=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved','Saved choices removed' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like "Couldn't *" -or $text -like '*failed*'){$text}} 180 'Undo to finish'
   Check ($undone -eq 'Windows settings saved') ('Undo finishes with Windows settings saved, saw: '+$undone)
   $restoredCurrent=WaitFor {$value=Current $window;if($value -ceq $before){$value}} 60 ('the row to read '+$before+' again')
   Start-Sleep -Milliseconds 800
