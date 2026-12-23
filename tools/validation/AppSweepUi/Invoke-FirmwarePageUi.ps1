@@ -211,7 +211,7 @@ try {
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
     Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page' 90)
-    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First use*' } 'the SCEWIN package status' 60)
+    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First time*' } 'the SCEWIN package status' 60)
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 

@@ -190,7 +190,7 @@ static class CleanupRunChecks
                 restoring.SetResult(Restored(rollback));
                 await run;
                 if (failure is not null) return failure;
-                if (model.ScanBusy || model.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal)) return "picked app: " + model.CleanupExecutionState;
+                if (model.ScanBusy || model.CleanupExecutionState.StartsWith("Undo complete", StringComparison.Ordinal)) return "picked app: " + model.CleanupExecutionState;
                 model.SelectedApp = appA;
                 return model.CleanupExecutionState == "Undo complete: 1 item put back." && !model.CleanupRestoreAvailable
                     ? null : "own app: " + model.CleanupExecutionState + " restore=" + model.CleanupRestoreAvailable;

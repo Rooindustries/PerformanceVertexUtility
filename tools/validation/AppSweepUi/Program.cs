@@ -1351,7 +1351,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     await CheckRoute(new UninstallCommand { CommandType = "registry-uninstall-string", RawCommand = goneLine, CommandLine = goneLine, ExecutableSha256 = null, ExecutableState = "unreadable" });
     Check(RouteBlocked() && cleanup.OfficialPreviewState.Contains("uninstaller file", StringComparison.Ordinal) && cleanup.OfficialPreviewState.StartsWith("Couldn't read", StringComparison.Ordinal), "A remover file that exists but can't be read says so instead of calling it missing");
     await CheckRoute(new UninstallCommand { CommandType = "registry-uninstall-string", RawCommand = "uninstall.exe /S", CommandLine = null });
-    Check(RouteBlocked() && cleanup.OfficialPreviewState.Contains("doesn't point to one exact file", StringComparison.Ordinal), "A vendor remover that cannot be resolved to one file is blocked and says why");
+    Check(RouteBlocked() && cleanup.OfficialPreviewState.StartsWith("This app's uninstaller can't be verified here", StringComparison.Ordinal), "A vendor remover that cannot be resolved to one file is blocked and says why");
     await CheckRoute(new UninstallCommand { CommandType = "appx-package-removal-preview", RawCommand = "Remove-AppxPackage -User 'S-1-5-21-1' -Package 'Vendor.App_1.0.0.0_x64__abc' -ErrorAction Stop", CommandLine = null });
     Check(RouteBlocked() && cleanup.OfficialPreviewState == "Use the Apps tab to remove this app.", "A Store app in Leftovers points to the Apps tab instead of offering a removal that cannot run");
     cleanup.SelectedApp = appB;
@@ -1582,7 +1582,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             summary = new { restoredCount = 1, blockingGateCount = 0 },
         }));
         await oldRestore;
-        Check(cleanup.SelectedApp == appB && !cleanup.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal),
+        Check(cleanup.SelectedApp == appB && !cleanup.CleanupExecutionState.StartsWith("Undo complete", StringComparison.Ordinal),
             "A late restore response cannot report completion on another app");
         cleanup.SelectedApp = appA;
         Check(!cleanup.CleanupRestoreAvailable, "A completed stale restore clears only its initiating app recovery");
@@ -1653,7 +1653,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             Check(other.CleanupRestoreAvailable, "Another app keeps its own saved cleanup restore");
             Directory.CreateDirectory(Path.Combine(runsRoot, "run-b", "restored.json"));
             await other.RestoreCleanupCommand.ExecuteAsync(null);
-            Check(other.CleanupExecutionDetail?.Contains("couldn't save that this restore finished", StringComparison.Ordinal) == true,
+            Check(other.CleanupExecutionDetail?.Contains("Couldn't save that undo finished", StringComparison.Ordinal) == true,
                 "A restore whose finished mark can't be saved says it may be offered again" + " | got: " + other.CleanupExecutionDetail);
 
             SavedRun("run-gone", "app-gone", "Gone App");
@@ -1670,7 +1670,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
                 Check(page.CanRestoreCleanup && !page.CanReviewRemoval && !page.CanScan && page.ApplyApprovalSummary.StartsWith("This app is already removed", StringComparison.Ordinal),
                     "A removed app offers only Restore from its saved cleanup" + " | got: " + page.ApplyApprovalSummary);
                 await page.RestoreCleanupCommand.ExecuteAsync(null);
-                Check(page.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal) && !page.CanRestoreCleanup,
+                Check(page.CleanupExecutionState.StartsWith("Undo complete", StringComparison.Ordinal) && !page.CanRestoreCleanup,
                     "Restore works for an app that is no longer installed" + " | got: " + page.CleanupExecutionState);
                 page.SelectedApp = null;
                 await page.ReloadAsync();
