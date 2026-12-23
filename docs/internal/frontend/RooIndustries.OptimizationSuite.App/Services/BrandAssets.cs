@@ -7,6 +7,8 @@ namespace RooIndustries.OptimizationSuite.Services;
 
 public static class BrandAssets
 {
+    public static string? TryGetIcon() => new BackendLocator().BrandDirectory is { } folder && Path.Combine(folder, "favicon.ico") is var icon && File.Exists(icon) ? icon : null;
+
     public static ImageSource? TryGetLogo()
     {
         var brandDir = new BackendLocator().BrandDirectory;
