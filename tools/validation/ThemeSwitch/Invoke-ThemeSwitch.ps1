@@ -121,7 +121,9 @@ function Work([string]$short){
  Nav 'Windows';$search=WaitFor {$s=ById 'WindowsTweaksSearch';if($s -and $s.Current.IsEnabled){$s}} 300 'tweak search'
  (Pattern $search ([Windows.Automation.ValuePattern])).SetValue('Copilot');Start-Sleep -Seconds 2
  $toggle=WaitFor {@($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.AutomationId -like '*.select' -and $_.Current.IsEnabled -and [string](Pattern $_ ([Windows.Automation.TogglePattern])).Current.ToggleState -eq 'Off'})|Select-Object -First 1} 60 'a change to pick'
- $script:pickId=$toggle.Current.AutomationId;(Pattern $toggle ([Windows.Automation.TogglePattern])).Toggle();Start-Sleep -Milliseconds 800
+ $script:pickId=$toggle.Current.AutomationId
+ WaitFor {$state=Pattern (ById $pickId) ([Windows.Automation.TogglePattern]);if($state.Current.ToggleState -ne 'On'){$state.Toggle()};[string](Pattern (ById $pickId) ([Windows.Automation.TogglePattern])).Current.ToggleState -eq 'On'} 60 'the change to be picked'|Out-Null
+ Start-Sleep -Milliseconds 800
  $script:tweaks=Tweaks
 
  Nav 'Games';Tab 'ProcessesTab'

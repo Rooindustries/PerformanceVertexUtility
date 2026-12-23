@@ -245,8 +245,9 @@ try {
     $flag=Join-Path $work 'hold-change.flag'
     $env:ROO_INDUSTRIES_TEST_HOLD_CHANGE=$flag
     $receipt=Start-App
+    $heldBefore=@(Get-LogLine '*change held*').Count
     New-Item -ItemType File -Path $flag|Out-Null
-    Start-Sleep -Seconds 1
+    $null=Wait-Until {@(Get-LogLine '*change held*').Count -gt $heldBefore} 'the change to be held'
     $app.CloseMainWindow()|Out-Null
     $button=try{Wait-Until {Find-Name 'Close when done'} 'the running change question' 30}catch{$null}
     if($button){$button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}

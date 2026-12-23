@@ -201,7 +201,10 @@ public partial class App : Application
         {
             while (!System.IO.File.Exists(flag)) await System.Threading.Tasks.Task.Delay(250);
             using (DataGeneration.BeginChange())
+            {
+                AppLog.Write("test", "change held");
                 while (System.IO.File.Exists(flag)) await System.Threading.Tasks.Task.Delay(250);
+            }
         }
     }
 #endif
