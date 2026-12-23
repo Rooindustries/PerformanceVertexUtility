@@ -30,10 +30,12 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     public bool HasHistory => HistoryRows.Count > 0;
 
     public static Func<bool> BiosChanged { get; set; } = () => FirmwareWorkflow.HasChanges(Path.Combine(FirmwareViewModel.Root, "sessions"), ScewinProvider.CurrentIdentity);
+    private GovernorSnapshot? _shownRules;
     private string? _refusal, _sessionRefusal, _governorRefusal, _windowsRefusal, _rulesRefusal;
 
     protected override async Task LoadCoreAsync()
     {
+        if (!Undoing) UndoStatus = UndoDetail = "";
         _windowsRefusal = _rulesRefusal = null;
         var sessionRead = App.Live.GetGameTuneSessionStatusAsync();
         var governorRead = App.Live.GetProcessGovernorSessionStatusAsync();
@@ -41,6 +43,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var windowsRead = ReadWindowsAsync();
         var rulesRead = ReadRulesAsync();
         var biosRead = ReadBiosAsync();
+        var savedRead = Task.Run(ReadSaved);
         var windows = await windowsRead;
         var rules = await rulesRead;
         var sessionResult = await sessionRead;
@@ -49,13 +52,15 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var governor = governorResult.Value;
         var games = await gamesRead;
         var bios = await biosRead;
+        var saved = await savedRead;
+        _shownRules = rules;
         _sessionRefusal = AppLog.Refusal(sessionResult.Error);
         _governorRefusal = AppLog.Refusal(governorResult.Error);
         _refusal = _windowsRefusal ?? _rulesRefusal ?? _sessionRefusal ?? _governorRefusal ?? games.Select(game => AppLog.Refusal(game.Worker.Error)).FirstOrDefault(text => text is not null);
 
         BuildRestore(
             session?.DryRun == false || session?.Status == "notFound" ? RecoveryAvailable(session.Status, session.Restorable) : null,
-            governor?.DryRun == false || governor?.Status == "notFound" ? RecoveryAvailable(governor.Status, governor.Restorable) : null, games, windows, rules, bios);
+            governor?.DryRun == false || governor?.Status == "notFound" ? RecoveryAvailable(governor.Status, governor.Restorable) : null, games, windows, rules, bios, saved);
         BuildHistory(session, governor, games, windows, rules);
         IsEmpty = false;
     }
@@ -75,7 +80,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         try { return await App.Operations.ReadGovernorAsync(); } catch (Exception error) { _rulesRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
-    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios)
+    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios, SavedRows saved)
     {
         RestoreRows.Clear();
         void Row(string label, string value, UndoKind kind = UndoKind.None, string? target = null, string state = "safe") => RestoreRows.Add(new UndoRow(label, value, state, kind, target));
@@ -88,9 +93,9 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
         if (gameRecovery != false) Row("Game priority", gameRecovery == true ? "CPU priority changed" : Unchecked(_sessionRefusal), gameRecovery == true ? UndoKind.GamePriority : UndoKind.None, state: gameRecovery == true ? "safe" : "medium");
         if (governorRecovery != false) Row("Background limits", governorRecovery == true ? "Background apps limited" : Unchecked(_governorRefusal), governorRecovery == true ? UndoKind.BackgroundLimits : UndoKind.None, state: governorRecovery == true ? "safe" : "medium");
-        if (App.Live.ProcessProfileRecovery is not null) Row("Background priorities", "Background apps lowered", UndoKind.BackgroundPriorities);
+        if (saved.Priorities) Row("Background priorities", "Background apps lowered", UndoKind.BackgroundPriorities);
         AddRules(rules);
-        AddProcessChanges();
+        foreach (var row in saved.Apps) RestoreRows.Add(row);
 
         var restart = windows?.Pending is { Phase: "awaiting-restart" } pending && windows.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
         if (windows is null) Row("Windows", Unchecked(_windowsRefusal), state: "medium");
@@ -115,11 +120,18 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var state = GovernorDisplay.State(rules);
         var changed = GovernorDisplay.Changed(rules);
         var kept = GovernorDisplay.Kept(rules);
+        var notPutBack = GovernorDisplay.NotPutBack(rules);
+        var signIn = GovernorDisplay.SignIn(rules);
         var leftover = GovernorDisplay.Apps(GovernorDisplay.Holding(rules));
         var retry = GovernorDisplay.CanRetry(rules, state) ? UndoKind.RetryRules : UndoKind.OpenProcesses;
         (string Text, UndoKind Kind)? row = state switch
         {
-            "running" when changed > 0 => ("Running · " + GovernorDisplay.Count(changed) + " changed · Undo pauses every rule", UndoKind.PauseRules),
+            "running" when changed > 0 || notPutBack > 0 || signIn != "yes" => ("Running"
+                + (changed > 0 ? " · " + GovernorDisplay.Count(changed) + " changed" : "")
+                + (notPutBack > 0 ? " · " + GovernorDisplay.Count(notPutBack) + " kept a setting that couldn't be put back" : "")
+                + (changed > 0 ? " · Undo pauses every rule" : "")
+                + signIn switch { "yes" => "", "no" => " · won't start at sign-in" + StartRules, _ => " · couldn't confirm sign-in start" + StartRules },
+                changed > 0 ? UndoKind.PauseRules : UndoKind.OpenProcesses),
             "pausing" => ("Pausing · " + GovernorDisplay.StillHave(changed) + " rule settings", UndoKind.OpenProcesses),
             "paused" when kept > 0 => ("Paused · " + GovernorDisplay.Count(kept) + " kept a setting that couldn't be put back", retry),
             "off" when rules.Worker.HostRunning is null => ("Off · couldn't check that every app got its old settings back", UndoKind.OpenProcesses),
@@ -128,22 +140,26 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             "notResponding" => ("Not responding" + (leftover > 0 ? " · " + GovernorDisplay.StillHave(leftover) + " rule settings" : ""), UndoKind.OpenProcesses),
             _ => null,
         };
-        if (row is { } shown) RestoreRows.Add(new UndoRow(AppRules, shown.Text, state == "running" ? "safe" : "medium", shown.Kind));
+        if (row is { } shown) RestoreRows.Add(new UndoRow(AppRules, shown.Text, state == "running" && notPutBack == 0 && signIn == "yes" ? "safe" : "medium", shown.Kind));
     }
 
-    private void AddProcessChanges()
+    private sealed record SavedRows(bool Priorities, UndoRow[] Apps);
+
+    private static SavedRows ReadSaved()
     {
+        var rows = new List<UndoRow>();
         try
         {
             if (App.Operations.FindLastJournal("process") is { } journal && ProcessControlEngine.ReadJournal(journal) is { Status: not ("restored" or "expired") } change)
-                RestoreRows.Add(new UndoRow(Naming.FriendlyName(Path.GetFileNameWithoutExtension(change.Preview.Identity.ExecutablePath)), "Changed once in Running apps", "safe", UndoKind.ProcessChange, journal));
+                rows.Add(new UndoRow(Naming.FriendlyName(Path.GetFileNameWithoutExtension(change.Preview.Identity.ExecutablePath)), "Changed once in Running apps", "safe", UndoKind.ProcessChange, journal));
         }
-        catch (Exception) { RestoreRows.Add(new UndoRow("Running app", "An earlier change can be undone", "medium", UndoKind.OpenProcesses)); }
+        catch (Exception) { rows.Add(new UndoRow("Running app", "An earlier change can be undone", "medium", UndoKind.OpenProcesses)); }
         try
         {
-            if (App.Operations.FindLastJournal("cpu") is not null) RestoreRows.Add(new UndoRow("Earlier CPU settings", "CPU cores changed", "safe", UndoKind.OpenProcesses));
+            if (App.Operations.FindLastJournal("cpu") is not null) rows.Add(new UndoRow("Earlier CPU settings", "CPU cores changed", "safe", UndoKind.OpenProcesses));
         }
-        catch (Exception) { RestoreRows.Add(new UndoRow("Earlier CPU settings", CouldNotCheck, "medium", UndoKind.OpenProcesses)); }
+        catch (Exception) { rows.Add(new UndoRow("Earlier CPU settings", CouldNotCheck, "medium", UndoKind.OpenProcesses)); }
+        return new SavedRows(App.Live.ProcessProfileRecovery is not null, rows.ToArray());
     }
 
     public async Task UndoAsync(UndoRow row)
@@ -152,35 +168,38 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         Undoing = true;
         UndoStatus = "Undoing " + row.Label;
         UndoDetail = "";
-        try { (UndoStatus, UndoDetail) = await RunAsync(row); }
-        catch (Exception error) { UndoStatus = "Couldn't undo " + row.Label; UndoDetail = error.Message; }
+        try
+        {
+            try { (UndoStatus, UndoDetail) = await RunAsync(row); }
+            catch (Exception error) { UndoStatus = "Couldn't undo " + row.Label; UndoDetail = error.Message; }
+            await ReloadQuietlyAsync();
+        }
         finally { Undoing = false; }
-        MarkStale();
-        await RevalidateAsync();
     }
 
     private async Task<(string Status, string Detail)> RunAsync(UndoRow row)
     {
-        var done = (row.Label + " is back to its old settings", "");
         switch (row.Kind)
         {
             case UndoKind.StopGame or UndoKind.RecoverGame:
                 var session = row.Kind == UndoKind.StopGame ? await App.Operations.StopGameSessionAsync(row.Target!) : await App.Operations.RecoverGameSessionAsync(row.Target!);
-                return GameSessionDisplay.Restored(session) ? done : (row.Label + ": " + SessionText(session), session.Error ?? string.Join("\n", session.State?.Errors ?? []));
+                var text = SessionText(session);
+                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, session.Error ?? string.Join("\n", session.State?.Errors ?? []));
             case UndoKind.PauseRules:
                 await App.Operations.PolicyWorkerAsync("Pause");
-                return ("App rules paused", "");
+                var paused = await App.Operations.ReadGovernorAsync();
+                return paused.Summary.Paused ? Titled(AppRules + " paused", GovernorDisplay.UndoResult(paused, _shownRules)) : ("Couldn't confirm app rules paused", "");
             case UndoKind.RetryRules:
                 await App.Operations.RetryGovernorRestoreAsync();
-                return GovernorDisplay.Holding(await App.Operations.ReadGovernorAsync()).Length > 0 ? ("Some settings still couldn't be put back", "") : done;
+                return Titled(row.Label, GovernorDisplay.UndoResult(await App.Operations.ReadGovernorAsync(), _shownRules));
             case UndoKind.ProcessChange:
-                using (RunningChanges.Begin())
-                    return (await App.Operations.RestoreControlsAsync(row.Target!)).Status is "restored" or "expired" ? done
-                        : ("Couldn't undo everything for " + row.Label, "Another app changed the settings or Windows blocked it.");
+                using (RunningChanges.Begin()) return Titled(row.Label, ProcessControlsViewModel.UndoResult(await App.Operations.RestoreControlsAsync(row.Target!)));
             default:
                 return await new PerformanceProfilesViewModel().UndoAsync(row.Kind);
         }
     }
+
+    private static (string Status, string Detail) Titled(string label, (string Status, string Detail) result) => (label + ": " + result.Status, result.Detail);
 
     private void BuildHistory(GameTuneSessionStatus? session, ProcessGovernorSessionStatus? governor, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules)
     {
@@ -193,12 +212,11 @@ public partial class RestoreLogsViewModel : PageViewModelBase
                 ProcessControlEngine.LeftAsSet, Nothing, "neutral"));
         }
 
-        var running = rules is not null && GovernorDisplay.State(rules) == "running";
         foreach (var group in (rules is null ? [] : GovernorDisplay.Holding(rules)).GroupBy(instance => (instance.RuleId, Key: GovernorDisplay.Key(instance.Process))))
         {
             var instance = group.First();
             var rule = rules!.Rules.FirstOrDefault(item => item.RuleId == instance.RuleId);
-            var outcomes = group.Select(item => GovernorDisplay.Outcome(item, running && rule?.Enabled == true)).ToArray();
+            var outcomes = group.Select(item => GovernorDisplay.Outcome(item, GovernorDisplay.Enforces(rules!, item))).ToArray();
             HistoryRows.Add(new AuditRow("Now", AppRules, "neutral", Naming.FriendlyName(Path.GetFileNameWithoutExtension(instance.Process.ExecutablePath)),
                 (rule?.Name ?? "Saved rule") + (outcomes.Contains("notPutBack") ? " · a setting couldn't be put back" : outcomes.All(item => item == "steppedBack") ? " · another app changed it, so the rule left it alone"
                     : outcomes.Contains("steppedBack") ? " · another app changed some of its settings, so the rule left those alone" : " · on for this app"), "Undo in Running apps", "low"));
@@ -248,6 +266,8 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
     private const string Nothing = "Nothing to undo";
     private const string AppRules = "App rules";
+    private const string PutBack = "Settings put back";
+    private const string StartRules = " · select Start rules in Games > Running apps";
     private const string CouldNotCheck = "Couldn't check";
     private static string Unchecked(string? refusal) => refusal ?? CouldNotCheck;
 
@@ -258,8 +278,8 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         if (AppLog.Refusal(status.Error) is { } refusal) return refusal;
         if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session" : CouldNotCheck;
         if (status.HostRunning is null || status.Error is not null) return "Couldn't check this session";
-        if (GameSessionDisplay.Restored(status)) return state.Games.Any(game => !game.Exited && game.Fields.Any(field => field.Status == "restartRequired"))
-            ? "Settings put back · restart the game to clear its launch priorities" : "Settings put back";
+        if (GameSessionDisplay.Restored(status)) return (GameSessionDisplay.LeftAsSet(state) ? "Some settings were left as another program set them" : PutBack)
+            + (GameSessionDisplay.NeedsRestart(state) ? " · restart the game to clear its launch priorities" : "");
         return status.HostRunning == false ? "Didn't finish undoing" : "Boost is on";
     }
 

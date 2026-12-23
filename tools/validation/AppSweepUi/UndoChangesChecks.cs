@@ -33,6 +33,9 @@ static class UndoChangesChecks
             await BusyPcAsync(check);
             RestoreLogsViewModel.BiosChanged = () => false;
             await FromRowAsync(check);
+            await OutcomesAsync(check);
+            await ReloadsAsync(check);
+            await RulesRowAsync(check);
             await HeadlinesAsync(check);
             Page(check);
         }
@@ -174,6 +177,272 @@ static class UndoChangesChecks
         finally { App.Operations.GameStop = stop; }
     }
 
+    private static void Quiet()
+    {
+        App.Live.GameStatusModel = new GameTuneSessionStatus { Status = "notFound", Restorable = false };
+        App.Live.GovernorStatusModel = new ProcessGovernorSessionStatus { Status = "notFound", Restorable = false };
+        App.Operations.Governor = GovernorChecks.Snapshot(false, [], new(GovernorChecks.Host("stopped", []), false, null));
+        App.Operations.WindowsRecovery = new TweakRecovery(null, null, null);
+        App.Operations.GameSessions = [];
+    }
+
+    private static async Task OutcomesAsync(Action<bool, string> check)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "app-sweep-undo-row-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var live = App.Live;
+        var operations = App.Operations;
+        var saved = (live.GameTuneStatusText, live.GameTuneRestoreText, live.GovernorStatusText, live.GovernorRestoreText, live.ProcessRestoreText, live.LastError, live.OperationError, live.ProcessProfileRecovery);
+        var hooks = (operations.GameStop, operations.GameRecover, operations.RetryRestore, operations.Restores, operations.ProcessPointer, operations.PolicyWorkerError);
+        try
+        {
+            live.LastError = live.OperationError = null;
+            async Task Expect(string label, UndoKind kind, string status, string? detail = null)
+            {
+                var page = new RestoreLogsViewModel();
+                await page.InitializeAsync();
+                var row = page.RestoreRows.FirstOrDefault(item => item.Kind == kind);
+                if (row is null) { check(false, label + ": the row is there\n    got: " + string.Join(" | ", page.RestoreRows)); return; }
+                await page.UndoAsync(row);
+                check(page.UndoStatus == status && (detail is null || page.UndoDetail == detail) && page.CanUndo, label + "\n    got: " + page.UndoStatus + " / " + page.UndoDetail);
+            }
+
+            foreach (var kind in new[] { UndoKind.StopGame, UndoKind.RecoverGame })
+            {
+                var name = kind == UndoKind.StopGame ? "Stopping a boosted game" : "Recovering a game session";
+                async Task Game(string label, Func<string, ProtectedSessionStatus> result, string status, string? detail = null)
+                {
+                    Quiet();
+                    operations.GameSessions = [Session("game", kind == UndoKind.StopGame ? "active" : "recoveryRequired", "applied", "applied", "applied", kind == UndoKind.StopGame)];
+                    Func<string, ProtectedSessionStatus> run = target =>
+                    {
+                        var after = result(target);
+                        operations.GameSessions = [new(target, after)];
+                        return after;
+                    };
+                    if (kind == UndoKind.StopGame) operations.GameStop = run; else operations.GameRecover = run;
+                    await Expect(name + label, kind, status, detail);
+                }
+                await Game(" that is put back says it's back", _ => Session("game", "stopped", "restored", "cleared", "restored", false).Worker, "Game is back to its old settings");
+                await Game(" that is still open says to restart it, not that it's back", _ => Session("game", "stopped", "restored", "cleared", "restartRequired", false, journal: false).Worker,
+                    "Game: Settings put back · restart the game to clear its launch priorities");
+                await Game(" whose value another program changed doesn't say it's back", _ => Session("game", "stopped", "restored", "cleared", "restored", false, error: ProcessControlEngine.LeftAsSet).Worker,
+                    "Game: Some settings were left as another program set them");
+                await Game(" that keeps a setting says it didn't finish", _ => Session("game", "recoveryRequired", "restored", "cleared", "conflict", false).Worker, "Game: Didn't finish undoing");
+                await Game(" that can't be checked says so", _ => Session("game", "stopped", "restored", "cleared", "restored", null).Worker, "Game: Couldn't check this session");
+                await Game(" that is refused says why", _ => throw new InvalidOperationException("fixture refusal"), "Couldn't undo Game", "fixture refusal");
+            }
+
+            foreach (var (kind, action, title) in new[] { (UndoKind.GamePriority, "performance.gameTune", "Game priority"), (UndoKind.BackgroundLimits, "performance.governor", "Background limits") })
+            {
+                var session = Path.Combine(root, action + "-session.json");
+                var backup = Path.Combine(root, action + "-backup.json");
+                File.WriteAllText(session, JsonSerializer.Serialize(new { sessionId = "s", profileId = "p", dryRun = false, restorable = true, backupManifestPath = backup }));
+                File.WriteAllText(backup, JsonSerializer.Serialize(new { actionId = action + ".startSession", sessionId = "s", profileId = "p", backupId = "b", dryRun = false, snapshots = new[] { new { processId = 1 } } }));
+                string Envelope(string step, string status) => JsonSerializer.Serialize(new { actionId = action + step, sessionId = "s", profileId = "p", sessionPath = session, backupManifestPath = backup, dryRun = false, restorable = true, status, sessionStatus = "active", result = new { status } });
+                async Task Tune(string label, string? result, string status)
+                {
+                    Quiet();
+                    live.LastError = result is null ? "fixture timeout" : null;
+                    if (kind == UndoKind.GamePriority)
+                    {
+                        live.GameStatusModel = new GameTuneSessionStatus { DryRun = false, Status = "active", Restorable = true };
+                        (live.GameTuneStatusText, live.GameTuneRestoreText) = (Envelope(".sessionStatus", "active"), result);
+                    }
+                    else
+                    {
+                        live.GovernorStatusModel = new ProcessGovernorSessionStatus { DryRun = false, Status = "active", Restorable = true };
+                        (live.GovernorStatusText, live.GovernorRestoreText) = (Envelope(".sessionStatus", "active"), result);
+                    }
+                    await Expect(title + label, kind, status);
+                    live.LastError = null;
+                }
+                await Tune(" that is put back says it's undone", Envelope(".stopSession", "rolledBack"), title + " undone");
+                await Tune(" that isn't put back asks for a look", Envelope(".stopSession", "failed"), "Undo needs attention");
+                await Tune(" without an answer says it couldn't confirm", null, "Couldn't confirm undo");
+            }
+
+            var profile = Path.Combine(root, "profile.json");
+            File.WriteAllText(profile, JsonSerializer.Serialize(new { actionId = "performance.applyProfile", backupId = "b", profileId = "p", dryRun = false, snapshots = new[] { new { processId = 1 } } }));
+            string Rollback(string status) => JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status, backup = new { backupId = "b", location = profile }, result = new { status, changedItems = Array.Empty<object>() } });
+            foreach (var (label, result, status) in new[]
+            {
+                ("Background priorities that are put back say so", Rollback("success"), "Changes undone"), ("Background priorities that aren't put back ask for a look", Rollback("partial"), "Undo needs attention"),
+                ("Background priorities without an answer say it couldn't confirm", null, "Couldn't confirm undo"),
+            })
+            {
+                Quiet();
+                live.ProcessProfileRecovery = new ProcessProfileRecovery(profile, "b", "g");
+                live.LastError = result is null ? "fixture timeout" : null;
+                live.ProcessRestoreText = result;
+                await Expect(label, UndoKind.BackgroundPriorities, status);
+            }
+            live.ProcessProfileRecovery = null;
+            live.LastError = null;
+
+            var chrome = GovernorChecks.Process(100, Folder + "chrome.exe");
+            var rule = GovernorChecks.Rule("11111111111111111111111111111111", "Chrome rule", Folder + "chrome.exe", true);
+            var task = new GovernorTaskState("task", true, true, true, 0x00041301, true);
+            GovernorSnapshot Rules(bool paused, bool? running, params PolicyInstance[] instances)
+                => GovernorChecks.Snapshot(paused, [rule], new(GovernorChecks.Host(running == true ? "running" : "stopped", instances), running, null), task: task);
+            var stuck = GovernorChecks.Instance(chrome, "cpuPriority", "conflict", "error", "x");
+            var left = GovernorChecks.Instance(chrome, "cpuPriority", "restored", "leftAsSet");
+            foreach (var (label, after, status) in new[]
+            {
+                ("App rules retry that puts everything back says so", Rules(true, false), "App rules: The old settings are back."),
+                ("App rules retry says when another program's value was kept", Rules(true, false, left), "App rules: Some settings were left as another program set them."),
+                ("App rules retry that can't put a setting back says so", Rules(true, false, stuck), "App rules: Some settings still could not be put back."),
+                ("App rules retry that can't be checked says so", Rules(true, null, stuck), "App rules: Couldn't confirm the old settings are back."),
+            })
+            {
+                Quiet();
+                operations.Governor = Rules(true, false, stuck);
+                operations.RetryRestore = () => { operations.Governor = after; return Task.FromResult(GovernorChecks.Host("stopped", [])); };
+                await Expect(label, UndoKind.RetryRules, status);
+            }
+            Quiet();
+            operations.Governor = Rules(true, false, stuck);
+            operations.RetryRestore = () => throw new InvalidOperationException("fixture refusal");
+            await Expect("App rules retry that is refused says why", UndoKind.RetryRules, "Couldn't undo App rules", "fixture refusal");
+
+            var active = GovernorChecks.Instance(chrome, "cpuPriority", "active");
+            foreach (var (label, after, status) in new[]
+            {
+                ("Pausing App rules says the settings are back once they are", Rules(true, false), "App rules paused: The old settings are back."),
+                ("Pausing App rules says when another program's value was kept", Rules(true, false, left), "App rules paused: Some settings were left as another program set them."),
+                ("Pausing App rules that leaves a setting behind says so", Rules(true, false, stuck), "App rules paused: Some settings still could not be put back."),
+                ("Pausing App rules that can't be checked says so", Rules(true, null, active), "App rules paused: Couldn't confirm the old settings are back."),
+                ("App rules that didn't pause don't say they did", Rules(false, true, active), "Couldn't confirm app rules paused"),
+            })
+            {
+                Quiet();
+                operations.Governor = Rules(false, true, active);
+                operations.PolicyWorkerRan = _ => operations.Governor = after;
+                await Expect(label, UndoKind.PauseRules, status);
+            }
+            operations.PolicyWorkerRan = null;
+            Quiet();
+            operations.Governor = Rules(false, true, active);
+            operations.PolicyWorkerError = new InvalidOperationException("fixture refusal");
+            await Expect("Pausing App rules that is refused says why", UndoKind.PauseRules, "Couldn't undo App rules", "fixture refusal");
+            operations.PolicyWorkerError = null;
+
+            ProcessControlJournal Once(string status, string change, string? kind = null, string? error = null)
+            {
+                var journal = GovernorChecks.Journal(chrome, GovernorChecks.Owner, ("cpuPriority", JsonSerializer.SerializeToElement("High", OperationFiles.Json)));
+                journal.Status = status;
+                foreach (var item in journal.Changes) (item.Status, item.ErrorKind, item.Error) = (change, kind, error);
+                return journal;
+            }
+            var row = new UndoRow("Google Chrome", "Changed once in Running apps", "safe", UndoKind.ProcessChange, Folder + "journal.json");
+            foreach (var (label, result, status) in new (string, Func<ProcessControlJournal>, string)[]
+            {
+                ("A one-time app change that is put back says so", () => Once("restored", "restored"), "Google Chrome: Original settings restored."),
+                ("A one-time app change says when another program's value was kept", () => Once("restored", "leftAsSet", "leftAsSet", ProcessControlEngine.LeftAsSet), "Google Chrome: " + ProcessControlEngine.LeftAsSet),
+                ("A one-time app change whose app closed says that", () => Once("expired", "applied"), "Google Chrome: That app closed, so its temporary settings ended."),
+                ("A one-time app change that Windows blocks says so", () => Once("needsReconciliation", "applied", "denied", "denied"), "Google Chrome: Some settings couldn't be restored. Another app changed them or Windows blocked it."),
+                ("A one-time app change that is refused says why", () => throw new InvalidOperationException("fixture refusal"), "Couldn't undo Google Chrome"),
+            })
+            {
+                Quiet();
+                operations.ProcessPointer = row.Target;
+                operations.Restores = _ => result();
+                var page = new RestoreLogsViewModel();
+                await page.InitializeAsync();
+                await page.UndoAsync(row);
+                check(page.UndoStatus == status && page.CanUndo, label + "\n    got: " + page.UndoStatus + " / " + page.UndoDetail);
+            }
+        }
+        finally
+        {
+            (live.GameTuneStatusText, live.GameTuneRestoreText, live.GovernorStatusText, live.GovernorRestoreText, live.ProcessRestoreText, live.LastError, live.OperationError, live.ProcessProfileRecovery) = saved;
+            (operations.GameStop, operations.GameRecover, operations.RetryRestore, operations.Restores, operations.ProcessPointer, operations.PolicyWorkerError) = hooks;
+            operations.PolicyWorkerRan = null;
+            Directory.Delete(root, true);
+        }
+    }
+
+    private static async Task ReloadsAsync(Action<bool, string> check)
+    {
+        var stop = App.Operations.GameStop;
+        try
+        {
+            Quiet();
+            App.Operations.GameSessions = [Session("on", "active", "applied", "applied", "applied", true)];
+            App.Operations.GameStop = _ => (App.Operations.GameSessions = [Session("on", "stopped", "restored", "cleared", "restartRequired", false, journal: false)])[0].Worker;
+            var page = new RestoreLogsViewModel();
+            await page.InitializeAsync();
+            var reload = new TaskCompletionSource<GovernorSnapshot>();
+            App.Operations.GovernorRead = () => reload.Task;
+            var undo = page.UndoAsync(page.RestoreRows.Single());
+            check(!undo.IsCompleted && page.UndoStatus.EndsWith("restart the game to clear its launch priorities", StringComparison.Ordinal) && !page.CanUndo, "Undo buttons stay off until the reload after an undo has finished");
+            reload.SetResult(App.Operations.Governor);
+            await undo;
+            check(page.CanUndo && page.RestoreRows.Count == 0 && page.UndoStatus.EndsWith("restart the game to clear its launch priorities", StringComparison.Ordinal), "The restart note stays after the row goes");
+            App.Operations.GovernorRead = null;
+            using (DataGeneration.BeginChange()) { }
+            await page.RevalidateAsync();
+            check(page.UndoStatus == "" && page.UndoDetail == "", "A later reload clears the last undo's result\n    got: " + page.UndoStatus);
+
+            var context = SynchronizationContext.Current;
+            var lookups = new List<bool>();
+            App.Operations.JournalRead = () => { lock (lookups) lookups.Add(SynchronizationContext.Current is PageContext); };
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new PageContext());
+                await new RestoreLogsViewModel().InitializeAsync().ConfigureAwait(false);
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(context); App.Operations.JournalRead = null; }
+            check(lookups.Count == 2 && lookups.All(onPage => !onPage), "Saved app changes are looked up off the page's thread");
+        }
+        finally
+        {
+            App.Operations.GameStop = stop;
+            App.Operations.GovernorRead = null;
+        }
+    }
+
+    private sealed class PageContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback work, object? state) => ThreadPool.QueueUserWorkItem(_ =>
+        {
+            SetSynchronizationContext(this);
+            try { work(state); }
+            finally { SetSynchronizationContext(null); }
+        });
+    }
+
+    private static async Task RulesRowAsync(Action<bool, string> check)
+    {
+        var chrome = GovernorChecks.Process(100, Folder + "chrome.exe");
+        var obs = GovernorChecks.Process(101, Folder + "obs64.exe");
+        var off = GovernorChecks.Rule("11111111111111111111111111111111", "Chrome rule", Folder + "chrome.exe", false);
+        var on = GovernorChecks.Rule("22222222222222222222222222222222", "OBS rule", Folder + "obs64.exe", true);
+        var signedIn = new GovernorTaskState("task", true, true, true, 0x00041301, true);
+        var stuck = GovernorChecks.Instance(chrome, "cpuPriority", "conflict", "error", "x");
+        var active = GovernorChecks.Instance(obs, "cpuPriority", "active", rule: on.RuleId);
+        const string Fix = " · select Start rules in Games > Running apps";
+        foreach (var (label, task, instances, value, action, state) in new (string, GovernorTaskState?, PolicyInstance[], string?, string, string)[]
+        {
+            ("A setting that couldn't be put back has a row while another rule runs", signedIn, [stuck], "Running · 1 app kept a setting that couldn't be put back", "Open", "medium"),
+            ("A setting that couldn't be put back is counted next to the apps a rule changed", signedIn, [stuck, active], "Running · 1 app changed · 1 app kept a setting that couldn't be put back · Undo pauses every rule", "Undo", "medium"),
+            ("A setting its own running rule stepped back from has no row", signedIn, [GovernorChecks.Instance(chrome, "cpuPriority", "conflict", "error", "x", rule: on.RuleId)], null, "", ""),
+            ("Rules that won't start at sign-in say so in amber", signedIn with { Enabled = false }, [], "Running · won't start at sign-in" + Fix, "Open", "medium"),
+            ("Rules whose sign-in start can't be confirmed say so in amber next to the apps they changed", null, [active], "Running · 1 app changed · Undo pauses every rule · couldn't confirm sign-in start" + Fix, "Undo", "medium"),
+        })
+        {
+            Quiet();
+            App.Operations.Governor = GovernorChecks.Snapshot(false, [off, on], new(GovernorChecks.Host("running", instances), true, null), task: task);
+            var page = new RestoreLogsViewModel();
+            await page.InitializeAsync();
+            var row = page.RestoreRows.SingleOrDefault();
+            check(value is null ? row is null && page.RestoreHeadline == Nothing : row?.Value == value && row.Action == action && row.State == state && page.RestoreHeadline != Nothing,
+                label + "\n    got: " + row + " / " + page.RestoreHeadline);
+        }
+    }
+
+    private const string Nothing = "Nothing to undo";
+
     private static async Task HeadlinesAsync(Action<bool, string> check)
     {
         App.Live.GameStatusModel = new GameTuneSessionStatus { Status = "notFound", Restorable = false };
@@ -255,7 +524,7 @@ static class UndoChangesChecks
         return null;
     }
 
-    private static GameSessionEntry Session(string name, string status, string registry, string job, string field, bool? hostRunning, bool journal = true)
+    private static GameSessionEntry Session(string name, string status, string registry, string job, string field, bool? hostRunning, bool journal = true, string? error = null)
     {
         var game = new RunningProcess(200, "133000000000000200", Folder + name + ".exe");
         return new(Folder + name, new ProtectedSessionStatus(new ProtectedSessionState
@@ -269,7 +538,7 @@ static class UndoChangesChecks
                 OriginalLaunchSettings = new LaunchPrioritySnapshot { ImageKeyExisted = false, OptionsKeyExisted = false, Values = new() }, LauncherChanges = null, AcceptLauncherScope = true,
             },
             DesiredAffinity = new AffinityState(0, "0xF"), LauncherJournal = null, Errors = [], UpdatedAtUtc = DateTime.UtcNow,
-            Games = [new ProtectedGameState { Identity = game, Fields = [new ProtectedFieldState { Name = "gpuPriority", Route = "native", Status = field, JournalPath = journal ? Folder + name + "-journal.json" : null }] }],
+            Games = [new ProtectedGameState { Identity = game, Fields = [new ProtectedFieldState { Name = "gpuPriority", Route = "native", Status = field, JournalPath = journal ? Folder + name + "-journal.json" : null, Error = error }] }],
         }, hostRunning, null));
     }
 

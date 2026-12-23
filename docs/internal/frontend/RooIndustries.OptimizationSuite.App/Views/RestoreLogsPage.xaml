@@ -21,11 +21,11 @@
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 <TextBlock Text="Undo" Style="{StaticResource PageTitleTextBlockStyle}" />
                 <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.UndoStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
-                    <TextBlock Text="{x:Bind ViewModel.UndoStatus, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="UndoStatus" />
+                    <TextBlock x:Name="StatusText" IsTabStop="True" Text="{x:Bind ViewModel.UndoStatus, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="UndoStatus" />
                     <TextBlock Text="{x:Bind ViewModel.UndoDetail, Mode=OneWay}" Visibility="{x:Bind ViewModel.UndoDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="UndoDetail" />
                 </StackPanel>
                 <TextBlock Text="{x:Bind ViewModel.RestoreHeadline, Mode=OneWay}" Visibility="{x:Bind ViewModel.ShowHeadline, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{x:Bind ViewModel.RestoreState, Mode=OneWay, Converter={StaticResource RiskToBrush}}" AutomationProperties.AutomationId="UndoHeadline" />
-                <ItemsControl ItemsSource="{x:Bind ViewModel.RestoreRows}" IsTabStop="False" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}" AutomationProperties.Name="Things you can undo" AutomationProperties.AutomationId="UndoRows">
+                <ItemsControl x:Name="UndoList" ItemsSource="{x:Bind ViewModel.RestoreRows}" IsTabStop="False" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}" AutomationProperties.Name="Things you can undo" AutomationProperties.AutomationId="UndoRows">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:UndoRow">
                             <Border Style="{StaticResource ListRowBorderStyle}">

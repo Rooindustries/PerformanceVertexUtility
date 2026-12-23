@@ -108,6 +108,8 @@ public static class GovernorDisplay
     public static int Apps(IEnumerable<PolicyInstance> instances) => instances.Select(instance => Key(instance.Process)).Distinct().Count();
     public static int Changed(GovernorSnapshot snapshot) => Apps(Holding(snapshot).Where(instance => instance.Status is "active" or "applying"));
     public static int Kept(GovernorSnapshot snapshot) => Apps(Holding(snapshot).Where(instance => instance.Status == "conflict"));
+    public static bool Enforces(GovernorSnapshot snapshot, PolicyInstance instance) => State(snapshot) == "running" && snapshot.Rules.Any(rule => rule.RuleId == instance.RuleId && rule.Enabled);
+    public static int NotPutBack(GovernorSnapshot snapshot) => Apps(Holding(snapshot).Where(instance => Outcome(instance, Enforces(snapshot, instance)) == "notPutBack"));
     public static string Count(int apps) => apps == 1 ? "1 app" : apps + " apps";
     public static string StillHave(int apps) => apps == 1 ? "1 app still has" : apps + " apps still have";
 
@@ -189,6 +191,16 @@ public static class GovernorDisplay
     public static string Outcome(PolicyInstance instance, bool enforced)
         => instance.Status != "conflict" ? "kept" : instance.ErrorKind == "keepsChanging" || enforced ? "steppedBack" : "notPutBack";
 
+    public static (string Status, string Detail) UndoResult(GovernorSnapshot snapshot, GovernorSnapshot? before)
+    {
+        if (snapshot.Worker is { HostRunning: null } or { Error: not null }) return ("Couldn't confirm the old settings are back.", "");
+        var held = before is null ? null : Holding(before).Select(instance => instance.JournalPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var stillHeld = Holding(snapshot).Length > 0;
+        var leftAsSet = LeftAsSet(snapshot).Any(instance => held is null || held.Contains(instance.JournalPath));
+        return (stillHeld ? "Some settings still could not be put back." : leftAsSet ? "Some settings were left as another program set them." : "The old settings are back.",
+            !leftAsSet ? "" : (stillHeld ? "" : "App rules put back what they changed. ") + "Where another program changed a setting afterwards, that program's value was kept.");
+    }
+
     public static GovernorRuleRow[] Rows(GovernorSnapshot snapshot) => Rows(snapshot, State(snapshot));
 
     public static GovernorRuleRow[] Rows(GovernorSnapshot snapshot, string state)
@@ -202,7 +214,7 @@ public static class GovernorDisplay
         return snapshot.Rules.Select(rule =>
         {
             var requested = string.Join(", ", rule.Controls.Select(pair => ProcessControlsViewModel.Label(pair.Key) + " " + ProcessControlsViewModel.Describe(pair.Key, pair.Value))
-                .Concat(rule.CpuSelection is null ? Array.Empty<string>() : new[] { "Preferred CPUs " + (rule.CpuSelection.Processors is { Length: > 0 } chosen ? chosen.Length + " selected" : rule.CpuSelection.Kind switch
+                .Concat(rule.CpuSelection is null ? Array.Empty<string>() : new[] { ProcessControlsViewModel.Label("cpuSets") + " " + (rule.CpuSelection.Processors is { Length: > 0 } chosen ? chosen.Length + " selected" : rule.CpuSelection.Kind switch
                 { "windowsDefault" => "Windows default", "all" => "all", "performance" => "performance cores", "efficiency" => "efficiency cores", "core" => "one core", "cache" => "one cache group", "numa" => "one NUMA node", var kind => kind }) }));
             var enforced = rule.Enabled && state == "running";
             var mine = (enforced ? live : holding).Concat(left).Where(instance => instance.RuleId == rule.RuleId).ToArray();
@@ -289,7 +301,8 @@ public partial class ProcessControlsViewModel : ObservableObject
     [ObservableProperty] private bool _oneThreadPerCore;
     [ObservableProperty] private bool _setHardAffinity;
     [ObservableProperty] private string _affinityMask = "";
-    [ObservableProperty] private string _affinityLabel = "Locked CPU core mask";
+    private const string LockedMask = "Locked CPU core mask";
+    [ObservableProperty] private string _affinityLabel = LockedMask;
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private bool _restoreAvailable;
     [ObservableProperty] private bool _hasLegacyCpuRecovery;
@@ -469,7 +482,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         _resultShown = false;
         _snapshot = null; Controls.Clear(); Cpus.Clear(); _editingRuleId = null; SelectedCpuMode = CpuModes[0]; SetHardAffinity = false; OneThreadPerCore = false;
-        CpuSetsAvailable = false; AffinityAvailable = false; _affinityGroup = 0; AffinityMask = ""; AffinityLabel = "Hard-affinity CPU mask";
+        CpuSetsAvailable = false; AffinityAvailable = false; _affinityGroup = 0; AffinityMask = ""; AffinityLabel = LockedMask;
         if (process is null) { NotifyState(); return; }
         Busy = true;
         try
@@ -486,7 +499,7 @@ public partial class ProcessControlsViewModel : ObservableObject
                 var value = affinity.Require().Deserialize<AffinityState>(OperationFiles.Json)!;
                 _affinityGroup = value.Group;
                 AffinityMask = value.Mask;
-                AffinityLabel = "Locked CPU mask · group " + value.Group;
+                AffinityLabel = LockedMask + " · group " + value.Group;
             }
             foreach (var name in new[] { "cpuPriority", "ioPriority", "gpuPriority", "memoryPriority", "executionQoS", "priorityBoost" })
             {
@@ -502,7 +515,7 @@ public partial class ProcessControlsViewModel : ObservableObject
             }
             RuleName = Path.GetFileNameWithoutExtension(snapshot.Identity.ExecutablePath);
             Status = "Settings for " + process.Name;
-            Detail = BlockedNotice(snapshot) + "Preferred cores: " + DescribeRead("cpuSets", snapshot.Controls["cpuSets"]) + ". Locked cores: " + DescribeRead("affinity", affinity) + ".";
+            Detail = ReadDetail(snapshot);
         }
         catch (Exception error) { if (version == _selectionVersion) { Status = "Couldn't read settings for this app."; Detail = error.Message; } }
         finally { if (version == _selectionVersion) Busy = false; NotifyState(); }
@@ -634,23 +647,28 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         _resultShown = true;
         RestoreAvailable = result.Status is not ("restored" or "expired");
+        if (restoring || result.Status is "restored" or "expired") { (Status, Detail) = UndoResult(result); return; }
         Status = result.Status switch
         {
-            "restored" => result.Changes.Any(change => change.Status == "leftAsSet") ? ProcessControlEngine.LeftAsSet : "Original settings restored.",
-            "expired" => "That app closed, so its temporary settings ended.",
-            _ when restoring => "Some settings couldn't be restored. Another app changed them or Windows blocked it.",
             "applied" when result.Preview.Blocked is { Count: > 0 } => "Done. Every setting Windows allowed was updated.",
             "applied" => "Done. Every setting was updated.",
             _ when result.Changes.Any(change => change.Error is null && change.Status is "applied" or "unchanged") => "Some settings didn't change. The rest were applied.",
             _ => "No settings were changed.",
         };
-        var lines = result.Changes.Select(change => Outcome(change, restoring)).ToList();
-        if (!restoring && result.Changes.Any(change => change.Name == "affinity" && change.Status == "applied" && change.Error is null))
+        var lines = result.Changes.Select(change => Outcome(change, restoring: false)).ToList();
+        if (result.Changes.Any(change => change.Name == "affinity" && change.Status == "applied" && change.Error is null))
             lines.Add("To check CPU cores in Task Manager: Details, right-click the app, Set affinity.");
-        if (!restoring && result.Changes.Any(change => change.Name == "cpuSets" && change.Status == "applied" && change.Error is null))
+        if (result.Changes.Any(change => change.Name == "cpuSets" && change.Status == "applied" && change.Error is null))
             lines.Add("Preferred CPU cores don't show in Task Manager's Set affinity. The app checks them for you.");
         Detail = string.Join("\n", lines);
     }
+
+    public static (string Status, string Detail) UndoResult(ProcessControlJournal result) => (result.Status switch
+    {
+        "restored" => result.Changes.Any(change => change.Status == "leftAsSet") ? ProcessControlEngine.LeftAsSet : "Original settings restored.",
+        "expired" => "That app closed, so its temporary settings ended.",
+        _ => "Some settings couldn't be restored. Another app changed them or Windows blocked it.",
+    }, result.Status == "expired" ? "" : string.Join("\n", result.Changes.Select(change => Outcome(change, restoring: true))));
 
     private static string Outcome(ControlChange change, bool restoring) => Label(change.Name) + ": " + (
         change.Status == "leftAsSet" ? "left as another program set it"
@@ -794,7 +812,7 @@ public partial class ProcessControlsViewModel : ObservableObject
             _snapshot = fresh;
             CpuSetsAvailable = Readable(fresh.Controls["cpuSets"]) && !IsBlocked(fresh, "cpuSets");
             AffinityAvailable = Readable(fresh.Controls["affinity"]) && !IsBlocked(fresh, "affinity");
-            if (!_resultShown) Detail = BlockedNotice(fresh) + "Preferred CPUs: " + DescribeRead("cpuSets", fresh.Controls["cpuSets"]) + ". Hard affinity: " + DescribeRead("affinity", fresh.Controls["affinity"]) + ".";
+            if (!_resultShown) Detail = ReadDetail(fresh);
             foreach (var row in Controls) row.Update(fresh.Controls[row.Name], IsBlocked(fresh, row.Name));
             NotifyState();
         }
@@ -927,16 +945,11 @@ public partial class ProcessControlsViewModel : ObservableObject
         Busy = true;
         try
         {
-            var held = _shownGovernor is { } shown ? GovernorDisplay.Holding(shown).Select(instance => instance.JournalPath).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+            var before = _shownGovernor;
             await App.Operations.RetryGovernorRestoreAsync();
             var snapshot = await App.Operations.ReadGovernorAsync();
             await RefreshRulesAsync();
-            var stillHeld = RetryAvailable || GovernorDisplay.Holding(snapshot).Length > 0;
-            var leftAsSet = snapshot.Worker.HostRunning is not null && GovernorDisplay.LeftAsSet(snapshot).Any(instance => held is null || held.Contains(instance.JournalPath));
-            Status = snapshot.Worker.HostRunning is null ? "Couldn't confirm the old settings are back."
-                : stillHeld ? "Some settings still could not be put back."
-                : leftAsSet ? "Some settings were left as another program set them." : "The old settings are back.";
-            Detail = !leftAsSet ? "" : (stillHeld ? "" : "App rules put back what they changed. ") + "Where another program changed a setting afterwards, that program's value was kept.";
+            (Status, Detail) = GovernorDisplay.UndoResult(snapshot, before);
         }
         catch (Exception error) { Status = "Couldn't put the settings back."; Detail = error.Message; }
         finally { Busy = false; }
@@ -976,9 +989,11 @@ public partial class ProcessControlsViewModel : ObservableObject
     public static string Label(string name) => name switch
     {
         "cpuPriority" => "CPU priority", "ioPriority" => "Disk priority", "gpuPriority" => "GPU priority", "memoryPriority" => "Memory priority",
-        "executionQoS" => "Power mode", "priorityBoost" => "Priority boost", "cpuSets" => "Preferred CPUs", "affinity" => "CPU cores", _ => name,
+        "executionQoS" => "Power mode", "priorityBoost" => "Priority boost", "cpuSets" => "Preferred cores", "affinity" => "CPU cores", _ => name,
     };
     private static bool Readable(ControlRead read) => read.Known && read.Error is null && read.Value is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) };
+    private static string ReadDetail(ProcessControlSnapshot snapshot) => BlockedNotice(snapshot) + Label("cpuSets") + ": " + DescribeRead("cpuSets", snapshot.Controls["cpuSets"])
+        + ". Locked cores: " + DescribeRead("affinity", snapshot.Controls["affinity"]) + ".";
     private static string DescribeRead(string name, ControlRead read)
     {
         if (Readable(read)) return Describe(name, read.Value!.Value);

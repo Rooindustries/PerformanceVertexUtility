@@ -37,7 +37,7 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
                 frame.Navigate(typeof(FirmwarePage));
                 break;
             default:
-                await ViewModel.UndoAsync(row);
+                await RowFocus.RunAsync(UndoList, row, StatusText, () => ViewModel.UndoAsync(row));
                 break;
         }
     }

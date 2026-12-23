@@ -355,7 +355,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public ProcessControlSnapshot? ProcessSnapshot { get; set; }
         public GameSessionEntry[] GameSessions { get; set; } = [];
         public TweakRecovery? WindowsRecovery { get; set; } = new(null, null, null);
-        public string? FindLastJournal(string kind) => kind == "process" ? ProcessPointer : kind == "cpu" ? CpuPointer : null;
+        public Action? JournalRead { get; set; }
+        public string? FindLastJournal(string kind) { JournalRead?.Invoke(); return kind == "process" ? ProcessPointer : kind == "cpu" ? CpuPointer : null; }
         public Func<int, ProcessControlSnapshot>? ProcessReads { get; set; }
         public TaskCompletionSource? ProcessReadGate { get; set; }
         public Task<ProcessControlSnapshot> ReadProcessControlsAsync(int processId)
@@ -399,8 +400,9 @@ namespace RooIndustries.OptimizationSuite.Services
         public Action<string>? RuleDeleted { get; set; }
         public Task<JsonElement> DeleteRuleAsync(string ruleId) => ServiceSteps.Then("rule delete", () => { DeletedRules.Add(ruleId); RuleDeleted?.Invoke(ruleId); return JsonSerializer.SerializeToElement(new { }); });
         public Exception? PolicyWorkerError { get; set; }
+        public Action<string>? PolicyWorkerRan { get; set; }
         public Task<PolicyWorkerRegistration> PolicyWorkerAsync(string action)
-            => ServiceSteps.Then("governor " + action, () => PolicyWorkerError is { } failure ? throw failure : new PolicyWorkerRegistration("fixture", false, false, false, false, false, 0, 0, false, "missing", null, new PolicyWorkerStatus(null, false, null)));
+            => ServiceSteps.Then("governor " + action, () => { if (PolicyWorkerError is { } failure) throw failure; PolicyWorkerRan?.Invoke(action); return new PolicyWorkerRegistration("fixture", false, false, false, false, false, 0, 0, false, "missing", null, new PolicyWorkerStatus(null, false, null)); });
         public GovernorSnapshot Governor { get; set; } = new(new PolicySummary(false, "missing", false, 0, 0, null), new PolicyWorkerStatus(null, false, null), [], new());
         public Exception? GovernorError { get; set; }
         public Func<Task<GovernorSnapshot>>? GovernorRead { get; set; }
@@ -442,7 +444,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<ProtectedSessionStatus> ReadGameSessionAsync(string sessionRoot) => RemovedSessions.Contains(sessionRoot) ? Task.FromResult(new ProtectedSessionStatus(null, false, null)) : Task.FromResult(GameSessions.FirstOrDefault(entry => entry.SessionRoot == sessionRoot)?.Worker ?? new ProtectedSessionStatus(null, null, "No fixture session."));
         public Func<string, ProtectedSessionStatus>? GameStop { get; set; }
         public Task<ProtectedSessionStatus> StopGameSessionAsync(string sessionRoot) => GameStop is { } stop ? Task.FromResult(stop(sessionRoot)) : throw new InvalidOperationException("Unexpected game session stop.");
-        public Task<ProtectedSessionStatus> RecoverGameSessionAsync(string sessionRoot) => throw new InvalidOperationException("Unexpected game session recovery.");
+        public Func<string, ProtectedSessionStatus>? GameRecover { get; set; }
+        public Task<ProtectedSessionStatus> RecoverGameSessionAsync(string sessionRoot) => GameRecover is { } recover ? Task.FromResult(recover(sessionRoot)) : throw new InvalidOperationException("Unexpected game session recovery.");
         public Func<string, string, ProtectedSessionStatus>? GameSwitch { get; set; }
         public Task<ProtectedSessionStatus> SwitchGameCoresAsync(string sessionRoot, string affinityMask)
             => GameSwitch is { } change ? Task.FromResult(change(sessionRoot, affinityMask)) : throw new InvalidOperationException("Unexpected core switch.");

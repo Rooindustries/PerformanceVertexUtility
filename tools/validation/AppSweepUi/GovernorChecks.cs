@@ -42,9 +42,9 @@ static partial class GovernorChecks
 
     internal static RunningProcess Process(int id, string path) => new(id, "13300000000000000" + id, path);
 
-    internal static PolicyInstance Instance(RunningProcess process, string? field, string status, string? errorKind = null, string? error = null, string? root = null) => new()
+    internal static PolicyInstance Instance(RunningProcess process, string? field, string status, string? errorKind = null, string? error = null, string? root = null, string? rule = null) => new()
     {
-        RuleId = RuleId, RuleHash = "hash", Process = process, PreviewPath = Path.Combine(root ?? "fixture", "operations", process.ProcessId + field, "preview.json"), ReviewHash = "review",
+        RuleId = rule ?? RuleId, RuleHash = "hash", Process = process, PreviewPath = Path.Combine(root ?? "fixture", "operations", process.ProcessId + field, "preview.json"), ReviewHash = "review",
         JournalPath = Path.Combine(root ?? "fixture", "operations", process.ProcessId + field, "journal.json"), Status = status, Field = field, ErrorKind = errorKind, Error = error,
     };
 
@@ -727,12 +727,12 @@ static partial class GovernorChecks
                  })
             Expect(check, await Seen(bundled, code), "Stopped with the right task whose last result says " + label + " (0x" + ((uint)code).ToString("X8") + ") never promises a restart and says it can't confirm", neutral);
 
-        string[] Alive(string headline, bool repair) => ["State: running", "Headline: " + headline, "Detail: 1 rule is on.", "Buttons: pause=True start=" + repair, "Undo: none"];
+        string[] Alive(string headline, bool repair, string undo = "none") => ["State: running", "Headline: " + headline, "Detail: 1 rule is on.", "Buttons: pause=True start=" + repair, "Undo: " + undo];
         async Task<string[]> Live(GovernorTaskState? task) => await View(Snapshot(false, [rule], new(Host("running", []), true, null), task: task));
         GovernorTaskState? Judged(string xml, int result = 0x00041301, bool enabled = true) => GovernorProbe.State(new GovernorTaskFacts("task", xml, enabled, result), expected, now, true);
         var alive = Alive(SignedIn, false);
-        var noSignIn = Alive(NoSignIn, true);
-        var unknownSignIn = Alive(UnknownSignIn, true);
+        var noSignIn = Alive(NoSignIn, true, "Running · won't start at sign-in · select Start rules in Games > Running apps [Open] (medium)");
+        var unknownSignIn = Alive(UnknownSignIn, true, "Running · couldn't confirm sign-in start · select Start rules in Games > Running apps [Open] (medium)");
         Expect(check, await Live(Judged(bundled)), "Running with the task this install registers still says it starts when you sign in, and offers no repair", alive);
         Expect(check, await Live(Judged(bundled, 0)), "Running with that task whose last result is 0 (a live worker makes 0 harmless) still says it starts when you sign in", alive);
         Expect(check, await Live(Judged(development)), "Running with the development-host task still says it starts when you sign in", alive);
@@ -822,6 +822,8 @@ static partial class GovernorChecks
         var chrome = Process(100, Chrome);
         var enabled = Rule(RuleId, "Chrome rule", Chrome, true);
         var disabled = Rule(RuleId, "Chrome rule", Chrome, false);
+        var other = Rule("22222222222222222222222222222222", "Other rule", Chrome, true);
+        var saved = Activator.CreateInstance(typeof(RestoreLogsViewModel).GetNestedType("SavedRows", BindingFlags.NonPublic)!, false, Array.Empty<UndoRow>())!;
         var signedIn = new GovernorTaskState("task", true, true, true, 0x00041301, true);
         var states = new (string Name, PolicyHostState? State)[]
         {
@@ -849,7 +851,7 @@ static partial class GovernorChecks
         {
             yield return ("unreadable snapshot", null);
             foreach (var paused in new[] { false, true })
-            foreach (var rules in new[] { Array.Empty<SavedProcessRule>(), [disabled], [enabled] })
+            foreach (var rules in new[] { Array.Empty<SavedProcessRule>(), [disabled], [enabled], [disabled, other] })
             foreach (var problem in problems)
             foreach (var (state, running, error) in workers)
             foreach (var task in new GovernorTaskState?[] { null, signedIn })
@@ -868,7 +870,7 @@ static partial class GovernorChecks
         foreach (var governorRecovery in recovery)
         {
             count++;
-            build.Invoke(history, [gameRecovery, governorRecovery, games, windowValue, snapshot, (bool?)false]);
+            build.Invoke(history, [gameRecovery, governorRecovery, games, windowValue, snapshot, (bool?)false, saved]);
             var headline = history.RestoreHeadline;
             var rows = history.RestoreRows.ToArray();
             var governor = rows.SingleOrDefault(row => row.Label == "App rules")?.Value ?? "no row";
@@ -884,7 +886,7 @@ static partial class GovernorChecks
             Verify(governor.Split(" · ")[0], "Undo headline says there is nothing to restore while the governor row counts apps with settings", !(nothing && governor.Any(letter => letter is >= '1' and <= '9')), Input);
             Verify(governor.Split(" · ")[0], "Governor row is missing while the worker state is unreadable, not answering, or an app still holds a setting",
                 governor != "no row" || snapshot is not null && worker!.HostRunning is not null && !(worker.HostRunning == true && worker.Error is not null)
-                    && (worker.State?.Instances.All(instance => instance.Status is not ("active" or "applying" or "conflict") || instance.Status == "conflict" && GovernorDisplay.State(snapshot) == "running" || snapshot.Exited?.Contains(GovernorProbe.Key(instance.Process)) == true) ?? true), Input);
+                    && (worker.State?.Instances.All(instance => instance.Status is not ("active" or "applying" or "conflict") || GovernorDisplay.Outcome(instance, GovernorDisplay.Enforces(snapshot, instance)) == "steppedBack" || snapshot.Exited?.Contains(GovernorProbe.Key(instance.Process)) == true) ?? true), Input);
             if (snapshot is not null)
             {
                 var state = GovernorDisplay.State(snapshot);
