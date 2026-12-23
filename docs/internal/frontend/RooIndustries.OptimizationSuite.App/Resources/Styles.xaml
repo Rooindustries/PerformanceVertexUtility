@@ -65,7 +65,7 @@
             <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="RooIndustriesSurfaceBrush" />
-            <StaticResource x:Key="ToolTipBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="ContentDialogBackground" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
@@ -177,10 +177,16 @@
         <Setter Property="CornerRadius" Value="0" />
     </Style>
 
+    <Style TargetType="SelectorBarItem" BasedOn="{StaticResource DefaultSelectorBarItemStyle}">
+        <Setter Property="Padding" Value="0,10,0,7" />
+        <Setter Property="Margin" Value="0,0,24,0" />
+    </Style>
+
     <Style x:Key="StretchListViewItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="Padding" Value="0" />
+        <Setter Property="Padding" Value="4,0" />
+        <Setter Property="Margin" Value="-4,0" />
         <Setter Property="MinHeight" Value="0" />
     </Style>
 
@@ -242,10 +248,10 @@
     </Style>
 
     <Style x:Key="StickyBarBorderStyle" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceElevatedBrush}" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,1,0,0" />
-        <Setter Property="Padding" Value="20,12" />
+        <Setter Property="Padding" Value="0,12" />
     </Style>
 
     <Style x:Key="CardBorderStyle" TargetType="Border">
