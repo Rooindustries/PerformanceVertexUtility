@@ -233,9 +233,9 @@ try{
  WaitFor {(Text 'GameSessionProfileStatus') -like 'Not turned on this time*'} 120 'the saved settings row to ask for a fresh review'|Out-Null
  Start-Sleep -Seconds 1
  $review=Step 'link-review' @{row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus');launchPriorities=(Test-Path -LiteralPath $ifeo)}
- Expect 'link-review' ($review.row -ceq ('Not turned on this time. These settings were saved for '+$legacyGame+', but Windows now finds the game at '+$realGame+'. Select Stop and restore, then set the game up again.')) 'the row says where Windows now finds the game and how to set it up again'
+ Expect 'link-review' ($review.row -ceq ('Not turned on this time. These settings were saved for '+$legacyGame+', but Windows now finds the game at '+$realGame+'. Select Turn off and restore, then set the game up again.')) 'the row says where Windows now finds the game and how to set it up again'
  Expect 'link-review' (-not $review.launchPriorities) 'settings that need a fresh review change nothing'
- Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Stop and restore')
+ Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
  WaitFor {-not(ById 'GameSessionProfileStatus') -and (Text 'GameSessionStatus') -like 'Saved settings turned off*'} 60 'the saved settings to turn off'|Out-Null
  Step 'link-review-off' @{status=(Text 'GameSessionStatus')}|Out-Null
  $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();$window=$null
@@ -336,7 +336,7 @@ try{
  Step 'live-row' @{row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus')}|Out-Null
 
  $recorder=Start-Recorder 'turn-off'
- Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Stop and restore')
+ Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
  $texts=Watch-Texts 30 {-not(ById 'GameSessionProfileStatus') -and (Text 'GameSessionStatus') -like 'Saved settings turned off*'}
  Start-Sleep -Milliseconds 600
  Stop-Recorder $recorder;$recorder=$null

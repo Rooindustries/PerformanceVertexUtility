@@ -8,7 +8,7 @@ using RooIndustries.Optimizer;
 
 static class GameSessionPresetChecks
 {
-    const string SavedLine = "Saved for next time: these turn on automatically whenever launcher.exe opens, even after a restart. This app stays running in the background until you select Stop and restore under Turns on when the launcher opens.";
+    const string SavedLine = "Saved for next time: these turn on automatically whenever launcher.exe opens, even after a restart. This app stays running in the background until you turn them off under Turns on when the launcher opens.";
     const string NoCore = "Pick at least one core.";
 
     public static async Task RunAsync(Action<bool, string> check)
@@ -310,7 +310,7 @@ static class GameSessionPresetChecks
                 "While the boosted game is open, its saved settings row says the boost is on and its button says it stops the boost too");
             state.Games[0].Exited = true;
             await running.RefreshProfilesAsync();
-            check(running.Profiles[0] is { Status: "Waiting for launcher.exe to open.", StopText: "Stop and restore" } off && off.StopName == "Stop and restore " + off.Title,
+            check(running.Profiles[0] is { Status: "Waiting for launcher.exe to open.", StopText: "Turn off and restore" } off && off.StopName == "Turn off and restore " + off.Title,
                 "Once the boosted game closes, the saved settings row and its button go back to their old text");
             state.Games[0].Exited = false;
             await running.RefreshProfilesAsync();
@@ -327,7 +327,154 @@ static class GameSessionPresetChecks
                 "Turning off saved launch settings while a boost is on stops the boost and goes back to the list");
             await running.ObserveAsync();
             check(running.Status == "Saved settings turned off" && running.Detail.Length > 0, "The next status check keeps the result of turning off saved launch settings");
-            App.Operations.ProfileTurnOff = null; App.Operations.GameSessions = boosted;
+            App.Operations.ProfileTurnOff = null;
+
+            ProtectedSessionState Ended(params ProtectedGameState[] games)
+            {
+                var done = Session(games);
+                done.Status = "stopped"; done.RegistryStatus = "restored"; done.JobStatus = "cleared";
+                return done;
+            }
+            async Task<GameSessionViewModel> Opened(params GameSessionEntry[] sessions)
+            {
+                App.Operations.GameSessions = sessions;
+                var model = new GameSessionViewModel();
+                await model.InitializeAsync();
+                return model;
+            }
+            var kept = new LaunchProfileEntry(@"C:\Fixture\profile-preset", Plan(reviewed));
+            var earlier = new GameSessionEntry(@"C:\Fixture\game-session-earlier", new ProtectedSessionStatus(Ended(), false, null), "profile-preset");
+            GameSessionEntry Late(ProtectedSessionState worker, bool running) => new(@"C:\Fixture\game-session-late", new ProtectedSessionStatus(worker, running, null), "profile-preset");
+            const string Off = " won't turn on automatically.";
+            foreach (var (ending, change, told) in new (string, Action<ProtectedFieldState>, string)[]
+            {
+                ("needs a game restart", field => field.Status = "restartRequired", Off + " Stopped · restart the game to clear launch priorities."),
+                ("keeps another program's value", field => field.Error = ProcessControlEngine.LeftAsSet, Off + " Stopped · some settings were left as another program set them."),
+                ("is put back", _ => { }, " is back to its original settings and" + Off),
+            })
+                foreach (var when in new[] { "after the page loaded", "while turning off", "with sessions that can't be read" })
+                {
+                    App.Operations.LaunchProfiles = [kept];
+                    var old = await Opened(earlier);
+                    if (when != "while turning off") App.Operations.GameSessions = [Late(Session(Game(4300, reviewed)), true), earlier];
+                    if (when == "with sessions that can't be read") App.Operations.GameSessionsError = new IOException("fixture read");
+                    App.Operations.ProfileTurnOff = _ =>
+                    {
+                        var closed = Ended(Game(4300, reviewed));
+                        change(closed.Games[0].Fields[0]);
+                        App.Operations.GameSessionsError = null; App.Operations.LaunchProfiles = [];
+                        App.Operations.GameSessions = [Late(closed, false), earlier];
+                        return Task.FromResult<string?>(null);
+                    };
+                    var title = old.Profiles[0].Title;
+                    await old.TurnOffProfileAsync(old.Profiles[0]);
+                    var expected = title + (when == "with sessions that can't be read" ? Off : told);
+                    check(old.Status == "Saved settings turned off" && old.Detail == expected, "Turning off saved settings, session started " + when + " and " + ending + ", says only what was read back\n    got: " + old.Status + " / " + old.Detail);
+                }
+            App.Operations.LaunchProfiles = [kept];
+            var idle = await Opened(earlier);
+            App.Operations.ProfileTurnOff = _ => { App.Operations.LaunchProfiles = []; return Task.FromResult<string?>(null); };
+            var idleTitle = idle.Profiles[0].Title;
+            await idle.TurnOffProfileAsync(idle.Profiles[0]);
+            check(idle.Detail == idleTitle + Off, "Turning off saved settings that weren't on doesn't claim a restore\n    got: " + idle.Detail);
+
+            foreach (var (running, button) in new[] { (false, "Recover settings"), (true, "Stop and restore") })
+            {
+                App.Operations.LaunchProfiles = [kept];
+                var blocked = await Opened(earlier);
+                App.Operations.ProfileTurnOff = _ =>
+                {
+                    var open = Session(Game(4300, reviewed)); open.Status = "recoveryRequired";
+                    App.Operations.LaunchProfiles = [kept with { Enabled = false }];
+                    App.Operations.GameSessions = [Late(open, running), earlier];
+                    return Task.FromResult<string?>("fixture problem");
+                };
+                await blocked.TurnOffProfileAsync(blocked.Profiles[0]);
+                check(blocked.Detail == "fixture problem" && blocked.Profiles[0].Status == "Turned off, but a session still needs undoing. Select " + button + " in Games." && blocked.ShowProfiles && blocked.Active
+                    && (running ? blocked.CanStop && !blocked.CanRecover : blocked.CanRecover), "Saved settings that couldn't be undone name " + button + ", and that button is on screen\n    got: " + blocked.Profiles[0].Status);
+                check(blocked.Profiles[0].StopName != blocked.StopName && blocked.Profiles[0].StopText.StartsWith("Turn off", StringComparison.Ordinal) && blocked.StopName.StartsWith("Stop and restore", StringComparison.Ordinal),
+                    "The saved row's button and the bar's button never share a name");
+            }
+            App.Operations.ProfileTurnOff = null;
+
+            App.Operations.LaunchProfiles = [kept];
+            var away = await Opened(earlier);
+            var before = away.Active;
+            App.Operations.GameSessions = [Late(Session(Game(4300, reviewed)), true), earlier];
+            await away.CatchUpAsync();
+            check(!before && away.Active && away.CanStop && away.SelectedSession?.SessionRoot == App.Operations.GameSessions[0].SessionRoot, "A boost that started while Games was closed shows when Games opens again");
+            Pick(away, 1, 2, 3);
+            var picked3 = away.AffinityMask;
+            var working = away.SelectedSession;
+            await away.SessionsChangedAsync();
+            check(picked3 == "0x7" && away.AffinityMask == picked3 && ReferenceEquals(away.SelectedSession, working), "A session someone is working on keeps its selection and the cores not switched yet\n    got: " + away.AffinityMask);
+            var next = new GameSessionEntry(@"C:\Fixture\game-session-next", new ProtectedSessionStatus(Session(Game(4300, reviewed)), true, null), "profile-preset");
+            App.Operations.GameSessions = [next, Late(Ended(), false), earlier];
+            await away.ObserveAsync();
+            check(away.Active && away.SelectedSession?.SessionRoot == next.SessionRoot, "When the shown session ended and another started, the next status check shows the new one");
+            var quiet = await Opened(earlier);
+            (quiet.Status, quiet.Detail) = ("Saved settings turned off", "fixture result");
+            await quiet.CatchUpAsync();
+            check(quiet.ShowList && quiet.Status == "Saved settings turned off" && quiet.Detail == "fixture result", "Coming back to Games with nothing new keeps the last result");
+            App.Operations.LaunchProfiles = [];
+
+            foreach (var ending in new[] { "switch", "session", "end" })
+            {
+                var live = Session(Game(4300, reviewed));
+                var cores = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-cores", new ProtectedSessionStatus(live, true, null)), earlier);
+                ProtectedSessionStatus Switched(string mask, bool applied)
+                {
+                    live.DesiredAffinity = new AffinityState(0, mask); live.UpdatedAtUtc = DateTime.UtcNow;
+                    if (applied) live.Games[0].Fields.Single(field => field.Name == "affinity").Observed = ControlRead.From(live.DesiredAffinity);
+                    return new(live, true, null);
+                }
+                App.Operations.GameSwitch = (_, _) => throw new InvalidOperationException("fixture switch");
+                Pick(cores, 1, 2, 3);
+                await cores.SwitchCoresCommand.ExecuteAsync(null);
+                await cores.ObserveAsync();
+                check(cores.Status == "Couldn't switch cores." && cores.Detail == "fixture switch", "A failed core switch stays on screen after the next status check");
+                if (ending == "switch")
+                {
+                    App.Operations.GameSwitch = (_, mask) => Switched(mask, true);
+                    await cores.SwitchCoresCommand.ExecuteAsync(null);
+                    await cores.ObserveAsync();
+                    check(cores.Status == "Active · all settings applied" && cores.Detail == "", "Cores that are already switched don't keep saying they're switching\n    got: " + cores.Status + " / " + cores.Detail);
+                    live.Games[0].Exited = true;
+                    App.Operations.GameSwitch = (_, mask) => Switched(mask, false);
+                    Pick(cores, 1, 2);
+                    await cores.SwitchCoresCommand.ExecuteAsync(null);
+                    await cores.ObserveAsync();
+                    check(cores.Status == "CPU cores updated · launch the game normally" && cores.Detail == "", "Changing cores before the game opens doesn't say it's switching\n    got: " + cores.Status + " / " + cores.Detail);
+                }
+                else if (ending == "session")
+                {
+                    cores.SelectedSession = cores.Sessions[1];
+                    check(cores.Status == "" && cores.Detail == "", "Another session doesn't show the last one's failed core switch\n    got: " + cores.Status + " / " + cores.Detail);
+                }
+                else
+                {
+                    App.Operations.GameSessions = [new GameSessionEntry(App.Operations.GameSessions[0].SessionRoot, new ProtectedSessionStatus(Ended(), false, null)), earlier];
+                    await cores.ObserveAsync();
+                    check(!cores.Active && cores.Status == "" && cores.Detail == "", "A failed core switch goes away when the session ends\n    got: " + cores.Status + " / " + cores.Detail);
+                }
+            }
+            App.Operations.GameSwitch = null;
+
+            foreach (var restoredNow in new[] { true, false })
+            {
+                var shown = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-errors", new ProtectedSessionStatus(Session(Game(4300, reviewed)), true, null)));
+                App.Operations.GameStop = _ =>
+                {
+                    var stopped = Ended(Game(4300, reviewed));
+                    stopped.Status = restoredNow ? "stoppedWithErrors" : "recoveryRequired"; stopped.Errors.Add("fixture earlier error");
+                    return new ProtectedSessionStatus(stopped, false, null);
+                };
+                await shown.StopCommand.ExecuteAsync(null);
+                check(restoredNow ? shown.Status == GameSessionDisplay.Stopped && shown.Detail == "" : shown.Status == "Needs recovery" && shown.Detail == "fixture earlier error",
+                    (restoredNow ? "A session read back as restored doesn't show its earlier errors" : "A session that still needs recovery shows its errors") + "\n    got: " + shown.Status + " / " + shown.Detail);
+            }
+            App.Operations.GameStop = null;
+            App.Operations.GameSessions = boosted;
 
             var pair = Session(Game(4300, reviewed), Game(4301, reviewed));
             pair.Games[1].Fields.Single(field => field.Name == "affinity").Status = "released";

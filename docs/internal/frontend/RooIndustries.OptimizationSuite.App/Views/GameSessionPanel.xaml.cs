@@ -82,7 +82,7 @@ public sealed partial class GameSessionPanel : UserControl
         if (!IsLoaded) return;
         var changed = _watch.Changed;
         if ((!revisit && !changed) || ViewModel.Busy) return;
-        if (ViewModel.SelectedSession is null && ViewModel.SelectedLauncher is null) await _watch.RefreshAsync(ViewModel.TryRefreshAsync);
+        if (ViewModel.SelectedSession is null && ViewModel.SelectedLauncher is null || revisit && ViewModel.HasSession && !ViewModel.Active) await ViewModel.CatchUpAsync();
         else if (changed && ViewModel.SelectedSession is null) { _watch.MarkSeen(); ViewModel.NoteChanged(); }
     }
 

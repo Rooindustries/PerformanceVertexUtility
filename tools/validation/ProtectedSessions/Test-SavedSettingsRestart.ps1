@@ -188,7 +188,7 @@ try{
   if(Enabled 'GameSessionStop'){Invoke (Enabled 'GameSessionStop')}
   $evidence.row=WaitFor {Text 'GameSessionProfileStatus'} 90 'the saved settings row'
   Shot 'before-turn-off'
-  Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Stop and restore')
+  Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
   WaitFor {-not(ById 'GameSessionProfileStatus') -and (Text 'GameSessionStatus') -like 'Saved settings turned off*'} 90 'the settings to turn off'|Out-Null
   Shot 'turned-off'
   Expect 'turn-off' (-not @(SignInStart).Count -and -not @(Profiles).Count) 'turning off the last saved settings removes them and their sign-in start'

@@ -68,7 +68,7 @@ public sealed record GameRow(string Name, string Launcher, bool First, GameSessi
 public sealed record GameReviewRow(string Label, string Value);
 public sealed record LaunchProfileRow(string Root, string Title, string Status)
 {
-    public string StopText => Status == GameSessionDisplay.BoostOn ? "Turn off and stop boost" : "Stop and restore";
+    public string StopText => GameSessionDisplay.TurnOff(Status);
     public string StopName => StopText + " " + Title;
 }
 
@@ -333,7 +333,20 @@ public partial class GameSessionViewModel : ObservableObject
     public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
     [RelayCommand]
-    private Task RefreshAsync() => RefreshThrough(TryRefreshAsync);
+    private Task RefreshAsync() => ReloadAsync();
+
+    private async Task<bool> ReloadAsync()
+    {
+        if (!await RefreshThrough(TryRefreshAsync)) return false;
+        if (Untouched && !Active && Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) is { } unfinished) SelectedSession = unfinished;
+        return true;
+    }
+
+    public async Task CatchUpAsync()
+    {
+        var shown = (Status, Detail);
+        if (await ReloadAsync() && !Active) (Status, Detail) = shown;
+    }
 
     public async Task<bool> TryRefreshAsync()
     {
@@ -551,7 +564,7 @@ public partial class GameSessionViewModel : ObservableObject
             var lines = new List<string>();
             if (shared.Length > 0) lines.Add("Other apps this launcher opens get the same " + (shared.Length == 1 ? shared[0] : string.Join(", ", shared[..^1]) + " and " + shared[^1]) + ".");
             if (highIo) lines.Add("High disk priority is set on the game once it starts and stays until you select Stop and restore. If the game restarts itself, the new copy gets it too and Stop puts it back. Other programs the game starts, such as a crash reporter, also start with High disk priority and keep it until they close.");
-            if (KeepArmed) lines.Add("Saved for next time: these turn on automatically whenever " + launcher + " opens, even after a restart. This app stays running in the background until you select Stop and restore under " + AutomaticSection + ".");
+            if (KeepArmed) lines.Add("Saved for next time: these turn on automatically whenever " + launcher + " opens, even after a restart. This app stays running in the background until you turn them off under " + AutomaticSection + ".");
             ReviewRows.Clear(); foreach (var row in rows) ReviewRows.Add(row);
             ReviewNotes = string.Join("\n", lines);
             ReviewSummary = string.Join("\n", rows.Select(row => row.Label + ": " + row.Value).Concat(lines));
@@ -633,22 +646,28 @@ public partial class GameSessionViewModel : ObservableObject
         row = current;
         Busy = true; _turningOff = row.Root;
         Status = "Stopping " + row.Title; Detail = "";
-        var open = Sessions.Where(entry => !GameSessionDisplay.Restored(entry.Worker)).Select(entry => entry.SessionRoot).ToHashSet(StringComparer.OrdinalIgnoreCase);
         string status, detail;
-        var restored = false;
+        HashSet<string>? before = null;
+        var off = false;
         try
         {
+            try { before = (await App.Operations.ReadGameSessionsAsync()).Where(entry => GameSessionDisplay.Restored(entry.Worker)).Select(entry => entry.SessionRoot).ToHashSet(StringComparer.OrdinalIgnoreCase); }
+            catch (Exception error) { AppLog.Write("games", "Game sessions couldn't be read before turning off saved launch settings: " + error.Message); }
             var problem = await App.Operations.DisableLaunchProfileAsync(row.Root);
             status = problem is null ? "Saved settings turned off" : "Saved settings turned off, but a game session needs attention";
-            restored = problem is null;
-            detail = problem ?? row.Title + " is back to its original settings and won't turn on automatically.";
+            off = problem is null;
+            detail = problem ?? "";
         }
         catch (Exception error) { status = "Couldn't turn off the saved settings."; detail = error.Message; }
         finally { Busy = false; _turningOff = null; }
-        await RefreshAsync();
+        var read = await ReloadAsync();
         await RefreshProfilesAsync();
-        if (restored && Sessions.Where(entry => open.Contains(entry.SessionRoot) && GameSessionDisplay.Restored(entry.Worker)).Select(entry => GameSessionDisplay.Title(entry.Worker))
-            .FirstOrDefault(title => title != GameSessionDisplay.Stopped) is { } unfinished) detail = row.Title + " won't turn on automatically. " + unfinished + ".";
+        if (off)
+        {
+            var ended = read && before is not null ? Sessions.Where(entry => !before.Contains(entry.SessionRoot) && GameSessionDisplay.Restored(entry.Worker)).Select(entry => GameSessionDisplay.Title(entry.Worker)).ToArray() : [];
+            detail = row.Title + (ended.FirstOrDefault(title => title != GameSessionDisplay.Stopped) is { } unfinished ? " won't turn on automatically. " + unfinished + "."
+                : ended.Length > 0 ? " is back to its original settings and won't turn on automatically." : " won't turn on automatically.");
+        }
         Status = status; Detail = detail;
         _outcomes++;
     }
@@ -656,9 +675,8 @@ public partial class GameSessionViewModel : ObservableObject
     public async Task SessionsChangedAsync()
     {
         await RefreshProfilesAsync();
-        if (!Untouched || !await RefreshThrough(TryRefreshAsync)) return;
-        if (!Untouched || SelectedSession is { } current && !GameSessionDisplay.Restored(current.Worker)) return;
-        if (Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) is { } armed) SelectedSession = armed;
+        await ObserveAsync();
+        if (Untouched && !Active) await CatchUpAsync();
     }
 
     [RelayCommand] private Task StopAsync() => ManageAsync(false);
@@ -689,7 +707,7 @@ public partial class GameSessionViewModel : ObservableObject
             var text = CoresText;
             _pendingAffinity = requested;
             ShowStatus(await App.Operations.SwitchGameCoresAsync(_sessionRoot!, requested));
-            Detail = (text == "all" ? "Switching to all cores" : "Switching to cores " + text) + ". Check Current below.";
+            if (_pendingAffinity is not null && GameSessionDisplay.GameOpen(_current!)) Detail = (text == "all" ? "Switching to all cores" : "Switching to cores " + text) + ". Check Current below.";
         }
         catch (Exception error) { _pendingAffinity = null; Status = "Couldn't switch cores."; Detail = error.Message; }
         finally { Busy = false; }
@@ -698,7 +716,7 @@ public partial class GameSessionViewModel : ObservableObject
     public async Task ObserveAsync()
     {
         if (Busy || _observing || _sessionRoot is null) return;
-        _observing = true; var root = _sessionRoot; var version = _version; var outcome = _outcomes;
+        _observing = true; var root = _sessionRoot; var version = _version; var outcome = _outcomes; var active = Active;
         try
         {
             var result = await App.Operations.ReadGameSessionAsync(root);
@@ -709,6 +727,7 @@ public partial class GameSessionViewModel : ObservableObject
             if (outcome == _outcomes && version == _version) { _current = new(_current?.State, null, error.Message); (Status, Detail) = _shown = ("Session status unavailable.", error.Message); Fields.Clear(); NotifyState(); }
         }
         finally { _observing = false; }
+        if (active && !Active) await CatchUpAsync();
     }
 
     private (string Status, string Detail) _shown;
@@ -717,8 +736,8 @@ public partial class GameSessionViewModel : ObservableObject
     {
         if (current.HostRunning == false || _pendingAffinity is not null && GameSessionDisplay.CoresMatch(current, _pendingAffinity)) _pendingAffinity = null;
         _current = current; var status = GameSessionDisplay.Title(current, _pendingAffinity) is var title && title != GameSessionDisplay.Stopped ? title : ""; Fields.Clear();
-        var detail = current.Error ?? (current.State is { } state ? string.Join("\n", state.Errors) : current.HostRunning == true || GameSessionDisplay.Restored(current) ? "" : "Couldn't read the session status. Select Refresh before trying again.");
-        if (current.State is { Refused: { Count: > 0 } refused } refusing)
+        var detail = current.State is not null || current.HostRunning == true || GameSessionDisplay.Restored(current) ? GameSessionDisplay.Errors(current) : current.Error ?? "Couldn't read the session status. Select Refresh before trying again.";
+        if (!GameSessionDisplay.Restored(current) && current.State is { Refused: { Count: > 0 } refused } refusing)
             detail = string.Join("\n", new[] { detail }.Where(text => text.Length != 0).Concat(refused.Select(id =>
                 Path.GetFileName(refusing.Preview.GamePath) + " (PID " + id + ") didn't let the app check it, so only the CPU limit and launch priorities reach it.")));
         if (!polled || _shown != (status, detail)) (Status, Detail) = _shown = (status, detail);

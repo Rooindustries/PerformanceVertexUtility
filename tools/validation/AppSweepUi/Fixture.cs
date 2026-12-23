@@ -62,7 +62,7 @@ namespace RooIndustries.OptimizationSuite.Services
         }
         public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled && App.Operations.GameSessions.Any(session => session.ProfileId == Path.GetFileName(entry.Root) && GameSessionDisplay.GameOpen(session.Worker)) ? GameSessionDisplay.BoostOn
             : entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
-            : "Turned off, but a session still needs undoing. Pick it under Previous sessions and select Recover settings.";
+            : "Turned off, but a session still needs undoing. Select " + (App.Operations.GameSessions.FirstOrDefault(session => session.ProfileId == Path.GetFileName(entry.Root) && !GameSessionDisplay.Restored(session.Worker)) is { } unfinished ? GameSessionDisplay.WayOut(unfinished.Worker) : "Recover settings") + " in Games.";
     }
 
     public static class LiveDataService
@@ -411,7 +411,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<Task<PolicyHostState>> RetryRestore { get; set; } = () => throw new InvalidOperationException("Unexpected governor restore retry.");
         public int RetryCalls { get; private set; }
         public Task<PolicyHostState> RetryGovernorRestoreAsync() { RetryCalls++; return RetryRestore(); }
-        public Task<GameSessionEntry[]> ReadGameSessionsAsync() => Task.FromResult(GameSessions);
+        public Task<GameSessionEntry[]> ReadGameSessionsAsync() => GameSessionsError is { } error ? Task.FromException<GameSessionEntry[]>(error) : Task.FromResult(GameSessions);
+        public Exception? GameSessionsError { get; set; }
         public Func<Dictionary<string, JsonElement>, GameSessionReview>? GameReview { get; set; }
         public bool? GameReviewScope { get; set; }
         public Task<GameSessionReview> PreviewGameSessionAsync(int launcherId, string gamePath, Dictionary<string, JsonElement> controls, bool acceptLauncherScope)

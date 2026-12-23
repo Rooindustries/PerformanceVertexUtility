@@ -85,7 +85,7 @@ public sealed partial class OptimizerService
         {
             if (entry.Profile.Enabled && (string.Equals(entry.Saved.Launcher.ExecutablePath, plan.Launcher.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(Path.GetFileName(entry.Saved.GamePath), Path.GetFileName(plan.GamePath), StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException(entry.Title + " is already listed under " + GameSessionDisplay.AutomaticSection + ". Select Stop and restore there first.");
+                throw new InvalidOperationException(entry.Title + " is already listed under " + GameSessionDisplay.AutomaticSection + ". Select " + GameSessionDisplay.TurnOff(DescribeLaunchProfile(entry)) + " there first.");
         }
     }
 
@@ -214,7 +214,7 @@ public sealed partial class OptimizerService
     {
         var launcher = Path.GetFileName(entry.Saved.Launcher.ExecutablePath);
         var state = entry.State;
-        if (!entry.Profile.Enabled) return "Turned off, but a session still needs undoing. Pick it under Previous sessions and select Recover settings.";
+        if (!entry.Profile.Enabled) return "Turned off, but a session still needs undoing. Select " + (Live(state?.SessionRoot) is { } unfinished ? GameSessionDisplay.WayOut(unfinished) : "Recover settings") + " in Games.";
         if (state is null) return "Waiting for " + launcher + " to open.";
         var session = Live(state.SessionRoot);
         if (session is not null && GameSessionDisplay.GameOpen(session)) return GameSessionDisplay.BoostOn;
@@ -224,7 +224,7 @@ public sealed partial class OptimizerService
             "armed" when running && session is not null => "Ready. Start the game from " + launcher + " as usual.",
             "armed" when running => "Stopped until " + launcher + " opens again.",
             "retrying" when running => "Not on yet. Trying again: " + state.Message,
-            "changed" when running => "Not turned on this time. " + state.Message + " Select Stop and restore, then set the game up again.",
+            "changed" when running => "Not turned on this time. " + state.Message + " Select " + GameSessionDisplay.TurnOff("") + ", then set the game up again.",
             "failed" when running => "Not turned on this time. " + state.Message,
             "changed" or "failed" => "Waiting for " + launcher + " to open. Last time they didn't turn on: " + state.Message,
             _ => "Waiting for " + launcher + " to open.",
@@ -275,15 +275,15 @@ public sealed partial class OptimizerService
         var id = entry.Profile.ProfileId;
         foreach (var stale in (await ReadGameSessionsAsync().ConfigureAwait(false)).Where(session => session.ProfileId == id && !GameSessionDisplay.Restored(session.Worker) &&
             (session.Worker.HostRunning == false || session.Worker is { HostRunning: true, State: null })))
-            if (!GameSessionDisplay.Restored(await (stale.Worker.HostRunning == true ? StopGameSessionAsync(stale.SessionRoot) : RecoverGameSessionAsync(stale.SessionRoot)).ConfigureAwait(false)))
-                return Ended("failed", "Couldn't undo a saved session. Pick it under Previous sessions and select Recover settings.");
+            if (await (stale.Worker.HostRunning == true ? StopGameSessionAsync(stale.SessionRoot) : RecoverGameSessionAsync(stale.SessionRoot)).ConfigureAwait(false) is var undone && !GameSessionDisplay.Restored(undone))
+                return Ended("failed", "Couldn't undo a saved session. Select " + GameSessionDisplay.WayOut(undone) + " in Games.");
         var sessions = await ReadGameSessionsAsync().ConfigureAwait(false);
         if (sessions.FirstOrDefault(session => !GameSessionDisplay.Restored(session.Worker)) is { } outstanding)
         {
             if (outstanding.ProfileId == id && outstanding.Worker.HostRunning == true && outstanding.Worker.State?.Preview.Launcher == launcher)
                 return new(launcher, "armed", outstanding.SessionRoot, null, 0, DateTime.UtcNow);
             throw new InvalidOperationException(outstanding.Worker.HostRunning == true ? "Another game session is still active. Select Stop and restore on it first."
-                : "Another game session needs undoing first. Pick it under Previous sessions.");
+                : "Another game session needs undoing first. Select " + GameSessionDisplay.WayOut(outstanding.Worker) + " in Games.");
         }
         var review = await PreviewGameSessionAsync(launcher.ProcessId, entry.Saved.GamePath, entry.Saved.Controls, true).ConfigureAwait(false);
         var mismatch = review.Plan.Launcher == launcher ? ProtectedSessions.ProfileMismatch(entry.Saved, review.Plan) : ProtectedSessions.LauncherClosed;
