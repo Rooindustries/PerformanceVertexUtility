@@ -46,11 +46,15 @@ public static class RestorePoints
     {
         if (attempts < 1 || attempts > 60) throw new ArgumentOutOfRangeException(nameof(attempts));
         if (sequence > uint.MaxValue) throw new InvalidDataException("Windows returned a restore-point sequence outside the supported enumeration range.");
+        var accepted = ended && sequence > 0 && plan.Before.All(point => point.Sequence != sequence);
         for (var attempt = 0; ; attempt++)
         {
-            var result = Verify(plan.Before, read(), plan.Description, sequence, ended);
-            if (result.Created || !ended || sequence <= 0 || plan.Before.Any(point => point.Sequence == sequence)) return result;
-            if (attempt + 1 == attempts) return result with { Pending = true, Message = "Windows accepted the request. The new restore point is still being verified; check this request again." };
+            WindowsRestorePoint[] points; var locked = false;
+            try { points = read(); }
+            catch (IOException error) when (accepted && error.Message.Contains(PowerShellControls.LanguageRefusal, StringComparison.Ordinal)) { points = []; locked = true; }
+            var result = Verify(plan.Before, points, plan.Description, sequence, ended);
+            if (result.Created || !accepted) return result;
+            if (locked || attempt + 1 == attempts) return result with { Pending = true, Message = "Windows accepted the request. The new restore point is still being verified; check this request again." };
             pause();
         }
     }

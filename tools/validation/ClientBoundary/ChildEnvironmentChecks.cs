@@ -174,6 +174,19 @@ static class ChildEnvironmentChecks
                 try { await service.ApplyCpuSetsAsync(new CpuSetReview(new CpuSetPlan(), Path.Combine(root, "preview.json"), "", Path.Combine(operations, "cpu-next", "journal.json"))); }
                 catch (Exception error) { shown = error.Message; }
                 Each(shown == AppLog.FullLanguageRequired && File.ReadAllText(pointer) == "earlier journal" && !Directory.Exists(Path.Combine(operations, "cpu-next")), "With its PowerShell locked down, OptimizerService.ApplyCpuSetsAsync refuses before it saves a recovery pointer: " + shown);
+                async Task<string?> Refused(Func<Task> call)
+                {
+                    try { await call(); return null; }
+                    catch (Exception error) { return error.Message; }
+                }
+                shown = await Refused(() => service.RecoverWindowsTweaksAsync("", true));
+                Each(shown == AppLog.FullLanguageUnfinished, "With its PowerShell locked down, OptimizerService.RecoverWindowsTweaksAsync says that the interrupted change may not be finished: " + shown);
+                var point = new WindowsRestorePointReview(null!, Path.Combine(root, "point.json"), "", Path.Combine(root, "point-journal.json"));
+                shown = await Refused(() => service.CreateRestorePointAsync(point));
+                Each(shown == AppLog.FullLanguageRequired, "With its PowerShell locked down, OptimizerService.CreateRestorePointAsync refuses a new restore point: " + shown);
+                File.WriteAllText(point.JournalPath, "{}");
+                shown = await Refused(() => service.CreateRestorePointAsync(point));
+                Each(shown == AppLog.MissingFiles, "A restore point already requested is still checked by the helper, which this fixture leaves out: " + shown);
                 if (failed.Count > 0) throw new InvalidOperationException(string.Join("; ", failed));
             });
         }
