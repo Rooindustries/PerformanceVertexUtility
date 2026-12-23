@@ -23,7 +23,7 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
 
     private async void ReviewTimer(object sender, Microsoft.UI.Xaml.RoutedEventArgs args)
     {
-        if (!await ApproveAsync("Run the timer test?", "Windows uses a faster timer during the test, then goes back to normal.", "Run timer test")) return;
+        if (!await ApproveAsync((Button)sender, "Run the timer test?", "Windows uses a faster timer during the test, then goes back to normal.", "Run timer test")) return;
         ViewModel.LatencySessionApproved = true;
         try { await ViewModel.RunTimerSessionCommand.ExecuteAsync(null); }
         finally { ViewModel.LatencySessionApproved = false; }
@@ -31,13 +31,13 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
 
     private async void ReviewShaderCache(object sender, Microsoft.UI.Xaml.RoutedEventArgs args)
     {
-        if (!await ApproveAsync("Check the shader cache?", "This checks the cache folders and backup space. No files are deleted.", "Check shader cache")) return;
+        if (!await ApproveAsync((Button)sender, "Check the shader cache?", "This checks the cache folders and backup space. No files are deleted.", "Check shader cache")) return;
         ViewModel.ShaderCacheApproved = true;
         try { await ViewModel.PrepareShaderCacheCommand.ExecuteAsync(null); }
         finally { ViewModel.ShaderCacheApproved = false; }
     }
 
-    private async Task<bool> ApproveAsync(string title, string effect, string action)
+    private async Task<bool> ApproveAsync(Button source, string title, string effect, string action)
     {
         await ViewModel.CheckStutterPlanCommand.ExecuteAsync(null);
         if (!ViewModel.StutterPlanReviewed) return false;
@@ -61,6 +61,7 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
         }
         catch (Exception error) { AppLog.Write("timer-cache", "The approval could not be shown: " + error.Message); }
         ViewModel.ClearStutterStatus();
+        source.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
         return false;
     }
 
