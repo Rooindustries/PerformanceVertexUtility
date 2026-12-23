@@ -98,6 +98,22 @@ function Get-Status{$found=Find 'WindowsTweaksStatus';if($found){$found.Current.
 function Wait-Preset{Test-Soon {$script:preset=Find 'HomePreset';$script:preset -and $script:preset.Current.IsEnabled -and -not $script:preset.Current.IsOffscreen} 60}
 function Test-PresetReview{(Test-Selected (Get-Item 'Windows')) -and (Find-Back) -and (Get-Status) -match '^\d+ changes? ready to review$'}
 function Close-Review{if($back=Find-Back){$back.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();[void](Test-Soon {-not (Find-Back)})}}
+function Get-ProfileName{
+    $box=$script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Show advanced'))|Where-Object {-not $_.Current.IsOffscreen}|Select-Object -First 1
+    if(-not $box){return}
+    $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    $on=$toggle.Current.ToggleState -eq 'On'
+    if(-not $on){$toggle.Toggle()}
+    $name=$null
+    if(Test-Soon {Find 'WindowsTweaksProfileTools'} 10){
+        $tools=(Find 'WindowsTweaksProfileTools').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $tools.Expand()
+        if(Test-Soon {Find 'WindowsTweaksProfileName'} 10){$name=(Find 'WindowsTweaksProfileName').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value}
+        $tools.Collapse()
+    }
+    if(-not $on){$toggle.Toggle()}
+    $name
+}
 function Stop-Window{
     if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
     $script:process=$null
@@ -178,6 +194,8 @@ try{
         if(Wait-Preset){Click-Element $script:preset}
         Check "Home's preset button replaces an open file ownership review" ($owns -and (Test-Soon {Test-PresetReview} 60))
         Close-Review
+        $name=Get-ProfileName
+        Check "That preset belongs to my-settings, not to the file's profile ($name)" ($name -ceq 'my-settings')
     }finally{[IO.File]::Delete($owned)}
     foreach($name in $plain){
         Open-Page $name
