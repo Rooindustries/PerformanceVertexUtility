@@ -1,4 +1,4 @@
-# Background apps and desktop checks
+# Background limits and desktop checks
 
 The placement calculation can fail by reversing efficiency classes, omitting a
 third efficiency tier, assuming AMD cache indexes are contiguous or limited to
@@ -26,8 +26,8 @@ controls. The Game priority and Background limits checks also restore High I/O;
 Game priority additionally restores Realtime CPU. Independent token reads check
 that restoring High I/O leaves its temporary privilege at the original value.
 
-The desktop journey covers the merged Running process, Games, Windows tweaks,
-Memory guides and Background apps UI on <COMPUTERNAME>. The CCD preset is also
+The desktop journey covers the merged Running app, Games, Windows tweaks,
+Memory guides and Background limits UI on <COMPUTERNAME>. The CCD preset is also
 checked on <COMPUTERNAME> without touching unrelated scheduled tasks. Test builds use
 an empty or tailnet test update feed. No test sends bug reports or production
 requests. Processes, tasks, source frames and fixture changes are owned,
@@ -129,7 +129,7 @@ and before its saved outcome expects that control to stay unconfirmed.
 The journal cases also check missing fields, null values and unknown versions. Pass
 `--arguments '{"Cases":["timeout"]}'` to run named cases. `interrupted-apply-ui`
 repeats the cut against a built app stage (`AppStage`, from `Build-Release.ps1
--UpdateFeedUrl ''`) and captures the Background apps card: `Label` `before` expects no
+-UpdateFeedUrl ''`) and captures the Background limits card: `Label` `before` expects no
 Restore, `after` expects the offer, clicks Restore, checks every probe and records the
 interaction with ffmpeg. When Restore keeps the one control in flight at the cut ("Restore
 needs attention"), it checks every other probe first, closes that probe and requires the

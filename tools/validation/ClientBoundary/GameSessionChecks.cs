@@ -67,7 +67,7 @@ static class GameSessionChecks
         }, false, null);
         Check(GameSessionDisplay.Restored(Ended("stopped", "restored")), "A cleanly stopped session counts as restored");
         var history = Ended("stoppedWithErrors", "restored", "Native restoration needs reconciliation: gpuPriority");
-        Check(GameSessionDisplay.Restored(history) && GameSessionDisplay.Title(history) == "Stopped · original settings restored", "A session recovered after an earlier error counts as restored, so a new session can start");
+        Check(GameSessionDisplay.Restored(history) && GameSessionDisplay.Title(history) == "Stopped · settings restored", "A session recovered after an earlier error counts as restored, so a new session can start");
         Check(!GameSessionDisplay.Restored(Ended("recoveryRequired", "restored", "Native restoration needs reconciliation: gpuPriority")), "A session that still needs recovery stays outstanding");
         Check(!GameSessionDisplay.Restored(Ended("stoppedWithErrors", "conflict", "Native restoration needs reconciliation: gpuPriority")), "A field that was not put back keeps the session outstanding");
         ProtectedSessionStatus Armed(List<int>? refused) { var state = Ended("armed", "pending").State!; state.RegistryStatus = "applied"; state.JobStatus = "applied"; state.Games.Clear(); state.Refused = refused; state.UpdatedAtUtc = DateTime.UtcNow; return new(state, true, null); }

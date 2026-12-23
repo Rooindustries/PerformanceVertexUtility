@@ -103,7 +103,7 @@ function New-CacheGameSession {
     $deadline = (Get-Date).AddSeconds(30)
     do {
         $detail = ById 'GameSessionDetail'
-        if ($detail -and $detail.Current.Name -eq 'Stop or recover the existing session before starting another.') { throw $detail.Current.Name }
+        if ($detail -and $detail.Current.Name -eq 'Select Stop and restore on the active session before starting another.') { throw $detail.Current.Name }
         $picker = ById 'GameSessionLauncher'
         if ($picker -and $picker.Current.IsEnabled) { Check $true 'Games launcher picker is editable for a new session' ("previous selection=$($selected.Count)"); return }
         Start-Sleep -Milliseconds 100
@@ -112,7 +112,7 @@ function New-CacheGameSession {
 }
 function Governor-Row {
     Nav 'Undo changes'
-    WaitFor { $t = @(Texts); $i = [Array]::IndexOf($t, 'Automatic app rules'); if (($t -notcontains 'Checking what you can undo') -and $i -ge 0 -and $i -lt $t.Count - 1) { $t[$i + 1] } } 60 'Governor row on the Undo page'
+    WaitFor { $t = @(Texts); $i = [Array]::IndexOf($t, 'App rules'); if (($t -notcontains 'Checking what you can undo') -and $i -ge 0 -and $i -lt $t.Count - 1) { $t[$i + 1] } } 60 'Governor row on the Undo page'
 }
 function Find-PickItem($combo, [string]$like) {
     $item = @($combo.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) | Where-Object { $_.Current.Name -like $like })[0]
@@ -328,7 +328,7 @@ try {
 
     $ruleTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'ProcessRules' })
     $policyRoot = Get-ChildItem $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'OptimizationSuite' } | ForEach-Object { Join-Path $_.FullName 'process-rules' } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    $governorBuild = (@(Undo-Profiles) -contains 'Automatic app rules')
+    $governorBuild = (@(Undo-Profiles) -contains 'App rules')
     if ($governorBuild) {
         $probe = Start-CacheProbe 900
         Start-Sleep 3

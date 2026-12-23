@@ -9,7 +9,7 @@ static partial class GovernorChecks
     private const string StillChanged = "Real snapshot: applying records saved only under a temporary name "
         + "still count as changed, and the readable one is read";
     private const string NotPutBack =
-        "1 app still has rule settings that were not put back. Press Pause governor to put them back.";
+        "1 app still has rule settings that weren't undone. Select Pause rules to put them back.";
 
     public static async Task StrandedRecords(Action<bool, string> check, string root)
     {

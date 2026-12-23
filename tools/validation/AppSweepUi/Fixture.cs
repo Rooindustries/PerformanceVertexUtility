@@ -61,7 +61,7 @@ namespace RooIndustries.OptimizationSuite.Services
             return await Task.Run(() => OperationFiles.Read<JsonElement>(path).Deserialize<T>(OperationFiles.Json));
         }
         public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
-            : "Turned off, but a session still needs restoring. Pick it under Previous sessions and select Recover settings.";
+            : "Turned off, but a session still needs undoing. Pick it under Previous sessions and select Recover settings.";
     }
 
     public static class LiveDataService

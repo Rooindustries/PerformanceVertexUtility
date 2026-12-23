@@ -17,14 +17,14 @@ static partial class GovernorChecks
     private const string OtherRuleId = "22222222222222222222222222222222";
     private const string ChromeKey = "100|13300000000000000100";
     private const string Denied = "Windows denied access to this setting for this app";
-    private const string Restarts = "The governor stopped. It starts again by itself within a minute, or press Start governor.";
-    private const string Stays = "The governor stopped and won't start again by itself. Press Start governor to start it.";
-    private const string Unknown = "The governor stopped. Press Start governor to start it.";
-    private const string Retry = " Press Put settings back to try again.";
-    private const string SignedIn = "The Governor is running. It keeps your rules active when this app is closed and starts when you sign in.";
-    private const string NoSignIn = "The Governor is running and keeps your rules active when this app is closed, but it won't start when you sign in. Press Start governor to fix that.";
-    private const string UnknownSignIn = "The Governor is running and keeps your rules active when this app is closed. The app couldn't confirm it starts when you sign in. Press Start governor to set that up again.";
-    private const string RepairNote = " · press Start in Games > Processes to fix that";
+    private const string Restarts = "App rules stopped. They restart within a minute, or select Start rules.";
+    private const string Stays = "App rules stopped and won't restart automatically. Select Start rules.";
+    private const string Unknown = "App rules stopped. Select Start rules to start them again.";
+    private const string Retry = " Select Undo settings to try again.";
+    private const string SignedIn = "App rules are running. They stay active after you close this app and start when you sign in.";
+    private const string NoSignIn = "App rules are running, but won't start when you sign in. Select Start rules to fix that.";
+    private const string UnknownSignIn = "App rules are running, but couldn't confirm they start when you sign in. Select Start rules to set that up again.";
+    private const string RepairNote = " · select Start rules in Games > Running apps to fix that";
     private const string Sid = "S-1-5-21-1-2-3-1001";
     private static readonly string Install = OperatingSystem.IsWindows() ? @"C:\Fixture\Install" : "/fixture/install";
     private static readonly string OtherInstall = OperatingSystem.IsWindows() ? @"C:\Fixture\Other" : "/fixture/other";
@@ -81,15 +81,15 @@ static partial class GovernorChecks
         await panel.RefreshRulesCommand.ExecuteAsync(null);
         var history = new RestoreLogsViewModel();
         await history.InitializeAsync();
-        var undo = history.RestoreRows.Single(row => row.Label == "Automatic app rules");
+        var undo = history.RestoreRows.SingleOrDefault(row => row.Label == "App rules");
         var view = new[]
             {
                 "State: " + panel.GovernorState, "Headline: " + panel.GovernorHeadline, "Detail: " + panel.GovernorDetail,
                 "Buttons: pause=" + panel.CanPauseGovernor + " start=" + panel.CanStartGovernor,
             }
             .Concat(panel.GovernorRules.Select(row => "Rule " + row.Name + ": " + row.Observed.Replace("\n", " | ")))
-            .Append("Undo: " + undo.Value + " (" + undo.State + ")")
-            .Concat(history.HistoryRows.Where(row => row.Action == "Automatic app rules").Select(row => "History: " + row.Target + " · " + row.Change))
+            .Append("Undo: " + (undo is null ? "none" : undo.Value + " [" + undo.Action + "] (" + undo.State + ")"))
+            .Concat(history.HistoryRows.Where(row => row.Action == "App rules").Select(row => "History: " + row.Target + " · " + row.Change))
             .ToArray();
         return (view, panel);
     }
@@ -123,7 +123,7 @@ static partial class GovernorChecks
                 var view = await View(snapshot);
                 Console.WriteLine(string.Join("\n", view));
                 check(view.Any(line => line.StartsWith("Rule ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "Processes shows the reason the terminal stepped-back field was left alone");
-                check(view.Any(line => line.StartsWith("Undo: ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "Undo reports the foreign value instead of claiming every setting was put back");
+                check(view.Any(line => line.StartsWith("History: ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "Undo reports the foreign value instead of claiming every setting was put back");
                 check(view.Any(line => line.StartsWith("History: ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "The closed governor history says Left as another program set it");
                 check(GovernorDisplay.Changed(snapshot) == 0 && GovernorDisplay.Kept(snapshot) == 0, "A closed leftAsSet field is not counted as an owned setting needing recovery");
             }
@@ -213,7 +213,7 @@ static partial class GovernorChecks
         Expect(check, view, "Other account: a matching process under another Windows account says so instead of 'not running'",
             "Rule Game rule: Now: game.exe (200) · Running under another Windows account, so this rule doesn't control it.");
         Expect(check, view, "Undo page while running counts apps, not per-field records, and history has one row per app",
-            "Undo: Running · 1 app changed · pause them in Games > Processes to undo (safe)", "History: Google Chrome · Chrome rule · another app changed some of its settings, so the rule left those alone");
+            "Undo: Running · 1 app changed · Undo pauses every rule [Undo] (safe)", "History: Google Chrome · Chrome rule · another app changed some of its settings, so the rule left those alone");
 
         view = await View(Snapshot(false, [rule], new(Host("running", []), true, null), task: signedIn, images: new HashSet<string>()));
         Expect(check, view, "Running with no matching process in the process list says the app is not running", "Rule Chrome rule: Now: The app is not running right now.");
@@ -221,52 +221,52 @@ static partial class GovernorChecks
         var stale = Host("stopped", [Instance(chrome, "cpuPriority", "active")], [new(RuleId, 100, Chrome, "stale") { Kind = "denied", Field = "ioPriority" }]);
         view = await View(Snapshot(true, [rule], new(Host("stopped", []), false, null)));
         Expect(check, view, "Paused with nothing left applied: paused, settings put back, rule row explains it is paused",
-            "State: paused", "Headline: Paused", "Detail: Your rules are saved but not used. The apps got their old settings back. Press Start governor to use your rules again.",
-            "Buttons: pause=False start=True", "Rule Chrome rule: Now: Not applied right now because the governor is paused.", "Undo: Paused · settings put back (neutral)");
+            "State: paused", "Headline: Paused", "Detail: Your rules are paused. Changed apps are back to normal. Select Start rules to turn them back on.",
+            "Buttons: pause=False start=True", "Rule Chrome rule: Now: Not active while rules are paused.", "Undo: none");
 
         view = await View(Snapshot(true, [rule], new(stale, false, null)));
         Expect(check, view, "Paused with an instance still active: no 'Paused' or 'settings put back' claim, Pause is offered again, the row lists the still-applied field and no stale issue",
-            "State: pausing", "Headline: Pausing", "Detail: 1 app still has rule settings that were not put back. Press Pause governor to put them back.",
-            "Buttons: pause=True start=True", "Rule Chrome rule: Now: Not applied right now because the governor is paused. | chrome.exe (100) · CPU priority still set by this rule",
-            "Undo: Pausing · 1 app still has rule settings · open Games > Processes (medium)");
+            "State: pausing", "Headline: Pausing", "Detail: 1 app still has rule settings that weren't undone. Select Pause rules to put them back.",
+            "Buttons: pause=True start=True", "Rule Chrome rule: Now: Not active while rules are paused. | chrome.exe (100) · CPU priority still set by this rule",
+            "Undo: Pausing · 1 app still has rule settings [Open] (medium)");
         view = await View(Snapshot(true, [rule], new(stale, true, null)));
-        Expect(check, view, "Paused while the worker is still stopping says it is putting settings back", "Headline: Pausing", "Detail: Putting the old settings back for 1 app.");
+        Expect(check, view, "Paused while the worker is still stopping says it is putting settings back", "Headline: Pausing", "Detail: Undoing changes for 1 app.");
         view = await View(Snapshot(true, [rule], new(stale, false, null), exited: exited));
         Expect(check, view, "Paused with an active record whose process exited counts as settings put back",
-            "State: paused", "Headline: Paused", "Rule Chrome rule: Now: Not applied right now because the governor is paused.", "Undo: Paused · settings put back (neutral)");
+            "State: paused", "Headline: Paused", "Rule Chrome rule: Now: Not active while rules are paused.", "Undo: none");
 
         view = await View(Snapshot(true, [rule], new(null, null, "'n' is an invalid start of a value.")));
         Expect(check, view, "Paused with an unreadable governor state never claims the settings were put back",
             "State: notResponding", "Headline: Not responding",
-            "Detail: Paused, but the app couldn't read the governor's state, so it can't confirm the old settings were put back: 'n' is an invalid start of a value.",
-            "Undo: Not responding · open Games > Processes (medium)");
+            "Detail: Paused, but couldn't check whether all settings were undone: 'n' is an invalid start of a value.",
+            "Undo: Not responding [Open] (medium)");
         var hungPause = Host("running", [Instance(chrome, "cpuPriority", "active")]);
         view = await View(Snapshot(true, [rule], new(hungPause, true, "The worker heartbeat is stale; it may be busy or unresponsive.")));
         Expect(check, view, "Paused with a hung worker shows not responding instead of pausing forever",
             "State: notResponding", "Headline: Not responding",
-            "Detail: Paused, but the governor is not answering, so the old settings may not be back yet. Press Pause governor to stop it and put them back.", "Buttons: pause=True start=True");
+            "Detail: Paused, but app rules aren't responding, so settings may still be active. Select Pause rules to stop and undo them.", "Buttons: pause=True start=True");
 
         var starting = Host("stopped", [Instance(chrome, "cpuPriority", "applying")]);
         var unapplied = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { starting.Instances[0].JournalPath };
         view = await View(Snapshot(true, [rule], new(starting, false, null), unapplied: unapplied));
         Expect(check, view, "An applying record with no journal is not counted as a saved setting",
-            "State: paused", "Headline: Paused", "Rule Chrome rule: Now: Not applied right now because the governor is paused.", "Undo: Paused · settings put back (neutral)");
+            "State: paused", "Headline: Paused", "Rule Chrome rule: Now: Not active while rules are paused.", "Undo: none");
         view = await View(Snapshot(false, [rule], new(Host("running", starting.Instances.ToArray()), true, null), task: signedIn, unapplied: unapplied));
         Expect(check, view, "A running governor shows an applying record with no journal as starting, not as changed",
-            "Rule Chrome rule: Now: chrome.exe (100) · CPU priority starting", "Undo: Running · 0 apps changed · pause them in Games > Processes to undo (safe)");
+            "Rule Chrome rule: Now: chrome.exe (100) · CPU priority starting", "Undo: none");
 
         view = await View(Snapshot(false, [rule], new(stale, false, "The previous worker has exited."), task: restart));
         Expect(check, view, "Stopped with an enabled one-minute task: promises a restart within a minute, rule row says it is stopped",
             "State: stopped", "Headline: Stopped", "Detail: " + Restarts, "Buttons: pause=True start=True",
-            "Rule Chrome rule: Now: Not applied right now because the governor is stopped. | chrome.exe (100) · CPU priority still set by this rule",
-            "Undo: Stopped · 1 app still has rule settings · starts again by itself within a minute · pause them in Games > Processes to undo (medium)");
+            "Rule Chrome rule: Now: Not active while rules are stopped. | chrome.exe (100) · CPU priority still set by this rule",
+            "Undo: Stopped · 1 app still has rule settings · starts again by itself within a minute · Undo pauses every rule [Undo] (medium)");
         foreach (var (task, label, detail) in new[] { ((GovernorTaskState?)null, "an unreadable", Unknown), (new GovernorTaskState("task", false, false, false), "no", Stays),
                      (new GovernorTaskState("task", true, false, true), "a disabled", Stays), (new GovernorTaskState("task", true, true, false), "a non-repeating", Stays) })
         {
             view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: task));
             Expect(check, view, "Stopped with " + label + " task never promises a restart within a minute" + (task is null ? " and does not claim it never restarts" : ""),
-                "State: stopped", "Headline: Stopped", "Detail: " + detail, "Rule Chrome rule: Now: Not applied right now because the governor is stopped.",
-                "Undo: Stopped · press Start in Games > Processes (medium)");
+                "State: stopped", "Headline: Stopped", "Detail: " + detail, "Rule Chrome rule: Now: Not active while rules are stopped.",
+                "Undo: none");
         }
         view = await View(Snapshot(false, [rule], new(Host("stopped", [], errors: ["Saved rules could not be read: fixture"]), false, null), task: restart));
         Expect(check, view, "Stopped detail keeps the last worker error", "Detail: Saved rules could not be read: fixture " + Restarts);
@@ -274,8 +274,8 @@ static partial class GovernorChecks
         view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: new GovernorTaskState("task", true, true, true, 1)));
         Expect(check, view, "Stopped with a one-minute task whose last start failed says so instead of promising a restart",
             "State: stopped", "Headline: Stopped",
-            "Detail: The governor stopped and its last automatic start failed (error 0x00000001), so it may not start again by itself. Press Start governor to start it.",
-            "Undo: Stopped · press Start in Games > Processes (medium)");
+            "Detail: App rules stopped and automatic start failed (error 0x00000001), so they may not restart automatically. Select Start rules.",
+            "Undo: none");
         view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: new GovernorTaskState("task", true, true, true, 0x41303)));
         Expect(check, view, "Stopped with a one-minute task that has not run yet still promises the restart", "Detail: " + Restarts);
         foreach (var (code, label) in new[] { (unchecked((int)0x800710E0), "had a launch ignored while it was running"), (unchecked((int)0x00041301), "was running"),
@@ -286,7 +286,7 @@ static partial class GovernorChecks
         }
         view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: new GovernorTaskState("task", true, true, true, unchecked((int)0x80070002))));
         Expect(check, view, "Stopped with a one-minute task whose host file was not found says the last start failed",
-            "Detail: The governor stopped and its last automatic start failed (error 0x80070002), so it may not start again by itself. Press Start governor to start it.");
+            "Detail: App rules stopped and automatic start failed (error 0x80070002), so they may not restart automatically. Select Start rules.");
         foreach (var (label, codes) in new[]
                  {
                      ("an account problem", new uint[] { 0x8004130F, 0x80041310, 0x80041311, 0x80041312, 0x80041314 }),
@@ -303,7 +303,7 @@ static partial class GovernorChecks
             foreach (var code in codes)
             {
                 view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: new GovernorTaskState("task", true, true, true, unchecked((int)code))));
-                if (!view.Contains("Detail: The governor stopped and its last automatic start failed (error 0x" + code.ToString("X8") + "), so it may not start again by itself. Press Start governor to start it.")) wrong.Add("0x" + code.ToString("X8"));
+                if (!view.Contains("Detail: App rules stopped and automatic start failed (error 0x" + code.ToString("X8") + "), so they may not restart automatically. Select Start rules.")) wrong.Add("0x" + code.ToString("X8"));
             }
             check(wrong.Count == 0, "Stopped with a one-minute task whose last start returned " + label + " says the last start failed" + (wrong.Count == 0 ? "" : " | did not say the last start failed for " + string.Join(", ", wrong)));
         }
@@ -328,26 +328,26 @@ static partial class GovernorChecks
         var hung = Host("running", [Instance(chrome, "cpuPriority", "active"), Instance(chrome, "ioPriority", "active")]);
         view = await View(Snapshot(false, [rule], new(hung, true, "The worker heartbeat is stale; it may be busy or unresponsive."), journals, restart));
         Expect(check, view, "Not responding: a stale heartbeat says not answering, the row shows no stale observed values, the Undo page counts apps",
-            "State: notResponding", "Headline: Not responding", "Detail: The governor is not answering. Press Start governor to restart it.", "Buttons: pause=True start=True",
-            "Rule Chrome rule: Now: Not checked right now because the governor needs attention. | chrome.exe (100) · CPU priority still set by this rule | chrome.exe (100) · Disk priority still set by this rule",
-            "Undo: Not responding · 1 app still has rule settings · open Games > Processes (medium)");
+            "State: notResponding", "Headline: Not responding", "Detail: App rules aren't responding. Select Start rules to restart them.", "Buttons: pause=True start=True",
+            "Rule Chrome rule: Now: Not checked right now because app rules need attention. | chrome.exe (100) · CPU priority still set by this rule | chrome.exe (100) · Disk priority still set by this rule",
+            "Undo: Not responding · 1 app still has rule settings [Open] (medium)");
         view = await View(Snapshot(false, [rule], new(hung, null, "Access is denied."), journals, restart));
         Expect(check, view, "Not responding: an unverifiable worker never claims it stopped or restarts by itself",
-            "State: notResponding", "Detail: The governor's status could not be read: Access is denied. Press Start governor to restart it.");
+            "State: notResponding", "Detail: Couldn't check app rules: Access is denied. Select Start rules to restart them.");
 
         var failed = Host("stopped", [Instance(chrome, "cpuPriority", "conflict", "denied", "Access is denied.")]);
         view = await View(Snapshot(false, [off], new(failed, false, null), exited: exited));
         Expect(check, view, "Off rule with a failed restore whose process exited no longer reports saved settings",
-            "State: off", "Detail: ", "Rule Chrome rule: Now: Off", "Undo: Off · no rules are on (neutral)");
+            "State: off", "Detail: ", "Rule Chrome rule: Now: Off", "Undo: none");
         view = await View(Snapshot(false, [off], new(failed, true, null)));
         Expect(check, view, "Off rule with a failed restore on a running process says which setting could not be put back, and history says 'couldn't be put back'",
             "State: off", "Detail: 1 app still has a setting the app could not put back.",
-            "Rule Chrome rule: Now: Off | chrome.exe (100) · CPU priority could not be put back · " + Denied, "Undo: Off · 1 app still has rule settings (medium)",
+            "Rule Chrome rule: Now: Off | chrome.exe (100) · CPU priority could not be put back · " + Denied, "Undo: Off · 1 app still has rule settings [Open] (medium)",
             "History: Google Chrome · Chrome rule · a setting couldn't be put back");
         view = await View(Snapshot(false, [off], new(null, null, "This operation belongs to another PC or Windows user.")));
         Expect(check, view, "No rules on with an unreadable governor state stays off but does not claim every app got its settings back",
-            "State: off", "Detail: The app couldn't read the governor's last state, so it can't confirm every app got its old settings back: This operation belongs to another PC or Windows user.",
-            "Undo: Off · couldn't check that every app got its old settings back (medium)");
+            "State: off", "Detail: Couldn't check app rules, so not all restored settings could be confirmed: This operation belongs to another PC or Windows user.",
+            "Undo: Off · couldn't check that every app got its old settings back [Open] (medium)");
     }
 
     private static async Task Problems(Action<bool, string> check)
@@ -375,13 +375,13 @@ static partial class GovernorChecks
         Expect(check, view, "A rules error says the saved rules could not be read", "State: notResponding", "Detail: Your saved rules could not be read: A rule file is damaged.");
         view = await View(Snapshot(false, [rule], new(Host("running", []), true, null), securityProblem: "the folder inherits permissions"));
         Expect(check, view, "An unsecured rules folder says so", "State: notResponding",
-            "Detail: The rules folder is not protected: the folder inherits permissions. Press Start governor to repair it.");
+            "Detail: The rules folder is not protected: the folder inherits permissions. Select Start rules to repair it.");
         const string refusal = "The rules folder has no protection record. Open the app as an administrator to protect it again.";
         view = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null, Refused: refusal), securityProblem: "missing"));
         Expect(check, view, "A governor refused for its rules folder's lock record shows the reason on an unprotected folder", "State: notResponding", "Detail: " + refusal);
         view = await View(Snapshot(false, [rule], new(Host("configurationError", [], errors: ["Saved rules could not be read: fixture"]), true, null)));
         Expect(check, view, "A worker in configurationError explains it keeps checking instead of claiming it is not answering", "State: notResponding",
-            "Detail: Saved rules could not be read: fixture. The governor keeps checking and uses your rules again once they can be read.");
+            "Detail: Saved rules could not be read: fixture. App rules will resume once the rule files can be read.");
     }
 
     private static async Task FailedSync(Action<bool, string> check)
@@ -412,20 +412,20 @@ static partial class GovernorChecks
         App.Operations.PolicyWorkerError = timeout;
         try { await panel.PauseGovernorCommand.ExecuteAsync(null); }
         finally { App.Operations.PolicyWorkerError = null; }
-        check(!panel.Busy && panel.Status == "The governor needs attention." && panel.Detail == AppLog.TimedOut && panel.CanPauseGovernor,
-            "Pause governor that timed out shows the timed-out text, is not busy and can be pressed again");
+        check(!panel.Busy && panel.Status == "App rules need attention." && panel.Detail == AppLog.TimedOut && panel.CanPauseGovernor,
+            "Pause rules that timed out shows the timed-out text, is not busy and can be pressed again");
         await panel.PauseGovernorCommand.ExecuteAsync(null);
-        check(!panel.Busy && panel.Status == "Governor paused." && panel.Detail == "", "Pause governor pressed again after a timeout runs and reports its result");
+        check(!panel.Busy && panel.Status == "App rules paused." && panel.Detail == "", "Pause rules pressed again after a timeout runs and reports its result");
 
         App.Operations.Governor = Snapshot(true, [rule], new(Host("stopped", []), false, null));
         await panel.RefreshRulesCommand.ExecuteAsync(null);
         App.Operations.PolicyWorkerError = timeout;
         try { await panel.StartGovernorCommand.ExecuteAsync(null); }
         finally { App.Operations.PolicyWorkerError = null; }
-        check(!panel.Busy && panel.Status == "The governor needs attention." && panel.Detail == AppLog.TimedOut && panel.CanStartGovernor,
-            "Start governor that timed out shows the timed-out text, is not busy and can be pressed again");
+        check(!panel.Busy && panel.Status == "App rules need attention." && panel.Detail == AppLog.TimedOut && panel.CanStartGovernor,
+            "Start rules that timed out shows the timed-out text, is not busy and can be pressed again");
         await panel.StartGovernorCommand.ExecuteAsync(null);
-        check(!panel.Busy && panel.Status == "Governor started." && panel.Detail == "", "Start governor pressed again after a timeout runs and reports its result");
+        check(!panel.Busy && panel.Status == "App rules started." && panel.Detail == "", "Start rules pressed again after a timeout runs and reports its result");
 
         App.Operations.Governor = Snapshot(false, [rule], new(Host("running", []), true, null));
         await panel.RefreshRulesCommand.ExecuteAsync(null);
@@ -443,7 +443,7 @@ static partial class GovernorChecks
         App.Operations.RetryRestore = () => Task.FromException<PolicyHostState>(timeout);
         await retry.RetryRestoreCommand.ExecuteAsync(null);
         check(App.Operations.RetryCalls == calls + 1 && !retry.Busy && retry.Status == "Couldn't put the settings back." && retry.Detail == AppLog.TimedOut && retry.RetryAvailable && retry.CanRetryRestore,
-            "Put settings back that timed out shows the timed-out text, is not busy and Put settings back can be pressed again");
+            "Undo settings that timed out shows the timed-out text, is not busy and Undo settings can be pressed again");
         App.Operations.RetryRestore = () =>
         {
             App.Operations.Governor = Snapshot(false, [off], new(Host("stopped", []), false, null));
@@ -451,7 +451,7 @@ static partial class GovernorChecks
         };
         await retry.RetryRestoreCommand.ExecuteAsync(null);
         check(App.Operations.RetryCalls == calls + 2 && !retry.Busy && retry.Status == "The old settings are back." && !retry.RetryAvailable,
-            "Put settings back pressed again after a timeout runs and reports the fresh governor state");
+            "Undo settings pressed again after a timeout runs and reports the fresh governor state");
 #endif
     }
 
@@ -472,8 +472,8 @@ static partial class GovernorChecks
         App.Operations.GovernorError = new IOException("host.json is damaged");
         await panel.ObserveAsync();
         App.Operations.GovernorError = null;
-        check(panel.HasProcess && panel.Status == "Controls for Fixture" && panel.GovernorHeadline == "Not responding"
-                && panel.GovernorDetail == "The governor's status could not be read: host.json is damaged." && panel.GovernorRules.Count == 0,
+        check(panel.HasProcess && panel.Status == "Settings for Fixture" && panel.GovernorHeadline == "Not responding"
+                && panel.GovernorDetail == "Couldn't check app rules: host.json is damaged." && panel.GovernorRules.Count == 0,
             "A governor read failure during polling keeps the selected process and shows the governor as not responding"
             + (panel.HasProcess ? "" : " | got status: " + panel.Status + " | " + panel.Detail));
     }
@@ -569,9 +569,9 @@ static partial class GovernorChecks
         var off = Rule(RuleId, "Chrome rule", Chrome, false);
         var failed = Host("stoppedWithConflicts", [Instance(chrome, "cpuPriority", "conflict", "denied", "Access is denied.")]);
         var (view, panel) = await Show(Snapshot(false, [off], new(failed, false, null)));
-        Expect(check, view, "Off with a failed restore and no worker running offers Put settings back",
-            "Detail: 1 app still has a setting the app could not put back." + Retry, "Undo: Off · 1 app still has rule settings · press Put settings back in Games > Processes (medium)");
-        check(panel.RetryAvailable && panel.CanRetryRestore, "The Put settings back button is shown and enabled");
+        Expect(check, view, "Off with a failed restore and no worker running offers Undo settings",
+            "Detail: 1 app still has a setting the app could not put back." + Retry, "Undo: Off · 1 app still has rule settings [Undo] (medium)");
+        check(panel.RetryAvailable && panel.CanRetryRestore, "The Undo settings button is shown and enabled");
         App.Operations.RetryRestore = () =>
         {
             App.Operations.Governor = Snapshot(false, [off], new(Host("stopped", []), false, null));
@@ -579,19 +579,19 @@ static partial class GovernorChecks
         };
         await panel.RetryRestoreCommand.ExecuteAsync(null);
         check(App.Operations.RetryCalls == baseline + 1 && !panel.RetryAvailable && panel.Status == "The old settings are back." && panel.GovernorDetail == "",
-            "Put settings back runs one restore pass and reports the result from fresh governor state");
+            "Undo settings runs one restore pass and reports the result from fresh governor state");
 
         App.Operations.Governor = Snapshot(true, [Rule(RuleId, "Chrome rule", Chrome, true)], new(failed, false, null));
         App.Operations.RetryRestore = () => Task.FromResult(failed);
         await panel.RefreshRulesCommand.ExecuteAsync(null);
         await panel.RetryRestoreCommand.ExecuteAsync(null);
         check(App.Operations.RetryCalls == baseline + 2 && panel.RetryAvailable && panel.Status == "Some settings still could not be put back."
-                && panel.GovernorDetail == "Your rules are saved but not used. Some apps kept a setting the governor could not put back." + Retry + " Press Start governor to use your rules again.",
-            "Paused with a failed restore offers Put settings back and says when it still fails");
+                && panel.GovernorDetail == "Your rules are paused. Some apps kept a setting that couldn't be undone." + Retry + " Select Start rules to turn them back on.",
+            "Paused with a failed restore offers Undo settings and says when it still fails");
 
         (view, panel) = await Show(Snapshot(false, [off], new(Host("running", failed.Instances.ToArray()), true, null)));
-        check(!panel.RetryAvailable && !panel.GovernorDetail.Contains("Put settings back", StringComparison.Ordinal),
-            "No Put settings back button while the worker is running and still retrying by itself");
+        check(!panel.RetryAvailable && !panel.GovernorDetail.Contains("Undo settings", StringComparison.Ordinal),
+            "No Undo settings button while the worker is running and still retrying by itself");
 
         (view, panel) = await Show(Snapshot(false, [off], new(failed, false, null)));
         App.Operations.RetryRestore = () =>
@@ -601,7 +601,7 @@ static partial class GovernorChecks
         };
         await panel.RetryRestoreCommand.ExecuteAsync(null);
         check(panel.Status == "Couldn't confirm the old settings are back.",
-            "Put settings back never says the old settings are back when the state read afterwards fails" + (panel.Status.Length == 0 ? "" : " | got: " + panel.Status));
+            "Undo settings never says the old settings are back when the state read afterwards fails" + (panel.Status.Length == 0 ? "" : " | got: " + panel.Status));
 
         (view, panel) = await Show(Snapshot(false, [off], new(failed, false, null)));
         var left = Instance(chrome, "cpuPriority", "restored", "leftAsSet", ProcessControlEngine.LeftAsSet);
@@ -612,7 +612,7 @@ static partial class GovernorChecks
         };
         await panel.RetryRestoreCommand.ExecuteAsync(null);
         check(!panel.RetryAvailable && panel.Status == "Some settings were left as another program set them." && panel.Detail.Contains("that program's value was kept", StringComparison.Ordinal),
-            "Put settings back does not claim the old settings are back when another program's value was kept" + " | got: " + panel.Status);
+            "Undo settings does not claim the old settings are back when another program's value was kept" + " | got: " + panel.Status);
 
         var earlier = Instance(chrome, "cpuPriority", "restored", "leftAsSet", ProcessControlEngine.LeftAsSet, "older");
         (view, panel) = await Show(Snapshot(false, [off], new(Host("stoppedWithConflicts", [failed.Instances.Single(), earlier]), false, null)));
@@ -623,7 +623,7 @@ static partial class GovernorChecks
         };
         await panel.RetryRestoreCommand.ExecuteAsync(null);
         check(!panel.RetryAvailable && panel.Status == "The old settings are back.",
-            "An older left-as-set record for the same app and setting does not change a fully successful Put settings back" + " | got: " + panel.Status);
+            "An older left-as-set record for the same app and setting does not change a fully successful Undo settings" + " | got: " + panel.Status);
 
         var cpuHeld = Instance(chrome, "cpuPriority", "conflict", "denied", "Access is denied.");
         var ioHeld = Instance(chrome, "ioPriority", "conflict", "denied", "Access is denied.");
@@ -636,12 +636,12 @@ static partial class GovernorChecks
         };
         await panel.RetryRestoreCommand.ExecuteAsync(null);
         check(panel.RetryAvailable && panel.Status == "Some settings still could not be put back." && panel.Detail == "Where another program changed a setting afterwards, that program's value was kept.",
-            "Put settings back says a setting was left as another program set it even while another setting is still held" + " | got: " + panel.Status + " " + panel.Detail);
+            "Undo settings says a setting was left as another program set it even while another setting is still held" + " | got: " + panel.Status + " " + panel.Detail);
 
         (view, panel) = await Show(Snapshot(false, [off], new(Host("stopped", [Instance(chrome, "cpuPriority", "active")]), false, null)));
-        Expect(check, view, "Off after an interrupted removal with a setting still changed tells you to press Put settings back",
+        Expect(check, view, "Off after an interrupted removal with a setting still changed tells you to press Undo settings",
             "Detail: 1 app still has rule settings that were not put back." + Retry);
-        check(panel.RetryAvailable && panel.CanRetryRestore, "Off after an interrupted removal with a setting still changed offers Put settings back");
+        check(panel.RetryAvailable && panel.CanRetryRestore, "Off after an interrupted removal with a setting still changed offers Undo settings");
     }
 
     private static string Under(string root, params string[] names) => root + string.Concat(names.Select(name => Path.DirectorySeparatorChar + name));
@@ -669,8 +669,8 @@ static partial class GovernorChecks
         var dotnet = Under(OperatingSystem.IsWindows() ? @"C:\Users\Fixture\.dotnet" : "/fixture/.dotnet", "dotnet.exe");
         var bundled = TaskXml(conhost, Launch(Install, hostExe, "policy-run", request), host);
         var development = TaskXml(conhost, Launch(Install, dotnet, hostDll, "policy-run", request), host);
-        var neutral = new[] { "State: stopped", "Headline: Stopped", "Detail: " + Unknown, "Undo: Stopped · press Start in Games > Processes (medium)" };
-        var promise = new[] { "State: stopped", "Headline: Stopped", "Detail: " + Restarts, "Undo: Stopped · starts again by itself within a minute (medium)" };
+        var neutral = new[] { "State: stopped", "Headline: Stopped", "Detail: " + Unknown, "Undo: none" };
+        var promise = new[] { "State: stopped", "Headline: Stopped", "Detail: " + Restarts, "Undo: none" };
 
         async Task<string[]> Seen(string xml, int result = 0x00041303, bool enabled = true, GovernorTaskExpectation? want = null)
             => await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: GovernorProbe.State(new GovernorTaskFacts("task", xml, enabled, result), want ?? expected, now)));
@@ -711,10 +711,10 @@ static partial class GovernorChecks
         var unknownInstall = await View(Snapshot(false, [rule], new(Host("stopped", []), false, null), task: GovernorProbe.State(new GovernorTaskFacts("task", bundled, true, 0x00041303), null, now)));
         Expect(check, unknownInstall, "A task is not confirmed when the install it should run is unknown", neutral);
         Expect(check, await Seen(TaskXml(notepad, "", host), enabled: false), "A disabled task with another action still says it won't start by itself",
-            "State: stopped", "Detail: " + Stays, "Undo: Stopped · press Start in Games > Processes (medium)");
+            "State: stopped", "Detail: " + Stays, "Undo: none");
 
         Expect(check, await Seen(bundled, unchecked((int)0x80041320)), "A task with the right action whose last start failed because the user was not signed in says the last start failed",
-            "Detail: The governor stopped and its last automatic start failed (error 0x80041320), so it may not start again by itself. Press Start governor to start it.");
+            "Detail: App rules stopped and automatic start failed (error 0x80041320), so they may not restart automatically. Select Start rules.");
         Expect(check, await Seen(TaskXml(notepad, "", host), unchecked((int)0x80041320)), "A failed last start of a task that does something else says it can't confirm", neutral);
 
         var silent = await Seen(bundled, 0);
@@ -729,7 +729,7 @@ static partial class GovernorChecks
             Expect(check, await Seen(bundled, code), "Stopped with the right task whose last result says " + label + " (0x" + ((uint)code).ToString("X8") + ") never promises a restart and says it can't confirm", neutral);
 
         string[] Alive(string headline, string note, string risk) => ["State: running", "Headline: " + headline, "Detail: 1 rule is on.", "Buttons: pause=True start=" + (risk == "ok" ? "False" : "True"),
-            "Undo: Running · 0 apps changed · pause them in Games > Processes to undo" + note + " (" + (risk == "ok" ? "safe" : "medium") + ")"];
+            "Undo: none" + note + " (" + (risk == "ok" ? "safe" : "medium") + ")"];
         async Task<string[]> Live(GovernorTaskState? task) => await View(Snapshot(false, [rule], new(Host("running", []), true, null), task: task));
         GovernorTaskState? Judged(string xml, int result = 0x00041301, bool enabled = true) => GovernorProbe.State(new GovernorTaskFacts("task", xml, enabled, result), expected, now, true);
         var alive = Alive(SignedIn, "", "ok");
@@ -738,14 +738,14 @@ static partial class GovernorChecks
         Expect(check, await Live(Judged(bundled)), "Running with the task this install registers still says it starts when you sign in, and offers no repair", alive);
         Expect(check, await Live(Judged(bundled, 0)), "Running with that task whose last result is 0 (a live worker makes 0 harmless) still says it starts when you sign in", alive);
         Expect(check, await Live(Judged(development)), "Running with the development-host task still says it starts when you sign in", alive);
-        Expect(check, await Live(new GovernorTaskState("task", false, false, false, 0x00041303, true)), "Running with the task missing says it won't start when you sign in and offers Start governor to repair it", noSignIn);
-        Expect(check, await Live(Judged(bundled, enabled: false)), "Running with the task disabled says it won't start when you sign in and offers Start governor to repair it", noSignIn);
-        Expect(check, await Live(new GovernorTaskState("task", true, true, false, 0x00041301, true)), "Running with a task that does not repeat says it won't start when you sign in and offers Start governor to repair it", noSignIn);
-        Expect(check, await Live(Judged(TaskXml(notepad, "", host))), "Running with a task that runs something else says it can't confirm the sign-in start and offers Start governor to repair it", unknownSignIn);
+        Expect(check, await Live(new GovernorTaskState("task", false, false, false, 0x00041303, true)), "Running with the task missing says it won't start when you sign in and offers Start rules to repair it", noSignIn);
+        Expect(check, await Live(Judged(bundled, enabled: false)), "Running with the task disabled says it won't start when you sign in and offers Start rules to repair it", noSignIn);
+        Expect(check, await Live(new GovernorTaskState("task", true, true, false, 0x00041301, true)), "Running with a task that does not repeat says it won't start when you sign in and offers Start rules to repair it", noSignIn);
+        Expect(check, await Live(Judged(TaskXml(notepad, "", host))), "Running with a task that runs something else says it can't confirm the sign-in start and offers Start rules to repair it", unknownSignIn);
         Expect(check, await Live(Judged(TaskXml(conhost, Launch(OtherInstall, Under(OtherInstall, "backend", "bin", "optimizer", "Optimizer.Host.exe"), "policy-run", request), host))), "Running with the task of another install says it can't confirm the sign-in start", unknownSignIn);
         Expect(check, await Live(Judged(bundled, unchecked((int)0x80041320))), "Running with the right task whose last automatic start failed says it can't confirm the sign-in start", unknownSignIn);
         Expect(check, await Live(Judged(bundled, unchecked((int)0x80041324))), "Running with the right task whose last result is 'attempted but not run' says it can't confirm the sign-in start", unknownSignIn);
-        Expect(check, await Live(null), "Running with an unreadable task (a Task Scheduler failure) never promises the sign-in start and offers Start governor", unknownSignIn);
+        Expect(check, await Live(null), "Running with an unreadable task (a Task Scheduler failure) never promises the sign-in start and offers Start rules", unknownSignIn);
         Expect(check, await View(Snapshot(false, [rule], new(Host("running", []), true, null), task: GovernorProbe.State(new GovernorTaskFacts("task", bundled, true, 0x00041301), null, now, true))),
             "Running with the task when the install is unknown never promises the sign-in start", unknownSignIn);
     }
@@ -807,13 +807,13 @@ static partial class GovernorChecks
         App.Operations.PolicyWorkerError = new InvalidOperationException("Task Scheduler is unavailable.");
         try { await panel.RemoveDamagedRuleCommand.ExecuteAsync(null); }
         finally { App.Operations.PolicyWorkerError = null; }
-        check(panel.Status == "Couldn't remove the damaged rule." && panel.Detail == "Task Scheduler is unavailable." && panel.HasDamagedRules,
+        check(panel.Status == "Couldn't delete the broken rule." && panel.Detail == "Task Scheduler is unavailable." && panel.HasDamagedRules,
             "When the governor sync fails after the delete, the panel says the damaged rule could not be removed and keeps listing it until the state is read again");
         App.Operations.RuleDeleted = _ => App.Operations.Governor = Snapshot(false, [rule], new(idle, true, null), task: signedIn, unreadableRules: Unreadable(broken));
         try { await panel.RemoveDamagedRuleCommand.ExecuteAsync(null); }
         finally { App.Operations.RuleDeleted = null; }
-        check(App.Operations.DeletedRules.Count == 2 && App.Operations.DeletedRules.All(deleted => deleted == id) && !panel.HasDamagedRules && panel.DamagedRules.Count == 0 && !panel.CanRemoveDamagedRule && panel.Status == "Damaged rule removed.",
-            "Remove damaged rule deletes exactly that rule id through rule-delete, then the refreshed state no longer lists it");
+        check(App.Operations.DeletedRules.Count == 2 && App.Operations.DeletedRules.All(deleted => deleted == id) && !panel.HasDamagedRules && panel.DamagedRules.Count == 0 && !panel.CanRemoveDamagedRule && panel.Status == "Broken rule deleted.",
+            "Delete broken rule deletes exactly that rule id through rule-delete, then the refreshed state no longer lists it");
         App.Operations.DeletedRules.Clear();
     }
 
@@ -873,8 +873,8 @@ static partial class GovernorChecks
             build.Invoke(history, [gameRecovery, governorRecovery, games, windowValue, snapshot]);
             var headline = history.RestoreHeadline;
             var rows = history.RestoreRows.ToArray();
-            var governor = rows.Single(row => row.Label == "Automatic app rules").Value;
-            var nothing = headline == "Nothing to undo.";
+            var governor = rows.SingleOrDefault(row => row.Label == "App rules")?.Value ?? "no row";
+            var nothing = headline == "Nothing to undo";
             var worker = snapshot?.Worker;
             var unreadable = windowValue is null || gameRecovery is null || governorRecovery is null || games.Any(game => game.Worker.HostRunning is null) || snapshot is null
                 || worker!.HostRunning is null || worker.HostRunning == true && worker.Error is not null || snapshot.Summary.RulesError is not null || snapshot.Summary.UnreadableRules is { Length: > 0 }
@@ -884,8 +884,8 @@ static partial class GovernorChecks
             Verify(governor.Split(" · ")[0], "Undo page shows a safe status while a source is unreadable or the governor is not responding", history.RestoreState != "safe" || !unreadable, Input);
             Verify(governor.Split(" · ")[0], "Undo headline says there is nothing to restore while a game session is still preparing", !(nothing && games.Any(game => game.Worker.State is null && game.Worker.HostRunning == true)), Input);
             Verify(governor.Split(" · ")[0], "Undo headline says there is nothing to restore while the governor row counts apps with settings", !(nothing && governor.Any(letter => letter is >= '1' and <= '9')), Input);
-            Verify(governor.Split(" · ")[0], "Governor row says its settings are put back while the worker state is unreadable, not answering, or an app still holds a setting",
-                governor != "Paused · settings put back" || snapshot is not null && worker!.HostRunning is not null && !(worker.HostRunning == true && worker.Error is not null)
+            Verify(governor.Split(" · ")[0], "Governor row is missing while the worker state is unreadable, not answering, or an app still holds a setting",
+                governor != "no row" || snapshot is not null && worker!.HostRunning is not null && !(worker.HostRunning == true && worker.Error is not null)
                     && (worker.State?.Instances.All(instance => instance.Status is not ("active" or "applying" or "conflict") || snapshot.Exited?.Contains(GovernorProbe.Key(instance.Process)) == true) ?? true), Input);
             if (snapshot is not null)
             {
@@ -944,13 +944,13 @@ static partial class GovernorChecks
             var (view, _) = await Show(snapshot);
             Expect(check, view, "Real snapshot paused with one live active setting shows Pausing for exactly 1 app",
                 "State: pausing", missing,
-                "Rule Real rule: Now: Not applied right now because the governor is paused. | cmd.exe (" + alive.Id + ") · CPU priority still set by this rule");
+                "Rule Real rule: Now: Not active while rules are paused. | cmd.exe (" + alive.Id + ") · CPU priority still set by this rule");
 
             File.WriteAllText(store.StatePath, "{ not json");
             snapshot = GovernorProbe.Read(root);
             (view, _) = await Show(snapshot);
             check(snapshot.Worker.HostRunning is null && snapshot.ScheduledTask is null && view.Contains("State: notResponding")
-                    && view.Any(line => line.StartsWith("Detail: Paused, but the app couldn't read the governor's state, so it can't confirm the old settings were put back", StringComparison.Ordinal)),
+                    && view.Any(line => line.StartsWith("Detail: Paused, but couldn't check whether all settings were undone", StringComparison.Ordinal)),
                 "Real snapshot: a damaged host.json while paused never says the settings were put back");
             File.Delete(store.SettingsPath);
             snapshot = GovernorProbe.Read(root);

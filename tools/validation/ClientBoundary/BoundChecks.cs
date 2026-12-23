@@ -500,7 +500,7 @@ static class BoundChecks
                 var (error, registration, finished) = await Call(() => Service(state).PolicyWorkerAsync("Remove"));
                 return finished && error is null && registration?.Enabled == true && !DataGeneration.Changing;
             });
-            await Scenario("Put settings back that never answers is stopped with the timed-out message and its helper tree is gone", async () =>
+            await Scenario("Undo settings that never answers is stopped with the timed-out message and its helper tree is gone", async () =>
             {
                 var state = NewState("restore-timeout");
                 File.WriteAllText(Path.Combine(state, "host-hang"), "");
@@ -512,7 +512,7 @@ static class BoundChecks
                 if (!finished) KillTree(Path.Combine(state, "host-pids.txt"));
                 return finished && TimedOut(error) && gone && !changing;
             });
-            await Scenario("Put settings back after a timed-out one runs a new helper and returns the restore state", async () =>
+            await Scenario("Undo settings after a timed-out one runs a new helper and returns the restore state", async () =>
             {
                 var state = NewState("restore-retry");
                 var hang = Path.Combine(state, "host-hang");

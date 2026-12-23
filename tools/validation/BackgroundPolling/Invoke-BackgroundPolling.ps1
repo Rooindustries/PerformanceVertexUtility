@@ -192,7 +192,7 @@ try {
         $ended = Get-Content -Raw -LiteralPath (Join-Path $sessionRoot 'session.json') | ConvertFrom-Json
         Start-Sleep -Seconds 5
         $beforeReturn = (ById 'GameSessionStatus').Current.Name
-        $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } else { 'Recovery required*' }
+        $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } else { 'Needs recovery*' }
         $returned = Focus $appWindow 'app'
         $shown = $null
         try { $shown = WaitFor { $text = (ById 'GameSessionStatus').Current.Name; if ($text -like $expected) { $text } } 3 'ended session shown after return' } catch {}

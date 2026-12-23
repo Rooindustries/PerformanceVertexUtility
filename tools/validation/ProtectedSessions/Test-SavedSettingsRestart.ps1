@@ -181,7 +181,7 @@ try{
   Expect 'turn-off' ($before.Count -eq 0 -or $before -contains $window.Current.ProcessId) 'opening the app shows the running copy''s window'
   WaitFor {ById 'GameSessionProfileStatus'} 60 'the saved settings row'|Out-Null
   Shot 'before-turn-off'
-  Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
+  Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Stop and restore')
   WaitFor {-not(ById 'GameSessionProfileStatus') -and (Text 'GameSessionStatus') -like 'Saved settings turned off*'} 90 'the settings to turn off'|Out-Null
   Shot 'turned-off'
   Expect 'turn-off' (-not @(SignInStart).Count -and -not @(Profiles).Count) 'turning off the last saved settings removes them and their sign-in start'

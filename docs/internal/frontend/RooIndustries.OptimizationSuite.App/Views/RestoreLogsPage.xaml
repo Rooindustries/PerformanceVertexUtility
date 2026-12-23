@@ -3,11 +3,12 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:RooIndustries.OptimizationSuite.ViewModels"
+    xmlns:views="using:RooIndustries.OptimizationSuite.Views"
     mc:Ignorable="d"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
 
-    <Grid Padding="{StaticResource RooIndustriesPageMargin}">
+    <Grid>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12"
                     Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <ProgressRing IsActive="True" Width="40" Height="40" />
@@ -15,116 +16,53 @@
         </StackPanel>
 
         <ScrollViewer Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                      VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="16" HorizontalAlignment="Stretch" Padding="0,0,6,0">
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="32,24">
+            <StackPanel Spacing="16">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-
-                <Border Style="{StaticResource CommandHeaderBorderStyle}">
-                    <Grid ColumnSpacing="14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Image Grid.Column="0" Source="ms-appx:///Assets/Icons/history.svg" Style="{StaticResource PageHeaderIconStyle}" />
-                        <StackPanel Grid.Column="1" Spacing="7">
-                            <TextBlock Text="Undo changes" FontSize="22" FontWeight="SemiBold"
-                                       Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Ellipse Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center"
-                                         Fill="{x:Bind ViewModel.RestoreState, Mode=OneWay, Converter={StaticResource RiskToBrush}}" />
-                                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.RestoreHeadline, Mode=OneWay}" FontSize="13" FontWeight="SemiBold"
-                                           VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                            </Grid>
-                            <TextBlock Text="See what this app changed on your PC and where to undo it."
-                                       FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <Border Style="{StaticResource FocalPanelBorderStyle}">
-                    <StackPanel Spacing="10">
-                        <StackPanel Orientation="Horizontal" Spacing="10"><Button Content="Open Games" Click="OpenProcessControl"/><Button Content="Open Windows tweaks" Click="OpenWindowsSettings"/><Button Content="Open BIOS backups" Click="OpenBiosBackups" AutomationProperties.AutomationId="OpenBiosBackups"/></StackPanel>
-                        <TextBlock Text="What you can undo" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesAccentBrush}" />
-                        <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0"
-                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled"
-                                  ItemsSource="{x:Bind ViewModel.RestoreRows}">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:StatusLine">
-                                    <Grid ColumnSpacing="14" Padding="0,8" VerticalAlignment="Center">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind Label}" FontSize="13" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind Value}" FontSize="13" TextWrapping="Wrap"
-                                                   Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <TextBlock Text="Undo Windows changes in Windows tweaks, and game or app changes in Games."
-                                   FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.HasHistory, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
-                    <StackPanel Spacing="5">
-                        <TextBlock Text="Nothing changed yet" FontWeight="SemiBold" />
-                        <TextBlock Text="Changes to Windows and your apps show up here." FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource PanelBorderStyle}" Padding="0" Visibility="{x:Bind ViewModel.HasHistory, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel>
-                        <Grid ColumnSpacing="12" Padding="18,16,18,12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="120" />
-                                <ColumnDefinition Width="130" />
-                                <ColumnDefinition Width="1.5*" />
-                                <ColumnDefinition Width="1.8*" />
-                                <ColumnDefinition Width="150" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Time" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            <TextBlock Grid.Column="1" Text="Changed by" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            <TextBlock Grid.Column="2" Text="App" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            <TextBlock Grid.Column="3" Text="Change" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            <TextBlock Grid.Column="4" Text="Undo" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </Grid>
-                        <Rectangle Height="1" Fill="{StaticResource RooIndustriesBorderBrush}" />
-                        <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0"
-                                  ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled"
-                                  ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemsSource="{x:Bind ViewModel.HistoryRows}">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:AuditRow">
-                                    <Grid ColumnSpacing="12" Padding="18,11" VerticalAlignment="Center">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="120" />
-                                            <ColumnDefinition Width="130" />
-                                            <ColumnDefinition Width="1.5*" />
-                                            <ColumnDefinition Width="1.8*" />
-                                            <ColumnDefinition Width="150" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind Time}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
-                                                   Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind Action}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"
-                                                   Foreground="{x:Bind ActionState, Converter={StaticResource RiskToBrush}}" />
-                                        <TextBlock Grid.Column="2" Text="{x:Bind Target}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
-                                                   TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind Change}" FontSize="12" VerticalAlignment="Center"
-                                                   TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                                        <TextBlock Grid.Column="4" Text="{x:Bind RestoreText}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextWrapping="Wrap"
-                                                   Foreground="{x:Bind RestoreState, Converter={StaticResource RiskToBrush}}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </StackPanel>
-                </Border>
-
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Undo" Style="{StaticResource PageTitleTextBlockStyle}" />
+                    <Button Grid.Column="1" Content="Open BIOS" Click="OpenBiosBackups" VerticalAlignment="Center" AutomationProperties.AutomationId="OpenBiosBackups" />
+                </Grid>
+                <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.UndoStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
+                    <TextBlock Text="{x:Bind ViewModel.UndoStatus, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="UndoStatus" />
+                    <TextBlock Text="{x:Bind ViewModel.UndoDetail, Mode=OneWay}" Visibility="{x:Bind ViewModel.UndoDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="UndoDetail" />
+                </StackPanel>
+                <TextBlock Text="{x:Bind ViewModel.RestoreHeadline, Mode=OneWay}" Visibility="{x:Bind ViewModel.ShowHeadline, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{x:Bind ViewModel.RestoreState, Mode=OneWay, Converter={StaticResource RiskToBrush}}" AutomationProperties.AutomationId="UndoHeadline" />
+                <ItemsControl ItemsSource="{x:Bind ViewModel.RestoreRows}" IsTabStop="False" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}" AutomationProperties.Name="Things you can undo" AutomationProperties.AutomationId="UndoRows">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:UndoRow">
+                            <Border Style="{StaticResource ListRowBorderStyle}">
+                                <views:RowPanel StateWidth="300" MinHeight="36">
+                                    <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="UndoRowTitle" />
+                                    <TextBlock Text="{x:Bind Value}" FontSize="13" TextWrapping="Wrap" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" AutomationProperties.AutomationId="UndoRowState" />
+                                    <Button Content="{x:Bind Action}" HorizontalAlignment="Stretch" Click="Undo_Click" Visibility="{x:Bind HasAction, Converter={StaticResource BoolToVisibility}}" AutomationProperties.Name="{x:Bind ActionName}" AutomationProperties.AutomationId="UndoRow" />
+                                </views:RowPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Expander Header="Past changes" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasHistory, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="UndoHistory">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.HistoryRows}" IsTabStop="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AuditRow">
+                                <Border Style="{StaticResource ListRowBorderStyle}">
+                                    <views:RowPanel StateWidth="200" ActionWidth="140">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock TextWrapping="Wrap"><Run Text="{x:Bind Target}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{x:Bind Action}" /></TextBlock>
+                                            <TextBlock Text="{x:Bind Change}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{x:Bind RestoreText}" FontSize="12" TextWrapping="Wrap" Foreground="{x:Bind RestoreState, Converter={StaticResource RiskToBrush}}" />
+                                        <TextBlock Text="{x:Bind Time}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                    </views:RowPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
     </Grid>

@@ -15,6 +15,16 @@ public sealed record GameAppRow(string Name, string Role, string Priority, strin
     public string PlanWithRam => Plan + " / " + Ram;
 }
 
+public enum UndoKind { None, GamePriority, BackgroundLimits, BackgroundPriorities, PauseRules, RetryRules, StopGame, RecoverGame, ProcessChange, OpenGames, OpenProcesses, OpenWindowsProfile, OpenWindowsRecovery }
+
+public sealed record UndoRow(string Label, string Value, string State, UndoKind Kind = UndoKind.None, string? Target = null)
+{
+    public bool HasAction => Kind != UndoKind.None;
+    public bool Opens => Kind is UndoKind.OpenGames or UndoKind.OpenProcesses or UndoKind.OpenWindowsProfile or UndoKind.OpenWindowsRecovery;
+    public string Action => Kind == UndoKind.OpenWindowsProfile ? "Review undo" : Opens ? "Open" : "Undo";
+    public string ActionName => Action + " " + Label;
+}
+
 public sealed record AuditRow(
     string Time,
     string Action,

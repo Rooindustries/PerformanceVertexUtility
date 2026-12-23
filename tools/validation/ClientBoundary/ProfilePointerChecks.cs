@@ -51,7 +51,7 @@ internal static class ProfilePointerChecks
             var pending = StillFinishing<ProcessProfileRecovery>(folder.Pointer) &&
                 folder.Service.ProcessProfileRestorePending && !folder.Service.ProcessProfileApplyFinishing;
             var refused = await folder.Service.ApplyProcessProfileResultAsync();
-            return (pending && refused.Error == "Restore the last change first" && !File.Exists(folder.Apply), pending + " " + refused.Error);
+            return (pending && refused.Error == "Undo the last change first" && !File.Exists(folder.Apply), pending + " " + refused.Error);
         });
 
         await Case("A profile apply saved only under its temporary name shows as still finishing and refuses a new Apply", async () =>

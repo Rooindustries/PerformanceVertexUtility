@@ -25,7 +25,7 @@ function WaitFor([scriptblock]$probe,[double]$seconds,[string]$what){$deadline=[
 function ById([string]$id){$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$id))}
 function ByName([string]$name){$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$name))}
 function Button([string]$name){$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button)))}
-function ProcessButton([string]$name){$panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Button 'Review process changes'));while($panel){$buttons=@($panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button))));if($buttons.Count -eq 1){return $buttons[0]};$panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($panel)};throw ('Missing process-card button: '+$name)}
+function ProcessButton([string]$name){$panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent((Button 'Review changes'));while($panel){$buttons=@($panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button))));if($buttons.Count -eq 1){return $buttons[0]};$panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($panel)};throw ('Missing process-card button: '+$name)}
 function All{@($window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition))}
 function Tree{@(All|ForEach-Object {@{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;enabled=$_.Current.IsEnabled;offscreen=$_.Current.IsOffscreen}})}
 function Texts{@(All|Where-Object {$_.Current.ControlType -eq $CT::Text}|ForEach-Object {$_.Current.Name})}
@@ -74,7 +74,7 @@ try {
    $target.ProcessorAffinity=[IntPtr]2;Save 'external-affinity.json' (Read $target)
    InvokeId 'ProcessRestore';WaitFor {(ById 'ProcessStatus').Current.Name -ceq 'Left as another program set it.' -and (ById 'cpuPriority').Current.IsEnabled} 60 'restore keeps the other value'|Out-Null;Shot 'restore-conflict';$restored=Read $target;Save 'restored.json' $restored;Save 'restore-detail.json' (ById 'ProcessDetail').Current.Name
    if($restored.affinityMask -ne 2 -or (ById 'ProcessDetail').Current.Name -notmatch 'CPU cores:.*Left as another program set it'){throw 'External affinity was overwritten or not named'}
-   foreach($field in 'priorityClass','ioPriority','memoryPriority'){if([string]$restored.$field -cne [string]$before.$field){throw ('Running process Restore did not return '+$field)}}
+   foreach($field in 'priorityClass','ioPriority','memoryPriority'){if([string]$restored.$field -cne [string]$before.$field){throw ('Running app Restore did not return '+$field)}}
    if((ById 'ProcessRestore').Current.IsEnabled){throw 'Restore is still offered after everything was put back'}
    $restoreDetail=(ById 'ProcessDetail').Current.Name;[RooIndustriesBackgroundUi]::SetForegroundWindow([IntPtr]::new($window.Current.NativeWindowHandle))|Out-Null;try{$window.SetFocus()}catch{};ChooseId 'cpuPriority' 'Above normal';WaitFor {(ById 'ProcessDetail').Current.Name -cne $restoreDetail} 15 'result invalidated after edit'|Out-Null;$editedDetail=(ById 'ProcessDetail').Current.Name;Save 'result-invalidation.json' @{beforeEdit=$restoreDetail;afterEdit=$editedDetail;control='CPU priority';value='AboveNormal'}
    $dacl=[RooIndustriesBackgroundOracle]::DenySetInformation($denied)
@@ -113,9 +113,9 @@ try {
    Nav 'Games';InvokeId 'BackgroundTab';$combo=WaitFor {ById 'BackgroundPriorityPreset'} 90 'preset chooser';Shot 'lower'
    $names=@(Options $combo|ForEach-Object {$_.Current.Name});Save 'presets.json' $names
    Choose $combo 'Lower background apps'
-   Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'lower review'|Out-Null;Shot 'lower-review'
+   Activate (Button 'Review changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'lower review'|Out-Null;Shot 'lower-review'
    Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'lower recovery saved'|Out-Null;$profileRecoveryOwned=Get-Content -Raw $recoveryPath|ConvertFrom-Json
-   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'pending Apply disabled'|Out-Null
+   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Undo the last change first'} 60 'pending Apply disabled'|Out-Null
    Save 'lower-after.json' (Read $backgroundFixture);Shot 'lower-pending'
    if($Scenario -eq 'recovery-ui'){
     $closedBefore=Read $closedFixture;Save 'closed-after-apply.json' $closedBefore
@@ -140,9 +140,9 @@ try {
    Activate $restore
    WaitFor {-not(Test-Path $recoveryPath) -and (Button 'Apply').Current.IsEnabled} 90 'lower restored'|Out-Null
    $restored=Read $backgroundFixture;Save 'lower-restored.json' $restored;foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$before.$field -cne [string]$restored.$field){throw ('UI lower restore differs: '+$field)}}
-   Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'placement review'|Out-Null;Shot 'placement-review'
+   Activate (Button 'Review changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'placement review'|Out-Null;Shot 'placement-review'
    Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'placement recovery saved'|Out-Null;$profileRecoveryOwned=Get-Content -Raw $recoveryPath|ConvertFrom-Json
-   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'placement pending'|Out-Null;Shot 'placement-applied'
+   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Undo the last change first'} 60 'placement pending'|Out-Null;Shot 'placement-applied'
    Save 'placement-after.json' (Read $backgroundFixture)
    Activate (WaitFor {$button=ProcessButton 'Restore';if($button.Current.IsEnabled){$button}} 45 'placement Restore enabled')
    WaitFor {-not(Test-Path $recoveryPath) -and (Button 'Apply').Current.IsEnabled} 90 'placement restored'|Out-Null
@@ -160,7 +160,7 @@ try {
    $archive=@(Get-ChildItem (Split-Path $recoveryPath -Parent) -Filter 'process-profile-recovery.json.invalid-*'|Where-Object {$prior -notcontains $_.FullName})
    if($archive.Count -ne 1 -or (Get-FileHash $archive[0].FullName).Hash -cne $before){throw 'Invalid pointer archive differs from original bytes'}
    Save 'apply-available.json' @{applyEnabled=(Button 'Apply').Current.IsEnabled;pointerExists=(Test-Path $recoveryPath);archive=$archive[0].FullName;sha256=$before;bytesPreserved=$true}
-   $message="An earlier restore point couldn't be used, so it was set aside. Apply is available again."
+   $message="An earlier backup couldn't be used and was cleared. You can apply again."
    WaitFor {ByName $message} 20 'invalid restore notice'|Out-Null
    Shot 'invalid-pointer-archived'
    $notice=ById 'ProcessRecoveryNotice';$close=$notice.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button));Activate $close

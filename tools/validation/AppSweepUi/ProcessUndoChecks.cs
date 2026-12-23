@@ -344,9 +344,9 @@ static class ProcessUndoChecks
             catch (Exception error) { refused = error.Message; }
             var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
             Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
-                "A Background priorities change for an earlier process with the same ID does not block a rule save | got: " + (refused ?? saved?.ExecutablePath));
+                "A Background limits change for an earlier process with the same ID does not block a rule save | got: " + (refused ?? saved?.ExecutablePath));
             Row(Kept(),
-                "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
+                "That rule save leaves the saved Background limits change and its recovery pointer byte for byte");
             var reopened = new ProcessControlsViewModel();
             await reopened.InitializeAsync();
             Row(page.CanRestore && reopened.CanRestore, "After that rule save the page still offers Undo for the direct change | got: " + reopened.Status + " | " + reopened.Detail);
@@ -362,7 +362,7 @@ static class ProcessUndoChecks
             await page.RestoreCommand.ExecuteAsync(null);
             legacy.Refresh();
             Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
-                "Undo refuses a value a saved Background priorities change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
+                "Undo refuses a value a saved Background limits change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
 
             Host().Tick();
             var kept = Kept();

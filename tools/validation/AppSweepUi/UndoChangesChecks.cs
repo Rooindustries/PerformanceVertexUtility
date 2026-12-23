@@ -11,11 +11,11 @@ static class UndoChangesChecks
     private static readonly string[] Jargon =
     [
         "restorable", "Reversible", "restraint", "Restrained", "Status unavailable", "Backed up", "session backup", "recovery state", "needs recovery", "Interrupted change",
-        "verification", "readback", "requested controls", "Partially applied", "Recovery required", "needs attention", "value changes", "selected settings", "No active profile",
+        "verification", "readback", "requested controls", "Partially applied", "Needs recovery", "needs attention", "value changes", "selected settings", "No active profile",
         "Review profile", "saved profiles", "Saved settings", "stepped back", "overnor", "No rules", "could not", "process settings", "file-permissions-", "restore-point-",
         "AboveNormal", "BelowNormal", "RealTime", "restartRequired", "notFound", "leftAsSet", "steppedBack", "notPutBack", "awaiting-restart", "0x", "\u2014", "  ",
     ];
-    private static readonly string[] UndoColumn = ["Undo in Games", "Undo in Background apps", "Undo in Processes", "Undo in Windows tweaks", "Done", "Nothing to undo", "Couldn't check"];
+    private static readonly string[] UndoColumn = ["Undo in Games", "Undo in Background limits", "Undo in Running apps", "Undo in Windows", "Done", "Nothing to undo", "Couldn't check"];
     private static readonly string Folder = OperatingSystem.IsWindows() ? @"C:\Fixture\" : "/fixture/";
 
     public static async Task RunAsync(Action<bool, string> check)
@@ -88,19 +88,19 @@ static class UndoChangesChecks
         var page = new RestoreLogsViewModel();
         await page.InitializeAsync();
         var rows = page.RestoreRows.ToDictionary(row => row.Label, row => row.Value);
-        check(page.RestoreHeadline == "You've got changes you can undo. Each row tells you where.", "Undo changes headline says there are changes to undo and that each row says where");
-        check(rows["Game priority"] == "Can undo · press Restore under Game priority in Games > Background apps" && rows["Background limits"] == "Can undo · press Restore under Background limits in Games > Background apps",
+        check(page.RestoreHeadline == "You have changes you can undo.", "Undo changes headline says there are changes to undo and that each row says where");
+        check(rows["Game priority"] == "Can undo · select Undo under Game priority in Games > Background limits" && rows["Background limits"] == "Can undo · select Undo under Background limits in Games > Background limits",
             "Game priority and Background limits rows name their own Restore button (RestoreMatchTune, RestoreGovernor) and the Games tab it is on");
-        check(rows["Automatic app rules"] == "Running · 1 app changed · pause them in Games > Processes to undo · " + ProcessControlEngine.LeftAsSet,
-            "The Automatic app rules row says where to pause the rules to undo them, without the engine's name");
-        check(rows["Windows tweaks"] == "3 profiles to undo" && rows["my-settings"] == "2 settings · undo them in Windows tweaks"
-                && rows["File ownership: game.cfg"] == "1 setting · undo it in Windows tweaks" && rows["Restore point limit"] == "1 setting · undo it in Windows tweaks",
+        check(rows["App rules"] == "Running · 1 app changed · select Pause rules in Games > Running apps to undo · " + ProcessControlEngine.LeftAsSet,
+            "The App rules row says where to pause the rules to undo them, without the engine's name");
+        check(rows["Windows"] == "3 profiles to undo" && rows["my-settings"] == "2 settings · undo in Windows"
+                && rows["File ownership: game.cfg"] == "1 setting · undo in Windows" && rows["Restore point limit"] == "1 setting · undo in Windows",
             "Windows tweak profiles show the name the user typed, the file whose ownership changed, or the restore point limit, never an internal profile id");
         var sessions = page.RestoreRows.TakeLast(5).Select(row => row.Value).ToArray();
         check(sessions.SequenceEqual(new[]
             {
-                "On · press Stop and restore in Games to undo", "Settings put back", "Settings put back · restart the game to clear its launch priorities",
-                "Didn't finish putting settings back · press Recover settings in Games", "Couldn't check this session · open Games",
+                "Active · select Stop and restore in Games", "Settings put back", "Settings put back · restart the game to clear its launch priorities",
+                "Didn't finish undoing · select Recover settings in Games", "Couldn't check this session · open Games",
             }), "Each game session row says whether its settings are back and which Games button undoes it\n    got: " + string.Join(" | ", sessions));
 
         var history = page.HistoryRows.Select(row => (row.Action, row.Target, row.Change, row.RestoreText)).ToArray();
@@ -108,21 +108,21 @@ static class UndoChangesChecks
         check(history.All(row => UndoColumn.Contains(row.RestoreText)), "Every history row's Undo column says where to undo it, that it's done, or that there's nothing to undo\n    got: " + string.Join("\n      ", history.Select(Show)));
         check(history.Where(row => row.Action == "Game session").Select(row => (row.Change, row.RestoreText)).SequenceEqual(new[]
             {
-                ("On · press Stop and restore in Games to undo", "Undo in Games"), ("Settings put back", "Done"), ("Settings put back · restart the game to clear its launch priorities", "Done"),
-                ("Didn't finish putting settings back · press Recover settings in Games", "Undo in Games"), ("Couldn't check this session · open Games", "Undo in Games"),
+                ("Active · select Stop and restore in Games", "Undo in Games"), ("Settings put back", "Done"), ("Settings put back · restart the game to clear its launch priorities", "Done"),
+                ("Didn't finish undoing · select Recover settings in Games", "Undo in Games"), ("Couldn't check this session · open Games", "Undo in Games"),
             }), "Game session history says Done once its settings are back and points to Games for every session that still needs Stop, Recover or a look\n    got: " + string.Join("\n      ", history.Select(Show)));
-        check(history.Contains(("Automatic app rules", "OBS Studio", ProcessControlEngine.LeftAsSet, "Nothing to undo")) && history.Contains(("Automatic app rules", "Google Chrome", "Chrome rule · on for this app", "Undo in Processes")),
-            "Automatic app rules history names the app and its rule and points to Processes for undo\n    got: " + string.Join("\n      ", history.Select(Show)));
+        check(history.Contains(("App rules", "OBS Studio", ProcessControlEngine.LeftAsSet, "Nothing to undo")) && history.Contains(("App rules", "Google Chrome", "Chrome rule · on for this app", "Undo in Running apps")),
+            "App rules history names the app and its rule and points to Processes for undo\n    got: " + string.Join("\n      ", history.Select(Show)));
         check(history.Where(row => row.Action == "Game priority").Select(row => (row.Change, row.RestoreText)).SequenceEqual(new[]
             {
-                ("CPU priority Normal → Above normal", "Done"), ("CPU priority Below normal → Idle", "Undo in Background apps"), ("CPU priority back to Normal", "Done"),
+                ("CPU priority Normal → Above normal", "Done"), ("CPU priority Below normal → Idle", "Undo in Background limits"), ("CPU priority back to Normal", "Done"),
             }), "Game priority history says CPU priority in words, which row is the undo, and never offers Undo for a change already put back\n    got: " + string.Join("\n      ", history.Select(Show)));
-        check(history.Contains(("Background limits", "2 background apps", "Lower priority while your game runs", "Undo in Background apps")), "Background limits history says how many background apps it lowered and where to undo it");
-        check(history.Where(row => row.Action == "Windows tweaks").Select(row => (row.Target, row.Change, row.RestoreText)).SequenceEqual(new[]
+        check(history.Contains(("Background limits", "2 background apps", "Lower priority while your game runs", "Undo in Background limits")), "Background limits history says how many background apps it lowered and where to undo it");
+        check(history.Where(row => row.Action == "Windows").Select(row => (row.Target, row.Change, row.RestoreText)).SequenceEqual(new[]
             {
-                ("Windows", "Restore point limit · 1 change", "Undo in Windows tweaks"), ("Windows", "File ownership: game.cfg · 1 change", "Undo in Windows tweaks"),
-                ("Windows", "my-settings · 3 changes", "Undo in Windows tweaks"), ("Windows", "old-tweaks · 4 changes", "Nothing to undo"),
-            }), "Windows tweaks history names each profile in words, counts its changes and says whether it can still be undone\n    got: " + string.Join("\n      ", history.Select(Show)));
+                ("Windows", "Restore point limit · 1 change", "Undo in Windows"), ("Windows", "File ownership: game.cfg · 1 change", "Undo in Windows"),
+                ("Windows", "my-settings · 3 changes", "Undo in Windows"), ("Windows", "old-tweaks · 4 changes", "Nothing to undo"),
+            }), "Windows history names each profile in words, counts its changes and says whether it can still be undone\n    got: " + string.Join("\n      ", history.Select(Show)));
 
         var shown = new[] { page.RestoreHeadline }.Concat(page.RestoreRows.SelectMany(row => new[] { row.Label, row.Value }))
             .Concat(page.HistoryRows.SelectMany(row => new[] { row.Time, row.Action, row.Target, row.Change, row.RestoreText })).ToArray();
@@ -157,32 +157,32 @@ static class UndoChangesChecks
             shown.AddRange(page.HistoryRows.SelectMany(row => new[] { row.Time, row.Action, row.Target, row.Change, row.RestoreText }));
             return page;
         }
-        string Windows(RestoreLogsViewModel page) => page.RestoreRows.Single(row => row.Label == "Windows tweaks").Value;
+        string Windows(RestoreLogsViewModel page) => page.RestoreRows.Single(row => row.Label == "Windows").Value;
 
         var page = await Read(new TweakRecovery(null, null, null));
         check(page.RestoreHeadline == "Nothing to undo." && page.RestoreRows.All(row => row.Value is "Nothing to undo" or "Nothing set up") && !page.HasHistory,
             "A PC with nothing changed says Nothing to undo on every row");
         page = await Read(null);
-        check(page.RestoreHeadline == "Couldn't check everything. Open this page again to retry." && Windows(page) == "Couldn't check",
-            "An unreadable Windows tweaks state says it couldn't check and how to retry");
+        check(page.RestoreHeadline == "Couldn't check everything. Reopen Undo to try again." && Windows(page) == "Couldn't check",
+            "An unreadable Windows state says it couldn't check and how to retry");
         var governorError = App.Operations.GovernorError;
         App.Operations.GovernorError = new InvalidOperationException("FULL_LANGUAGE_REQUIRED");
         try { page = await Read(null); }
         finally { App.Operations.GovernorError = governorError; }
-        check(Windows(page) == "Couldn't check" && page.RestoreRows.Single(row => row.Label == "Automatic app rules").Value == AppLog.Refusal("FULL_LANGUAGE_REQUIRED"),
-            "A refused rules read says why on its own row while an unreadable Windows tweaks state still says it couldn't check");
+        check(Windows(page) == "Couldn't check" && page.RestoreRows.Single(row => row.Label == "App rules").Value == AppLog.Refusal("FULL_LANGUAGE_REQUIRED"),
+            "A refused rules read says why on its own row while an unreadable Windows state still says it couldn't check");
         var plan = Plan("op-1", "my-settings");
         page = await Read(new TweakRecovery(null, new ControlJournal(plan, "review", 1), "hash"));
-        check(page.RestoreHeadline == "A Windows change didn't finish. Press Review recovery in Windows tweaks." && Windows(page) == "A change didn't finish · press Review recovery in Windows tweaks",
-            "A Windows change cut off part way names the Review recovery button in Windows tweaks");
+        check(page.RestoreHeadline == "A Windows change didn't finish. Select Review recovery in Windows." && Windows(page) == "A change didn't finish · select Review recovery in Windows",
+            "A Windows change cut off part way names the Review recovery button in Windows");
         var state = new TweakState
         {
             SchemaVersion = 1, Context = FakeOptimizerService.WindowsContext, Revision = "fixture-revision", Held = [], CreatedKeys = [], Notices = [], Profiles = [Profile("my-settings", 1)],
             History = [History("op-1", "my-settings", 1, null)],
         };
         page = await Read(new TweakRecovery(state, new ControlJournal(plan, "review", 1, "awaiting-restart"), "hash"));
-        check(page.RestoreHeadline == "A Windows feature change needs a restart. After you restart, press Review recovery in Windows tweaks to finish it."
-                && Windows(page) == "Restart your PC, then press Review recovery in Windows tweaks",
+        check(page.RestoreHeadline == "A Windows feature change needs a restart. After restarting, select Review recovery in Windows."
+                && Windows(page) == "Restart your PC, then select Review recovery in Windows",
             "A Windows feature change waiting for a restart says to restart, then finish it with Review recovery, which stays true after the restart until it is checked");
         Clean(check, shown.ToArray(), "Undo changes headlines and rows for nothing changed, unreadable, cut off and restart states");
     }
@@ -196,7 +196,7 @@ static class UndoChangesChecks
         check(!Regex.IsMatch(xaml + code, @"ContentDialog|CheckBox|MessageBox|Are you sure|I understand", RegexOptions.IgnoreCase),
             "Undo changes has no are-you-sure checkbox or dialog: its buttons only open the page that undoes a change");
         var texts = Regex.Matches(xaml, @"\b(?:Text|Content|Header|PlaceholderText|ToolTipService\.ToolTip)=""([^""{][^""]*)""").Select(match => match.Groups[1].Value).ToArray();
-        check(new[] { "Undo changes", "Checking what you can undo", "What you can undo", "Open Games", "Open Windows tweaks", "Open BIOS backups", "Changed by", "Undo" }.All(texts.Contains),
+        check(new[] { "Undo changes", "Checking what you can undo", "What you can undo", "Open Games", "Open Windows", "Open BIOS", "Changed by", "Undo" }.All(texts.Contains),
             "Undo changes page labels use plain words\n    got: " + string.Join(" | ", texts));
         Clean(check, texts, "Undo changes page labels");
     }

@@ -18,15 +18,13 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
 {
     [ObservableProperty] private string _gameStatus = "No game running";
     [ObservableProperty] private string _gameStatusLevel = "neutral";
-    [ObservableProperty] private string _ruleSummary =
-        "Review priorities for games and background apps. Game launchers are left unchanged.";
     [ObservableProperty] private int _appsCount;
     [ObservableProperty] private int _keepCount;
     [ObservableProperty] private int _quietCount;
     [ObservableProperty] private string _searchText = string.Empty;
-    [ObservableProperty] private string _actionTitle = "Process priorities";
-    [ObservableProperty] private string _actionDetail = "Review the selected priorities, then apply them. Restore returns changed processes to their saved settings.";
-    [ObservableProperty] private string _restoreHint = "No saved process settings";
+    [ObservableProperty] private string _actionTitle = "Background priorities";
+    [ObservableProperty] private string _actionDetail = "";
+    [ObservableProperty] private string _restoreHint = "Nothing to undo";
     [NotifyPropertyChangedFor(nameof(CanRunProcessAction))]
     [NotifyPropertyChangedFor(nameof(CanApplyProcessProfile))]
     [ObservableProperty] private int _processPresetIndex;
@@ -34,7 +32,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(CanRunProcessAction))]
     [NotifyPropertyChangedFor(nameof(CanApplyProcessProfile))]
     [ObservableProperty] private bool _placementAvailable;
-    [ObservableProperty] private string _placementReason = "Reading CPU topology…";
+    [ObservableProperty] private string _placementReason = "Checking your CPU cores…";
     [NotifyPropertyChangedFor(nameof(CanRunProcessAction))]
     [NotifyPropertyChangedFor(nameof(CanApplyProcessProfile))]
     [NotifyPropertyChangedFor(nameof(CanSelectPreset))]
@@ -53,12 +51,12 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     [ObservableProperty] private bool _hasGameRunning;
     [NotifyPropertyChangedFor(nameof(CanStartMatchTune))]
     [ObservableProperty] private bool _matchTuneReviewed;
-    [ObservableProperty] private string _matchTuneStatus = "No game priorities checked yet";
+    [ObservableProperty] private string _matchTuneStatus = "Not checked yet";
     [ObservableProperty] private string _matchTuneDetail =
-        "Raises the game CPU priority with normal memory priority, leaves OBS and Discord unchanged, and lowers CPU and memory priority for updaters and browser helpers. Game launchers are left unchanged.";
-    [ObservableProperty] private string _governorStatus = "Background limits not checked yet";
+        "";
+    [ObservableProperty] private string _governorStatus = "Not checked yet";
     [ObservableProperty] private string _governorDetail =
-        "Watches for background CPU spikes and lowers CPU, I/O and memory priority until CPU use drops.";
+        "";
     [NotifyPropertyChangedFor(nameof(CanRestoreMatchTune))]
     [ObservableProperty] private bool _matchTuneRestoreAvailable;
     [NotifyPropertyChangedFor(nameof(CanRestoreGovernor))]
@@ -104,18 +102,18 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var value = placementDocument.RootElement;
             PlacementAvailable = value.TryGetProperty("available", out var available) && available.ValueKind == JsonValueKind.True;
             PlacementLabel = ExtractString(value, "label") ?? PlacementLabel;
-            PlacementReason = ExtractString(value, "reason") ?? "CPU placement is unavailable.";
+            PlacementReason = ExtractString(value, "reason") ?? "Moving apps to specific CPU cores isn't available on this PC.";
         }
         else
         {
             PlacementAvailable = false;
-            PlacementReason = placement.Error ?? "CPU topology could not be read.";
+            PlacementReason = placement.Error ?? "Couldn't check your CPU cores.";
         }
         var classificationResult = await App.Live.GetProcessClassificationResultAsync();
         var processes = classificationResult.Value?.Processes;
         if (processes is null || processes.Count == 0)
         {
-            ErrorMessage = AppLog.Refusal(classificationResult.Error) ?? "We couldn't read your processes yet. Close and reopen to try again.";
+            ErrorMessage = AppLog.Refusal(classificationResult.Error) ?? "Couldn't list running apps. Close and reopen the app to try again.";
             return;
         }
 
@@ -135,26 +133,49 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
 
         _loadedProcesses = processes;
         BuildRows();
-        var savedRecovery = App.Live.ProcessProfileRecovery;
-        _lastBackupPath = savedRecovery?.Path;
-        _lastBackupId = savedRecovery?.Id;
-        _lastBackupGeneration = savedRecovery?.Generation;
         var wasAvailable = RestoreAvailable;
-        RestoreAvailable = _lastBackupPath is not null;
-        OnPropertyChanged(nameof(CanApplyProcessProfile));
+        ReadRecovery();
         if (!App.Live.ProcessProfileRestorePending && App.Live.TakeProcessRecoverySetAsideNotice()) RecoverySetAside = true;
         if (App.Live.TakeProcessApplyRecoveredNotice() && RestoreAvailable && !ActionBusy)
         {
             ActionTitle = "Last apply didn't finish";
-            ActionDetail = "Some apps may still have the changes it made. Restore puts them back.";
+            ActionDetail = "Some apps may still have the changes it made. Select Undo to put them back.";
         }
         if (!Quiet || wasAvailable != RestoreAvailable)
             RestoreHint = App.Live.ProcessProfileApplyFinishing ? "The last apply is still finishing"
-                : App.Live.ProcessProfileRestorePending ? "Restore the last change first" : "Apply creates a restore point";
+                : App.Live.ProcessProfileRestorePending ? "Undo the last change first" : "";
         await RefreshSessionStatusesAsync();
 
         ApplyFilter();
         IsEmpty = _all.Count == 0;
+    }
+
+    private void ReadRecovery()
+    {
+        var savedRecovery = App.Live.ProcessProfileRecovery;
+        _lastBackupPath = savedRecovery?.Path;
+        _lastBackupId = savedRecovery?.Id;
+        _lastBackupGeneration = savedRecovery?.Generation;
+        RestoreAvailable = _lastBackupPath is not null;
+        OnPropertyChanged(nameof(CanApplyProcessProfile));
+    }
+
+    internal async Task<(string Status, string Detail)> UndoAsync(UndoKind kind)
+    {
+        if (kind == UndoKind.BackgroundPriorities)
+        {
+            ReadRecovery();
+            await RestoreProfileAsync();
+            return (ActionTitle, ActionDetail);
+        }
+        await RefreshSessionStatusesAsync();
+        if (kind == UndoKind.GamePriority)
+        {
+            if (CanRestoreMatchTune) await RestoreMatchTuneAsync();
+            return (MatchTuneStatus, MatchTuneDetail);
+        }
+        if (CanRestoreGovernor) await RestoreGovernorAsync();
+        return (GovernorStatus, GovernorDetail);
     }
 
     private void BuildRows()
@@ -187,25 +208,25 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (!CanRunProcessAction) return;
         ActionBusy = true;
-        ActionTitle = "Checking plan";
-        ActionDetail = "Reading the current process list and checking what the app can safely tune.";
+        ActionTitle = "Reviewing changes";
+        ActionDetail = "Checking running apps to see what will change.";
         try
         {
             var response = await App.Live.PreviewProcessProfileResultAsync(preset: ProcessPreset);
             if (response.Value is null || response.Error is not null)
             {
-                ActionTitle = "Plan not confirmed";
-                ActionDetail = response.Error ?? "The process plan returned no result.";
+                ActionTitle = "Couldn't review changes";
+                ActionDetail = response.Error ?? "Couldn't read the plan. Try again.";
                 return;
             }
             if (!TryProcessPreview(response.Value, out var error))
             {
-                ActionTitle = "Plan not confirmed";
+                ActionTitle = "Couldn't review changes";
                 ActionDetail = error;
                 return;
             }
-            ActionTitle = "Plan ready";
-            ActionDetail = SummarizeProcessAction(response.Value, "Check is ready. Found the processes the app can tune without changing anything.");
+            ActionTitle = "Ready to apply";
+            ActionDetail = SummarizeProcessAction(response.Value, "Review is ready. Nothing has changed yet.");
         }
         finally
         {
@@ -218,8 +239,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (!CanApplyProcessProfile) return;
         ActionBusy = true;
-        ActionTitle = "Applying for this session";
-        ActionDetail = "Applying reversible process controls to this session.";
+        ActionTitle = "Applying changes";
+        ActionDetail = "Updating priorities for running apps.";
         try
         {
             using var running = RunningChanges.Begin();
@@ -231,19 +252,19 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                 _lastBackupId = recovery.Id;
                 _lastBackupGeneration = recovery.Generation;
                 RestoreAvailable = true;
-                RestoreHint = "Restore the last change first";
+                RestoreHint = "Undo the last change first";
             }
             else recovery = null;
             if (response.Value is null)
             {
-                ActionTitle = "Process priorities not confirmed";
-                ActionDetail = (response.Error ?? "The process apply returned no result.")
-                    + (recovery is null ? string.Empty : "\nRestore puts back the apps it already changed.");
+                ActionTitle = "Couldn't confirm changes";
+                ActionDetail = (response.Error ?? "Didn't get a result. Try again.")
+                    + (recovery is null ? string.Empty : "\nSelect Undo to put back any apps that changed.");
                 return;
             }
             if (!TryProcessAction(response.Value, "performance.applyProfile", out var result, out var error))
             {
-                ActionTitle = "Process priorities not confirmed";
+                ActionTitle = "Couldn't confirm changes";
                 ActionDetail = error;
                 return;
             }
@@ -251,28 +272,28 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var status = ExtractString(result, "status") ?? "unknown";
             if (response.Error is not null || changed is null || ProcessOutcomeBlocked(result))
             {
-                ActionTitle = "Process priorities not confirmed";
-                ActionDetail = response.Error ?? ExtractIssue(result, "errors") ?? "The process action did not return consistent change evidence.";
+                ActionTitle = "Couldn't confirm changes";
+                ActionDetail = response.Error ?? ExtractIssue(result, "errors") ?? "Couldn't confirm which apps changed. Check the list or select Undo.";
                 return;
             }
             if (status == "success" && changed == 0)
             {
-                ActionTitle = "Process priorities unchanged";
-                ActionDetail = SummarizeProcessAction(response.Value, "No process priorities needed changing.");
+                ActionTitle = "Nothing needed changing";
+                ActionDetail = SummarizeProcessAction(response.Value, "All matching apps already had these priorities.");
                 return;
             }
             if (status == "success" && recovery is not null)
             {
-                ActionTitle = "Process priorities applied";
-                ActionDetail = SummarizeProcessAction(response.Value, "Applied the reviewed process controls.");
+                ActionTitle = "Changes applied";
+                ActionDetail = SummarizeProcessAction(response.Value, "Applied the reviewed priority changes.");
                 return;
             }
-            ActionTitle = "Process priorities need attention";
-            ActionDetail = SummarizeProcessAction(response.Value, "The process apply was not fully confirmed.");
+            ActionTitle = "Changes need attention";
+            ActionDetail = SummarizeProcessAction(response.Value, "Some changes couldn't be confirmed. Select Undo to put them back.");
         }
         catch (InvalidOperationException error) when (error.Message == RunningChanges.Installing)
         {
-            ActionTitle = "Process priorities not confirmed";
+            ActionTitle = "Couldn't confirm changes";
             ActionDetail = error.Message;
         }
         finally
@@ -291,16 +312,16 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             : new ProcessProfileRecovery(backup, _lastBackupId, _lastBackupGeneration);
         if (recovery is null || !recovery.Valid())
         {
-            ActionTitle = "Nothing to restore";
-            ActionDetail = "Apply process priorities first. Restore uses the saved original values.";
+            ActionTitle = "Nothing to undo";
+            ActionDetail = "Apply changes first. Undo puts apps back to their original settings.";
             RestoreAvailable = false;
-            RestoreHint = "No saved process settings";
+            RestoreHint = "Nothing to undo";
             return;
         }
 
         ActionBusy = true;
-        ActionTitle = "Restoring";
-        ActionDetail = "Putting changed process controls back to their previous state.";
+        ActionTitle = "Undoing changes";
+        ActionDetail = "Putting changed apps back to their original priorities.";
         try
         {
             using var running = RunningChanges.Begin();
@@ -312,36 +333,36 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             }
             if (response.Value is null || response.Error is not null)
             {
-                ActionTitle = "Restore not confirmed";
-                ActionDetail = PageWords(response.Error ?? "The restore returned no result.", profile: true);
+                ActionTitle = "Couldn't confirm undo";
+                ActionDetail = PageWords(response.Error ?? "Didn't get a result. Try again.", profile: true);
                 return;
             }
             if (!TryProcessAction(response.Value, "performance.rollbackProfile", out var result, out var error))
             {
-                ActionTitle = "Restore not confirmed";
+                ActionTitle = "Couldn't confirm undo";
                 ActionDetail = error;
                 return;
             }
-            ActionDetail = SummarizeProcessAction(response.Value, "The restore result needs review.");
+            ActionDetail = SummarizeProcessAction(response.Value, "Some apps may not have been put back. Try Undo again.");
             if (recovery.RestoreCompleted(response.Value) && response.RecoveryPath is null)
             {
-                ActionTitle = "Restore complete";
+                ActionTitle = "Changes undone";
                 _lastBackupPath = null;
                 _lastBackupId = null;
                 _lastBackupGeneration = null;
                 RestoreAvailable = false;
-                RestoreHint = "No saved process settings";
+                RestoreHint = "Nothing to undo";
             }
             else
             {
-                ActionTitle = "Restore needs attention";
+                ActionTitle = "Undo needs attention";
                 RestoreAvailable = true;
-                RestoreHint = "The reviewed backup remains available";
+                RestoreHint = "Backup is still saved so you can try Undo again";
             }
         }
         catch (InvalidOperationException error) when (error.Message == RunningChanges.Installing)
         {
-            ActionTitle = "Restore not confirmed";
+            ActionTitle = "Couldn't confirm undo";
             ActionDetail = error.Message;
         }
         finally
@@ -355,8 +376,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (ActionBusy) return;
         ActionBusy = true;
-        MatchTuneStatus = "Checking game priorities";
-        MatchTuneDetail = "Checking the match profile without changing process priority.";
+        MatchTuneStatus = "Reviewing game priority";
+        MatchTuneDetail = "Checking what will change. Nothing is changing yet.";
         SetMatchTuneReview(null);
         _matchTuneRefusal = null;
         try
@@ -365,12 +386,12 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             if (response.Value is null || response.Error is not null || review is null
                 || !SessionEnvelopeMatches(response.Value, "performance.gameTune.startSession", true))
             {
-                MatchTuneStatus = "Game priority check not confirmed";
-                MatchTuneDetail = response.Error ?? "The game priority check returned invalid preview evidence.";
+                MatchTuneStatus = "Couldn't review game priority";
+                MatchTuneDetail = response.Error ?? "Couldn't read the review result. Try again.";
                 return;
             }
-            MatchTuneStatus = "Game priorities checked";
-            MatchTuneDetail = SummarizeSessionAction(response.Value, "Checked the game priority settings. Nothing changed.");
+            MatchTuneStatus = "Game priority ready";
+            MatchTuneDetail = SummarizeSessionAction(response.Value, "Reviewed game priority. Nothing has changed yet.");
             SetMatchTuneReview(review);
         }
         finally
@@ -385,18 +406,18 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         var review = _matchTuneReview;
         if (!CanStartMatchTune || review is null)
         {
-            MatchTuneStatus = HasGameRunning ? "Review first" : "Start a game first";
+            MatchTuneStatus = HasGameRunning ? "Review changes first" : "Start a game first";
             MatchTuneDetail = HasGameRunning
-                ? "Review game priority first so you can see what will change before you start."
-                : "The app can check the plan anytime, but game priority only applies once a foreground game is detected.";
+                ? "Select Review changes first so you can see what will change."
+                : "You can review anytime, but game priority only starts while a game is running.";
             return;
         }
 
         SetMatchTuneReview(null);
         _matchTuneRefusal = null;
         ActionBusy = true;
-        MatchTuneStatus = "Starting game priorities";
-        MatchTuneDetail = "For a short match run, the app can raise the game and leave streaming apps unchanged.";
+        MatchTuneStatus = "Starting game priority";
+        MatchTuneDetail = "Raising your game's priority while leaving streaming apps alone.";
         try
         {
             var response = await App.Live.StartGameTuneSessionResultAsync(review, 12, 2);
@@ -404,13 +425,13 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             if (response.Value is null || response.Error is not null
                 || !SessionEnvelopeMatches(response.Value, "performance.gameTune.startSession", false))
             {
-                MatchTuneStatus = "Game priorities not confirmed";
-                MatchTuneDetail = response.Error ?? "The game priority session returned invalid operation evidence.";
+                MatchTuneStatus = "Couldn't start game priority";
+                MatchTuneDetail = response.Error ?? "Couldn't confirm the session started. Try again.";
                 SetMatchTuneRestore(observedRecovery ?? (_matchTuneRestore is not null && ValidateSessionRestoreEvidence(_matchTuneRestore) ? _matchTuneRestore : null));
                 return;
             }
-            MatchTuneStatus = SessionStatusTitle(response.Value, "Game priorities finished");
-            MatchTuneDetail = SummarizeSessionAction(response.Value, "Ran the game priorities and wrote a restore point when anything changed.");
+            MatchTuneStatus = SessionStatusTitle(response.Value, "Game priority finished");
+            MatchTuneDetail = SummarizeSessionAction(response.Value, "Game priority ran and saved a backup of anything that changed.");
             if (ExtractString(response.Value, "status") == "refused")
             {
                 _matchTuneRefusal = (MatchTuneStatus, MatchTuneDetail);
@@ -418,7 +439,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                 return;
             }
             SetMatchTuneRestore(observedRecovery);
-            RestoreHint = MatchTuneRestoreAvailable ? "Session restore is available" : "No verified game-session backup";
+            RestoreHint = MatchTuneRestoreAvailable ? "Undo is available" : "Nothing to undo";
         }
         finally
         {
@@ -431,8 +452,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (!CanRestoreMatchTune)
         {
-            MatchTuneStatus = "Nothing to restore";
-            MatchTuneDetail = "Run game priority first. Restore appears after the app writes a session backup.";
+            MatchTuneStatus = "Nothing to undo";
+            MatchTuneDetail = "Start game priority first. Undo unlocks once anything changes.";
             MatchTuneRestoreAvailable = false;
             return;
         }
@@ -440,34 +461,34 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         var evidence = _matchTuneRestore;
         if (evidence is null || !ValidateSessionRestoreEvidence(evidence))
         {
-            MatchTuneStatus = "Game restore unavailable";
-            MatchTuneDetail = "The saved game-session backup could not be verified.";
+            MatchTuneStatus = "Can't undo game priority";
+            MatchTuneDetail = "Couldn't read the saved backup. Close and reopen the app to check again.";
             SetMatchTuneRestore(null);
             return;
         }
 
         ActionBusy = true;
-        MatchTuneStatus = "Restoring game priorities";
-        MatchTuneDetail = "Putting game-session process controls back.";
+        MatchTuneStatus = "Undoing game priority";
+        MatchTuneDetail = "Putting your game and apps back to their original priorities.";
         try
         {
             var response = await App.Live.RestoreGameTuneSessionResultAsync(evidence.SessionId, evidence.SessionPath, evidence.BackupManifestPath);
             if (response.Value is null)
             {
-                MatchTuneStatus = "Game restore not confirmed";
-                MatchTuneDetail = PageWords(response.Error ?? "The game restore returned no result.", profile: false);
+                MatchTuneStatus = "Couldn't confirm undo";
+                MatchTuneDetail = PageWords(response.Error ?? "Didn't get a result. Try again.", profile: false);
                 SetMatchTuneRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
                 return;
             }
-            MatchTuneDetail = SummarizeSessionAction(response.Value, "The game restore result needs review.");
+            MatchTuneDetail = SummarizeSessionAction(response.Value, "Some apps may not be back to normal. Try Undo again.");
             if (response.Error is null && SessionRestoreCompleted(response.Value, evidence, "performance.gameTune.stopSession"))
             {
-                MatchTuneStatus = "Game priorities restored";
+                MatchTuneStatus = "Game priority undone";
                 SetMatchTuneRestore(null);
             }
             else
             {
-                MatchTuneStatus = "Game restore needs attention";
+                MatchTuneStatus = "Undo needs attention";
                 if (DescribeGameTuneSkips(response.Value) is { } skips) MatchTuneDetail = skips;
                 SetMatchTuneRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
             }
@@ -483,20 +504,20 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (!CanCheckGovernor) return;
         ActionBusy = true;
-        GovernorStatus = "Checking background limits";
-        GovernorDetail = "Checking background limits. No settings are being changed.";
+        GovernorStatus = "Reviewing background limits";
+        GovernorDetail = "Checking what will change. Nothing is changing yet.";
         try
         {
             var response = await App.Live.RunProcessGovernorSessionResultAsync(false, 3, 1, 250);
             if (response.Value is null || response.Error is not null
                 || !SessionEnvelopeMatches(response.Value, "performance.governor.startSession", true))
             {
-                GovernorStatus = "Background limit check not confirmed";
-                GovernorDetail = response.Error ?? "The background limit check returned invalid preview evidence.";
+                GovernorStatus = "Couldn't review background limits";
+                GovernorDetail = response.Error ?? "Couldn't read the review result. Try again.";
                 return;
             }
-            GovernorStatus = "Background limits checked";
-            GovernorDetail = SummarizeSessionAction(response.Value, "Checked the background limit settings. Nothing changed.");
+            GovernorStatus = "Background limits ready";
+            GovernorDetail = SummarizeSessionAction(response.Value, "Reviewed background limits. Nothing has changed yet.");
         }
         finally
         {
@@ -509,8 +530,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (!CanStartGovernor) return;
         ActionBusy = true;
-        GovernorStatus = "Watching background load";
-        GovernorDetail = "The app is watching for short CPU spikes and can restrain noisy background apps.";
+        GovernorStatus = "Running background limits";
+        GovernorDetail = "Watching for background apps using heavy CPU and lowering their priority.";
         try
         {
             var response = await App.Live.RunProcessGovernorSessionResultAsync(true, 12, 2, 250);
@@ -518,13 +539,13 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             if (response.Value is null || response.Error is not null
                 || !SessionEnvelopeMatches(response.Value, "performance.governor.startSession", false))
             {
-                GovernorStatus = "Background limits not confirmed";
-                GovernorDetail = response.Error ?? "The background limit session returned invalid operation evidence.";
+                GovernorStatus = "Couldn't start background limits";
+                GovernorDetail = response.Error ?? "Couldn't confirm the session started. Try again.";
                 SetGovernorRestore(observedRecovery ?? (_governorRestore is not null && ValidateSessionRestoreEvidence(_governorRestore) ? _governorRestore : null));
                 return;
             }
             GovernorStatus = SessionStatusTitle(response.Value, "Background limits finished");
-            GovernorDetail = SummarizeSessionAction(response.Value, "Ran the background limits and restored priorities after CPU use dropped.");
+            GovernorDetail = SummarizeSessionAction(response.Value, "Background limits ran and put priorities back once CPU use dropped.");
             SetGovernorRestore(observedRecovery);
         }
         finally
@@ -538,8 +559,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     {
         if (!CanRestoreGovernor)
         {
-            GovernorStatus = "Nothing to restore";
-            GovernorDetail = "Start background limits first. Restore appears after the app writes a session backup.";
+            GovernorStatus = "Nothing to undo";
+            GovernorDetail = "Start background limits first. Undo unlocks once anything changes.";
             GovernorRestoreAvailable = false;
             return;
         }
@@ -547,34 +568,34 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         var evidence = _governorRestore;
         if (evidence is null || !ValidateSessionRestoreEvidence(evidence))
         {
-            GovernorStatus = "Background restore unavailable";
-            GovernorDetail = "The saved background-session backup could not be verified.";
+            GovernorStatus = "Can't undo background limits";
+            GovernorDetail = "Couldn't read the saved backup. Close and reopen the app to check again.";
             SetGovernorRestore(null);
             return;
         }
 
         ActionBusy = true;
-        GovernorStatus = "Restoring background limits";
-        GovernorDetail = "Putting restrained apps back to their previous controls.";
+        GovernorStatus = "Undoing background limits";
+        GovernorDetail = "Putting limited apps back to their original priorities.";
         try
         {
             var response = await App.Live.RestoreProcessGovernorSessionResultAsync(evidence.SessionId, evidence.SessionPath, evidence.BackupManifestPath);
             if (response.Value is null)
             {
-                GovernorStatus = "Background restore not confirmed";
-                GovernorDetail = PageWords(response.Error ?? "The background restore returned no result.", profile: false);
+                GovernorStatus = "Couldn't confirm undo";
+                GovernorDetail = PageWords(response.Error ?? "Didn't get a result. Try again.", profile: false);
                 SetGovernorRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
                 return;
             }
-            GovernorDetail = SummarizeSessionAction(response.Value, "The background restore result needs review.");
+            GovernorDetail = SummarizeSessionAction(response.Value, "Some apps may not be back to normal. Try Undo again.");
             if (response.Error is null && SessionRestoreCompleted(response.Value, evidence, "performance.governor.stopSession"))
             {
-                GovernorStatus = "Background limits restored";
+                GovernorStatus = "Background limits undone";
                 SetGovernorRestore(null);
             }
             else
             {
-                GovernorStatus = "Background restore needs attention";
+                GovernorStatus = "Undo needs attention";
                 SetGovernorRestore(ValidateSessionRestoreEvidence(evidence) ? evidence : null);
             }
         }
@@ -601,8 +622,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
 
     partial void OnProcessPresetIndexChanged(int value)
     {
-        ActionTitle = "Process priorities";
-        ActionDetail = value == 1 ? "Review normal CPU, I/O and memory priorities with placement on the background CPUs. Saved rules, games and protected apps are excluded." : "Review lower CPU and memory priorities for background apps. Restore returns the saved originals.";
+        ActionTitle = "Background priorities";
+        ActionDetail = "";
         BuildRows();
     }
 
@@ -642,8 +663,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             && SessionEnvelopeMatches(game.Value, "performance.gameTune.sessionStatus", null);
         MatchTuneStatus = gameValid ? SessionStatusTitle(game.Value, "No active game priorities") : "Game priorities unavailable";
         MatchTuneDetail = gameValid
-            ? SummarizeSessionAction(game.Value, "No game priorities has changed this PC yet.")
-            : game.Error ?? "The game-session status returned invalid evidence.";
+            ? SummarizeSessionAction(game.Value, "No game priority changes yet.")
+            : game.Error ?? "Couldn't read game priority status. Try refreshing.";
         if (gameValid && ExtractString(game.Value, "sessionStatus") == "failed" && DescribeGameTuneSkips(game.Value) is { } skips)
             MatchTuneDetail = skips;
         if (_matchTuneRefusal is { } refusal)
@@ -659,8 +680,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             && SessionEnvelopeMatches(governor.Value, "performance.governor.sessionStatus", null);
         GovernorStatus = governorValid ? SessionStatusTitle(governor.Value, "No active background limits") : "Background limits unavailable";
         GovernorDetail = governorValid
-            ? SummarizeSessionAction(governor.Value, "No background limits session has changed this PC yet.")
-            : governor.Error ?? "The background-session status returned invalid evidence.";
+            ? SummarizeSessionAction(governor.Value, "No background limit changes yet.")
+            : governor.Error ?? "Couldn't read background limits status. Try refreshing.";
         var governorRecovery = ReadSessionRestoreEvidence(governor.Value, "governor");
         SetGovernorRestore(governorRecovery ?? (!governorValid && _governorRestore is not null && ValidateSessionRestoreEvidence(_governorRestore) ? _governorRestore : null));
     }
@@ -668,15 +689,15 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     private static bool TryProcessAction(string json, string expectedAction, out JsonElement result, out string error)
     {
         result = default;
-        error = "The process action response could not be read.";
+        error = "Couldn't read the result. Try again.";
         try
         {
             using var document = JsonDocument.Parse(json);
             result = document.RootElement.Clone();
-            if (ExtractString(result, "actionId") != expectedAction) { error = "The process action identity did not match this request."; return false; }
+            if (ExtractString(result, "actionId") != expectedAction) { error = "Got an unexpected response. Try again."; return false; }
             if (!TryExtractBool(result, out var dryRun, "dryRun") || dryRun)
             {
-                error = "The process action did not return explicit confirmed-change evidence.";
+                error = "Couldn't confirm the changes. Check Undo or try again.";
                 return false;
             }
             return true;
@@ -690,24 +711,24 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
 
     private static bool TryProcessPreview(string json, out string error)
     {
-        error = "The process plan response could not be read.";
+        error = "Couldn't read the review result. Try again.";
         try
         {
             using var document = JsonDocument.Parse(json);
             var result = document.RootElement;
             if (ExtractString(result, "actionId") != "performance.previewProfile")
             {
-                error = "The process plan identity did not match this request.";
+                error = "Got an unexpected review response. Try again.";
                 return false;
             }
             if (!TryExtractBool(result, out var dryRun, "dryRun") || !dryRun)
             {
-                error = "The process plan did not return explicit preview evidence.";
+                error = "Couldn't confirm the review. Try again.";
                 return false;
             }
             if (string.Equals(ExtractString(result, "status"), "failed", StringComparison.OrdinalIgnoreCase))
             {
-                error = ExtractIssue(result, "errors") ?? "The process plan failed.";
+                error = ExtractIssue(result, "errors") ?? "Couldn't build the review. Try again.";
                 return false;
             }
             return true;
@@ -732,11 +753,9 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     private static string SummarizeSessionAction(string? json, string fallback) => PageWords(SessionSummary(json, fallback), profile: false);
 
     private static string PageWords(string text, bool profile) => text
-        .Replace("Undo couldn't confirm", "Restore couldn't confirm", StringComparison.Ordinal)
         .Replace("Run Undo again..", "Run Undo again.", StringComparison.Ordinal)
-        .Replace("Run Undo again.", profile ? "Restore again once that app closes; Apply unlocks when Restore finishes." : "Restore again once that app closes.", StringComparison.Ordinal)
-        .Replace("It resets when that app restarts.", profile ? "It resets when that app restarts; then Restore again to unlock Apply." : "It resets when that app restarts; then Restore again.", StringComparison.Ordinal)
-        .Replace("Undo that change first", "Restore that change first", StringComparison.Ordinal);
+        .Replace("Run Undo again.", profile ? "Try Undo again once that app closes. Apply unlocks when Undo finishes." : "Try Undo again once that app closes.", StringComparison.Ordinal)
+        .Replace("It resets when that app restarts.", profile ? "It resets when that app restarts. Try Undo again after that to unlock Apply." : "It resets when that app restarts. Try Undo again after that.", StringComparison.Ordinal);
 
     private static string ProcessSummary(string? json, string fallback)
     {
@@ -890,13 +909,13 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             return status switch
             {
                 "active" or "running" => "Running now",
-                "restorable" => "Restore point ready",
+                "restorable" => "Ready to undo",
                 "completed" => "Last run finished",
                 "failed" => "Needs attention",
                 "notFound" => fallback,
                 "preview" => "Plan ready",
                 "refused" => "Not started",
-                "rolledBack" or "restored" => "Restored",
+                "rolledBack" or "restored" => "Undone",
                 null or "" => fallback,
                 _ => status!,
             };
@@ -920,7 +939,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             var status = ExtractString(root, "status") ?? ExtractString(root, "sessionStatus") ?? "ready";
             if (status == "notFound")
             {
-                return "No active session or restore point yet.";
+                return "Nothing active or saved to undo yet.";
             }
 
             var changed = ExtractInt(root, "summary", "changedItemCount") ?? CountArray(root, "changedItems") ?? CountArray(root, "result", "changedItems") ?? 0;
@@ -932,10 +951,10 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             {
                 var label = status switch
                 {
-                    "preview" => "Preview",
+                    "preview" => "Review",
                     "completed" => "Finished",
-                    "restorable" => "Restore ready",
-                    "rolledBack" or "restored" => "Restored",
+                    "restorable" => "Ready to undo",
+                    "rolledBack" or "restored" => "Undone",
                     "partial" => "Partly applied",
                     _ => char.ToUpperInvariant(status[0]) + status[1..],
                 };

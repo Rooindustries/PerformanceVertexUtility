@@ -8,7 +8,7 @@ using RooIndustries.Optimizer;
 
 static class GameSessionPresetChecks
 {
-    const string SavedLine = "Saved for next time: these turn back on whenever launcher.exe opens, also after a restart. The app keeps running in the background until you turn them off under Saved launch settings.";
+    const string SavedLine = "Saved for next time: these turn on automatically whenever launcher.exe opens, even after a restart. This app stays running in the background until you select Stop and restore under Saved launch settings.";
     const string NoCore = "Pick at least one core.";
 
     public static async Task RunAsync(Action<bool, string> check)
@@ -260,9 +260,9 @@ static class GameSessionPresetChecks
                 JobStatus = "applied", DesiredAffinity = desired, LauncherJournal = null, Games = [.. games], Errors = [], UpdatedAtUtc = DateTime.UtcNow,
             };
             var partial = new Dictionary<string, JsonElement>(reviewed.Where(pair => pair.Key != "affinity"));
-            check(GameSessionDisplay.Title(new(Session(Game(4300, reviewed)), true, null)) == "Active · all settings confirmed", "A session whose game reads back every setting says all settings are confirmed");
+            check(GameSessionDisplay.Title(new(Session(Game(4300, reviewed)), true, null)) == "Active · all settings applied", "A session whose game reads back every setting says all settings are confirmed");
             check(GameSessionDisplay.Title(new(Session(Game(4300, partial)), true, null)) == "Partly applied · check each setting below", "A session missing a setting says it's partly applied and to check each setting");
-            check(GameSessionDisplay.Title(new(Session(), true, null), launcherCores) == "New cores are set · launch the game normally", "New cores before the game starts say they're set and to launch the game");
+            check(GameSessionDisplay.Title(new(Session(), true, null), launcherCores) == "CPU cores updated · launch the game normally", "New cores before the game starts say they're set and to launch the game");
             check(GameSessionDisplay.Title(new(Session(Game(4300, reviewed)), true, null), launcherCores) == "Switching cores · checking the game", "New cores while the game runs say they're switching and being checked");
 
             var state = Session(Game(4300, reviewed));
@@ -278,7 +278,7 @@ static class GameSessionPresetChecks
             for (var wait = 0; wait < 50 && reopened.Cores.Count == 0; wait++) await Task.Delay(20);
             check(Ticked(reopened) == "1,2,3,4,5,6,7,8" && !reopened.AllCores && reopened.AffinityMask == "0xFF" && !reopened.ShowCoresSummary && reopened.SelectedPreset?.Id == picked.Id,
                 "After its launcher is read, a reopened " + picked.Name + " session checks exactly the cores it asked for and still shows the preset");
-            check(reopened.Status == "Active · all settings confirmed" && reopened.Fields.Count == reviewed.Count && reopened.Fields.All(field => !field.Label.Contains("PID", StringComparison.Ordinal))
+            check(reopened.Status == "Active · all settings applied" && reopened.Fields.Count == reviewed.Count && reopened.Fields.All(field => !field.Label.Contains("PID", StringComparison.Ordinal))
                 && reopened.Fields.Single(field => field.Label == "CPU cores") is { Requested: "Cores 1–8", Observed: "Cores 1–8", Result: "Applied" },
                 "Applied settings for one game name each setting without a process number and show cores by number");
             Core(reopened, 9).IsChecked = true;
@@ -335,7 +335,7 @@ static class GameSessionPresetChecks
             var logged = new List<string>();
             AppLog.Observer = (source, detail) => logged.Add(source + ": " + detail);
             await missing.InitializeAsync();
-            check(missing.Presets.Length == 0 && missing.PresetHint.StartsWith("Launch presets couldn't be loaded: ", StringComparison.Ordinal) && missing.Settings.All(setting => setting.Options.Length > 1)
+            check(missing.Presets.Length == 0 && missing.PresetHint.StartsWith("Couldn't load presets: ", StringComparison.Ordinal) && missing.Settings.All(setting => setting.Options.Length > 1)
                 && logged.Contains("games: " + missing.PresetHint), "A missing preset list says so, is logged, and the settings stay usable");
             var catalog = Path.Combine(root, "launch-presets.json");
             File.Copy(Path.Combine(fixtures, "launch-presets.json"), catalog);
@@ -345,7 +345,7 @@ static class GameSessionPresetChecks
             retry.SelectedPreset = retry.Presets[0];
             File.WriteAllText(catalog, "{broken");
             await retry.InitializeAsync();
-            check(retry.Presets.Length == 0 && retry.SelectedPreset is null && retry.PresetHint.StartsWith("Launch presets couldn't be loaded: ", StringComparison.Ordinal),
+            check(retry.Presets.Length == 0 && retry.SelectedPreset is null && retry.PresetHint.StartsWith("Couldn't load presets: ", StringComparison.Ordinal),
                 "A bad catalog after a good load removes stale preset choices and says what failed");
             File.Copy(Path.Combine(fixtures, "launch-presets.json"), catalog, true);
             await retry.InitializeAsync();

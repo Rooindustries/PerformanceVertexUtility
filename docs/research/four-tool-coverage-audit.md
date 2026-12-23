@@ -64,7 +64,7 @@ Keep separate reviewed controls for task state, current process termination and 
 | Global Firewall controls | Enable/disable profile states, with service actions in the source | Separate reviewed per-profile state and original-state recovery; block-list rules are not this control. |
 | Restore point | WMI creation plus a frequency value if missing | Shared creation action with actual result; merely opening System Protection is navigation. |
 | Recommended/all/default presets | Compositions over existing switches and blocker groups | Preset membership and choices must be explicit; avoid duplicate executors. |
-| State/rule export and app CLI options | App administration and packaging behavior | Reuse native export/preset facilities where offered; classify splash/locale/WPD PATH installation as app behavior outside Windows tweaks. |
+| State/rule export and app CLI options | App administration and packaging behavior | Reuse native export/preset facilities where offered; classify splash/locale/WPD PATH installation as app behavior outside Windows. |
 
 These boundaries are documented by WPD and retained in the private source facts. Its default reset explicitly does not restore Store apps. Its app-removal “restore” link is not recovery of package/data state. [WPD arguments and presets](https://wpd.app/docs/arguments/), [WPD app-removal FAQ](https://wpd.app/docs/faq/), [WPD blocker providers](https://wpd.app/docs/wfp/).
 

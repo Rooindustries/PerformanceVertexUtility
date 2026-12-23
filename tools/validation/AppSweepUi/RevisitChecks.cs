@@ -510,7 +510,7 @@ static class RevisitChecks
             App.Live.LastError = "Controlled process list failure"; App.Live.Inventory = null;
             var process = new ProcessControlsViewModel();
             var failed = await process.TryRefreshAsync();
-            var failureShown = process.Status == "Couldn't refresh applications.";
+            var failureShown = process.Status == "Couldn't refresh running apps.";
             App.Live.LastError = null;
             App.Live.Inventory = new ProcessInventory { Processes = [new ProcessItem { Pid = 4242, Name = "fixture-process", Category = "backgroundApp" }] };
             var worked = await process.TryRefreshAsync();

@@ -624,7 +624,7 @@ static class LaunchProfileChecks
                 var legacyLauncher = await OpenLauncher();
                 var legacy = await NeedsReview(legacyLauncher, "Settings an earlier version saved through a junction were not sent back for review.");
                 Check(legacy.State!.Message == "These settings were saved for " + aliasGame + ", but Windows now finds the game at " + gamePath + "." &&
-                    OptimizerService.DescribeLaunchProfile(legacy) == "Not turned on this time. " + legacy.State.Message + " Turn these off and set the game up again.",
+                    OptimizerService.DescribeLaunchProfile(legacy) == "Not turned on this time. " + legacy.State.Message + " Select Stop and restore, then set the game up again.",
                     "Settings an earlier version saved through a junction ask for a fresh review, saying where Windows now finds the game");
                 Check((await Sessions()).All(entry => GameSessionDisplay.Restored(entry.Worker)) && NoLaunchPolicy() && Affinity(legacyLauncher) == original,
                     "Settings that need a fresh review change nothing for the launcher or the game");

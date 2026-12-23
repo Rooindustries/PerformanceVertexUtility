@@ -148,8 +148,8 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
         controlChanges = new[] { new { control = "gpuPriority", currentValue = "Normal", proposedValue = "Realtime", outcome = "failed" } } } };
     var kept = new[] { new { processName = "Target", control = "priorityClass", currentValue = "Idle" } };
     const string reason = "priorityClass: Undo couldn't confirm another program still holds it, so it was left alone. Run Undo again.";
-    const string profileShown = "priorityClass: Restore couldn't confirm another program still holds it, so it was left alone. Restore again once that app closes; Apply unlocks when Restore finishes.";
-    const string sessionShown = "priorityClass: Restore couldn't confirm another program still holds it, so it was left alone. Restore again once that app closes.";
+    const string profileShown = "priorityClass: Undo couldn't confirm another program still holds it, so it was left alone. Try Undo again once that app closes. Apply unlocks when Undo finishes.";
+    const string sessionShown = "priorityClass: Undo couldn't confirm another program still holds it, so it was left alone. Try Undo again once that app closes.";
     const string unproven = "priorityClass: Undo couldn't confirm it set this value, so it was left alone. It resets when that app restarts.";
     var skipped = new[] { new { processName = "Target", reason } };
     try
@@ -211,8 +211,8 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
             Verify(profile.ActionDetail.Split(profileShown, StringSplitOptions.None).Length - 1 == (identity == "matched" ? 1 : 2)
                 && (identity != "shared" || profile.ActionDetail.Contains("Other: " + profileShown, StringComparison.Ordinal)),
                 "Skipped summary deduplication requires the exact numeric process identity: " + identity);
-            Verify(!profile.ActionDetail.Contains("Undo", StringComparison.Ordinal) && !profile.ActionDetail.Contains("..", StringComparison.Ordinal),
-                "A profile Restore that leaves a control names this page's Restore button, with one period, where the backend says Run Undo again: " + identity);
+            Verify(!profile.ActionDetail.Contains("Run Undo", StringComparison.Ordinal) && !profile.ActionDetail.Contains("..", StringComparison.Ordinal),
+                "A profile Undo that leaves a control names this page's Undo button, with one period, where the backend says Run Undo again: " + identity);
         }
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "partial", preview,
             backup = new { backupId = "summary-backup", location = backup },
@@ -220,23 +220,23 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
                 skippedItems = new[] { new { processName = "Target", reason = "affinityMask: Another saved change still uses this control. Undo that change first, then try again." } } } });
         await profile.RestoreProfileCommand.ExecuteAsync(null);
         Capture("profile-partial-managed", App.Live.ProcessRestoreText, profile);
-        Verify(profile.ActionDetail.Contains("Target: affinityMask: Another saved change still uses this control. Restore that change first, then try again.", StringComparison.Ordinal),
-            "A profile Restore blocked by another saved change says Restore that change first");
+        Verify(profile.ActionDetail.Contains("Target: affinityMask: Another saved change still uses this control. Undo that change first, then try again.", StringComparison.Ordinal),
+            "A profile Restore blocked by another saved change says Undo that change first");
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "partial", preview,
             backup = new { backupId = "summary-backup", location = backup },
             result = new { status = "partial", summary = "Restore finished for 1 app(s). 1 app(s) still need attention: Target (PID 123): " + unproven, changedItems = restored,
                 leftAsSetItems = Array.Empty<object>(), restorePendingCount = 1, skippedItems = new[] { new { processName = "Target", processId = 123, reason = unproven } } } });
         await profile.RestoreProfileCommand.ExecuteAsync(null);
         Capture("profile-partial-unproven", App.Live.ProcessRestoreText, profile);
-        Verify(profile.ActionDetail.Contains("Target (PID 123): priorityClass: Restore couldn't confirm it set this value, so it was left alone. It resets when that app restarts; then Restore again to unlock Apply.", StringComparison.Ordinal)
-            && !profile.ActionDetail.Contains("Undo", StringComparison.Ordinal) && !profile.ActionDetail.Contains("..", StringComparison.Ordinal),
-            "A profile Restore that can't confirm it set a value says it resets when that app restarts, then Restore again to unlock Apply");
+        Verify(profile.ActionDetail.Contains("Target (PID 123): priorityClass: Undo couldn't confirm it set this value, so it was left alone. It resets when that app restarts. Try Undo again after that to unlock Apply.", StringComparison.Ordinal)
+            && !profile.ActionDetail.Contains("Run Undo", StringComparison.Ordinal) && !profile.ActionDetail.Contains("..", StringComparison.Ordinal),
+            "A profile Undo that can't confirm it set a value says it resets when that app restarts, then Undo again to unlock Apply");
         foreach (var completeList in new[] { true, false })
         {
             object[] actualKept = completeList ? kept : [kept[0], new { processName = "Other", control = "priorityClass", currentValue = "Idle" }];
             App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "partial", preview,
                 backup = new { backupId = "summary-backup", location = backup },
-                result = new { status = "partial", summary = "Restore completed. Left as another program set it: Target CPU priority (Idle).", changedItems = restored,
+                result = new { status = "partial", summary = "Changes undoned. Left as another program set it: Target CPU priority (Idle).", changedItems = restored,
                     leftAsSetItems = actualKept, skippedItems = Array.Empty<object>(), restorePendingCount = 1 } });
             await profile.RestoreProfileCommand.ExecuteAsync(null);
             Capture("profile-summary-kept-" + completeList, App.Live.ProcessRestoreText, profile);
@@ -248,7 +248,7 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
         }
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "success", preview,
             backup = new { backupId = "summary-backup", location = backup },
-            result = new { status = "success", summary = "Restore completed.", changedItems = applied, leftAsSetItems = kept, skippedItems = Array.Empty<object>(), restorePendingCount = 0 } });
+            result = new { status = "success", summary = "Changes undoned.", changedItems = applied, leftAsSetItems = kept, skippedItems = Array.Empty<object>(), restorePendingCount = 0 } });
         await profile.RestoreProfileCommand.ExecuteAsync(null);
         Capture("profile-success", App.Live.ProcessRestoreText, profile);
         Verify(!profile.RestoreAvailable && App.Live.ProcessProfileRecovery is null, "Successful profile restore clears only its exact recovery artifact");
@@ -292,9 +292,9 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
                 skippedItems = new[] { new { processName = "Target", reason = unproven } } } });
         await game.RestoreMatchTuneCommand.ExecuteAsync(null);
         Capture("game-partial-unproven", App.Live.GameTuneRestoreText, game);
-        Verify(game.MatchTuneDetail.Contains("Target: priorityClass: Restore couldn't confirm it set this value, so it was left alone. It resets when that app restarts; then Restore again.", StringComparison.Ordinal)
-            && !game.MatchTuneDetail.Contains("Undo", StringComparison.Ordinal) && game.MatchTuneRestoreAvailable,
-            "A Game Tune Restore that can't confirm it set a value says it resets when that app restarts, then Restore again");
+        Verify(game.MatchTuneDetail.Contains("Target: priorityClass: Undo couldn't confirm it set this value, so it was left alone. It resets when that app restarts. Try Undo again after that.", StringComparison.Ordinal)
+            && !game.MatchTuneDetail.Contains("Run Undo", StringComparison.Ordinal) && game.MatchTuneRestoreAvailable,
+            "A game priority Undo that can't confirm it set a value says it resets when that app restarts, then Undo again");
         var mixed = new object?[] { null, new { processName = "Peer", controlChanges = new object?[] { null,
             new { control = "priorityClass", currentValue = "AboveNormal", proposedValue = "Normal", outcome = "applied" },
             new { control = "gpuPriority", currentValue = "Normal", proposedValue = "Realtime", outcome = "failed" } } } };
@@ -608,7 +608,7 @@ if (args is [] or ["process"])
     App.Operations.ProcessSnapshot = Snapshot(Read(Array.Empty<uint>()), ControlRead.Failed(error));
     var process = new ProcessControlsViewModel();
     await ReadProcess(process);
-    Check(process.Status == "Controls for Fixture" && process.Controls.Count == 6 && process.Controls.All(row => row.Available),
+    Check(process.Status == "Settings for Fixture" && process.Controls.Count == 6 && process.Controls.All(row => row.Available),
         "A failed affinity read preserves neighboring process controls");
     Check(process.Detail.Contains("Hard affinity: unavailable", StringComparison.OrdinalIgnoreCase),
         "Process detail identifies only the failed affinity read as unavailable");
@@ -625,7 +625,7 @@ if (args is [] or ["process"])
     process = new ProcessControlsViewModel();
     await ReadProcess(process);
     process.SelectedCpuMode = process.CpuModes.Single(mode => mode.Kind == "all");
-    Check(process.Status == "Controls for Fixture" && process.Detail.Contains("Preferred CPUs: unavailable", StringComparison.OrdinalIgnoreCase),
+    Check(process.Status == "Settings for Fixture" && process.Detail.Contains("Preferred cores: unavailable", StringComparison.OrdinalIgnoreCase),
         "A missing CPU-set value preserves the readable affinity result");
     Check(!process.CanPreview, "An unavailable CPU-set read cannot be requested for review");
 
@@ -642,7 +642,7 @@ if (args is [] or ["process"])
     process = new ProcessControlsViewModel();
     await ReadProcess(process);
     process.SelectedCpuMode = process.CpuModes.Single(mode => mode.Kind == "all");
-    Check(!process.CanPreview && process.Detail.Contains("Preferred CPUs: unavailable", StringComparison.OrdinalIgnoreCase),
+    Check(!process.CanPreview && process.Detail.Contains("Preferred cores: unavailable", StringComparison.OrdinalIgnoreCase),
         "An attached error blocks CPU selection even when known and value are favorable");
 }
 
@@ -769,7 +769,7 @@ if (args is [] or ["sessions"])
         status = "completed",
     });
     await sessions.CheckMatchTuneCommand.ExecuteAsync(null);
-    Check(sessions.MatchTuneStatus == "Game priority check not confirmed",
+    Check(sessions.MatchTuneStatus == "Couldn't review game priority",
         "A non-dry response cannot be presented as a game priority check");
     App.Live.GameTuneText = JsonSerializer.Serialize(new
     {
@@ -779,16 +779,16 @@ if (args is [] or ["sessions"])
     });
     App.Live.GameTuneResultError = "Preview script exited with an error";
     await sessions.CheckMatchTuneCommand.ExecuteAsync(null);
-    Check(sessions.MatchTuneStatus == "Game priority check not confirmed" && sessions.MatchTuneDetail.Contains("Preview script exited with an error", StringComparison.Ordinal),
+    Check(sessions.MatchTuneStatus == "Couldn't review game priority" && sessions.MatchTuneDetail.Contains("Preview script exited with an error", StringComparison.Ordinal),
         "A game preview value paired with an operation error cannot claim completion");
     App.Live.GameTuneResultError = null;
     App.Live.GameTuneReviewModel = null;
     await sessions.CheckMatchTuneCommand.ExecuteAsync(null);
-    Check(sessions.MatchTuneStatus == "Game priority check not confirmed" && !sessions.CanStartMatchTune,
+    Check(sessions.MatchTuneStatus == "Couldn't review game priority" && !sessions.CanStartMatchTune,
         "A game preview without a saved review cannot enable Start");
     App.Live.GameTuneReviewModel = reviewed;
     await sessions.CheckMatchTuneCommand.ExecuteAsync(null);
-    Check(sessions.MatchTuneStatus == "Game priorities checked" && sessions.CanStartMatchTune, "An identity-bound dry-run game preview is reported as checked and enables Start");
+    Check(sessions.MatchTuneStatus == "Game priority ready" && sessions.CanStartMatchTune, "An identity-bound dry-run game preview is reported as checked and enables Start");
 
     var unreviewed = new PerformanceProfilesViewModel { HasGameRunning = true };
     App.Live.GameTuneText = JsonSerializer.Serialize(new { actionId = "performance.gameTune.startSession", dryRun = false, status = "completed" });
@@ -833,7 +833,7 @@ if (args is [] or ["sessions"])
     });
     App.Live.GovernorResultError = "Governor preview script exited with an error";
     await sessions.CheckGovernorCommand.ExecuteAsync(null);
-    Check(sessions.GovernorStatus == "Background limit check not confirmed",
+    Check(sessions.GovernorStatus == "Couldn't review background limits",
         "A governor preview value paired with an operation error cannot claim completion");
     App.Live.GovernorResultError = null;
 
@@ -903,7 +903,7 @@ if (args is [] or ["sessions"])
         App.Live.LastError = "Controlled game restore failure";
         await sessions.RestoreMatchTuneCommand.ExecuteAsync(null);
         Check(sessions.MatchTuneRestoreAvailable
-                && sessions.MatchTuneStatus == "Game restore not confirmed"
+                && sessions.MatchTuneStatus == "Couldn't confirm undo"
                 && App.Live.LastGameRestoreRequest == ("game-session", game.SessionPath, game.BackupPath),
             "A missing game restore response preserves and requests the exact verified session artifact");
 
@@ -920,11 +920,11 @@ if (args is [] or ["sessions"])
         App.Live.LastError = null;
         App.Live.GameTuneRestoreError = "Restore script exited with an error";
         await sessions.RestoreMatchTuneCommand.ExecuteAsync(null);
-        Check(sessions.MatchTuneRestoreAvailable && sessions.MatchTuneStatus == "Game restore needs attention",
+        Check(sessions.MatchTuneRestoreAvailable && sessions.MatchTuneStatus == "Undo needs attention",
             "A restore response paired with an operation error cannot clear the current artifact");
         App.Live.GameTuneRestoreError = null;
         await sessions.RestoreMatchTuneCommand.ExecuteAsync(null);
-        Check(!sessions.MatchTuneRestoreAvailable && sessions.MatchTuneStatus == "Game priorities restored",
+        Check(!sessions.MatchTuneRestoreAvailable && sessions.MatchTuneStatus == "Game priority undone",
             "An identity-bound confirmed game restore clears only its current artifact");
 
         App.Live.GovernorText = SessionResponse("governor", "startSession", "governor-session", "governor-profile", governor.SessionPath, governor.BackupPath, false, false, "active");
@@ -1025,7 +1025,7 @@ if (args is [] or ["history"])
     App.Live.GovernorStatusModel.Status = "active";
     history = new RestoreLogsViewModel();
     await history.InitializeAsync();
-    Check(history.HistoryRows.Select(row => (row.Action, row.RestoreText)).SequenceEqual(new[] { ("Game priority", "Done"), ("Game priority", "Done"), ("Background limits", "Undo in Background apps") }),
+    Check(history.HistoryRows.Select(row => (row.Action, row.RestoreText)).SequenceEqual(new[] { ("Game priority", "Done"), ("Game priority", "Done"), ("Background limits", "Undo in Background limits") }),
         "Confirmed non-dry session evidence retains applied, restored, and restraint history");
 
     App.Live.GameStatusModel.DryRun = true;
@@ -1038,8 +1038,8 @@ if (args is [] or ["history"])
     App.Live.GovernorStatusModel = new ProcessGovernorSessionStatus { Status = "notFound", Restorable = false };
     history = new RestoreLogsViewModel();
     await history.InitializeAsync();
-    Check(history.RestoreRows.Take(2).Select(row => (row.Label, row.Value)).SequenceEqual(new[] { ("Game priority", "Nothing to undo"), ("Background limits", "Nothing to undo") }),
-        "A PC that never ran a session shows no backup instead of unavailable recovery status");
+    Check(history.RestoreRows.All(row => row.Label is not ("Game priority" or "Background limits")),
+        "A PC that never ran a session has no Game priority or Background limits row to undo");
     await UndoChangesChecks.RunAsync(Check);
 }
 
@@ -1054,12 +1054,12 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     App.Live.LastError = "Controlled process preview failure";
     var profiles = new PerformanceProfilesViewModel();
     await profiles.PreviewPlanCommand.ExecuteAsync(null);
-    Check(profiles.ActionTitle == "Plan not confirmed" && profiles.ActionDetail.Contains("Controlled process preview failure", StringComparison.Ordinal),
+    Check(profiles.ActionTitle == "Couldn't review changes" && profiles.ActionDetail.Contains("Controlled process preview failure", StringComparison.Ordinal),
         "A missing process preview response cannot claim a ready plan");
     App.Live.ProcessPreviewText = JsonSerializer.Serialize(new { actionId = "performance.previewProfile", status = "preview", preview = Array.Empty<object>() });
     App.Live.LastError = null;
     await profiles.PreviewPlanCommand.ExecuteAsync(null);
-    Check(profiles.ActionTitle == "Plan not confirmed", "A process preview without explicit dry-run evidence remains unknown");
+    Check(profiles.ActionTitle == "Couldn't review changes", "A process preview without explicit dry-run evidence remains unknown");
     App.Live.ProcessPreviewText = JsonSerializer.Serialize(new { actionId = "performance.previewProfile", dryRun = true, status = "preview", preview = Array.Empty<object>() });
     await profiles.PreviewPlanCommand.ExecuteAsync(null);
     Check(profiles.ActionTitle == "Plan ready", "An identity-bound dry-run process preview is accepted");
@@ -1077,7 +1077,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     App.Live.ProcessApplyText = null;
     App.Live.LastError = "Controlled process apply failure";
     await profiles.ApplyProfileCommand.ExecuteAsync(null);
-    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Process priorities not confirmed" && profiles.ActionDetail.Contains("Controlled process apply failure", StringComparison.Ordinal),
+    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Couldn't confirm changes" && profiles.ActionDetail.Contains("Controlled process apply failure", StringComparison.Ordinal),
         "A missing process apply response cannot claim success or bind an unrelated backup");
 
     App.Live.ProcessApplyText = JsonSerializer.Serialize(new
@@ -1090,16 +1090,16 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     });
     App.Live.LastError = null;
     await profiles.ApplyProfileCommand.ExecuteAsync(null);
-    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Process priorities unchanged",
+    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Nothing needed changing",
         "A valid no-op process apply remains successful without inventing restore evidence");
 
     App.Live.OperationError = "Controlled command exit failure";
     await profiles.ApplyProfileCommand.ExecuteAsync(null);
-    Check(profiles.ActionTitle == "Process priorities not confirmed", "Successful-looking process output cannot override a command failure");
+    Check(profiles.ActionTitle == "Couldn't confirm changes", "Successful-looking process output cannot override a command failure");
     App.Live.OperationError = null;
     App.Live.ProcessApplyText = JsonSerializer.Serialize(new { actionId = "performance.applyProfile", dryRun = false, status = "success" });
     await profiles.ApplyProfileCommand.ExecuteAsync(null);
-    Check(profiles.ActionTitle == "Process priorities not confirmed", "Missing changed-item evidence cannot become a successful no-op");
+    Check(profiles.ActionTitle == "Couldn't confirm changes", "Missing changed-item evidence cannot become a successful no-op");
 
     App.Live.ProcessApplyText = JsonSerializer.Serialize(new
     {
@@ -1108,7 +1108,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         result = new { changedItems = Array.Empty<object>() },
     });
     await profiles.ApplyProfileCommand.ExecuteAsync(null);
-    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Process priorities not confirmed",
+    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Couldn't confirm changes",
         "A process apply without explicit dry-run evidence remains unknown");
 
     App.Live.ProcessApplyText = JsonSerializer.Serialize(new
@@ -1119,7 +1119,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         result = new { changedItems = new[] { new { name = "fixture" } } },
     });
     await profiles.ApplyProfileCommand.ExecuteAsync(null);
-    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Process priorities not confirmed",
+    Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Couldn't confirm changes",
         "A dry-run process response cannot claim a real apply");
 
     var currentBackup = Path.Combine(Path.GetTempPath(), "current-process-backup-" + Guid.NewGuid().ToString("N") + ".json");
@@ -1135,7 +1135,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             result = new { status = "success", summary = "One change applied.", changedItems = new[] { new { name = "fixture" } } },
         });
         await profiles.ApplyProfileCommand.ExecuteAsync(null);
-        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Process priorities applied",
+        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Changes applied",
             "A process apply enables restore only from its explicit current backup");
         App.Live.Classification = new ProcessClassification { Processes = [new ProcessItem { Name = "Fixture", Category = "backgroundApp" }] };
         var reopenedProfiles = new PerformanceProfilesViewModel();
@@ -1152,19 +1152,19 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         File.WriteAllText(currentBackup, validBackup);
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "success", backup = new { location = oldBackup, backupId = "other" }, result = new { status = "success", changedItems = Array.Empty<object>() } });
         await profiles.RestoreProfileCommand.ExecuteAsync(null);
-        Check(profiles.RestoreAvailable && profiles.ActionTitle != "Restore complete", "A restore receipt for another artifact cannot clear recovery");
+        Check(profiles.RestoreAvailable && profiles.ActionTitle != "Changes undone", "A restore receipt for another artifact cannot clear recovery");
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new
         {
             actionId = "performance.rollbackProfile", dryRun = false, status = "failed", result = (object?)null,
             errors = new[] { new { message = " " }, new { message = "The process start time is missing." } },
         });
         await profiles.RestoreProfileCommand.ExecuteAsync(null);
-        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Restore needs attention" && profiles.ActionDetail == "The process start time is missing.",
+        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Undo needs attention" && profiles.ActionDetail == "The process start time is missing.",
             "A failed restore keeps recovery and shows the first nonblank error");
         App.Live.ProcessRestoreText = null;
         App.Live.LastError = "Controlled process restore failure";
         await profiles.RestoreProfileCommand.ExecuteAsync(null);
-        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Restore not confirmed" && App.Live.LastProcessRestorePath == currentBackup,
+        Check(profiles.RestoreAvailable && profiles.ActionTitle == "Couldn't confirm undo" && App.Live.LastProcessRestorePath == currentBackup,
             "A missing restore response preserves the exact current backup without claiming completion");
     }
     finally { File.Delete(currentBackup); }
@@ -1216,7 +1216,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         App.Live.NvidiaRestoreError = null;
         App.Live.LastError = "Controlled NVIDIA restore failure";
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Restore not confirmed" && drivers.CanRestoreNvidiaProfile
+        Check(drivers.NvidiaActionTitle == "Couldn't confirm undo" && drivers.CanRestoreNvidiaProfile
                 && App.Live.LastNvidiaRestoreRecovery == recovery,
             "A missing NVIDIA restore response preserves and requests the exact retained artifact");
 
@@ -1233,7 +1233,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             summary = new { blockingGateCount = 1, exportAttempted = false, importAttempted = true, importCompleted = true },
         });
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Restore not confirmed" && drivers.CanRestoreNvidiaProfile,
+        Check(drivers.NvidiaActionTitle == "Couldn't confirm undo" && drivers.CanRestoreNvidiaProfile,
             "A nominal NVIDIA restore success with a blocking gate cannot clear recovery");
 
         App.Live.NvidiaRestoreText = JsonSerializer.Serialize(new
@@ -1582,7 +1582,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             summary = new { restoredCount = 1, blockingGateCount = 0 },
         }));
         await oldRestore;
-        Check(cleanup.SelectedApp == appB && !cleanup.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal),
+        Check(cleanup.SelectedApp == appB && !cleanup.CleanupExecutionState.StartsWith("Changes undone", StringComparison.Ordinal),
             "A late restore response cannot report completion on another app");
         cleanup.SelectedApp = appA;
         Check(!cleanup.CleanupRestoreAvailable, "A completed stale restore clears only its initiating app recovery");
@@ -1670,7 +1670,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
                 Check(page.CanRestoreCleanup && !page.CanReviewRemoval && !page.CanScan && page.ApplyApprovalSummary.StartsWith("This app is already removed", StringComparison.Ordinal),
                     "A removed app offers only Restore from its saved cleanup" + " | got: " + page.ApplyApprovalSummary);
                 await page.RestoreCleanupCommand.ExecuteAsync(null);
-                Check(page.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal) && !page.CanRestoreCleanup,
+                Check(page.CleanupExecutionState.StartsWith("Changes undone", StringComparison.Ordinal) && !page.CanRestoreCleanup,
                     "Restore works for an app that is no longer installed" + " | got: " + page.CleanupExecutionState);
                 page.SelectedApp = null;
                 await page.ReloadAsync();

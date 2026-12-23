@@ -60,6 +60,10 @@ public sealed record GameLauncherChoice(int Id, string Name, string Label)
     public override string ToString() => Label;
 }
 public sealed record GameSessionField(string Label, string Requested, string Observed, string Result);
+public sealed record GameRow(string Name, string Launcher, bool First, GameSessionEntry Entry)
+{
+    public string BoostName => "Boost " + Name;
+}
 public sealed record LaunchProfileRow(string Root, string Title, string Status);
 
 public partial class GameSessionViewModel : ObservableObject
@@ -68,6 +72,7 @@ public partial class GameSessionViewModel : ObservableObject
     public static Func<int, DateTime?> LauncherStarted { get; set; } = ProcessStarted;
     public ObservableCollection<GameLauncherChoice> Launchers { get; } = new();
     public ObservableCollection<GameSessionEntry> Sessions { get; } = new();
+    public ObservableCollection<GameRow> Games { get; } = new();
     public ObservableCollection<GameCoreBox> Cores { get; } = new();
     public ObservableCollection<GameCoreChoice> CoreChoices { get; } = new();
     public ObservableCollection<GameSessionField> Fields { get; } = new();
@@ -80,10 +85,13 @@ public partial class GameSessionViewModel : ObservableObject
     [ObservableProperty] private string _gamePath = "";
     [ObservableProperty] private bool _keepArmed;
     [ObservableProperty] private bool _busy;
-    [ObservableProperty] private string _status = "Close the game, then choose its launcher and executable.";
+    [ObservableProperty] private int _step;
+    [ObservableProperty] private bool _historyOpen;
+    [ObservableProperty] private string _status = "";
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private string _reviewSummary = "";
     private ProcessControlSnapshot? _launcher;
+    private Task _launcherRead = Task.CompletedTask;
     private GameSessionReview? _review;
     private string? _turningOff;
     private (string Status, string Detail, string Error)? _profileFailure;
@@ -103,11 +111,30 @@ public partial class GameSessionViewModel : ObservableObject
     public GameSessionViewModel()
     {
         foreach (var setting in Settings) setting.PropertyChanged += SettingChanged;
+        Fields.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowFields));
     }
 
     public bool CanEdit => !Busy && _sessionRoot is null;
     public bool HasLauncher => _launcher is not null || HasSession;
     public bool HasSession => _sessionRoot is not null;
+    public bool Active => HasSession && (_current is null || !GameSessionDisplay.Restored(_current));
+    public bool ShowList => !Active && Step == 0;
+    public bool ShowGame => !Active && Step == 1;
+    public bool ShowSettings => !Active && Step == 2;
+    public bool ShowReview => !Active && Step == 3;
+    public bool ShowCores => ShowSettings || Active && (Cores.Count > 0 || ShowCoresSummary);
+    public bool ShowBack => ShowGame || ShowSettings || ShowReview;
+    public bool ShowBar => !ShowList;
+    public bool ShowRefresh => ShowList || ShowGame;
+    public bool HasMessage => Status.Length + Detail.Length > 0;
+    public bool ShowHistory => (ShowList || Active) && Sessions.Count > 0;
+    public bool ShowFields => (Active || ShowList && HistoryOpen) && Fields.Count > 0;
+    public bool NoGames => Games.Count == 0;
+    public bool CanContinue => CanEdit && _launcher is not null && SelectedLauncher?.Id == _launcher.Identity.ProcessId && !string.IsNullOrWhiteSpace(GamePath);
+    public string Heading => Active ? _current?.State is { } state ? Naming.FriendlyName(Path.GetFileNameWithoutExtension(state.Preview.GamePath)) : "Game boost" : Step switch
+    {
+        1 => "Close the game, keep its launcher open", 2 => "Set priorities and CPU cores", 3 => "Review and start", _ => "Your games",
+    };
     public bool HasReview => _review is not null;
     public bool CanPreview => CanEdit && _launcher is not null && SelectedLauncher?.Id == _launcher.Identity.ProcessId &&
         !string.IsNullOrWhiteSpace(GamePath) && _coreMask != 0;
@@ -122,7 +149,7 @@ public partial class GameSessionViewModel : ObservableObject
     private bool AnyChosen => Settings.Any(setting => setting.Selected.Value is not null);
     public string PresetPlaceholder => _customPreset || AnyChosen ? LaunchPresetCatalog.Custom : "Choose a preset";
     public string PresetHint => _presetsError ?? SelectedPreset?.Description
-        ?? (_customPreset || AnyChosen ? "Your own mix. Picking a preset changes the priorities but keeps your cores." : "Pick one to fill in the settings below. You can still change them.");
+        ?? "";
 
     public string AffinityMask => _coreMask == 0 ? "" : "0x" + _coreMask.ToString("X");
     public bool AllCores
@@ -206,13 +233,13 @@ public partial class GameSessionViewModel : ObservableObject
     public void NoteChanged()
     {
         Status = "Settings changed elsewhere";
-        Detail = "Choose the launcher again, or clear it, to read its current values.";
+        Detail = "Pick the launcher again to check its current settings.";
     }
     partial void OnSelectedLauncherChanged(GameLauncherChoice? value)
     {
         if (_sessionRoot is not null) return;
         Invalidate(); _launcher = null; ClearCores();
-        _ = ReadLauncherAsync(value, ++_version);
+        _launcherRead = ReadLauncherAsync(value, ++_version);
     }
     partial void OnSelectedSessionChanged(GameSessionEntry? value)
     {
@@ -248,18 +275,21 @@ public partial class GameSessionViewModel : ObservableObject
         await RefreshAsync();
         await RefreshProfilesAsync();
         if (SelectedSession is null && Sessions.Count > 0 && Untouched)
+        {
             SelectedSession = Sessions.FirstOrDefault(entry => !GameSessionDisplay.Restored(entry.Worker)) ?? Sessions[0];
+            if (!Active) Status = Detail = "";
+        }
     }
 
     private bool Untouched => !Busy && _review is null && (_sessionRoot is not null || SelectedLauncher is null && string.IsNullOrWhiteSpace(GamePath));
 
     private void LoadPresets()
     {
-        try { Presets = LaunchPresetCatalog.Read(PresetsPath ?? throw new FileNotFoundException("The launch preset list isn't installed.")).Presets; _presetsError = null; }
+        try { Presets = LaunchPresetCatalog.Read(PresetsPath ?? throw new FileNotFoundException("The preset list is missing. Reinstall the app to fix it.")).Presets; _presetsError = null; }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
         {
             Presets = [];
-            _presetsError = "Launch presets couldn't be loaded: " + error.Message; AppLog.Write("games", _presetsError);
+            _presetsError = "Couldn't load presets: " + error.Message; AppLog.Write("games", _presetsError);
         }
         OnPropertyChanged(nameof(Presets)); MatchPreset();
     }
@@ -298,18 +328,19 @@ public partial class GameSessionViewModel : ObservableObject
             var selected = _sessionRoot;
             var entries = await App.Operations.ReadGameSessionsAsync();
             Sessions.Clear(); foreach (var entry in entries) Sessions.Add(entry);
+            ShowGames(entries);
             if (selected is not null) SelectedSession = Sessions.FirstOrDefault(entry => entry.SessionRoot == selected);
             if (_sessionRoot is null)
             {
                 var inventory = await App.Live.GetProcessInventoryAsync();
-                if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "The launcher list is unavailable.");
+                if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "Couldn't list running launchers. Select Refresh to try again.");
                 SelectedLauncher = null; Launchers.Clear();
                 foreach (var choice in LauncherChoices(inventory.Processes.Where(process => process.Pid > 0 && process.Pid != Environment.ProcessId && !process.Protected && !process.Blocked && process.Category != "windowsCore")))
                     Launchers.Add(choice);
             }
             return true;
         }
-        catch (Exception error) { Status = "Couldn't refresh game sessions."; Detail = error.Message; return false; }
+        catch (Exception error) { Status = "Couldn't refresh game sessions. Select Refresh to try again."; Detail = error.Message; return false; }
         finally { Busy = false; }
     }
 
@@ -322,12 +353,69 @@ public partial class GameSessionViewModel : ObservableObject
         if (outstanding is not null)
         {
             SelectedSession = outstanding;
-            Detail = "Stop or recover the existing session before starting another.";
+            Detail = "Select Stop and restore on the active session before starting another.";
             return;
         }
-        SelectedSession = null; _sessionRoot = null; _current = null; KeepArmed = false; Fields.Clear();
-        Status = "Close the game, then choose its launcher and executable."; Detail = "";
+        SelectedSession = null; _sessionRoot = null; _current = null; KeepArmed = false; Fields.Clear(); Step = 1;
+        Status = ""; Detail = "";
         await RefreshAsync(); NotifyState();
+    }
+
+    [RelayCommand]
+    private async Task AddGameAsync()
+    {
+        await NewSessionAsync();
+        if (!ShowGame) return;
+        GamePath = "";
+        foreach (var setting in Settings) setting.Selected = setting.Options[0];
+        MatchPreset();
+    }
+
+    public async Task BoostAsync(GameRow row)
+    {
+        if (Busy || row.Entry.Worker.State is not { } saved) return;
+        SelectedSession = Sessions.FirstOrDefault(entry => entry.SessionRoot == row.Entry.SessionRoot);
+        await NewSessionAsync();
+        if (!ShowGame) return;
+        var executable = Path.GetFileName(saved.Preview.Launcher.ExecutablePath);
+        var running = Launchers.Where(choice => string.Equals(choice.Name, executable, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (running.Length != 1)
+        {
+            Status = running.Length == 0 ? row.Launcher + " isn't open" : "More than one " + row.Launcher + " is open";
+            Detail = running.Length == 0 ? "Open it, then select Refresh." : "Pick the one this game uses.";
+            return;
+        }
+        SelectedLauncher = running[0];
+        await _launcherRead;
+        if (!CanContinue) return;
+        if (CpuSelection.Fingerprint(_launcher!.Topology) == saved.Preview.TopologyHash && Mask(saved.DesiredAffinity.Mask) != Mask(saved.Preview.OriginalAffinity.Mask) &&
+            (Mask(saved.DesiredAffinity.Mask) & _allowedMask) is not 0 and var cores) SetCores(cores);
+        await PreviewAsync();
+    }
+
+    [RelayCommand] private void Continue() { if (CanContinue) { Step = 2; Status = ""; Detail = ""; } }
+
+    [RelayCommand]
+    private void Back()
+    {
+        if (Busy || !ShowBack) return;
+        Invalidate(); Step--;
+        if (Step == 0) { SelectedLauncher = null; GamePath = ""; }
+        Status = ""; Detail = "";
+    }
+
+    partial void OnStepChanged(int value) => NotifyState();
+    partial void OnHistoryOpenChanged(bool value) => OnPropertyChanged(nameof(ShowFields));
+    partial void OnStatusChanged(string value) => OnPropertyChanged(nameof(HasMessage));
+    partial void OnDetailChanged(string value) => OnPropertyChanged(nameof(HasMessage));
+
+    private void ShowGames(GameSessionEntry[] entries)
+    {
+        var rows = entries.Where(entry => entry.Worker.State is not null).DistinctBy(entry => entry.Worker.State!.Preview.GamePath, StringComparer.OrdinalIgnoreCase)
+            .Select((entry, index) => new GameRow(Naming.FriendlyName(Path.GetFileNameWithoutExtension(entry.Worker.State!.Preview.GamePath)),
+                Naming.FriendlyName(Path.GetFileName(entry.Worker.State!.Preview.Launcher.ExecutablePath)), index == 0, entry)).ToArray();
+        if (!rows.SequenceEqual(Games)) { Games.Clear(); foreach (var row in rows) Games.Add(row); }
+        OnPropertyChanged(nameof(NoGames)); OnPropertyChanged(nameof(ShowHistory));
     }
 
     private static IEnumerable<GameLauncherChoice> LauncherChoices(IEnumerable<ProcessItem> processes)
@@ -364,7 +452,7 @@ public partial class GameSessionViewModel : ObservableObject
             }
             LoadCores(snapshot, snapshot.Controls["affinity"].Require().Deserialize<AffinityState>(OperationFiles.Json)!);
             _launcher = snapshot;
-            if (outcome == _outcomes) { Status = "Choose priorities and CPU cores, then review your changes."; Detail = ""; }
+            if (outcome == _outcomes) { Status = ""; Detail = ""; }
         }
         catch (Exception error) { if (version == _version && outcome == _outcomes) { Status = "Couldn't read this launcher."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : error.Message; } }
         finally { if (version == _version) NotifyState(); }
@@ -378,7 +466,7 @@ public partial class GameSessionViewModel : ObservableObject
         {
             var snapshot = await App.Operations.ReadProcessControlsAsync(state.Preview.Launcher.ProcessId);
             state.Preview.Launcher.Verify(snapshot.Identity);
-            if (CpuSelection.Fingerprint(snapshot.Topology) != state.Preview.TopologyHash) throw new InvalidOperationException("CPU topology changed. Stop and review the session again.");
+            if (CpuSelection.Fingerprint(snapshot.Topology) != state.Preview.TopologyHash) throw new InvalidOperationException("Your CPU layout changed. Select Stop and restore, then review again.");
             if (version != _version) return;
             LoadCores(snapshot, state.Preview.OriginalAffinity); _launcher = snapshot;
             SetCores(Mask(state.DesiredAffinity.Mask));
@@ -393,7 +481,7 @@ public partial class GameSessionViewModel : ObservableObject
 
     private void LoadCores(ProcessControlSnapshot snapshot, AffinityState original)
     {
-        if (snapshot.Topology.Select(cpu => cpu.Group).Distinct().Count() != 1) throw new InvalidOperationException("Game sessions currently support one processor group.");
+        if (snapshot.Topology.Select(cpu => cpu.Group).Distinct().Count() != 1) throw new InvalidOperationException("Game boost only supports one CPU group right now.");
         ClearCores();
         var allowed = ProcessTarget.ParseMask(original.Mask);
         var hybrid = snapshot.Topology.Select(cpu => cpu.Efficiency).Distinct().Count() > 1;
@@ -443,9 +531,9 @@ public partial class GameSessionViewModel : ObservableObject
             lines.Add("Cores: " + CoreText(_coreMask, original));
             if (shared.Length > 0) lines.Add("Other apps this launcher opens get the same " + (shared.Length == 1 ? shared[0] : string.Join(", ", shared[..^1]) + " and " + shared[^1]) + ".");
             if (highIo) lines.Add("High disk priority is set on the game once it starts and stays until you select Stop and restore. If the game restarts itself, the new copy gets it too and Stop puts it back. Other programs the game starts, such as a crash reporter, also start with High disk priority and keep it until they close.");
-            if (KeepArmed) lines.Add("Saved for next time: these turn back on whenever " + launcher + " opens, also after a restart. The app keeps running in the background until you turn them off under Saved launch settings.");
+            if (KeepArmed) lines.Add("Saved for next time: these turn on automatically whenever " + launcher + " opens, even after a restart. This app stays running in the background until you select Stop and restore under Saved launch settings.");
             ReviewSummary = string.Join("\n", lines);
-            Status = "Review these settings, then select Start."; Detail = "Launch the game normally after the session reports Ready.";
+            Status = "Once it says Ready, launch your game normally."; Detail = ""; Step = 3;
         }
         catch (Exception error) { _review = null; ReviewSummary = ""; Status = "Couldn't prepare this session."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : error.Message; }
         finally { Busy = false; }
@@ -466,10 +554,10 @@ public partial class GameSessionViewModel : ObservableObject
         string? saved = null;
         try
         {
-            ShowStatus(await App.Operations.StartGameSessionAsync(review));
+            ShowStatus(await App.Operations.StartGameSessionAsync(review)); Step = 0;
             if (keep)
             {
-                try { await App.Operations.SaveLaunchProfileAsync(review); saved = "Saved for next time. These settings turn back on whenever " + Path.GetFileName(review.Plan.Launcher.ExecutablePath) + " opens, also after a restart."; }
+                try { await App.Operations.SaveLaunchProfileAsync(review); saved = "Saved for next time. These settings turn on automatically whenever " + Path.GetFileName(review.Plan.Launcher.ExecutablePath) + " opens, also after a restart."; }
                 catch (Exception error) { saved = "The session started, but its settings weren't saved for next time: " + error.Message; }
             }
         }
@@ -478,7 +566,7 @@ public partial class GameSessionViewModel : ObservableObject
             Status = "Session startup needs attention."; Detail = error.Message;
             try { _current = await App.Operations.ReadGameSessionAsync(review.SessionRoot); }
             catch (Exception readError) { _current = new(null, null, readError.Message); }
-            if (_current is { State: null, HostRunning: false, Error: null }) { _sessionRoot = null; _current = null; }
+            if (_current is { State: null, HostRunning: false, Error: null }) { _sessionRoot = null; _current = null; Step = 1; } else Step = 0;
         }
         finally { _review = null; ReviewSummary = ""; Busy = false; }
         await RefreshAsync();
@@ -525,8 +613,8 @@ public partial class GameSessionViewModel : ObservableObject
         try
         {
             var problem = await App.Operations.DisableLaunchProfileAsync(row.Root);
-            status = problem is null ? "Saved settings turned off" : "Saved settings turned off, but a session needs attention";
-            detail = problem ?? row.Title + " is back to its original settings. They won't turn on again by themselves.";
+            status = problem is null ? "Saved settings turned off" : "Saved settings turned off, but a game session needs attention";
+            detail = problem ?? row.Title + " is back to its original settings and won't turn on automatically.";
         }
         catch (Exception error) { status = "Couldn't turn off the saved settings."; detail = error.Message; }
         finally { Busy = false; _turningOff = null; }
@@ -593,7 +681,7 @@ public partial class GameSessionViewModel : ObservableObject
     {
         if (current.HostRunning == false || _pendingAffinity is not null && GameSessionDisplay.CoresMatch(current, _pendingAffinity)) _pendingAffinity = null;
         _current = current; Status = GameSessionDisplay.Title(current, _pendingAffinity); Fields.Clear();
-        Detail = current.Error ?? (current.State is { } state ? string.Join("\n", state.Errors) : current.HostRunning == true || GameSessionDisplay.Restored(current) ? "" : "No session state was returned. Refresh before retrying.");
+        Detail = current.Error ?? (current.State is { } state ? string.Join("\n", state.Errors) : current.HostRunning == true || GameSessionDisplay.Restored(current) ? "" : "Couldn't read the session status. Select Refresh before trying again.");
         if (current.State is { Refused: { Count: > 0 } refused } refusing)
             Detail = string.Join("\n", new[] { Detail }.Where(text => text.Length != 0).Concat(refused.Select(id =>
                 Path.GetFileName(refusing.Preview.GamePath) + " (PID " + id + ") didn't let the app check it, so only the CPU limit and launch priorities reach it.")));
@@ -645,6 +733,6 @@ public partial class GameSessionViewModel : ObservableObject
     private void Invalidate() { _review = null; ReviewSummary = ""; NotifyState(); }
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(Active), nameof(ShowList), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading) }) OnPropertyChanged(name);
     }
 }

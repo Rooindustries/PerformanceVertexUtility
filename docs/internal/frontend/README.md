@@ -18,7 +18,7 @@ and WinUI app. It does not launch the app or change system settings.
 ## Interface
 
 - **Overview:** physical memory, running processes, detected game, hardware, and shortcuts.
-- **Games & processes:** separate Games, Processes, and Background apps tabs.
+- **Games & processes:** separate Games, Processes, and Background limits tabs.
 - **Installed apps:** application removal and leftover cleanup.
 - **Startup & services:** background-process inventory and startup information.
 - **Graphics drivers:** your hardware and where to get the newest graphics driver. The NVIDIA profiles section is hidden (`x:Load="False"`) until Profile Inspector ships with the installer.

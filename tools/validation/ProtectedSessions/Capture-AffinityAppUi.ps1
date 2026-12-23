@@ -164,7 +164,7 @@ try{
  $io=WaitFor {Enabled 'ioPriority'} 60 'the I/O priority choice'
  $ioChoice=Choose $io {param($n) $n -like 'High*'} 'High I/O priority'
  $cores=ById 'ProcessCoresExpander';try{$cores.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()}catch{};Start-Sleep -Milliseconds 600
- Toggle (WaitFor {Enabled 'ProcessHardAffinity'} 30 'Restrict this app to selected CPUs') $true
+ Toggle (WaitFor {Enabled 'ProcessHardAffinity'} 30 'Lock this app to picked CPU cores') $true
  foreach($bit in $bits){if($keep -notcontains $bit){$box=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,('G0 · CPU '+$bit)),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 15 ('CPU '+$bit);Toggle $box $false}}
  Soft {$e=ById 'ProcessAffinityMask';if($e){$v=$e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value;if($v -and [Convert]::ToUInt64($v.Replace('0x',''),16) -eq $keepMask){$v}}} 15 'the mask to follow the ticks'|Out-Null
  $last=$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,('G0 · CPU '+$bits[-1])),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)));if($last){try{$last.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView();Start-Sleep -Milliseconds 400}catch{}}
