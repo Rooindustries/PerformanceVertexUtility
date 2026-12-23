@@ -35,7 +35,7 @@
                 </StackPanel>
                 <TextBlock x:Name="RowState" Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind StateText, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
                 <Button Grid.Column="2" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
-                    <Image Source="{x:Bind services:ThemeIcons.Idle('setting-details')}" Width="16" Height="16"/>
+                    <Image Source="{x:Bind services:ThemeIcons.For('setting-details', x:False)}" Width="16" Height="16"/>
                     <Button.Flyout><Flyout><ScrollViewer MaxHeight="360"><ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SettingDetailsTemplate}"/></ScrollViewer></Flyout></Button.Flyout>
                 </Button>
                 <ToggleSwitch Grid.Column="3" IsOn="{x:Bind ToggleOn, Mode=TwoWay}" Width="40" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="{x:Bind SelectionAutomationId}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Select this change for review" Visibility="{x:Bind HasToggle, Converter={StaticResource BoolToVisibility}}">
@@ -57,7 +57,7 @@
                 </StackPanel>
                 <TextBlock x:Name="RowState" Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind StateText, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
                 <Button Grid.Column="2" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
-                    <Image Source="{x:Bind services:ThemeIcons.Idle('setting-details')}" Width="16" Height="16"/>
+                    <Image Source="{x:Bind services:ThemeIcons.For('setting-details', x:False)}" Width="16" Height="16"/>
                     <Button.Flyout><Flyout><ScrollViewer MaxHeight="360"><ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SettingDetailsTemplate}"/></ScrollViewer></Flyout></Button.Flyout>
                 </Button>
                 </Grid>
@@ -118,7 +118,7 @@
                 <TextBlock Text="Windows" Style="{StaticResource PageTitleTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"/>
                 <Grid Grid.Column="1" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBox x:Name="SearchBox" Width="340" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
-                    <Image Source="{x:Bind services:ThemeIcons.Idle('search')}" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                    <Image Source="{x:Bind services:ThemeIcons.For('search', x:False)}" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                 </Grid>
                 <Button Grid.Column="2" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
             </Grid>
@@ -136,19 +136,19 @@
                 <AutoSuggestBox Header="Add a preset" ItemsSource="{x:Bind ViewModel.Presets}" DisplayMemberPath="Name" TextMemberPath="Name" PlaceholderText="Search presets" TextChanged="PresetTextChanged" SuggestionChosen="PresetChosen" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksPreset"/>
             </views:AdaptivePanel>
             <views:AdaptivePanel MinColumnWidth="185" MaxColumns="5" Compact="True" IsHitTestVisible="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
-                <DropDownButton AutomationProperties.AutomationId="WindowsAppsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('apps')}" Width="16" Height="16"/><TextBlock Text="Clean up apps"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
+                <DropDownButton AutomationProperties.AutomationId="WindowsAppsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.For('apps', x:False)}" Width="16" Height="16"/><TextBlock Text="Clean up apps"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
                     <MenuFlyoutItem Text="Windows Widgets…" Tag="widgets" Click="OpenAppGroup"/>
                     <MenuFlyoutItem Text="Copilot apps…" Tag="copilot" Click="OpenAppGroup"/>
                     <MenuFlyoutItem Text="Microsoft Edge…" Tag="edge" Click="OpenAppGroup"/>
                     <MenuFlyoutItem Text="OneDrive…" Tag="onedrive" Click="OpenAppGroup"/>
                 </MenuFlyout></DropDownButton.Flyout></DropDownButton>
-                <Button Click="ImportSettings" AutomationProperties.AutomationId="WindowsImportChoices" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('settings')}" Width="16" Height="16"/><TextBlock Text="Import settings file"/></StackPanel></Button>
-                <Button Click="ReviewFileOwnership" AutomationProperties.AutomationId="WindowsFileOwnership" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('tools')}" Width="16" Height="16"/><TextBlock Text="Review file ownership"/></StackPanel></Button>
-                <DropDownButton AutomationProperties.AutomationId="WindowsRestorePoints" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('history')}" Width="16" Height="16"/><TextBlock Text="Manage restore points"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
+                <Button Click="ImportSettings" AutomationProperties.AutomationId="WindowsImportChoices" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.For('settings', x:False)}" Width="16" Height="16"/><TextBlock Text="Import settings file"/></StackPanel></Button>
+                <Button Click="ReviewFileOwnership" AutomationProperties.AutomationId="WindowsFileOwnership" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.For('tools', x:False)}" Width="16" Height="16"/><TextBlock Text="Review file ownership"/></StackPanel></Button>
+                <DropDownButton AutomationProperties.AutomationId="WindowsRestorePoints" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.For('history', x:False)}" Width="16" Height="16"/><TextBlock Text="Manage restore points"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
                     <MenuFlyoutItem Text="Create restore point…" Click="CreateRestorePoint"/>
                     <MenuFlyoutItem Text="System Protection…" Tag="protection" Click="OpenWindowsTool"/>
                 </MenuFlyout></DropDownButton.Flyout></DropDownButton>
-                <DropDownButton AutomationProperties.AutomationId="WindowsToolsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('windows')}" Width="16" Height="16"/><TextBlock Text="Open Windows tools"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
+                <DropDownButton AutomationProperties.AutomationId="WindowsToolsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.For('windows', x:False)}" Width="16" Height="16"/><TextBlock Text="Open Windows tools"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
                     <MenuFlyoutItem Text="Delete Recall snapshots…" Tag="recall" Click="OpenWindowsTool"/>
                     <MenuFlyoutItem Text="Manage BitLocker…" Tag="bitlocker" Click="OpenWindowsTool"/>
                     <MenuFlyoutItem Text="Disk Cleanup…" Tag="cleanup" Click="OpenWindowsTool"/>
