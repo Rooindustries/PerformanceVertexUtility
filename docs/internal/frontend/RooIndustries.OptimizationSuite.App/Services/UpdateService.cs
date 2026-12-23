@@ -23,7 +23,7 @@ public sealed record PendingUpdate([property: JsonRequired] string FromVersion, 
 
 public sealed class UpdateService
 {
-    private string DownloadRetry => AutomaticDownloads ? "The app will try again later." : "Select Download update to try again.";
+    private string DownloadRetry => AutomaticDownloads && !State.Installing ? "The app will try again later." : "Select Download update in Settings to try again.";
     private string Mismatch => "The download didn't match the signed release, so it was deleted. " + DownloadRetry;
     private readonly Uri? _feed;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -213,7 +213,9 @@ public sealed class UpdateService
         {
             var archive = path + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
             OperationFiles.Retire(path, archive);
-            Status("Couldn't tell if the last update finished because its record was damaged. You have version " + CurrentVersion + ".");
+            var message = "Couldn't tell if the last update finished because its record was damaged. You have version " + CurrentVersion + ".";
+            Set(State with { Status = message, Banner = message, BannerKind = "failed" });
+            AppLog.Write("update", message);
             AppLog.Write("update", "Kept the damaged update record at " + archive + ": " + error.Message);
             return null;
         }
@@ -271,7 +273,7 @@ public sealed class UpdateService
                     continue;
                 }
                 _release = release; _envelope = bytes;
-                var failed = pending is not null && CurrentVersion != pending.ToVersion && pending.ToVersion == release.Version;
+                var failed = State.BannerKind == "failed" && (pending is null || pending.ToVersion == release.Version);
                 Set(State with { Ready = true, Notes = release.Notes, Status = failed ? State.Status : "Version " + release.Version + " is ready to install",
                     Banner = failed ? State.Banner : "Version " + release.Version + " is ready to install", BannerKind = failed ? "failed" : "ready" });
                 KeepVersion(release.Version);
@@ -364,7 +366,7 @@ public sealed class UpdateService
 
     private void DownloadAgain(string status, string reason)
     {
-        Set(State with { Ready = false, CanDownload = true, Status = status, Banner = "", BannerKind = "" });
+        Set(State with { Ready = false, CanDownload = true, Status = status, Banner = State.Installing ? status : "", BannerKind = State.Installing ? "failed" : "" });
         AppLog.Write("update", status + " " + reason);
     }
 
