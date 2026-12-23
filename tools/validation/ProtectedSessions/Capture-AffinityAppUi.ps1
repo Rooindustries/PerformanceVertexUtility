@@ -151,7 +151,7 @@ try{
 
  $env:ROO_INDUSTRIES_INITIAL_NAV='profiles';$env:ROO_INDUSTRIES_BACKEND_ROOT=$Source;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:DOTNET_ROOT=Split-Path $dotnet -Parent
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid))} 180 'the app window'
+ $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Window)))} 180 'the app window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  [RooIndustriesAffinityApp]::SetWindowPos($hwnd,[IntPtr]::new(-1),20,20,1400,1000,0x40)|Out-Null;[RooIndustriesAffinityApp]::SetForegroundWindow($hwnd)|Out-Null
  $processesTab=WaitFor {ById 'ProcessesTab'} 120 'the Processes tab';Start-Sleep -Seconds 2
@@ -246,11 +246,11 @@ try{
   Soft {[RooIndustriesAffinityApp]::Io($again) -eq 3 -and [RooIndustriesAffinityApp]::Affinity($again) -eq $groupMask} 90 'High I/O and the cache group after relaunch'|Out-Null
   Start-Sleep -Seconds 2
   ToBottom;Step 'games-relaunched' (@{pid=$again;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}+(Reading $again))|Out-Null
-  $stoppedOpen='Stopped '+[char]0xB7+' restart the game to clear launch priorities'
+  $stopped=@('settings restored','restart the game to clear launch priorities'|ForEach-Object {'Stopped '+[char]0xB7+' '+$_})
   $stop=Soft {Enabled 'GameSessionStop'} 30 'Stop and restore'
   if($stop){
    Invoke $stop
-   Soft {(Enabled 'GameSessionNew') -and -not(ById 'GameSessionStop') -and [string](Text 'GameSessionStatus') -cin '',$stoppedOpen -and [RooIndustriesAffinityApp]::Io($again) -eq $evidence.games.baselineIo -and ('0x'+[RooIndustriesAffinityApp]::Affinity($again).ToString('X')) -eq $evidence.games.baselineAffinity} 120 'Stop to restore the game'|Out-Null
+   Soft {(Enabled 'GameSessionNew') -and -not(ById 'GameSessionStop') -and (Text 'GameSessionStatus') -cin $stopped -and [RooIndustriesAffinityApp]::Io($again) -eq $evidence.games.baselineIo -and ('0x'+[RooIndustriesAffinityApp]::Affinity($again).ToString('X')) -eq $evidence.games.baselineAffinity} 120 'Stop to restore the game'|Out-Null
    Start-Sleep -Seconds 2
    ToBottom;Step 'games-stopped' (@{pid=$again;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}+(Reading $again))|Out-Null
   }
