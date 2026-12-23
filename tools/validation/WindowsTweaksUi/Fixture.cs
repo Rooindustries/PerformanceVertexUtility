@@ -13,6 +13,7 @@ namespace RooIndustries.OptimizationSuite.Services
     public sealed record WindowsTweakReview(TweakPlan Plan, string Path, string Hash);
     public sealed class Fixture
     {
+        public static ViewModels.WindowsTweaksViewModel OpenPage() { var model = new ViewModels.WindowsTweaksViewModel(); model.SelectedSection = model.AllSettings; return model; }
         public TweakCatalog Catalog { get; }
         public TweakChoiceStore Choices { get; }
         public FileTweakStore Windows { get; }
@@ -48,6 +49,17 @@ namespace RooIndustries.OptimizationSuite.Services
                 OperationFiles.Write(path, OperationFiles.Read<TweakFixture>(path) with { EdgeMajor = 150, EdgeProfileMajor = 150, OfficeMajor = 16 });
             }
             Engine = new(Catalog, new FaultingStore(Path.Combine(root, "windows.json"), this));
+        }
+        public Fixture WithProtectionControls()
+        {
+            var path = Path.Combine(_root, "windows.json"); var data = OperationFiles.Read<TweakFixture>(path);
+            var mitigations = new ControlAddress("mitigations", "system", "policy"); var launch = new ControlAddress("boot-configuration", "current", "hypervisorlaunchtype");
+            data.Controls[mitigations.Key] = new(mitigations, "mitigations:fixture", "fixture-binding", MitigationControl.Snapshot(null, null, null), "Fixture mitigations");
+            data.Controls[launch.Key] = new(launch, "boot-configuration:fixture", "fixture-binding", ControlValues.From(1), "Fixture boot configuration");
+            var updates = new ControlAddress("service", "wuauserv", "running"); var addresses = Catalog.Settings.Single(setting => setting.Id == "windows.baef2bd52b7956ed").Options[0].Controls![0].Address;
+            data.Controls[updates.Key] = new(updates, "service:wuauserv", "fixture-binding", ControlValues.From(true), "Fixture service");
+            data.Controls[addresses.Key] = new(addresses, "firewall-blocklist:fixture", "fixture-binding", ControlValues.From(new { enabled = false, addresses = Array.Empty<string>() }), "Fixture addresses");
+            OperationFiles.Write(path, data); return this;
         }
         public TweakEngine EngineFor(TweakCatalog catalog) => new(catalog, new FaultingStore(Path.Combine(_root, "windows.json"), this));
         sealed class FaultingStore(string path, Fixture fixture) : FileTweakStore(path), ITweakStore

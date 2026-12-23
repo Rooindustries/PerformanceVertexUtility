@@ -138,7 +138,7 @@ function Sections{
  $list=FindId 'WindowsTweakSections';$items=@($list.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))
  if(-not$items.Count){throw 'No tweak sections realized'}
  $names=@($items|ForEach-Object {$_.Current.Name});if(@($names|Sort-Object -Unique).Count -ne $names.Count){throw 'Duplicate tweak section names'}
- foreach($section in $names){Action section $section;Start-Sleep -Seconds 2;CapturePage 'windows-tweaks' ([regex]::Replace($section.ToLowerInvariant(),'[^a-z0-9]+','-').Trim('-')) -TopOnly:($section -ne 'All tweaks')}
+ foreach($section in $names){Action section $section;Start-Sleep -Seconds 2;CapturePage 'windows-tweaks' ([regex]::Replace($section.ToLowerInvariant(),'[^a-z0-9]+','-').Trim('-')) -TopOnly:($section -ne 'All settings')}
 }
 function CapturePass([string]$value){
  $script:pass=$value;$script:screenNumber=0
