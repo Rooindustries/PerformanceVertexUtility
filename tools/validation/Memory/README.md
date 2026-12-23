@@ -19,7 +19,7 @@ Each run waits 60 seconds on initial Home, visits Home, Games (Games, Processes,
 Reopening repeats Home → page → Home three times each for Windows tweaks, Tools and Remove apps. Time starts at `SelectionItemPattern.Select()` and ends at the same visible UIA markers used by the experiment:
 
 - Windows tweaks: the first realized ListItem under `WindowsTweaksList`.
-- Tools: the visible, enabled `OpenFirmware` button.
+- Tools: the visible, enabled `RefreshTools` button.
 - Remove apps: the first realized ListItem under `RemovalApps`.
 
 The poll interval is 20 ms. The marker can appear before all backend work finishes. After reopening, Home settles for 15 seconds and is sampled. The app is then minimized for 60 seconds and sampled. Finally it is restored, an owned evidence window takes focus, and samples are taken 10 and 40 seconds after losing focus. These extra focus samples come after the minimized point, preserving the experiment's gate-point order.

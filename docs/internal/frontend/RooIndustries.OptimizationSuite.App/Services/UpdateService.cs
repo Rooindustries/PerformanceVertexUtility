@@ -23,7 +23,7 @@ public sealed record PendingUpdate([property: JsonRequired] string FromVersion, 
 
 public sealed class UpdateService
 {
-    private string DownloadRetry => AutomaticDownloads ? "The app will try again later." : "Press Download to try again.";
+    private string DownloadRetry => AutomaticDownloads ? "The app will try again later." : "Select Download update to try again.";
     private string Mismatch => "The download didn't match the signed release, so it was deleted. " + DownloadRetry;
     private readonly Uri? _feed;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -58,7 +58,7 @@ public sealed class UpdateService
         var line = reader?.ReadToEnd().TrimStart('\uFEFF').Trim();
         var url = line is not null && line.StartsWith("url=", StringComparison.Ordinal) ? line[4..].Trim() : "";
         if (Uri.TryCreate(url, UriKind.Absolute, out var feed) && feed.Scheme == Uri.UriSchemeHttps) _feed = feed;
-        State = new(url.Length == 0 ? "This build doesn't check for updates." : _feed is null ? "Couldn't check for updates. This build's feed URL is invalid." : "Updates are checked automatically.");
+        State = new(url.Length == 0 ? "This build doesn't check for updates." : _feed is null ? "Couldn't check for updates because this build's update address is invalid." : "Updates are checked automatically.");
     }
 
     public bool AutomaticDownloads
@@ -211,7 +211,7 @@ public sealed class UpdateService
             {
                 if (!SemanticVersion.TryParse(pending.FromVersion, out _) || !SemanticVersion.TryParse(pending.ToVersion, out _) ||
                     !string.Equals(pending.LogPath, InstallLog(pending.ToVersion), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The pending update record is inconsistent. Check the update folder before trying again.");
+                    throw new InvalidDataException("Couldn't verify the last update record. Reopen the app or reinstall to fix it.");
                 var success = CurrentVersion == pending.ToVersion;
                 var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish. Setup log: " + pending.LogPath;
                 Set(State with { Status = message, Banner = message, BannerKind = success ? "updated" : "failed" });
@@ -282,10 +282,10 @@ public sealed class UpdateService
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 LogFeed("HTTP " + (int)response.StatusCode);
-                Status("Couldn't check for updates. The update server returned HTTP " + (int)response.StatusCode + " instead of 200.");
+                Status("Couldn't check for updates (server error " + (int)response.StatusCode + "). Try again later.");
                 return;
             }
-            if (response.Content.Headers.ContentLength > UpdateFeed.MaximumBodyBytes) throw new InvalidDataException("The update feed is larger than 64 KiB.");
+            if (response.Content.Headers.ContentLength > UpdateFeed.MaximumBodyBytes) throw new InvalidDataException("The update file is too large to read. Try again later.");
             using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
             using var output = new MemoryStream();
             var buffer = new byte[8192];
@@ -307,7 +307,7 @@ public sealed class UpdateService
             }
             if (!Found(result.Release!, bytes, result.Reason) && AutomaticDownloads) await DownloadCoreAsync();
         }
-        catch (OperationCanceledException) { if (_stop.IsCancellationRequested) LogFeed("canceled: the app is closing"); else { LogFeed("failed: The request timed out."); Status("Couldn't check for updates. The request timed out."); } }
+        catch (OperationCanceledException) { if (_stop.IsCancellationRequested) LogFeed("canceled: the app is closing"); else { LogFeed("failed: The request timed out."); Status("Couldn't check for updates because the connection timed out. Check your internet and try again."); } }
         catch (Exception error) { LogFeed("failed: " + error.Message); Status("Couldn't check for updates. " + error.Message); }
         finally { Set(State with { Busy = false }); _gate.Release(); }
     }
@@ -325,17 +325,17 @@ public sealed class UpdateService
     {
         for (var redirects = 0; redirects <= 10; redirects++)
         {
-            if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidDataException("The update server redirected to an insecure URL.");
+            if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidDataException("The update download wasn't secure, so it was blocked. Try again later.");
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
             var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
             if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
             var location = response.Headers.Location;
             response.Dispose();
-            if (location is null) throw new InvalidDataException("The update redirect has no destination.");
+            if (location is null) throw new InvalidDataException("Couldn't follow the update link. Try again later.");
             uri = location.IsAbsoluteUri ? location : new Uri(uri, location);
         }
-        throw new InvalidDataException("The update server redirected too many times.");
+        throw new InvalidDataException("Couldn't reach the update download. Try again later.");
     }
 
     private void DownloadFailed(string reason)
@@ -371,7 +371,7 @@ public sealed class UpdateService
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             deadline.CancelAfter(TimeSpan.FromMinutes(20));
             using var response = await GetAsync(release.InstallerUrl, deadline.Token);
-            if (response.StatusCode != HttpStatusCode.OK) throw new IOException("The installer server returned HTTP " + (int)response.StatusCode + ".");
+            if (response.StatusCode != HttpStatusCode.OK) throw new IOException("The update server returned error " + (int)response.StatusCode + ".");
             using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
             UpdateFileResult result;
             using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous))
@@ -430,7 +430,7 @@ public sealed class UpdateService
             if (await _install.ReasonAsync() is { } reason) { Refuse(reason); return; }
             var dialog = new ContentDialog { XamlRoot = xamlRoot, Title = "Install version " + release.Version + " now?",
                 Content = "The app closes, installs the update and opens again. It takes about a minute. Your settings, saved rules and undo information are kept.",
-                PrimaryButtonText = "Install", CloseButtonText = "Not now", DefaultButton = ContentDialogButton.Close };
+                PrimaryButtonText = "Install update", CloseButtonText = "Not now", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 #if ROO_INDUSTRIES_TEST_HOOKS
             if (_fixture) { Status("Fixture release: setup isn't started."); return; }
@@ -440,7 +440,7 @@ public sealed class UpdateService
             var verification = await Task.Run(() => UpdateFeed.VerifyInstallerAsync(_installerHandle, release, _stop.Token));
             if (!verification.Verified) throw new InvalidDataException(verification.Reason);
             if (FileVersionInfo.GetVersionInfo(installer).ProductVersion?.TrimEnd(' ') != release.Version)
-                throw new InvalidDataException("The installer's product version does not match the signed release.");
+                throw new InvalidDataException("The downloaded installer didn't match the expected version, so it was blocked. Try downloading again.");
             var root = Storage();
             var log = InstallLog(release.Version);
             if (await _install.ReasonAsync() is { } finalReason) { Refuse(finalReason); return; }

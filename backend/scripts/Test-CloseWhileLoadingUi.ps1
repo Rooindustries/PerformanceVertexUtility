@@ -63,7 +63,7 @@ function Wait-SavedPreferences{
     try{
         Wait-Until {
             (Find-Id 'AutomaticUpdatesToggle').Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off' -and
-                (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off' -and
+                (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'On' -and
                 (Find-Id 'ThemePicker').Current.IsEnabled -and
                 (Find-Id 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name -ceq 'Blue'
         } 'saved update and appearance settings' 30

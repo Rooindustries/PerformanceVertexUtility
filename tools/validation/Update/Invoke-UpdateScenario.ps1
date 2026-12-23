@@ -94,7 +94,7 @@ function Test-AppearanceSaveDuringMove {
  $picker=WaitFor {ById 'ThemePicker'} 20 'theme picker'
  $selection=[Windows.Automation.SelectionPattern]::Pattern
  $previous=$picker.GetCurrentPattern($selection).Current.GetSelection()[0].Current.Name
- $next=if($previous -eq 'Blue'){'Blackout Gold'}else{'Blue'}
+ $next=if($previous -eq 'Blue'){'Gold'}else{'Blue'}
  $before=Get-HarnessFileSha256 $settingsPath
  Import-RooIndustriesTemporaryFile
  $marker=[RooIndustries.Storage.Publication]::Marker((Get-HarnessPlainPath $data))
@@ -404,7 +404,7 @@ try{
    if($Scenario -eq 'manual-download'){
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Activate (WaitFor {ByName 'Blackout Gold'} 15 'gold theme');Start-Sleep 1;Attach;Settings
+    Activate (WaitFor {ByName 'Gold'} 15 'gold theme');Start-Sleep 1;Attach;Settings
     if((Read-AppSettings).downloadUpdatesAutomatically -ne '0'){
      throw 'Theme change overwrote automatic download preference'
     }
@@ -413,10 +413,10 @@ try{
    }
    if($Scenario -in @('feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','manual-download','ready','transport-error','manual-timeout')){Click 'UpdateCheckButton'}
    if($ManualRetry -and $Scenario -in 'transport-error','tampered','tampered-size'){WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton'}
-   $retryText=if($ManualRetry -or $Scenario -eq 'manual-timeout'){'Press Download to try again.'}else{'The app will try again later.'}
+   $retryText=if($ManualRetry -or $Scenario -eq 'manual-timeout'){'Select Download update to try again.'}else{'The app will try again later.'}
    switch($Scenario){
     'feed-down' {WaitStatus "Couldn't check for updates.*" 40|Out-Null;Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 40 'Home remains usable'|Out-Null;Settings}
-    'slow-feed' {Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 5 'Home while feed waits'|Out-Null;Settings;WaitStatus "Couldn't check for updates. The request timed out." 30|Out-Null}
+    'slow-feed' {Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 5 'Home while feed waits'|Out-Null;Settings;WaitStatus "Couldn't check for updates because the connection timed out. Check your internet and try again." 30|Out-Null}
     'close-during-check' {$script:closingStatus=WaitStatus 'Checking for updates...' 10;Shot 'checking-before-close';$identity=$script:owned.Identity;$script:app.CloseMainWindow()|Out-Null;if(-not$script:app.WaitForExit(15000)){throw 'App did not exit cleanly during a check'};Save 'closed-during-check.json' @{identity=$identity;statusBeforeClose=$script:closingStatus;exitCode=$script:app.ExitCode;cleanExit=($script:app.ExitCode -eq 0);log=(Read-ShippedLog $script:appLogCursor)};if($script:app.ExitCode -ne 0){throw 'App exit failed'};Stop-HarnessProcess $script:owned;$script:owned=$null;$script:app=$null;$script:window=$null}
     'malformed-feed' {WaitStatus "Couldn't verify the update.*"|Out-Null;Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 5 'Home after malformed feed'|Out-Null;Settings}
     'bad-signature' {WaitStatus "Couldn't verify the update.*signature*"|Out-Null}
@@ -428,7 +428,7 @@ try{
     {$_ -in 'tampered','tampered-size'} {WaitStatus ("The download didn't match the signed release, so it was deleted. "+$retryText) 180|Out-Null;if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Rejected installer remains'}}
     'manual-download' {WaitStatus "Version $NextVersion is available"|Out-Null;if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Automatic-off downloaded an installer'};Shot 'available';Click 'UpdateDownloadButton';WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved}
     'transport-error' {WaitStatus ("Couldn't download the update: *. "+$retryText) 180|Out-Null;if((StatusText) -match "didn't match the signed release"){throw 'Transport error was called a signed-byte mismatch'};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Transport failure left an installer/partial'};Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 40 'Home after download error'|Out-Null;Settings}
-    'manual-timeout' {WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading';Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 10 'Home during stalled download'|Out-Null;Settings;$started=[DateTime]::UtcNow;WaitStatus "Couldn't download the update: The download timed out. Press Download to try again." 1250|Out-Null;Save 'deadline.json' @{secondsAfterHome=([DateTime]::UtcNow-$started).TotalSeconds;realTimeoutMinutes=20;pid=$script:app.Id;alive=(-not$script:app.HasExited)};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Timed-out download left bytes'}}
+    'manual-timeout' {WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading';Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 10 'Home during stalled download'|Out-Null;Settings;$started=[DateTime]::UtcNow;WaitStatus "Couldn't download the update: The download timed out. Select Download update to try again." 1250|Out-Null;Save 'deadline.json' @{secondsAfterHome=([DateTime]::UtcNow-$started).TotalSeconds;realTimeoutMinutes=20;pid=$script:app.Id;alive=(-not$script:app.HasExited)};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Timed-out download left bytes'}}
     'timer-read-failure' {Click 'UpdateInstallButton';WaitFor {ByName "Install version $NextVersion now?"} 45 'confirmation despite timer read failure'|Out-Null;Shot 'timer-error-confirmation';Save 'confirmation-tree.json' @($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {@{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;class=$_.Current.ClassName}});Activate (WaitFor {ByName 'Not now'} 15 'cancel timer confirmation');WaitFor {(ById 'UpdateInstallButton').Current.IsEnabled} 20 'confirmation canceled';$newTimerLog=Read-ShippedLog $timerCursor;$timerWarning=@($newTimerLog -split "`n"|Where-Object {$_ -like '*[[]update] Couldn*read the timer setting; treating it as stopped: Fixture timer interval cannot be read.*'});if(-not$timerWarning.Count){throw 'The timer-read failure was not observed in the app log'};Save 'timer-read-failure.json' @{hook='Temporary Core fixture: TimerControl.Read throws unconditionally';fixtureExe=$exe;appAlive=(-not$script:app.HasExited);warning=$timerWarning};if(@(ProcessStarts|Where-Object {$_.image -like '*setup*'}).Count){throw 'Canceled timer-read fixture started an installer'}}
     'ready' {WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved}
     'scheduled-download' {$started=[DateTime]::UtcNow;WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Save 'scheduled.json' @{checkButtonPressed=$false;secondsFromSettings=([DateTime]::UtcNow-$started).TotalSeconds};Preserved}
@@ -495,8 +495,8 @@ try{
      'bad-signature' {"Couldn't verify the update. The update signature is invalid. Couldn't verify this release."}
      'wrong-product' {"Couldn't verify the update. This release is for another product."}
      'wrong-channel' {"Couldn't verify the update. This release is for another update channel."}
-     'feed-down' {"Couldn't check for updates. The update server returned HTTP 502 instead of 200."}
-     'slow-feed' {"Couldn't check for updates. The request timed out."}
+     'feed-down' {"Couldn't check for updates (server error 502). Try again later."}
+     'slow-feed' {"Couldn't check for updates because the connection timed out. Check your internet and try again."}
      'close-during-check' {'Checking for updates...'}
     }
     $status=if($Scenario -eq 'close-during-check'){$script:closingStatus}else{StatusText}

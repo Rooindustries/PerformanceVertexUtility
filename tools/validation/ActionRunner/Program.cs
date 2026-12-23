@@ -103,7 +103,7 @@ try
         "Process apply persists its verified recovery before releasing the operation lease", firstApplyResult, firstProcess, reopened.ProcessProfileRecovery);
 
     var laterApply = await reopened.ApplyProcessProfileResultAsync();
-    Check(laterApply.Value is null && laterApply.Error == "Restore the last change first"
+    Check(laterApply.Value is null && laterApply.Error == "Undo the last change first"
             && Counter("process-apply-count.txt") == 1 && service.ProcessProfileRecovery == firstProcess,
         "A later process apply waits until the pending recovery is restored and keeps its pointer", laterApply, service.ProcessProfileRecovery);
 
@@ -199,7 +199,7 @@ try
     var processRestoreCount = Counter("process-restore-count.txt");
     var restoredFailedHandle = await failedPersistenceService.RestoreProcessProfileResultAsync(failedProcessHandle!);
     var restoredFailedRecovery = new LiveDataService(new BackendLocator(), failedRecoveryDirectory).ProcessProfileRecovery;
-    Check(blockedByFailedPointer.Error == "Restore the last change first"
+    Check(blockedByFailedPointer.Error == "Undo the last change first"
             && Counter("process-apply-count.txt") == applyCountBeforeFailedPointer
             && restoredFailedHandle.Error is null && Counter("process-restore-count.txt") == processRestoreCount + 1
             && restoredFailedRecovery is null

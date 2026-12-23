@@ -75,10 +75,10 @@ public sealed partial class LiveDataService
         {
             saved = RooIndustries.Optimizer.OperationFiles.Read<ProcessProfileRecovery>(ProcessRecoveryPath);
             invalid = saved.ValidationError();
-            if (invalid is null && !SameGeneration(saved.Generation, generation)) invalid = "The process recovery belongs to an older operation generation.";
+            if (invalid is null && !SameGeneration(saved.Generation, generation)) invalid = "That backup is out of date. Refresh to check what can be undone.";
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { }
-        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { invalid = "The process recovery reference is invalid: " + error.Message; }
+        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException) { invalid = "The saved backup record is damaged: " + error.Message; }
         catch (Exception error) when (validCurrent && error is IOException or UnauthorizedAccessException) { }
         if (discardInvalid)
         {
@@ -222,20 +222,20 @@ public sealed partial class LiveDataService
         try
         {
             if (ReadProcessRecovery(discardInvalid: true) is not null || ProcessProfileRecovery.Saved(ProcessRecoveryPath))
-                return new(null, "Restore the last change first");
+                return new(null, "Undo the last change first");
             if (ProcessProfileApplyJournal.Saved(ProcessApplyPath))
             {
-                if (SettleProcessApply(TimeSpan.Zero).Recovery is not null) return new(null, "Restore the last change first");
+                if (SettleProcessApply(TimeSpan.Zero).Recovery is not null) return new(null, "Undo the last change first");
                 if (ProcessProfileApplyJournal.Saved(ProcessApplyPath)) return new(null, RooIndustries.Optimizer.OperationFiles.Finishing);
             }
         }
         catch (RooIndustries.Optimizer.OperationStillFinishingException error) when (error.InnerException is not UnauthorizedAccessException)
         {
-            return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Restore the last change first" : error.Message);
+            return new(null, ProcessProfileRecovery.Saved(ProcessRecoveryPath) ? "Undo the last change first" : error.Message);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return new(null, "The last process recovery could not be checked: " + error.Message);
+            return new(null, "Couldn't check the last backup: " + error.Message);
         }
         IDisposable gate;
         try { gate = await EnterGovernorGateAsync().ConfigureAwait(false); }
@@ -251,7 +251,7 @@ public sealed partial class LiveDataService
         try { RooIndustries.Optimizer.OperationFiles.Write(ProcessApplyPath, new ProcessProfileApplyJournal(ProcessBackupPath(generation), generation)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return new(null, "The process apply journal could not be saved before dispatch: " + error.Message);
+            return new(null, "Couldn't save a backup before applying: " + error.Message);
         }
         var result = await RunBackendScriptResultAsync(
             "Apply-ProcessProfile.ps1",
@@ -261,22 +261,22 @@ public sealed partial class LiveDataService
         try { settled = SettleProcessApply(TimeSpan.FromSeconds(15), generation); }
         catch (RooIndustries.Optimizer.OperationStillFinishingException)
         {
-            settled = (null, "The apply is still finishing. Restore will be offered once it's done.");
+            settled = (null, "The change is still finishing. Undo will unlock once it's done.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            settled = (null, "The process apply could not be checked for a restore point: " + error.Message);
+            settled = (null, "Couldn't check whether a backup was saved: " + error.Message);
         }
         if (settled.Recovery is null)
         {
-            if (settled.Error is null && ProcessProfileApplyJournal.Saved(ProcessApplyPath)) settled.Error = "The apply is still finishing. Restore will be offered once it's done.";
+            if (settled.Error is null && ProcessProfileApplyJournal.Saved(ProcessApplyPath)) settled.Error = "The change is still finishing. Undo will unlock once it's done.";
             if (settled.Error is not null) return result with { Error = AppendError(result.Error, settled.Error) };
             if (result.Error is null && ProcessApplyNoChange(result.Value))
             {
                 try { RestoreGeneration(ProcessGenerationPath, previousGeneration); }
                 catch (Exception error)
                 {
-                    return result with { Error = "The no-change process action completed, but its operation generation could not be restored: " + error.Message };
+                    return result with { Error = "Nothing changed, but couldn't reset the backup state: " + error.Message };
                 }
             }
             return result;
@@ -298,9 +298,9 @@ public sealed partial class LiveDataService
         if (operation is null) return new(null, leaseError);
         ProcessProfileRecovery? current;
         try { current = ReadProcessRecovery(discardInvalid: false); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new(null, "The process recovery could not be read: " + error.Message); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new(null, "Couldn't read the saved backup: " + error.Message); }
         if (!recovery.Valid() || current != recovery)
-            return new(null, "The selected process recovery is no longer current.");
+            return new(null, "That backup is no longer current. Refresh and try again.");
         if (!TryWriteGeneration(ProcessGenerationPath, recovery.Generation!, "process profile", out var generationError))
             return new(null, generationError);
         var result = await RunBackendScriptResultAsync(
@@ -318,7 +318,7 @@ public sealed partial class LiveDataService
             {
                 return result with
                 {
-                    Error = "The process restore completed, but its saved recovery reference could not be cleared: " + error.Message,
+                    Error = "Undo finished, but couldn't clear the old backup record: " + error.Message,
                     RecoveryPath = recovery.Path,
                     RecoveryGeneration = recovery.Generation,
                 };
@@ -340,7 +340,7 @@ public sealed partial class LiveDataService
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
-            return (result with { Error = "The review could not be saved: " + error.Message }, null);
+            return (result with { Error = "Couldn't save the review: " + error.Message }, null);
         }
     }
 
@@ -482,7 +482,7 @@ public sealed partial class LiveDataService
             try { RestoreGeneration(NvidiaGenerationPath, previousGeneration); }
             catch (Exception error)
             {
-                return result with { Error = AppendError(result.Error, "The no-import NVIDIA action completed, but its operation generation could not be restored: " + error.Message) };
+                return result with { Error = AppendError(result.Error, "No profile was imported, but couldn't reset the backup state: " + error.Message) };
             }
         }
         if (recovery is not null)
@@ -493,7 +493,7 @@ public sealed partial class LiveDataService
             {
                 return result with
                 {
-                    Error = AppendError(result.Error, "The NVIDIA rollback export exists, but its recovery reference could not be saved: " + error.Message),
+                    Error = AppendError(result.Error, "The NVIDIA backup was saved, but couldn't record it for Undo: " + error.Message),
                     RecoveryPath = recovery.RollbackManifestPath,
                     RecoveryGeneration = recovery.Generation,
                 };
@@ -547,7 +547,7 @@ public sealed partial class LiveDataService
         using var operation = TryOperationLease(NvidiaOperationPath, "NVIDIA profile", out var leaseError);
         if (operation is null) return new(null, leaseError);
         if (await CurrentNvidiaProfileIdAsync(recovery).ConfigureAwait(false) is not { } profileId)
-            return new(null, "The selected NVIDIA recovery is no longer current.");
+            return new(null, "That NVIDIA backup is no longer current. Refresh and try again.");
         if (await LanguageCheck.FailureAsync().ConfigureAwait(false) is { } late) return new(null, late);
         if (!TryWriteGeneration(NvidiaGenerationPath, recovery.Generation!, "NVIDIA profile", out var generationError))
             return new(null, generationError);
@@ -573,7 +573,7 @@ public sealed partial class LiveDataService
             {
                 return result with
                 {
-                    Error = "The NVIDIA restore completed, but its saved recovery reference could not be cleared: " + error.Message,
+                    Error = "Undo finished, but couldn't clear the old NVIDIA backup record: " + error.Message,
                     RecoveryPath = recovery.RollbackManifestPath,
                     RecoveryGeneration = recovery.Generation,
                 };
@@ -674,7 +674,7 @@ public sealed partial class LiveDataService
             inputs = prepared.Value;
             if (inputs is null)
             {
-                return new(null, prepared.Error ?? "The reviewed cleanup inputs are unavailable.");
+                return new(null, prepared.Error ?? "The reviewed cleanup files aren't available anymore. Build the list again.");
             }
 
             var cleanupTargets = ReadCleanupTargets(inputs.CleanupManifestPath);
@@ -937,7 +937,7 @@ public sealed partial class LiveDataService
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            operationError = "The " + kind + " operation generation could not be recorded before dispatch: " + error.Message;
+            operationError = "The " + kind + " backup record couldn't be prepared before starting: " + error.Message;
             return false;
         }
     }
@@ -1027,10 +1027,10 @@ public sealed partial class LiveDataService
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return (null, null); }
         catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException)
         {
-            return SetProcessApplyAside("The process apply journal is invalid: " + error.Message);
+            return SetProcessApplyAside("The saved change record is damaged: " + error.Message);
         }
         if (!Guid.TryParseExact(journal.Generation, "N", out _) || !PathsEqual(journal.Path, ProcessBackupPath(journal.Generation)))
-            return SetProcessApplyAside("The process apply journal names a backup outside its folder.");
+            return SetProcessApplyAside("The saved backup points outside the app folder and can't be used.");
         if (!File.Exists(journal.Path))
         {
             var folder = Path.GetDirectoryName(journal.Path)!;
@@ -1041,16 +1041,16 @@ public sealed partial class LiveDataService
                 return (null, null);
             }
             if (!RooIndustries.Optimizer.OperationFiles.Recover(journal.Path, TimeSpan.Zero, bytes => ProcessProfileRecovery.CompleteBackup(journal.Path, journal.Generation, bytes)))
-                return (null, "The process backup does not match its recovery reference.");
+                return (null, "The saved backup doesn't match its record.");
         }
         ProcessProfileRecovery recovery;
         try { recovery = ProcessProfileRecovery.FromBackup(journal.Path, journal.Generation); }
-        catch (JsonException error) { return SetProcessApplyAside("The process backup contains invalid JSON: " + error.Message); }
+        catch (JsonException error) { return SetProcessApplyAside("The saved backup file is damaged: " + error.Message); }
         if (recovery.ValidationError() is { } invalid) return SetProcessApplyAside(invalid);
         (ProcessProfileRecovery, string) Unsaved(Exception error)
         {
             VolatileProcessRecovery[_recoveryKey] = recovery;
-            return (recovery, "The process backup exists, but its recovery reference could not be saved: " + error.Message);
+            return (recovery, "The backup was saved, but couldn't record it for Undo: " + error.Message);
         }
         if (ProcessProfileRecovery.Saved(ProcessRecoveryPath))
         {

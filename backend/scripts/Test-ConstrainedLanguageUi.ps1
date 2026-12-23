@@ -1096,9 +1096,9 @@ try {
                 $simple=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'SimpleModeToggle'))
                 if(-not $simple){return $false}
                 $toggle=$simple.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off -and (Select-Page 'Clean up')
-            } {'Simple mode did not turn off. || shown: '+((Get-Texts) -join ' | ')}
+                if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
+                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On -and (Select-Page 'Clean up')
+            } {'Advanced options did not turn on. || shown: '+((Get-Texts) -join ' | ')}
             $ready={
                 $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
                 $button -and $button.Current.IsEnabled
@@ -1119,13 +1119,13 @@ try {
             } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
             Switch-Constrained 'Clean up' $ready
             $before=Get-Tree $run
-            $states=@('Restore failed.','Couldn''t confirm the restore.')
+            $states=@('Undo failed.','Couldn''t confirm undo.')
             $script:clicked=$false
             $script:shown=@()
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
+                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Undo complete*'}).Count
             } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             if($waited){
                 Close-App
@@ -1141,7 +1141,7 @@ try {
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and $script:shown -ccontains 'Restore complete: 1 item put back.'
+                $script:clicked -and $script:shown -ccontains 'Undo complete: 1 item put back.'
             } {'The refused restore did not finish in Full Language. Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             Close-App
             if([IO.File]::ReadAllText($target) -cne 'restored'){throw 'The removed file was not put back'}

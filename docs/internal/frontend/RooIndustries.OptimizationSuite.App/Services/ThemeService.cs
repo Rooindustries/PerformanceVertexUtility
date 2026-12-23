@@ -16,7 +16,7 @@ public sealed class ThemeService
     private const string ProbeBrushKey = "RooIndustriesCanvasBrush";
 
     public static readonly ThemeOption RooIndustriesBlue = new("roo-industries-blue", "Blue", "ms-appx:///Resources/Theme.RooIndustriesBlue.xaml");
-    public static readonly ThemeOption BlackoutGold = new("black-gold", "Blackout Gold", "ms-appx:///Resources/Theme.BlackoutGold.xaml");
+    public static readonly ThemeOption BlackoutGold = new("black-gold", "Gold", "ms-appx:///Resources/Theme.BlackoutGold.xaml");
 
     private readonly SettingsStore _settings;
 

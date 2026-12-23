@@ -737,7 +737,7 @@ function Read-ShippedLog($Cursor){
  $old=Read-ShippedLogText ($Cursor.path+'.old')
  if($Cursor.length -and -not$old.StartsWith($Cursor.prefix,[StringComparison]::Ordinal)){throw 'App-log history rotated more than once; keep evidence and rerun in a fresh window.'};return $old.Substring($Cursor.length)+$text
 }
-function Test-ShippedRequestTimeout([string]$Text,[double]$Seconds){return $Text -ceq "Couldn't check for updates. The request timed out." -and $Seconds -ge 18 -and $Seconds -le 30}
+function Test-ShippedRequestTimeout([string]$Text,[double]$Seconds){return $Text -ceq "Couldn't check for updates because the connection timed out. Check your internet and try again." -and $Seconds -ge 18 -and $Seconds -le 30}
 function Test-ShippedGovernorReplacement($Before,$After){return $Before -and $After -and $After.pid -ne $Before.pid -and $After.creationTimeUtc -ne $Before.creationTimeUtc}
 function Get-ShippedFinalStatus([string]$Status,$CleanupErrors){if(@($CleanupErrors).Count){return 'fail'};return $Status}
 function Remove-ShippedHostsLine([string]$Path,[string]$Line,[string]$Marker){Remove-HarnessHostsLine $Path $Line $Marker}

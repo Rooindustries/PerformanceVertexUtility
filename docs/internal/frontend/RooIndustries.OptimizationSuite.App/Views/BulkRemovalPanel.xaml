@@ -1,5 +1,5 @@
 <UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:views="using:RooIndustries.OptimizationSuite.Views" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="RooIndustries.OptimizationSuite.Views.BulkRemovalPanel" xmlns:models="using:RooIndustries.OptimizationSuite.Models" xmlns:vm="using:RooIndustries.OptimizationSuite.ViewModels">
-    <Grid RowSpacing="12" Padding="0,12,0,0">
+    <Grid RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -21,15 +21,21 @@
             <HyperlinkButton Content="Show all apps" Command="{x:Bind ViewModel.ClearGroupFilterCommand}" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalClearGroup"/>
         </StackPanel>
         </StackPanel>
-        <Grid Grid.Row="1" ColumnSpacing="14">
+        <Grid Grid.Row="1" ColumnSpacing="24">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="1.2*" />
             </Grid.ColumnDefinitions>
-            <Border Style="{StaticResource CardBorderStyle}" Padding="8" Background="{StaticResource RooIndustriesSurfaceCardBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}">
+            <Border Style="{StaticResource PanelBorderStyle}">
                 <Grid>
-                    <TextBlock Text="No apps match this search." TextWrapping="Wrap" Margin="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.NoMatches, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalEmpty" />
+                    <TextBlock Text="No apps match this search." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.NoMatches, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalEmpty" />
                     <ListView x:Name="ApplicationList" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Multiple" SelectionChanged="SelectionChanged" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApps" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+                                <Setter Property="Padding" Value="16,0,4,0" />
+                                <Setter Property="Margin" Value="-10,0,-4,0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:InstalledApp">
                                 <StackPanel Spacing="3" Padding="0,8">
@@ -41,10 +47,10 @@
                     </ListView>
                 </Grid>
             </Border>
-            <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Background="{StaticResource RooIndustriesSurfaceCardBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}">
-                <ScrollViewer VerticalScrollBarVisibility="Visible" AutomationProperties.AutomationId="RemovalReviewScroller">
+            <Border Grid.Column="1" Style="{StaticResource PanelBorderStyle}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="RemovalReviewScroller">
                     <StackPanel Spacing="12">
-                        <TextBlock Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="RemovalSelection" />
+                        <TextBlock Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" Style="{StaticResource SectionHeaderTextBlockStyle}" AutomationProperties.AutomationId="RemovalSelection" />
                         <ItemsControl ItemsSource="{x:Bind ViewModel.ReviewRows}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:RemovalRow">
@@ -66,7 +72,7 @@
                                 <ComboBox ItemsSource="{x:Bind ViewModel.RemovedApps}" SelectedItem="{x:Bind ViewModel.SelectedRemovedApp, Mode=TwoWay}" PlaceholderText="Pick a removed app" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="RemovedAppPicker" />
                                 <CheckBox Content="All removed apps" IsChecked="{x:Bind ViewModel.ScanAllApps, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="RemovedAppsScanAll" />
                                 <Button Content="Find leftovers" Command="{x:Bind ViewModel.ScanFilesCommand}" IsEnabled="{x:Bind ViewModel.CanScanFiles, Mode=OneWay}" AutomationProperties.AutomationId="RemovedAppScan" />
-                                <Button Content="Stop" Command="{x:Bind ViewModel.CancelScanCommand}" Visibility="{x:Bind ViewModel.CanCancelScan, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="CleanupScanCancel" />
+                                <Button Content="Stop scan" Command="{x:Bind ViewModel.CancelScanCommand}" Visibility="{x:Bind ViewModel.CanCancelScan, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="CleanupScanCancel" />
                                 <ItemsControl ItemsSource="{x:Bind ViewModel.Leftovers}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:LeftoverChoice">
@@ -79,8 +85,7 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock Text="Restore brings back each registry key with its values and permissions. Its audit settings and last-changed time aren't saved, and a key Windows clears at restart comes back as a normal key." FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.HasSelectedKeys, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RegistryRestoreNote" />
-                                <Button Content="Preview cleanup" Command="{x:Bind ViewModel.PreviewFilesCommand}" IsEnabled="{x:Bind ViewModel.CanPreviewFiles, Mode=OneWay}" AutomationProperties.AutomationId="RemovedFilesPreview" />
+                                <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewFilesCommand}" IsEnabled="{x:Bind ViewModel.CanPreviewFiles, Mode=OneWay}" AutomationProperties.AutomationId="RemovedFilesPreview" />
                                 <TextBlock Text="{x:Bind ViewModel.FileStatus, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" AutomationProperties.AutomationId="RemovedFilesStatus" />
                                 <TextBlock Text="{x:Bind ViewModel.FileSummary, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 <Button Content="{x:Bind ViewModel.CleanupApplyLabel, Mode=OneWay}" Command="{x:Bind ViewModel.ApplyFilesCommand}" IsEnabled="{x:Bind ViewModel.CanApplyFiles, Mode=OneWay}" AutomationProperties.AutomationId="RemovedFilesApply" />
@@ -89,24 +94,27 @@
                         </Expander>
                         <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.HasCleanupHistory, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                             <ComboBox Header="Cleanup history" ItemsSource="{x:Bind ViewModel.CleanupHistory}" SelectedItem="{x:Bind ViewModel.SelectedCleanupHistory, Mode=TwoWay}" HorizontalAlignment="Stretch" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="CleanupHistory" />
-                            <Button Content="Restore this cleanup" Command="{x:Bind ViewModel.RestoreFilesCommand}" IsEnabled="{x:Bind ViewModel.CanRestoreFiles, Mode=OneWay}" AutomationProperties.AutomationId="RemovedFilesRestore" />
-                            <TextBlock Text="Restore puts back what this cleanup deleted. It doesn't reinstall the app or replace anything that changed since." FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                            <TextBlock Text="Undo brings back each registry key with its values and permissions. Its audit settings and last-changed time aren't saved, and a key Windows clears at restart comes back as a normal key." FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.UndoesKeys, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RegistryRestoreNote" />
+                            <Button Content="Undo cleanup" Command="{x:Bind ViewModel.RestoreFilesCommand}" IsEnabled="{x:Bind ViewModel.CanRestoreFiles, Mode=OneWay}" AutomationProperties.AutomationId="RemovedFilesRestore" />
+                            <TextBlock Text="Undo puts back deleted leftovers. Removed apps must be installed again." FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         </StackPanel>
-                        <Button Content="Restore earlier cleanup" Command="{x:Bind ViewModel.RestoreLegacyFilesCommand}" IsEnabled="{x:Bind ViewModel.CanRestoreLegacyFiles, Mode=OneWay}" Visibility="{x:Bind ViewModel.FileRestoreAvailable, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="LegacyFilesRestore" />
+                        <Button Content="Undo earlier cleanup" Command="{x:Bind ViewModel.RestoreLegacyFilesCommand}" IsEnabled="{x:Bind ViewModel.CanRestoreLegacyFiles, Mode=OneWay}" Visibility="{x:Bind ViewModel.FileRestoreAvailable, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="LegacyFilesRestore" />
                     </StackPanel>
                 </ScrollViewer>
             </Border>
         </Grid>
-        <StackPanel Grid.Row="2" Spacing="8">
+        <Border Grid.Row="2" Style="{StaticResource StickyBarBorderStyle}" Padding="0,12,0,0">
+        <StackPanel Spacing="8">
             <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="RemovalStatus" />
-            <TextBlock Text="{x:Bind ViewModel.Detail, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
+            <TextBlock Text="{x:Bind ViewModel.Detail, Mode=OneWay}" Visibility="{x:Bind ViewModel.Detail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
             <views:AdaptivePanel MinColumnWidth="220" MaxColumns="4" Compact="True">
-                <Button Content="Preview removal" Command="{x:Bind ViewModel.PreviewCommand}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" AutomationProperties.AutomationId="RemovalPreview" />
+                <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" AutomationProperties.AutomationId="RemovalPreview" />
                 <Button Content="{x:Bind ViewModel.ApplyLabel, Mode=OneWay}" Click="Apply_Click" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApply" Style="{StaticResource AccentButtonStyle}" />
-                <Button Content="Stop" Command="{x:Bind ViewModel.CancelCommand}" Visibility="{x:Bind ViewModel.CanCancel, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalCancel" />
+                <Button Content="Stop removal" Command="{x:Bind ViewModel.CancelCommand}" Visibility="{x:Bind ViewModel.CanCancel, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalCancel" />
                 <Button Content="Check again" Command="{x:Bind ViewModel.ReconcileCommand}" Visibility="{x:Bind ViewModel.CanReconcile, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalReconcile" />
                 <Button Content="Start over" Command="{x:Bind ViewModel.StartOverCommand}" Visibility="{x:Bind ViewModel.CanStartOver, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalStartOver" />
             </views:AdaptivePanel>
         </StackPanel>
+        </Border>
     </Grid>
 </UserControl>

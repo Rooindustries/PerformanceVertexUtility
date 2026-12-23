@@ -14,7 +14,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
     [ObservableProperty] private int _backgroundCount;
     [ObservableProperty] private int _launcherCount;
     [ObservableProperty] private int _protectedCount;
-    [ObservableProperty] private string _loadSummary = "Reading background load...";
+    [ObservableProperty] private string _loadSummary = "Checking background apps...";
 
     public ObservableCollection<BackgroundRow> BackgroundRows { get; } = new();
 
@@ -23,7 +23,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
         var read = await App.Live.GetProcessClassificationResultAsync(fresh: Fresh, allowStale: !Fresh);
         if (read.Stale) RevalidateAfterLoad();
         var classification = read.Value;
-        if (classification?.Processes is null) throw new InvalidOperationException(read.Error ?? "The background process list is unavailable.");
+        if (classification?.Processes is null) throw new InvalidOperationException(read.Error ?? "Couldn't list background apps. Select Try again.");
         var processes = classification.Processes;
 
         var background = processes
@@ -36,8 +36,8 @@ public partial class StartupServicesViewModel : PageViewModelBase
         LauncherCount = background.Count(p => p.Category is "launcher" or "vendorUtility");
         ProtectedCount = processes.Count(p => p.Protected || p.Protection == "protected");
         LoadSummary = background.Count == 0
-            ? "No background processes reported."
-            : background.Count + " background processes are running.";
+            ? "No background apps running."
+            : "";
 
         BackgroundRows.SyncWith(background.OrderByDescending(p => p.WorkingSetBytes).Take(8).Select(p => new BackgroundRow(
             string.IsNullOrWhiteSpace(p.DisplayName) ? Naming.FriendlyName(p.Name) : p.DisplayName!,
@@ -51,4 +51,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
 
 }
 
-public sealed record BackgroundRow(string Name, string Role, string Ram, string StateText, string State);
+public sealed record BackgroundRow(string Name, string Role, string Ram, string StateText, string State)
+{
+    public override string ToString() => Name;
+}

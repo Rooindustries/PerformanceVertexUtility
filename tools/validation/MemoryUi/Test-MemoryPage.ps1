@@ -172,7 +172,7 @@ try{
  $retry=WaitFor {$b=ById 'MemoryRetry';if(Visible $b){$b}} 120
  Check ($null -ne $retry) 'when both memory reads fail the Memory page shows its error panel with Retry'
  $panel=ById 'MemoryError';$errorText=if($panel){$panel.Current.Name}else{''}
- Check ($errorText -ceq 'Click Retry. If it keeps failing, use Report a bug to send us the details.') 'the error panel says what to do in plain words' $errorText
+ Check ($errorText -ceq 'Select Try again. If it keeps failing, send a report in Report a bug.') 'the error panel says what to do in plain words' $errorText
  Check (-not (@($rawParts|Where-Object {(@(Shown) -join ' | ').Contains($_)}).Count)) 'the raw backend error stays in the app log, off the screen' $errorText
  Check (HasText "Couldn't check your memory") 'the error panel title is plain'
  Scan 'when both reads fail'
@@ -198,13 +198,13 @@ try{
  Check ([bool]$full) 'after the reads work again the full page loads'
  Start-Sleep 2
  Check (@(Shown|Where-Object {$_ -cmatch '^\d+% of your RAM in use$'}).Count -eq 1) 'the headline says how much RAM is in use in plain words'
- foreach($text in @("See what's using your RAM and how to free it up for games.",'Apps using the most RAM','Tools to check your PC')){Check (HasText $text) ('the page shows "'+$text+'"')}
+ foreach($text in @('Memory usage','Apps using the most RAM','Tools to check your PC')){Check (HasText $text) ('the page shows "'+$text+'"')}
  $rawNamed=@($named.processes|Where-Object {$_.fileDescription -and $_.fileDescription -ne [IO.Path]::GetFileNameWithoutExtension([string]$_.name)}|ForEach-Object {[IO.Path]::GetFileNameWithoutExtension([string]$_.name)})
  $shownApps=@($script:window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'MemoryAppName'))|ForEach-Object {$_.Current.Name})
  Check ($shownApps.Count -gt 0 -and -not @($shownApps|Where-Object {$rawNamed -contains $_}).Count) 'the app list shows the name Windows has for each app, not its raw program name' ($shownApps -join ', ')
  Check ((ScrollTo 0) -eq 0) 'the Memory page scrolls to its top';Shot 'memory-loaded-top'
  Check ((ScrollTo 100) -ge 99) 'the Memory page scrolls to its bottom';Shot 'memory-loaded-bottom'
- Check ($toolTitles.Count -and -not @($toolTitles|Where-Object {-not (HasText ('Go to Tools for '+$_))}).Count) ('every tool has a "Go to Tools" button that names its tool ('+($toolTitles -join ', ')+')')
+ Check ($toolTitles.Count -and -not @($toolTitles|Where-Object {-not (HasText ('Open in Tools for '+$_))}).Count) ('every tool has a "Open in Tools" button that names its tool ('+($toolTitles -join ', ')+')')
  $guides=@(Expanders)
  Check ($guides.Count -eq $guideTitles.Count) ('every memory guide can be opened ('+$guides.Count+' of '+$guideTitles.Count+')')
  foreach($guide in $guides){SetExpanded $guide $true}

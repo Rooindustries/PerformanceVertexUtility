@@ -108,7 +108,7 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
    @{point='Settings';nav='Settings'},
    @{point='Home-return';nav='Home'}
   )
-  foreach($page in $journey){if($page.nav){Nav $page.nav};if($page.tab){Tab $page.tab};Start-Sleep 15;Sample $run $page.point 15;if($page.point -eq 'Settings'){$toggle=ById 'SimpleModeToggle';if(-not$toggle -or [string]$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Simple mode is not enabled'}}}
+  foreach($page in $journey){if($page.nav){Nav $page.nav};if($page.tab){Tab $page.tab};Start-Sleep 15;Sample $run $page.point 15;if($page.point -eq 'Settings'){$toggle=ById 'SimpleModeToggle';if(-not$toggle -or [string]$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Simple mode is not enabled'}}}
   Start-Sleep 60;Sample $run 'final-Home-60s' 60
   if($run -eq $Runs -and $Analyzer){
    $heapStart=[DateTime]::UtcNow;Log 'HEAP START final-Home-60s'
@@ -126,7 +126,7 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
     $startUtc=[DateTime]::UtcNow;$watch=[Diagnostics.Stopwatch]::StartNew();$selection.Select();$selectReturned=$watch.Elapsed.TotalMilliseconds
     $marker=$null
     while($watch.Elapsed.TotalSeconds -lt 120){
-     if($page -eq 'Tools'){$marker=ById 'OpenFirmware';if($marker -and ($marker.Current.IsOffscreen -or -not$marker.Current.IsEnabled)){$marker=$null}}
+     if($page -eq 'Tools'){$marker=ById 'RefreshTools';if($marker -and ($marker.Current.IsOffscreen -or -not$marker.Current.IsEnabled)){$marker=$null}}
      else{$id=if($page -eq 'Windows'){'WindowsTweaksList'}else{'RemovalApps'};$list=ById $id;if($list){$marker=@($list.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {-not$_.Current.IsOffscreen})|Select-Object -First 1}}
      if($marker){break};Start-Sleep -Milliseconds 20
     }

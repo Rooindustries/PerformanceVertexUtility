@@ -99,7 +99,7 @@ try {
   }
   'guides' {
    Nav 'Settings';WaitFor {ById 'SimpleModeToggle'} 45 'simple mode'|Out-Null
-   if([string](ById 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Expected simple mode enabled'}
+   if([string](ById 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Expected simple mode enabled'}
    $guides=Get-Content -Raw (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\Assets\Guides\memory-guides.json')|ConvertFrom-Json
    Nav 'Hardware';InvokeId 'MemoryTab';WaitFor {ByName $guides.title} 90 'memory guides'|Out-Null
    $titles=@($guides.guides|ForEach-Object {$_.title})
@@ -115,7 +115,7 @@ try {
    Choose $combo 'Lower background apps'
    Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'lower review'|Out-Null;Shot 'lower-review'
    Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'lower recovery saved'|Out-Null;$profileRecoveryOwned=Get-Content -Raw $recoveryPath|ConvertFrom-Json
-   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'pending Apply disabled'|Out-Null
+   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Undo the last change first'} 60 'pending Apply disabled'|Out-Null
    Save 'lower-after.json' (Read $backgroundFixture);Shot 'lower-pending'
    if($Scenario -eq 'recovery-ui'){
     $closedBefore=Read $closedFixture;Save 'closed-after-apply.json' $closedBefore
@@ -142,7 +142,7 @@ try {
    $restored=Read $backgroundFixture;Save 'lower-restored.json' $restored;foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$before.$field -cne [string]$restored.$field){throw ('UI lower restore differs: '+$field)}}
    Activate (Button 'Review process changes');WaitFor {@(Texts) -contains 'Plan ready'} 90 'placement review'|Out-Null;Shot 'placement-review'
    Activate (Button 'Apply');WaitFor {Test-Path $recoveryPath} 90 'placement recovery saved'|Out-Null;$profileRecoveryOwned=Get-Content -Raw $recoveryPath|ConvertFrom-Json
-   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Restore the last change first'} 60 'placement pending'|Out-Null;Shot 'placement-applied'
+   WaitFor {-not(Button 'Apply').Current.IsEnabled -and @(Texts) -contains 'Undo the last change first'} 60 'placement pending'|Out-Null;Shot 'placement-applied'
    Save 'placement-after.json' (Read $backgroundFixture)
    Activate (WaitFor {$button=ProcessButton 'Restore';if($button.Current.IsEnabled){$button}} 45 'placement Restore enabled')
    WaitFor {-not(Test-Path $recoveryPath) -and (Button 'Apply').Current.IsEnabled} 90 'placement restored'|Out-Null

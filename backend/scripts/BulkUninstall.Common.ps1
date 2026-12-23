@@ -318,7 +318,7 @@ function Invoke-RooIndustriesBulkEntry {
         if(Test-Path -LiteralPath $claimPath) {
             $claim=(Read-RooIndustriesOperationJson $claimPath).data
             if([string](Get-RooIndustriesUninstallPropertyValue $claim 'kind' '') -eq 'cleanup-apply') {
-                if(Test-RooIndustriesBulkClaimLive $claim){throw 'An earlier removal of this app from Leftover cleanup is still running or can''t be checked. Let it finish, then try again.'}
+                if(Test-RooIndustriesBulkClaimLive $claim){throw 'An earlier removal of this app from Leftovers is still running or can''t be checked. Let it finish, then try again.'}
                 Remove-Item -LiteralPath $claimPath -Force
             } elseif(-not (Test-RooIndustriesBulkClaimOwner $claim $Entry $Journal.plan $JournalPath)){throw 'Another queue has an unresolved removal claim for this app. Reconcile that queue before starting a new one.'}
         }

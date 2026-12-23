@@ -408,7 +408,7 @@ function HangingNetwork{
   if($page -eq 'Settings' -and (StatusText) -ne 'Checking for updates...'){throw 'Hanging check ended before Settings rendered.'}
   Shot ('hanging-'+$page.ToLowerInvariant())
  }
- $status=WaitStatus "Couldn't check for updates. The request timed out." ([Math]::Max(1,30-[int]$clock.Elapsed.TotalSeconds))
+ $status=WaitStatus "Couldn't check for updates because the connection timed out. Check your internet and try again." ([Math]::Max(1,30-[int]$clock.Elapsed.TotalSeconds))
  $clock.Stop();Shot 'hanging-timeout'
  Check 'navigation renders during a hanging network check' $pages ($pages.Count -eq 3) 'hanging-settings.png'
  Check 'hanging check reports timeout within 30 seconds' @{text=$status;seconds=$clock.Elapsed.TotalSeconds;alive=(-not$script:app.HasExited)} (Test-ShippedRequestTimeout $status $clock.Elapsed.TotalSeconds) 'hanging-timeout.png'

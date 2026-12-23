@@ -117,7 +117,7 @@ def summarize(root, compare=None):
             if item['pid'] != identity[0] or item['nonce'] != invocation or item['navigationOperation'] != 'SelectionItemPattern.Select' or item['milliseconds'] < item['selectionReturnedMilliseconds']:
                 raise ValueError('Reopen identity or clock differs')
             if item['page'] == 'Tools':
-                if item['markerId'] != 'OpenFirmware' or item['markerType'] != 'ControlType.Button':
+                if item['markerId'] != 'RefreshTools' or item['markerType'] != 'ControlType.Button':
                     raise ValueError('Tools content marker differs')
             elif item['markerType'] != 'ControlType.ListItem':
                 raise ValueError('List content marker differs')

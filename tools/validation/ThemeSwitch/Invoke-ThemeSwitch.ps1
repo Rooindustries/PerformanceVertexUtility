@@ -29,7 +29,7 @@ $accents=[int[][]]@(@(0xD4AF37,0xF5C542,0xFFE9A0,0xB88708,0xDFBA5C),@(0x22D3EE,0
 $pages='Home','Windows','Games','Clean up','Hardware/GraphicsTab','Hardware/MemoryTab','Hardware/BiosTab','Tools','Undo','Report a bug','Settings'
 $accentKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
 $accentValues=@{'black-gold'='#FFD4AF37','#FFD4AF37','#FFD4AF37','#FFF5C542','#FFB88708','#FF8F6906','#FF664B04';'roo-industries-blue'='#FF22D3EE','#FF22D3EE','#FF22D3EE','#FF67E8F9','#FF0284C7','#FF0369A1','#FF075985'}
-$themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Blackout Gold';short='gold'})
+$themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Gold';short='gold'})
 $keysFile=Join-Path $evidence 'theme-keys.tsv';$script:keysSeen=0
 $script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$settingsBytes=$null;$settingsTouched=$false;$pickId=$null;$failureRecord=$null
 $switches=[Collections.Generic.List[object]]::new();$operations=$null;$operationsBefore=$null;$pointerBytes=$null;$fixturePath=$null;$applied=$null;$review=$null;$video=$null;$opsReport=$null
