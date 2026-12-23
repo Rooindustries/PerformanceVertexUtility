@@ -148,8 +148,8 @@ static class EditionLimitedChecks
             await model.ReviewCommand.ExecuteAsync(null); Lines(model, before, "Off (0)", "apply on " + edition);
             model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             row = model.Rows.Single(item => item.Id == tips.Id);
-            check(Present(0) && fixture.Windows.Read(tipsAddress).Value is null && row is { Current: "On for this user", ToggleOn: true, HasPendingChange: false, StateLabel: "On" } && row.AppliedChoice?.Id == personal.Id,
-                row.Name + " turns this user's Settings switches off and reads On for this user: " + edition);
+            check(Present(0) && fixture.Windows.Read(tipsAddress).Value is null && row is { Current: "Off for this user", ToggleOn: true, HasPendingChange: false, StateLabel: "On" } && row.AppliedChoice?.Id == personal.Id,
+                row.Name + " turns this user's Settings switches off and reads Off for this user: " + edition);
             row.ToggleOn = false;
             check(row.Selected.Id == homeReset && row.StateLabel == "Will turn off", row.Name + " queues Use Windows default when switched off: " + edition);
             await model.ReviewCommand.ExecuteAsync(null); ResetLines(model, "switch-off on " + edition);
@@ -192,8 +192,8 @@ static class EditionLimitedChecks
             SeedSwitches(folder, 0);
             var model = await Load(fixture); model.ShowAdvanced = true;
             var row = model.Rows.Single(item => item.Id == tips.Id);
-            check(row is { Current: "On for this user", ToggleOn: true, IsApplied: true } && row.AppliedChoice?.Id == personal.Id,
-                row.Name + " reads On for this user when this user already turned tips off in Settings: " + edition);
+            check(row is { Current: "Off for this user", ToggleOn: true, IsApplied: true } && row.AppliedChoice?.Id == personal.Id,
+                row.Name + " reads Off for this user when this user already turned tips off in Settings: " + edition);
             row.ToggleOn = false;
             check(row.Selected.Id == homeReset && row.StateLabel == "Will turn off", row.Name + " queues Use Windows default when tips were turned off outside the app: " + edition);
             await model.ReviewCommand.ExecuteAsync(null); ResetLines(model, "switch-off after Settings on " + edition);

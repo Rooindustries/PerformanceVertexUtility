@@ -40,7 +40,7 @@ A limit can instead name the Windows setting that does the same job where the po
 is ignored, with its own values and editions (`equivalentChoice.changes` and
 `equivalentChoice.editions`). The policy and that choice must split every edition
 between them. On Home, Pro, Windows 10 S and Windows 11 SE, **Windows tips** offers
-**On for this user**: it turns off this user's own **Get tips and suggestions when
+**Off for this user**: it turns off this user's own **Get tips and suggestions when
 using Windows** switch by setting `SubscribedContent-338389Enabled` and
 `SoftLandingEnabled` under `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager`
 to 0. The review lists each of the two values for this user, and Undo restores each

@@ -116,6 +116,12 @@ if (args is ["--offer-snapshot", var recordRepo, var recordPath])
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }
+if (args is ["--sections", var sectionsRepo])
+{
+    try { await SectionChecks.Run(root, Path.GetFullPath(sectionsRepo), Check); Console.WriteLine($"Completed {count} Windows settings UI checks."); }
+    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    return;
+}
 if (args is ["--freshness"])
 {
     try { await FreshnessChecks.Run(root, Check); Console.WriteLine($"Completed {count} Windows settings UI checks."); }
