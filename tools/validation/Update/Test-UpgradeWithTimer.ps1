@@ -1,11 +1,12 @@
 param([Parameter(Mandatory=$true)][string]$OldInstaller,[Parameter(Mandatory=$true)][string]$NewInstaller,[Parameter(Mandatory=$true)][string]$OutDir)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Harness.Common.ps1')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 Assert-RooIndustriesDisposableMachine
 $app=Join-Path $env:ProgramFiles 'Roo Industries\Optimization Suite'
 $gui=Join-Path $app 'app\RooIndustries.OptimizationSuite.App.exe'
 $hostExe=Join-Path $app 'backend\bin\optimizer\Optimizer.Host.exe'
-if(Test-Path -LiteralPath $app){throw 'The app is already installed; this check needs a machine without it.'}
+if(Test-HarnessPath $app){throw 'The app is already installed; this check needs a machine without it.'}
 $null=New-Item -ItemType Directory -Path $OutDir -Force
 $failed=0
 function Check([bool]$Passed,[string]$Name){if(-not $Passed){$script:failed++};Write-Output ($(if($Passed){'PASS '}else{'FAIL '})+$Name)}
@@ -22,11 +23,11 @@ function Invoke-Helper([string]$Action,[hashtable]$Fields){
 function Set-Timer($Selections){
     $preview=Join-Path $OutDir ([Guid]::NewGuid().ToString('N')+'.json')
     Invoke-Helper 'tweak-preview' @{profileId='upgrade-timer-check';selections=@($Selections);outputPath=$preview}
-    Invoke-Helper 'tweak-apply' @{previewPath=$preview;reviewHash=(Get-FileHash -LiteralPath $preview).Hash}
+    Invoke-Helper 'tweak-apply' @{previewPath=$preview;reviewHash=(Get-HarnessFileSha256 $preview)}
 }
 function Get-Timer{@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {$_.ExecutablePath -ieq $hostExe -and $_.CommandLine -match '--timer-worker'})}
 if((Invoke-Setup $OldInstaller '' 'old.log') -ne 0){throw 'The old version could not be installed.'}
-$oldVersion=(Get-Item -LiteralPath $gui).VersionInfo.ProductVersion
+$oldVersion=(Get-HarnessItem $gui).VersionInfo.ProductVersion
 try {
     Set-Timer @{settingId='windows.14ff050f1e4e53b5';optionId='choice-88665aca77848447'}
     $before=@(Get-Timer)
@@ -35,7 +36,7 @@ try {
     $ended.WaitForExit()
     $code=Invoke-Setup $NewInstaller ('/CLOSEAPPLICATIONS /ROORELAUNCH=1 /ROOWAITPID='+$ended.Id) 'new.log'
     Check ($code -eq 0) ('The update installs while the timer runs: exit '+$code)
-    Check ((Get-Item -LiteralPath $gui).VersionInfo.ProductVersion -ne $oldVersion) ('The version changed from '+$oldVersion)
+    Check ((Get-HarnessItem $gui).VersionInfo.ProductVersion -ne $oldVersion) ('The version changed from '+$oldVersion)
     $after=@(Get-Timer)
     Check ($after.Count -eq 1 -and $after[0].ProcessId -ne $before[0].ProcessId) 'The timer runs again after the update'
 } finally {
