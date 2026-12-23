@@ -9,6 +9,7 @@ function Get-FocusId{$A::FocusedElement.Current.AutomationId}
 function Test-Ready{$found=Find 'WindowsTweaksRefresh';$found -and $found.Current.IsEnabled}
 function Set-Search([string]$Text){(Find 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)}
 function Get-Switch([string]$Id){[void](Test-Soon {Find "$Id.select"});Find "$Id.select"}
+function Get-StatusReadCount{@(Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\logs\app.log') -ErrorAction SilentlyContinue|Where-Object {$_ -match '\[timing\] tweak-status '}).Count}
 function Get-ReviewNames{
     $list=@($script:window.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ListItem))|Where-Object {-not $_.Current.IsOffscreen})
     @($list|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '→|WindowsChangeRow'})
@@ -35,16 +36,19 @@ function Test-WindowsReview{
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60);Open-Page 'Home'
         $new=Test-Soon {[int]((Find 'HomePreset').Current.Name -replace '\D') -eq $count-1} 30
         Check "Home counts again on the next visit after a change outside the app ($shown, then $((Find 'HomePreset').Current.Name))" $new
+        $reads=Get-StatusReadCount
+        foreach($visit in 1..3){Open-Page 'Settings';[void](Test-Soon {Find 'UpdateCheckButton'} 5);Open-Page 'Home';[void](Test-Soon {Test-Shown 'HomePreset'} 5)}
+        Start-Sleep -Seconds 8;$again=(Get-StatusReadCount)-$reads
+        Check "Three quick returns to Home start no new read of the settings ($reads before, $again new)" ($reads -gt 0 -and $again -eq 0)
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
         Set-Search 'variable refresh rate';$first=Get-Switch $rate
         $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
         while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($row)}
         Check "A screen reader reads a setting's row by its name ($($row.Current.Name))" ($row.Current.Name -and $row.Current.Name -notlike '*WindowsTweakRow*')
-        [void][NavigationWindow]::SetForegroundWindow($script:handle);$box=$first.Current.BoundingRectangle
-        [void][NavigationWindow]::SetCursorPos([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2)+3);Start-Sleep -Milliseconds 300
-        [void][NavigationWindow]::SetCursorPos([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2))
-        $note=Test-Soon {@($A::RootElement.FindAll($TS::Children,(New-Is $A::ProcessIdProperty $script:process.Id))|Where-Object {$_.FindFirst($TS::Subtree,(New-Is $A::ControlTypeProperty $CT::ToolTip))}).Count} 4
-        Check "A setting's switch shows no developer note" (-not $note)
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find 'WindowsTweaksSearch').SetFocus()
+        $reached=Test-Soon {[Windows.Forms.SendKeys]::SendWait('{TAB}');Start-Sleep -Milliseconds 150;(Get-FocusId) -eq "$rate.select"} 15
+        $note=Test-Soon {$script:window.FindFirst($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ToolTip))} 4
+        Check "A setting's switch shows no developer note when the keyboard reaches it" ($reached -and -not $note)
         $toggle=[Windows.Automation.TogglePattern]::Pattern
         $first.GetCurrentPattern($toggle).Toggle();[void](Test-Soon {(Find 'WindowsTweaksClear').Current.IsEnabled})
         (Find 'WindowsTweaksClear').SetFocus();[void](Test-Soon {(Get-FocusId) -eq 'WindowsTweaksClear'} 5)

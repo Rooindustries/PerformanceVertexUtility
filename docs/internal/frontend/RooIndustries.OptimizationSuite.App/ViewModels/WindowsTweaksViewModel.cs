@@ -898,7 +898,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var read = change.Before;
         var claims = profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => claim.Target.Id == read.Id).ToArray();
         var claimed = claims.Length > 0;
-        var rows = claimed ? claims.Select(claim => claim.SettingId).Distinct().Select(id => _all.FirstOrDefault(row => row.Id == id)).OfType<WindowsTweakRow>().ToArray()
+        var rows = claimed ? RowsOf(claims.Select(claim => claim.SettingId))
             : _all.Where(row => ControlsFor(row.Definition, read.Address, false).Any()).ToArray();
         if (ControlValues.Equal(read.Value, change.After))
         {
@@ -908,7 +908,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             return;
         }
         var shown = false;
-        foreach (var row in rows)
+        foreach (var row in WithCovered(rows, option => option.Controls ?? [], control => control.Address == read.Address))
         {
             var chosen = claims.Where(claim => claim.SettingId == row.Id).Select(claim => claim.OptionId).ToArray();
             var before = ControlChoice(row, read, read.Value, _restoringChoices ? chosen : [], claimed);

@@ -73,19 +73,27 @@ static class SharedValueChecks
                     {
                         var (fixture, model) = await Open(group, build, "");
                         if (ids.Where((id, index) => !Row(model, id).CanApplyChoice(choices[index])).Any()) continue;
-                        var before = fixture.Engine.Detect().Settings.ToDictionary(status => status.Id, status => status.ConfiguredChoices);
+                        Dictionary<string, string> Choices() => fixture.Engine.Detect().Settings.ToDictionary(status => status.Id, status => string.Join(",", status.ConfiguredChoices));
+                        var before = Choices(); var unmatched = ids.Where((id, index) => !before[id].Split(',').Contains(choices[index])).ToArray();
                         for (var index = 0; index < ids.Length; index++) Pick(model, ids[index], choices[index]);
-                        var expected = ids.Where((id, index) => !before[id].Contains(choices[index])).Select(id => Row(model, id).Name).Order().ToArray();
                         await model.ReviewCommand.ExecuteAsync(null);
                         if (model.Status == "Couldn't review Windows changes") continue;
                         reviewed++;
-                        void Compare(string step) { if (!model.Changes.Select(change => change.Name).Order().SequenceEqual(expected)) wrong.Add(build + " " + string.Join("+", choices) + " " + step + " wants " + string.Join(", ", expected) + ", shows " + Lines(model)); }
-                        Compare("review");
-                        if (expected.Length == 0) continue;
-                        model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); await model.ReviewRestoreCommand.ExecuteAsync(null);
-                        Compare("undo");
+                        void Compare(string step, string lines, IEnumerable<string> changed)
+                        {
+                            var expected = changed.Select(id => Row(model, id).Name).Order(StringComparer.Ordinal).ToArray();
+                            if (!lines.Split(" | ", StringSplitOptions.RemoveEmptyEntries).Select(line => line[..line.LastIndexOf(": ", StringComparison.Ordinal)]).SequenceEqual(expected)) wrong.Add(build + " " + string.Join("+", choices) + " " + step + " changes " + string.Join(", ", expected) + ", shows " + lines);
+                        }
+                        var review = Lines(model);
+                        if (unmatched.Length == 0) { Compare("review", review, []); continue; }
+                        model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                        var several = unmatched.Any(id => catalog.Settings.Single(setting => setting.Id == id).Options.Single(option => option.Id == choices[Array.IndexOf(ids, id)]).Changes.Length > 1);
+                        var applied = Choices(); var changed = group.Where(id => before[id] != applied[id] && (ids.Contains(id) ? unmatched.Contains(id) : several)).ToArray();
+                        Compare("review", review, changed);
+                        await model.ReviewRestoreCommand.ExecuteAsync(null);
+                        Compare("undo", Lines(model), changed);
                     }
-        check(shared.Length == 4 && reviewed > 20 && wrong.Count == 0, "Every catalog setting that shares a registry value is listed exactly when it changes: " + shared.Length + " values, " + reviewed + " reviews, " + string.Join("; ", wrong.Take(12)));
+        check(shared.Length == 4 && reviewed > 20 && wrong.Count == 0, "Every catalog setting that shares a registry value is listed exactly when Apply changes it: " + shared.Length + " values, " + reviewed + " reviews, " + string.Join("; ", wrong.Take(12)));
 
         var definitions = catalog.Settings.ToDictionary(setting => setting.Id);
         var names = catalog.Settings.Select(setting => (Row: new WindowsTweakRow(setting, definitions, _ => { }), Values: setting.Options.SelectMany(option => option.Changes).Select(change => change.Address.ValueName!).ToArray())).ToArray();

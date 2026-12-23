@@ -89,8 +89,8 @@ static class ReviewLabelChecks
         startup.Selected = startup.Choices.Single(choice => choice.Id == "choice-88665aca77848447");
         await timerModel.ReviewCommand.ExecuteAsync(null);
         Print(timerModel);
-        check(timerModel.Changes.Count == 1 && timerModel.Changes[0].Name == startup.Name && request.Name != startup.Name,
-            "A setting that changes two controls is one line under its own name: " + string.Join(" | ", timerModel.Changes.Select(change => change.Name + ": " + change.Before + " → " + change.After)));
+        check(timerModel.Changes.Count == 2 && timerModel.Changes.Select(change => change.Name).Distinct().Count() == 2 && timerModel.Changes.Any(change => change.Name == startup.Name) && timerModel.Changes.Any(change => change.Name == request.Name),
+            "A setting that changes two controls names each line after what it changes: " + string.Join(" | ", timerModel.Changes.Select(change => change.Name + ": " + change.Before + " → " + change.After)));
 
         var sampleFixture = new Fixture(Path.Combine(root, "review-labels-defender"), catalog) { Missing = false };
         var samplePath = Path.Combine(root, "review-labels-defender", "windows.json");

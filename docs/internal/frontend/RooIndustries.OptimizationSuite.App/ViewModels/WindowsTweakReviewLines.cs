@@ -19,7 +19,7 @@ public partial class WindowsTweaksViewModel
         if (!ShowAdvanced) { before = WindowsTweakPresentation.PlainChoice(before); after = WindowsTweakPresentation.PlainChoice(after); }
         var index = settingId is null ? -1 : Changes.Select(change => change.SettingId).ToList().IndexOf(settingId);
         if (index < 0) { Changes.Add(new(settingId, name, before, after, target)); return; }
-        static string Both(string first, string second) => first.Split(", ").Contains(second) ? first : first + ", " + second;
+        static string Both(string first, string second) => (", " + first + ", ").Contains(", " + second + ", ") ? first : first + ", " + second;
         Changes[index] = Changes[index] with { Before = Both(Changes[index].Before, before), After = Both(Changes[index].After, after) };
     }
 
@@ -27,13 +27,16 @@ public partial class WindowsTweaksViewModel
     {
         var read = change.Before;
         var claims = profiles.SelectMany(profile => profile.Claims).Where(claim => claim.Target.Id == read.Id).ToArray();
+        bool Here(TweakAssignment assignment) => assignment.Address.Hive == read.Address.Hive
+            && string.Equals(assignment.Address.KeyPath, read.Address.KeyPath, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(assignment.Address.ValueName, read.Address.ValueName, StringComparison.OrdinalIgnoreCase);
         var shown = false;
-        foreach (var setting in claims.GroupBy(claim => claim.SettingId))
+        foreach (var row in WithCovered(RowsOf(claims.Select(claim => claim.SettingId)), option => option.Changes, Here))
         {
-            if (_all.FirstOrDefault(row => row.Id == setting.Key) is not { } row) continue;
-            var before = DescribeSetting(row.Definition, setting, read, read.Value);
-            var after = DescribeSetting(row.Definition, setting, read, change.After);
-            if (before == after && setting.All(claim => claim.Token is not null || claim.Bits is not null)) continue;
+            var own = claims.Where(claim => claim.SettingId == row.Id).ToArray();
+            var before = DescribeSetting(row.Definition, claims[0], own, read, read.Value);
+            var after = DescribeSetting(row.Definition, claims[0], own, read, change.After);
+            if (before == after && own.All(claim => claim.Token is not null || claim.Bits is not null)) continue;
             AddChange(row.Id, row.Name, before, after, row.Scope);
             shown = true;
         }
@@ -42,12 +45,20 @@ public partial class WindowsTweaksViewModel
         AddChange(id, SettingName(id), Describe(read.Value), Describe(change.After), read.Address.Hive == "CurrentUser" ? "This user" : "Entire PC");
     }
 
+    private WindowsTweakRow[] RowsOf(IEnumerable<string> ids) => ids.Distinct().Select(id => _all.FirstOrDefault(row => row.Id == id)).OfType<WindowsTweakRow>().ToArray();
+
+    private WindowsTweakRow[] WithCovered<T>(WindowsTweakRow[] rows, Func<TweakOption, IEnumerable<T>> writes, Func<T, bool> here)
+    {
+        if (!rows.Any(row => row.Definition.Options.Any(option => writes(option).Count() > 1))) return rows;
+        return [.. rows, .. _all.Where(row => !rows.Contains(row) && row.Definition.Options.All(option => writes(option).Any() && writes(option).All(here)))];
+    }
+
     private string SettingName(string? id) => _all.FirstOrDefault(row => row.Id == id)?.Name ?? (id == "restore-point-frequency" ? WindowsTweakPresentation.RestorePointLimit : "Windows setting");
 
-    private static string DescribeSetting(TweakDefinition definition, IEnumerable<TweakClaim> claims, TweakRead read, RegistryValueData? value)
+    private static string DescribeSetting(TweakDefinition definition, TweakClaim any, TweakClaim[] claims, TweakRead read, RegistryValueData? value)
     {
         if (value is null) return "Not set";
-        var field = claims.First();
+        var field = claims.FirstOrDefault() ?? any;
         try
         {
             var part = field.Token is { } token ? TweakTokens.Get(value, token.Name) : null;

@@ -257,7 +257,7 @@ static class FreshnessChecks
                 await model.ApplyCommand.ExecuteAsync(null);
                 await Until(() => !model.Busy);
                 await Task.Delay(400);
-                return fixture.Applies == 1 && model.Status == "Windows settings saved" && model.StaleNotice.Length == 0 && !model.Busy;
+                return fixture.Applies == 1 && model.Status == "Windows settings undone" && model.StaleNotice.Length == 0 && !model.Busy;
             }
             finally { DataGeneration.Settled -= settled; fixture.AfterStatus = null; }
         });
