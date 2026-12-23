@@ -19,7 +19,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public void Report(string text) { }
         public void Dispose() { }
     }
-    public static class AppLog { public static bool Enable() => true; }
+    public static class AppLog { public static bool Enable() => true; public static void Write(string area, string message) { } }
     public sealed class OptimizerService(BackendLocator locator)
     {
         public async Task SecureDataFolderAsync(Action<string> progress)

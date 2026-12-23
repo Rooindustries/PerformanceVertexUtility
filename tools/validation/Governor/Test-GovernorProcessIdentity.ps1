@@ -1,7 +1,7 @@
 param(
  [Parameter(Mandatory=$true)][string]$Script,
  [Parameter(Mandatory=$true)][string]$OutDir,
- [ValidateSet('All','StaleLeftover','StaleOtherUser','MatchingLeftover','Arguments')][string]$Scenario='All'
+ [ValidateSet('All','StaleLeftover','StaleOtherUser','MatchingLeftover','StaleTimer','MatchingTimer','Arguments')][string]$Scenario='All'
 )
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -11,7 +11,8 @@ $work=Join-Path $OutDir ('fixture-'+[Guid]::NewGuid().ToString('N'))
 $errors=$null;$tokens=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Script,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'The setup script does not parse'}
-$functions=@('Get-GovernorArguments','Get-Workers','Stop-Leftovers','Test-Alive','Stop-Governor','Stop-GovernorIdentity')
+. (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1')
+$functions=@('Read-SetupCopy','Read-SetupJson','Get-GovernorArguments','Get-Workers','Stop-Leftovers','Test-Alive','Stop-Governor','Stop-GovernorIdentity','Get-TimerWorkers','Get-TimerProcess','Stop-Timers')
 foreach($function in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)|Where-Object {$_.Name -in $functions}){
  Invoke-Expression $function.Extent.Text
 }
@@ -47,6 +48,16 @@ try {
    Check ($probe.HasExited -eq ($case -eq 'MatchingLeftover')) ($case+': creation identity controls the final process stop')
   } finally {Remove-Item Function:Get-Process -ErrorAction SilentlyContinue;$hostExe=$previousHost;Stop-Probe $probe}
  }
+ foreach($case in 'StaleTimer','MatchingTimer'){
+  if($Scenario -notin @('All',$case)){continue}
+  $probe=Probe
+  try {
+   $created=(Get-CimInstance Win32_Process -Filter ('ProcessId='+$probe.Id)).CreationDate
+   if($case -eq 'StaleTimer'){$created=$created.AddTicks(-10)}
+   Stop-Timers @(@{processId=$probe.Id;created=$created.ToUniversalTime().ToFileTimeUtc();ownerSid=$me})
+   Check ($probe.HasExited -eq ($case -eq 'MatchingTimer')) ($case+': creation identity controls the timer stop when setup uses Task Scheduler only')
+  } finally {Stop-Probe $probe}
+ }
  if($Scenario -in @('All','StaleOtherUser')){
   $probe=Probe
   try {
@@ -64,16 +75,24 @@ try {
  if($Scenario -in @('All','Arguments')){
   Set-Item Function:Get-Workers $nativeWorkers
   $request=Join-Path $OutDir 'rules\worker-request.json'
+  $launch=Join-Path $OutDir 'windows-timer\launch.json'
   $script:Rows=@(
    [pscustomobject]@{ProcessId=101;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run "'+$request+'"')},
    [pscustomobject]@{ProcessId=102;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" not-policy-run "'+$request+'"')},
    [pscustomobject]@{ProcessId=103;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-status "'+$request+'-policy-run"')},
    [pscustomobject]@{ProcessId=104;ExecutablePath=$hostExe;CommandLine=('"'+$hostExe+'" policy-run "'+$request+'" extra')},
-   [pscustomobject]@{ProcessId=105;ExecutablePath=($hostExe+'-other');CommandLine=('"'+$hostExe+'-other" policy-run "'+$request+'"')}
+   [pscustomobject]@{ProcessId=105;ExecutablePath=($hostExe+'-other');CommandLine=('"'+$hostExe+'-other" policy-run "'+$request+'"')},
+   [pscustomobject]@{ProcessId=106;ExecutablePath=$hostExe;CreationDate=[DateTime]::Now;CommandLine=('"'+$hostExe+'" --timer-worker "'+$launch+'"')},
+   [pscustomobject]@{ProcessId=107;ExecutablePath=$hostExe;CreationDate=[DateTime]::Now;CommandLine=('"'+$hostExe+'" --timer-worker "'+$launch+'" extra')},
+   [pscustomobject]@{ProcessId=108;ExecutablePath=$hostExe;CreationDate=[DateTime]::Now;CommandLine=('"'+$hostExe+'" --timer-worker-fake "'+$launch+'"')},
+   [pscustomobject]@{ProcessId=109;ExecutablePath=($hostExe -replace 'app','other');CreationDate=[DateTime]::Now;CommandLine=('"'+($hostExe -replace 'app','other')+'" --timer-worker "'+$launch+'"')}
   )
   function Get-CimInstance {return $script:Rows}
   $selected=@(Get-Workers)
-  Check ($script:WorkersKnown -and $selected.Count -eq 1 -and $selected[0].ProcessId -eq 101) 'Arguments: only the exact executable and complete policy-run command select a leftover worker'
+  Check ($script:WorkersKnown -and (@($selected|ForEach-Object {$_.ProcessId}) -join ',') -eq '101,106') 'Arguments: only the exact executable and complete policy-run or timer command select a leftover worker'
+  function Invoke-CimMethod {return [pscustomobject]@{Sid=$me}}
+  $timers=@(Get-TimerWorkers)
+  Check ($timers.Count -eq 1 -and $timers[0].processId -eq 106 -and $timers[0].ownerSid -eq $me) 'Arguments: only the exact executable and complete timer command select the timer'
  }
 } finally {
  Set-Item Function:Get-Workers $nativeWorkers
