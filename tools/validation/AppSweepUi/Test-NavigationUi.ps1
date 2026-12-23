@@ -200,8 +200,8 @@ function Test-Layout{
         Check "$width wide: the app search has room for its hint ($([Math]::Round($search.Right-$search.Left)))" ($search.Right-$search.Left -ge 200*$text)
         foreach($box in $other,(Find 'ShowAdvancedTabs')){$gap=Get-CheckBoxOffset $box;Check "$width wide: $($box.Current.Name) sits level with its box ($([Math]::Round($gap,1)) px apart)" ($gap -le 2)}
         Select-Element (Find 'StartupTab');[void](Test-Soon {(Find 'StartupApps') -and @(Find-Kind (Find 'StartupApps') $CT::ListItem).Count} 120)
-        $list=Get-Box (Find 'StartupApps');$second=@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Startup apps')))[0];$beside=if($second -and -not $second.Current.IsOffscreen){Get-Box $second}
-        Check "$width wide: Startup's two lists sit side by side only when both have room" ($second -and (-not $beside -or $beside.Top -ge $list.Bottom -or $beside.Left-$list.Left -ge 380*$text))
+        $first=Get-Box (@(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -eq 'Background apps using the most RAM'})[0]);$second=@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Startup apps')))[0];$beside=if($second -and -not $second.Current.IsOffscreen){Get-Box $second}
+        Check "$width wide: Startup's two lists sit side by side only when both have room" ($second -and (-not $beside -or $beside.Top -ge $first.Bottom -or $beside.Left-$first.Left -ge 380*$text))
         $names=@(Find-Kind (Find 'StartupApps') $CT::ListItem|ForEach-Object {@(Find-Kind $_ $CT::Text)[0]}|Where-Object {$_.Current.Name -notmatch '[\s-]'})
         $broken=@($names|Where-Object {$box=Get-Box $_;$box -and $box.Bottom-$box.Top -gt 26*$text}|ForEach-Object {$_.Current.Name})
         Check "$width wide: no app name on Startup breaks in the middle ($($broken -join ', '))" ($names.Count -and -not $broken.Count)

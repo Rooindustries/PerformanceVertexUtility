@@ -138,6 +138,7 @@ function Test-LeaveReview{
         }
         Open-Page 'Clean up/RemovalTab';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
         if(-not (Find 'RemovalApply')){
+            Wait-For {$list=Find 'RemovalApps';$list -and (Find-Kind $list $CT::ListItem).Count} 'the apps'|Out-Null
             (Find-Kind (Find 'RemovalApps') $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
             Invoke-Element (Wait-For {$found=Find 'RemovalPreview';if($found -and $found.Current.IsEnabled){$found}} 'the removal review button')
         }
