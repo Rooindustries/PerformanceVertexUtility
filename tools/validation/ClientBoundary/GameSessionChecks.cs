@@ -134,7 +134,7 @@ static class GameSessionChecks
             var born = OperationFiles.Read<JsonElement>(Path.Combine(gameRoot, "born.json"));
             game = Process.GetProcessById(born.GetProperty("pid").GetInt32()); _ = game.Handle;
             File.WriteAllText(Path.Combine(gameRoot, "oracle-ready"), "");
-            await Until(async () => File.Exists(Path.Combine(gameRoot, "locked.json")) && (await service.ReadGameSessionAsync(review.SessionRoot)).State?.Status == "active", "Session did not become active with new handles restricted.", game);
+            await Until(async () => (await service.ReadGameSessionAsync(review.SessionRoot)).State?.Status == "active", "Session did not become active.", game);
             var active = await service.ReadGameSessionAsync(review.SessionRoot);
             Check(active.State!.Games.Single().Identity.CreationTimeFileTimeUtc == game.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(), "Observed game state is bound to the independent process identity");
             Check(File.Exists(Path.Combine(gameRoot, "locked.json")) && Gpu(game) == 3 && Affinity(game) == first, "Independent oracle verifies actual GPU class and affinity after new handles are restricted");
