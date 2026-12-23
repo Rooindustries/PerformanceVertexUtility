@@ -7,6 +7,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
 . (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
+. (Join-Path $root 'tools\validation\ConstrainedRun.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -1019,22 +1020,24 @@ try {
     Test-Arm 'A preset that keeps only the settings available here reports its scripted reads, and its Apply is refused under Constrained Language before the fixture changes' {
         $fixture=Join-Path $work 'preset-fixture.json'
         $preview=Join-Path $work 'preset-preview.json'
+        $body=Join-Path $work 'preset-apply.txt'
         try{
             Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings'}
             if((ConvertFrom-Json $script:reply).data.scripted -ne $true){throw ('The preset review did not report its scripted reads: '+$script:reply)}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings';outputPath=$preview}
             $before=Get-Sha $fixture
-            $quoted=@((Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1'),$preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
-            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';& $($quoted[0]) -Action Apply -PreviewPath $($quoted[1]) -ReviewHash $($quoted[2]) -FixturePath $($quoted[3]) -ConfirmApply"
+            $quoted=@($preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
+            $run=Get-ConstrainedRun (Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1') "-Action Apply -PreviewPath $($quoted[0]) -ReviewHash $($quoted[1]) -FixturePath $($quoted[2]) -ConfirmApply" $body
+            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';"+$run
             $ErrorActionPreference='Continue'
-            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command $command 2>&1)|ForEach-Object {[string]$_}) -join ' | '
+            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) 2>&1)|ForEach-Object {[string]$_}) -join ' | '
             $code=$LASTEXITCODE
             $ErrorActionPreference='Stop'
-            if($code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
+            if((Get-ConstrainedMode $body) -cne 'ConstrainedLanguage' -or $code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
             if((Get-Sha $fixture) -cne $before){throw 'The preset Apply changed the fixture under Constrained Language'}
         } finally {
-            Remove-Item -LiteralPath $fixture,$preview -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $fixture,$preview,$body,($body+'.mode') -Force -ErrorAction SilentlyContinue
         }
     }
     Test-Arm 'A Windows apply that fails in Full Language after the click keeps the requested choices, as before' {
