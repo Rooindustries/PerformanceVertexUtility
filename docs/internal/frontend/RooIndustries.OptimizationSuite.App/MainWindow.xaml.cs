@@ -215,6 +215,7 @@ public sealed partial class MainWindow : Window
         foreach (var tab in new[] { LeftoversTab, StartupTab, TimerTab }) tab.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         foreach (var tabs in new[] { CleanUpTabs, HardwareTabs })
             if (tabs.SelectedItem is not { Visibility: Visibility.Visible }) tabs.SelectedItem = tabs.Items[0];
+        ShowTabs();
     }
 
     private void OnTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) => DispatcherQueue.TryEnqueue(FitMenuToText);
@@ -267,8 +268,8 @@ public sealed partial class MainWindow : Window
         TabsHeader.Visibility = open is null ? Visibility.Collapsed : Visibility.Visible;
         if (open is null) return;
         TabsTitle.Text = open == CleanUpTabs ? "Clean up" : "Hardware";
-        CleanUpTabs.Visibility = open == CleanUpTabs ? Visibility.Visible : Visibility.Collapsed;
-        HardwareTabs.Visibility = open == HardwareTabs ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var tabs in new[] { CleanUpTabs, HardwareTabs })
+            tabs.Visibility = tabs == open && tabs.Items.Count(tab => tab.Visibility == Visibility.Visible) > 1 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void OpenOwnershipReview(string path)

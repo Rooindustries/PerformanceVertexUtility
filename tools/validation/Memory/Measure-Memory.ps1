@@ -99,7 +99,7 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
    @{point='Games-Games';nav='Games';tab='GamesTab'},
    @{point='Games-Processes';tab='ProcessesTab'},
    @{point='Games-Background-apps';tab='BackgroundTab'},
-   @{point='Remove-apps';nav='Clean up';tab='RemovalTab'},
+   @{point='Remove-apps';nav='Clean up'},
    @{point='Graphics-drivers';nav='Hardware';tab='GraphicsTab'},
    @{point='Windows-tweaks';nav='Windows'},
    @{point='Tools';nav='Tools'},

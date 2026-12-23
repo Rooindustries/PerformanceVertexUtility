@@ -123,8 +123,7 @@ finally
  $env:ROO_INDUSTRIES_BACKEND_ROOT=$Source
 
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalTab')){$w}} 180 'the Remove apps page'
- (ById $script:window 'RemovalTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+ $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalSearch')){$w}} 180 'the Remove apps page'
  (Enabled 'RemovalSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($fixture.name)
  $item=WaitFor {
   $list=ById $script:window 'RemovalApps'

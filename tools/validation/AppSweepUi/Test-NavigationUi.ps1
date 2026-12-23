@@ -49,10 +49,14 @@ function Open-Page([string]$Name){Select-Element (Get-Item $Name)}
 function Test-Loaded{-not (@($script:window.FindAll($TS::Descendants,(New-Is $A::ClassNameProperty 'Microsoft.UI.Xaml.Controls.ProgressRing')))|Where-Object {$_.Current.Name -like 'Busy*' -and -not $_.Current.IsOffscreen})}
 function Test-NoTabs{-not (Find 'TabsTitle') -and -not (Find 'CleanupTabs') -and -not (Find 'HardwareTabs') -and -not (Find 'ShowAdvancedTabs')}
 function Test-Plain([string]$Name){(Test-Selected (Get-Item $Name)) -and (Test-NoTabs) -and (-not $markers[$Name] -or (Find $markers[$Name]))}
-function Test-Tab([string]$Group,[string]$Tab){(Test-Selected (Get-Item $Group)) -and (Find 'TabsTitle').Current.Name -eq $Group -and (Test-Shown $bars[$Group]) -and (Test-Selected (Find $Tab)) -and -not (Find $bars[$(if($Group -eq 'Hardware'){'Clean up'}else{'Hardware'})])}
+function Test-Advanced{(Find 'ShowAdvancedTabs').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On}
+function Test-Strip([string]$Group,[string]$Tab){
+    if($Group -eq 'Hardware' -or (Test-Advanced)){return (Test-Shown $bars[$Group]) -and (Test-Selected (Find $Tab))}
+    $Tab -eq 'RemovalTab' -and -not (Find $bars[$Group]) -and (Test-Shown 'RemovalSearch')
+}
+function Test-Tab([string]$Group,[string]$Tab){(Test-Selected (Get-Item $Group)) -and (Find 'TabsTitle').Current.Name -eq $Group -and (Test-Strip $Group $Tab) -and -not (Find $bars[$(if($Group -eq 'Hardware'){'Clean up'}else{'Hardware'})])}
 function Set-Advanced([bool]$On){
-    $pattern=(Find 'ShowAdvancedTabs').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    if(($pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $On){$pattern.Toggle()}
+    if((Test-Advanced) -ne $On){(Find 'ShowAdvancedTabs').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()}
 }
 function Get-Box($Element){
     $box=$Element.Current.BoundingRectangle
@@ -122,7 +126,7 @@ try{
         Open-Page $group
         Check "$group opens on its first tab" (Test-Soon {Test-Tab $group $groups[$group][0]})
         Set-Advanced $false
-        Check "$group keeps its advanced tabs hidden until Show advanced is ticked" (Test-Soon {-not @($groups[$group]|Where-Object {(Test-Shown $_) -eq ($_ -in $hidden)})} 5)
+        Check "$group $(if($group -eq 'Clean up'){'shows no tabs'}else{'keeps its advanced tabs hidden'}) until Show advanced is ticked" (Test-Soon {-not @($groups[$group]|Where-Object {(Test-Shown $_) -eq ($_ -in $hidden -or $group -eq 'Clean up')})} 5)
         Set-Advanced $true
         Check "Show advanced shows every $group tab" (Test-Soon {-not @($groups[$group]|Where-Object {-not (Test-Shown $_)})} 5)
         Check "$group has its menu name as the page title" (Test-Soon {Test-Title $group})
@@ -181,7 +185,7 @@ try{
         if($name -ne 'Home'){Check "$name has its menu name as the page title" (Test-Soon {Test-Title $name})}
     }
     foreach($group in $groups.Keys){foreach($name in $plain){
-        Open-Page $group;Select-Element (Find $groups[$group][0]);Open-Page $name
+        Open-Page $group;Set-Advanced $true;Select-Element (Find $groups[$group][0]);Open-Page $name
         Start-Sleep -Milliseconds 400
         Check "Leaving $group at once for $name leaves no tabs behind" (Test-Plain $name)
     }}

@@ -144,7 +144,7 @@ function CapturePass([string]$value){
  foreach($name in $pages){
   Nav $name;$slug=$name.ToLowerInvariant().Replace(' & ','-').Replace(' ','-')
   if($name -eq 'Games'){foreach($tab in @(@('GamesTab','games'),@('ProcessesTab','processes'),@('BackgroundTab','background-apps'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
-  elseif($name -eq 'Clean up'){foreach($tab in @(@('RemovalTab','remove-apps'),@('LeftoversTab','leftover-cleanup'),@('StartupTab','startup-services'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
+  elseif($name -eq 'Clean up'){foreach($tab in @(@('RemovalTab','remove-apps'),@('LeftoversTab','leftover-cleanup'),@('StartupTab','startup-services'))){if($tab[0] -eq 'RemovalTab' -and -not(FindId 'CleanupTabs' -Optional)){CapturePage $slug $tab[1]}elseif(Tab $tab[0]){CapturePage $slug $tab[1]}}}
   elseif($name -eq 'Hardware'){foreach($tab in @(@('GraphicsTab','graphics-drivers'),@('MemoryTab','memory'),@('BiosTab','bios'),@('TimerTab','timer-cache'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
   elseif($name -eq 'Windows'){Sections}
   else{CapturePage $slug}
