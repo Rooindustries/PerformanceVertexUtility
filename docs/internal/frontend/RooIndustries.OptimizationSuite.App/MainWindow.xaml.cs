@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
+        if (RunningChanges.Held) { args.Cancel = true; return; }
         if (!RunningChanges.Any || !ReferenceEquals(App.MainWindow, this)) return;
         args.Cancel = true;
         if (_askingToClose) return;
@@ -117,13 +118,13 @@ public sealed partial class MainWindow : Window
                 Content = "Closing now could cut it off. Keep the app open until it finishes, or have it close by itself once it's done.",
                 PrimaryButtonText = "Close when done", CloseButtonText = "Keep open", DefaultButton = ContentDialogButton.Close };
             _closeWhenIdle = await dialog.ShowAsync() == ContentDialogResult.Primary;
-            if (_closeWhenIdle && !RunningChanges.Any) Close();
+            if (_closeWhenIdle && !RunningChanges.Any && !RunningChanges.Held) Close();
         }
         catch (Exception error) { AppLog.Write("close", "The running change question could not be shown: " + error.Message); }
         finally { _askingToClose = false; }
     }
 
-    private void OnChangesFinished() => DispatcherQueue.TryEnqueue(() => { if (_closeWhenIdle && !RunningChanges.Any) Close(); });
+    private void OnChangesFinished() => DispatcherQueue.TryEnqueue(() => { if (_closeWhenIdle && !RunningChanges.Any && !RunningChanges.Held) Close(); });
 
     private Task<bool> AskEarlierVersionAsync(string text)
     {

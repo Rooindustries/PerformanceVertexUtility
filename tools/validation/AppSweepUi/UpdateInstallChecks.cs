@@ -84,7 +84,7 @@ static class UpdateInstallChecks
             check(!RunningChanges.Any && finished == 3, "The last change finishing reopens Install exactly once");
 
             var hold = RunningChanges.TryHold();
-            check(hold is not null && RunningChanges.TryHold() is null, "Setup launch holds new changes while nothing is running");
+            check(hold is not null && RunningChanges.Held && RunningChanges.TryHold() is null, "Setup launch holds new changes and the window while nothing is running");
             var refused = false;
             try { DataGeneration.BeginChange().Dispose(); }
             catch (InvalidOperationException error) { refused = error.Message == RunningChanges.Installing; }
@@ -93,6 +93,7 @@ static class UpdateInstallChecks
             catch (InvalidOperationException error) { biosRefused = error.Message == RunningChanges.Installing; }
             check(refused && biosRefused && !RunningChanges.Any && !DataGeneration.Changing && finished == 3, "A change can't start in the moment setup launches, and nothing is left marked running");
             hold!.Dispose();
+            check(!RunningChanges.Held, "If setup can't start, the window can close again");
             using (DataGeneration.BeginChange()) check(RunningChanges.Any, "If setup can't start, changes can run again");
             check(!RunningChanges.Any && finished == 4, "That change finishes normally");
         }

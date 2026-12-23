@@ -321,7 +321,62 @@ public static class RuntimeEnvironment
     private static string[] Prefixed()
         => Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name => ClearPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray();
 
-    public static void OpenInExplorer(string target, bool select = false)
+    private static readonly object StartGate = new();
+    private static (string Key, Task<Process?> Start, IntPtr Folder, Thread? Raise, long At) _lastStart = ("", Task.FromResult<Process?>(null), IntPtr.Zero, null, 0);
+
+    public static Task StartOnce(ProcessStartInfo start)
+    {
+        var key = string.Join('\n', start.ArgumentList.Prepend(start.Arguments).Prepend(start.FileName));
+        lock (StartGate)
+        {
+            if (_lastStart.Key == key && (!_lastStart.Start.IsCompleted || Environment.TickCount64 - _lastStart.At < GetDoubleClickTime()))
+            {
+                var (_, first, folder, raise, _) = _lastStart;
+                AllowSetForegroundWindow(-1);
+                if (raise is not { IsAlive: true })
+                {
+                    raise = new Thread(() => BringForward(first, folder)) { IsBackground = true };
+                    raise.Start();
+                }
+                _lastStart = (key, first, folder, raise, Environment.TickCount64);
+                return first;
+            }
+            var started = Task.Factory.StartNew(() => Process.Start(start), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            _lastStart = (key, started, TopFolderWindow(), null, Environment.TickCount64);
+            return started;
+        }
+    }
+
+    private static IntPtr TopFolderWindow()
+    {
+        var window = IntPtr.Zero;
+        do window = FindWindowEx(IntPtr.Zero, window, "CabinetWClass", null);
+        while (window != IntPtr.Zero && !IsWindowVisible(window));
+        return window;
+    }
+
+    private static void BringForward(Task<Process?> start, IntPtr folderBefore)
+    {
+        try
+        {
+            var process = start.GetAwaiter().GetResult();
+            for (var tries = 0; tries < 50; tries++)
+            {
+                process?.Refresh();
+                var window = process is { HasExited: false } ? process.MainWindowHandle : IntPtr.Zero;
+                if (window == IntPtr.Zero && TopFolderWindow() is var folder && folder != folderBefore) window = folder;
+                if (window != IntPtr.Zero)
+                {
+                    SetForegroundWindow(window);
+                    return;
+                }
+                Thread.Sleep(100);
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
+    public static Task OpenInExplorer(string target, bool select = false)
     {
         if (GetShellWindow() == IntPtr.Zero) throw new InvalidOperationException(ExplorerNotRunning);
         if (select)
@@ -333,8 +388,23 @@ public static class RuntimeEnvironment
         Apply(start);
         if (select) start.ArgumentList.Add("/select,");
         start.ArgumentList.Add(target);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Windows Explorer did not start.");
+        return StartOnce(start);
     }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();
