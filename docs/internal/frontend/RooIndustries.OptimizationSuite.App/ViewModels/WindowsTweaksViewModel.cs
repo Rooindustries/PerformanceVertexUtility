@@ -395,7 +395,6 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private Task ShowFpsPresetAsync()
     {
         if (!CanShowFpsPreset) return Task.CompletedTask;
-        if (!ShowProfileName) ProfileId = "my-settings";
         SelectFpsPreset();
         return Review(false);
     }
@@ -458,8 +457,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (_loading || value is null || !CanEdit) return;
         ProfileId = value.Id;
-        LoadProfile(); _userPicked = true;
-        foreach (var row in _all) _userRows.Add(row.Id);
+        if (ShowProfileName)
+        {
+            LoadProfile();
+            foreach (var row in _all) _userRows.Add(row.Id);
+        }
+        _userPicked = true;
         Filter();
         SetSelectionStatus("Profile loaded");
     }
@@ -660,9 +663,15 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         target.Clear(); target.Add(first); foreach (var value in values.Distinct().Order(StringComparer.OrdinalIgnoreCase)) target.Add(value);
     }
-    private string _profileLoaded = "";
+    private string _profileLoaded = "my-settings";
+    private void LeaveUndoOnlyProfile()
+    {
+        if (ShowProfileName) return;
+        SelectedProfile = null; ProfileId = _profileLoaded;
+    }
     private void LoadProfile()
     {
+        LeaveUndoOnlyProfile();
         _loading = true; _profileLoaded = ProfileId.Trim();
         var selected = _savedChoices?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? _inspection?.State?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? [];
         foreach (var row in _all) row.Load(row.Choices.FirstOrDefault(choice => selected.Any(item => item.SettingId == row.Id && row.ChoiceId(item.OptionId) == choice.Id)) ?? row.Choices[0]);
@@ -700,7 +709,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (!CanEdit) return;
         _loading = true; foreach (var row in _all) { row.Selected = row.Choices[0]; _userRows.Add(row.Id); } SelectedPreset = null; _loading = false; _userPicked = false; Invalidate(); Notify();
         if (StaleNotice.Length > 0 && !DataGeneration.Changing && !DataGeneration.IsCurrent(_loadedGeneration)) { _ = LoadAsync(fresh: true); return; }
-        if (!ShowProfileName && _inspection?.State?.Profiles.Any(profile => profile.Id == ProfileId) != true) ProfileId = "my-settings";
+        LeaveUndoOnlyProfile();
         SetSelectionStatus(SelectionText);
     }
     [RelayCommand]
@@ -708,7 +717,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (Busy || !HasReview) return;
         Invalidate();
-        if (!ShowProfileName && _inspection?.State?.Profiles.Any(profile => profile.Id == ProfileId) != true) ProfileId = "my-settings";
+        LeaveUndoOnlyProfile();
         if (_inspection is { } inspection) SetLoadedStatus(inspection);
     }
     [RelayCommand] private Task ReviewAsync() => Review(false);
@@ -716,6 +725,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private async Task Review(bool restore)
     {
         if (restore ? !CanRestore : !CanReview) return;
+        if (!restore) LeaveUndoOnlyProfile();
         Busy = true; Invalidate();
         var revision = _revision;
         try

@@ -141,7 +141,7 @@ namespace RooIndustries.OptimizationSuite.Services
             if (!AllowOwnership) throw new InvalidOperationException("Unexpected ownership call");
             using (DataGeneration.BeginChange())
             {
-                var plan = Engine.Preview("ownership", [new("setting", "on")]); var file = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(file, plan);
+                var plan = Engine.Preview("file-permissions-0123456789abcdef", [new("setting", "on")]); var file = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(file, plan);
                 return Task.FromResult(new WindowsTweakReview(plan, file, OperationFiles.HashFile(file)));
             }
         }

@@ -87,6 +87,7 @@ static class PickReviewChecks
         }
 
         await Outside(root, catalog, check);
+        await Ownership(root, check);
         await Interrupted(root, catalog, check);
 
         var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
@@ -97,6 +98,54 @@ static class PickReviewChecks
         check(drift.Title == title && !drift.ToggleOn && drift.StateLabel == "Will turn off", "A setting changed outside the app after it was turned off keeps its title and shows that it will turn off: " + drift.Title + " " + drift.StateLabel);
         drift.ToggleOn = true;
         check(drift.ToggleOn && !drift.HasPendingChange && drift.Title == title, "Turning that setting back on keeps what Windows has");
+    }
+    private static async Task Ownership(string root, Action<bool, string> check)
+    {
+        var kept = App.Operations; const string owned = "file-permissions-0123456789abcdef", waiting = "waiting";
+        TweakDefinition Setting(string id) => new(id, id, "Apps", "Fixture", 10240, 26200, ["*"], "none",
+            [new("on", "On", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 1)]), new("off", "Off", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
+        var catalog = new TweakCatalog(1, "ownership", [Setting("setting"), Setting(waiting), Setting("picked")], [new(WindowsTweaksViewModel.FpsPresetId, "Fixture preset", [new("picked", "on")])]);
+        try
+        {
+            foreach (var end in new[] { "applied", "closed", "chosen for undo", "undone" })
+                foreach (var way in new[] { "hand picks", "Add a preset", "the preset button" })
+                {
+                    var label = "File ownership " + end + ", then " + way + ": ";
+                    var fixture = new Fixture(Path.Combine(root, "pick-owned-" + (end + way).Replace(" ", "")), catalog) { Missing = false, AllowOwnership = true }; App.Operations = fixture;
+                    fixture.Choices.Save(catalog, "my-settings", [new(waiting, "on")], null);
+                    var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
+                    WindowsTweakRow Row(string id) => model.Rows.Single(row => row.Id == id);
+                    async Task Apply() { model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
+                    await model.ReviewOwnershipAsync(@"C:\fixture-ownership.txt");
+                    check(model.HasReview && model.ProfileId == owned, label + "the review has its own name: " + model.ProfileId);
+                    if (end == "closed") model.CloseReviewCommand.Execute(null); else await Apply();
+                    if (end is "chosen for undo" or "undone")
+                    {
+                        model.SelectedProfile = model.Profiles.Single(profile => profile.Id == owned);
+                        await model.ReviewRestoreCommand.ExecuteAsync(null);
+                        check(model.HasReview && model.ProfileId == owned && model.ApplyLabel == "Undo changes", label + "choosing it opens its undo: " + model.ProfileId + ", " + model.ApplyLabel);
+                        if (end == "undone") await Apply();
+                        else { model.CloseReviewCommand.Execute(null); model.SelectedProfile = model.Profiles.Single(profile => profile.Id == owned); }
+                    }
+                    if (end != "chosen for undo") check(model.ProfileId == "my-settings" && model.ShowProfileName, label + "the page is back on my-settings: " + model.ProfileId);
+                    check(Row(waiting).Selected.Id == "on", label + "the choices saved earlier are on the page: " + Row(waiting).Selected.Id);
+
+                    if (way == "the preset button") await model.ShowFpsPresetCommand.ExecuteAsync(null);
+                    else
+                    {
+                        if (way == "hand picks") Row("picked").Selected = Row("picked").Choices.Single(choice => choice.Id == "on");
+                        else model.SelectedPreset = new(WindowsTweaksViewModel.FpsPresetId, "Fixture preset");
+                        await model.ReviewCommand.ExecuteAsync(null);
+                    }
+                    check(model.HasReview && model.ProfileId == "my-settings", label + "the review is for my-settings: " + model.ProfileId);
+                    await Apply();
+                    var saved = fixture.Choices.Read().Profiles;
+                    check(saved is [{ Id: "my-settings" }] && saved[0].Selections.Select(item => item.SettingId).Order().SequenceEqual(["picked", waiting]), label + "both choices are saved, only under my-settings: " + string.Join("; ", saved.Select(profile => profile.Id + " " + string.Join(",", profile.Selections.Select(item => item.SettingId)))));
+                    var state = fixture.Windows.ReadState()!.Profiles.Select(profile => profile.Id).Order().ToArray();
+                    check(state.SequenceEqual(end is "applied" or "chosen for undo" ? [owned, "my-settings"] : ["my-settings"]) && state.All(id => model.Profiles.Any(profile => profile.Id == id)), label + "undo lists each change under its own name: " + string.Join(", ", state));
+                }
+        }
+        finally { App.Operations = kept; }
     }
     private static async Task Interrupted(string root, TweakCatalog catalog, Action<bool, string> check)
     {
