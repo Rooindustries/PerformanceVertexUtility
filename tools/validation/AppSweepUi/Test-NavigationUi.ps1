@@ -18,6 +18,8 @@ public static class NavigationWindow {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point point);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
     public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     public static int ClientRight(IntPtr window) { Rect rect; GetClientRect(window, out rect); var point = new Point { X = rect.Right }; ClientToScreen(window, ref point); return point.X; }
 }
@@ -115,6 +117,24 @@ function Get-ProfileName{
     }
     if(-not $on){$toggle.Toggle()}
     $name
+}
+function Start-HeldHome{
+    foreach($attempt in 1..3){
+        Start-Window 'dashboard'
+        if(Test-Soon {
+            $read=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:process.Id) AND CommandLine LIKE '%tweak-status%'"|Select-Object -First 1
+            if(-not $read){return $false}
+            try{$script:held=[Diagnostics.Process]::GetProcessById($read.ProcessId);[NavigationWindow]::NtSuspendProcess($script:held.Handle) -eq 0 -and -not $script:held.HasExited}
+            catch [ArgumentException],[InvalidOperationException],[ComponentModel.Win32Exception]{$false}
+        } 15){return $true}
+        Stop-Window
+    }
+    $script:held=$null
+    Start-Window 'dashboard'
+    $false
+}
+function Resume-Read{
+    if($script:held){if(-not $script:held.HasExited){[void][NavigationWindow]::NtResumeProcess($script:held.Handle)};$script:held=$null}
 }
 function Stop-Window{
     if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
@@ -224,15 +244,18 @@ try{
     })
     Check "Tab moves from the menu to the tabs, Show advanced, then the page ($($order -join ' '))" (((@($order)|Select-Object -Unique) -join ' ') -eq '0 1 2 3')
     Stop-Window
-    Start-Window 'dashboard'
-    Set-Size 1366 768
-    [void](Wait-Preset)
-    $label=$script:preset.Current.Name
-    Click-Element $script:preset
-    $loading=Test-Soon {(Test-Selected (Get-Item 'Windows')) -and -not (Find-Back)} 5
-    Click-Element (Get-Item 'Tools')
+    Check 'The first read of the Windows settings is held' (Start-HeldHome)
+    try{
+        Set-Size 1366 768
+        [void](Wait-Preset)
+        $label=$script:preset.Current.Name
+        Click-Element $script:preset
+        $loading=Test-Soon {(Test-Selected (Get-Item 'Windows')) -and -not (Find-Back)} 5
+        Click-Element (Get-Item 'Tools')
+        $left=Test-Soon {Test-Plain 'Tools'}
+    }finally{Resume-Read}
     Check "Home's button names no number before the first read ends ($label)" ($label -ceq 'See the changes')
-    Check 'Leaving while the Windows page loads stays on the page you picked' ($loading -and (Test-Soon {Test-Plain 'Tools'}) -and -not (Test-Soon {-not (Test-Plain 'Tools')} 15))
+    Check 'Leaving while the Windows page loads stays on the page you picked' ($loading -and $left -and -not (Test-Soon {-not (Test-Plain 'Tools')} 15))
     Open-Page 'Windows'
     [void](Test-Soon {(Find 'WindowsTweaksRefresh').Current.IsEnabled -and (Get-Status) -match 'picked$'} 120)
     Check "The preset's review does not open after you left ($(Get-Status))" (-not (Find-Back) -and (Get-Status) -ceq 'No changes picked')
