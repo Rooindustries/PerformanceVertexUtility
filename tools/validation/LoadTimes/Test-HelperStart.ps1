@@ -96,7 +96,8 @@ function WaitFor([scriptblock]$probe, [double]$seconds, [string]$what) {
 function ById($id) { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $id)) }
 function Texts { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
 function Nav([string]$name) {
-    $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
+    $names = @($name) + @(@{ Windows = 'Windows tweaks' }[$name] | Where-Object { $_ })
+    $item = WaitFor { foreach ($each in $names) { $found = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $each), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))); if ($found) { return $found } } } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
     Log "nav $name"
@@ -117,7 +118,7 @@ function Start-SuspendedRooIndustriesApp {
 function Wait-RooIndustriesWindow {
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [HelperStartU32]::ShowWindow($h, 9) | Out-Null; [HelperStartU32]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 1000, 0x0040) | Out-Null; [HelperStartU32]::SetForegroundWindow($h) | Out-Null
-    WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Do next')) } 60 'Home' | Out-Null
+    WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.OrCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here'), [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Do next'))) } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
     try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
