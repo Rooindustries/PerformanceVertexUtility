@@ -102,7 +102,7 @@ function Test-Columns([string]$What,$List,[switch]$LastRight){
         Assert-Edge "$What column $($index+1) left" @($full|ForEach-Object {$_[$index].Left}) 2
         Assert-Edge "$What column $($index+1) right" @($full|ForEach-Object {$_[$index].Right}) 2
     }
-    if($LastRight){Assert-Edge "$What last column right" @($full|ForEach-Object {$_[-1].Right}) 2}
+    if($LastRight){Assert-Edge "$What last column right" @($rows|ForEach-Object {$_[-1].Right}) 2}
 }
 function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Get-AppScripts{@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:process.Id) AND Name='powershell.exe'"|ForEach-Object ProcessId)}
