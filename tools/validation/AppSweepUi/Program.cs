@@ -238,7 +238,7 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
             object[] actualKept = completeList ? kept : [kept[0], new { processName = "Other", control = "priorityClass", currentValue = "Idle" }];
             App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "partial", preview,
                 backup = new { backupId = "summary-backup", location = backup },
-                result = new { status = "partial", summary = "Changes undoned. Left as another program set it: Target CPU priority (Idle).", changedItems = restored,
+                result = new { status = "partial", summary = "Changes undone. Left as another program set it: Target CPU priority (Idle).", changedItems = restored,
                     leftAsSetItems = actualKept, skippedItems = Array.Empty<object>(), restorePendingCount = 1 } });
             await profile.RestoreProfileCommand.ExecuteAsync(null);
             Capture("profile-summary-kept-" + completeList, App.Live.ProcessRestoreText, profile);
@@ -250,7 +250,7 @@ if (args.Length == 0 || (args.Length <= 2 && args[0] is "restore-summary" or "re
         }
         App.Live.ProcessRestoreText = JsonSerializer.Serialize(new { actionId = "performance.rollbackProfile", dryRun = false, status = "success", preview,
             backup = new { backupId = "summary-backup", location = backup },
-            result = new { status = "success", summary = "Changes undoned.", changedItems = applied, leftAsSetItems = kept, skippedItems = Array.Empty<object>(), restorePendingCount = 0 } });
+            result = new { status = "success", summary = "Changes undone.", changedItems = applied, leftAsSetItems = kept, skippedItems = Array.Empty<object>(), restorePendingCount = 0 } });
         await profile.RestoreProfileCommand.ExecuteAsync(null);
         Capture("profile-success", App.Live.ProcessRestoreText, profile);
         Verify(!profile.RestoreAvailable && App.Live.ProcessProfileRecovery is null, "Successful profile restore clears only its exact recovery artifact");
@@ -614,6 +614,9 @@ if (args is [] or ["process"])
         "A failed affinity read preserves neighboring process controls");
     Check(process.Detail.Contains("Locked cores: unavailable", StringComparison.OrdinalIgnoreCase),
         "Process detail identifies only the failed affinity read as unavailable");
+    var firstRead = (process.Detail, process.AffinityLabel);
+    await process.ObserveAsync();
+    Check((process.Detail, process.AffinityLabel) == firstRead && process.AffinityLabel == "Locked CPU core mask", "A refresh keeps the wording of an app's core details");
     process.Controls[0].Selected = process.Controls[0].Options[1];
     Check(process.CanPreview, "A readable process control remains reviewable beside a failed affinity read");
     process.Controls[0].Selected = process.Controls[0].Options[0];
@@ -1143,6 +1146,14 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         var reopenedProfiles = new PerformanceProfilesViewModel();
         await reopenedProfiles.ReloadAsync();
         Check(reopenedProfiles.RestoreAvailable, "Reopening process profiles preserves the operation-bound recovery artifact");
+        await profiles.ReloadAsync();
+        Check(profiles.ActionTitle == "Changes applied", "A reload keeps the apply result while its saved change is there");
+        var savedRecovery = App.Live.ProcessProfileRecovery;
+        App.Live.ProcessProfileRecovery = null;
+        await profiles.ReloadAsync();
+        Check(!profiles.RestoreAvailable && profiles.ActionTitle == "Background priorities" && profiles.ActionDetail == "", "A reload that finds the saved change gone clears the apply result");
+        App.Live.ProcessProfileRecovery = savedRecovery;
+        await profiles.ReloadAsync();
         var validBackup = File.ReadAllText(currentBackup);
         File.WriteAllText(currentBackup, "{}");
         var invalidBackupModel = new PerformanceProfilesViewModel();

@@ -135,6 +135,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         BuildRows();
         var wasAvailable = RestoreAvailable;
         ReadRecovery();
+        if (wasAvailable && !RestoreAvailable && !ActionBusy) (ActionTitle, ActionDetail) = ("Background priorities", "");
         if (!App.Live.ProcessProfileRestorePending && App.Live.TakeProcessRecoverySetAsideNotice()) RecoverySetAside = true;
         if (App.Live.TakeProcessApplyRecoveredNotice() && RestoreAvailable && !ActionBusy)
         {
