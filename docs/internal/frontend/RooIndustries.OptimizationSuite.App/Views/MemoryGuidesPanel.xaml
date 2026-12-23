@@ -5,7 +5,7 @@
     xmlns:models="using:RooIndustries.OptimizationSuite.Models">
     <Border Style="{StaticResource PanelBorderStyle}">
         <StackPanel Spacing="10">
-            <TextBlock Text="{x:Bind Guides.Title}" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+            <TextBlock Text="{x:Bind Guides.Title}" Style="{StaticResource SectionHeaderTextBlockStyle}" />
             <TextBlock Text="{x:Bind Guides.Intro}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
             <ItemsControl ItemsSource="{x:Bind Guides.Guides}">
                 <ItemsControl.ItemTemplate>

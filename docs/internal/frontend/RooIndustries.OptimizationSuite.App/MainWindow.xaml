@@ -6,7 +6,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid x:Name="RootGrid" RequestedTheme="Dark" Background="{StaticResource RooIndustriesCanvasDeepBrush}">
+    <Grid x:Name="RootGrid" RequestedTheme="Dark" Background="{StaticResource RooIndustriesAppBackgroundBrush}">
         <Rectangle x:Name="RadialOverlay" Fill="{StaticResource RooIndustriesAppRadialBrush}" IsHitTestVisible="False" />
 
         <NavigationView
@@ -14,9 +14,9 @@
             FontFamily="{StaticResource RooIndustriesFontFamily}"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="True"
+            IsPaneToggleButtonVisible="{x:Bind ShowMenuButton(Nav.DisplayMode, Nav.IsPaneOpen), Mode=OneWay}"
             PaneDisplayMode="Auto"
             ExpandedModeThresholdWidth="1100" CompactModeThresholdWidth="720"
-            OpenPaneLength="224"
             SelectionChanged="Nav_SelectionChanged"
             ItemInvoked="Nav_ItemInvoked">
 
@@ -34,82 +34,34 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Image x:Name="LogoImage" Grid.Column="0" Width="32" Height="32" Stretch="Uniform" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="ROO INDUSTRIES" FontFamily="{StaticResource RooIndustriesFontFamily}"
-                                   FontSize="13" FontWeight="SemiBold" CharacterSpacing="80"
-                                   Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                        <TextBlock Text="Optimization Suite Beta" FontFamily="{StaticResource RooIndustriesFontFamily}"
-                                   FontSize="11" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                    </StackPanel>
+                    <Image x:Name="LogoImage" Grid.Column="0" Width="40" Height="40" Stretch="Uniform" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="Roo Industries" FontSize="15" FontWeight="Bold" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                 </Grid>
             </NavigationView.PaneHeader>
 
             <NavigationView.MenuItems>
                 <NavigationViewItemHeader Content="YOUR PC" />
-                <NavigationViewItem Content="Home" Tag="dashboard" IsSelected="True">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/home.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Games" Tag="profiles">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/game.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Remove apps" Tag="uninstall">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/apps.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem Content="Home" Tag="dashboard" IsSelected="True" />
+                <NavigationViewItem Content="Games" Tag="profiles" />
+                <NavigationViewItem Content="Remove apps" Tag="uninstall" />
                 <NavigationViewItemHeader Content="SPEED UP" />
-                <NavigationViewItem x:Name="NavStartup" Content="Startup &amp; services" Tag="startup">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/startup.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Graphics drivers" Tag="drivers">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/gpu.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavMemory" Content="Memory" Tag="memory">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/memory.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Windows tweaks" Tag="windows">
-                    <NavigationViewItem.Icon><ImageIcon Source="ms-appx:///Assets/Icons/windows.svg" /></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavTimer" Content="Timer &amp; cache" Tag="monitoring">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/timer.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavStartup" Content="Startup &amp; services" Tag="startup" />
+                <NavigationViewItem Content="Graphics drivers" Tag="drivers" />
+                <NavigationViewItem x:Name="NavMemory" Content="Memory" Tag="memory" />
+                <NavigationViewItem Content="Windows tweaks" Tag="windows" />
+                <NavigationViewItem x:Name="NavTimer" Content="Timer &amp; cache" Tag="monitoring" />
                 <NavigationViewItemHeader Content="MORE" />
-                <NavigationViewItem Content="Tools" Tag="tools">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/tools.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="Undo changes" Tag="restore">
-                    <NavigationViewItem.Icon>
-                        <ImageIcon Source="ms-appx:///Assets/Icons/history.svg" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem Content="Tools" Tag="tools" />
+                <NavigationViewItem Content="Undo changes" Tag="restore" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem Content="Report a bug" Tag="bug" AutomationProperties.AutomationId="NavReportBug">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xEBE8;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem Content="Report a bug" Tag="bug" AutomationProperties.AutomationId="NavReportBug" />
             </NavigationView.FooterMenuItems>
 
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
@@ -119,8 +71,7 @@
                         <Button Content="Later" Click="UpdateLater_Click" AutomationProperties.AutomationId="UpdateLaterButton" />
                     </StackPanel>
                 </InfoBar>
-                <Rectangle Grid.Row="1" Height="1" VerticalAlignment="Top" Fill="{StaticResource RooIndustriesTopHairlineBrush}" />
-                <Frame x:Name="ContentFrame" Grid.Row="2" />
+                <Frame x:Name="ContentFrame" Grid.Row="1" />
             </Grid>
         </NavigationView>
     </Grid>

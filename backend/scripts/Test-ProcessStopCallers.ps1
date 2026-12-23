@@ -282,11 +282,12 @@ try{
         Resume-Timer
         Expect ($timer.HasExited -and $saved.timer -and @($saved.tasks).Count -eq 0 -and $saved.operations -eq (Join-Path $dataRoot 'operations') -and ($script:started -join ',') -eq 'data-secure' -and -not (Get-TimerRecord).saved) 'Setup records the timer it stopped and starts it once'
         $sessionFile=Join-Path $base 'RooIndustriesOptimizationSuite.Timer\session.json';[void][IO.Directory]::CreateDirectory((Split-Path $sessionFile))
-        foreach($released in $false,$true){
+        foreach($case in @{released=$false;error=$null},@{released=$true;error='The start failed'},@{released=$true;error=$null}){
+            $off=$case.released -and -not $case.error
             Set-TimerRecord (Get-TimerRecord) $true
-            Set-Content -LiteralPath $sessionFile -Value (@{acquired=$true;released=$released}|ConvertTo-Json) -Encoding UTF8
+            Set-Content -LiteralPath $sessionFile -Value (@{acquired=$true;released=$case.released;error=$case.error}|ConvertTo-Json) -Encoding UTF8
             Save-TimerRecord @()
-            Expect ([bool](Get-TimerRecord).saved.timer -ne $released) ('A record from an interrupted setup when the timer was turned off since: '+$released)
+            Expect ([bool](Get-TimerRecord).saved.timer -ne $off) ('A record from an interrupted setup when the timer was turned off since: '+$off+$(if($case.error){', after a failed start'}))
         }
         $earlierRoot=Join-Path $base ('RooIndustriesOptimizationSuite' -replace 'Industries','');[void][IO.Directory]::CreateDirectory($earlierRoot)
         $unmarked=(Get-TimerRecord).root;$script:marked=@($dataRoot.ToUpperInvariant());$moved=(Get-TimerRecord).root

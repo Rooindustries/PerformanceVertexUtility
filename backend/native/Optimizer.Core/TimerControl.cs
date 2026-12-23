@@ -151,7 +151,9 @@ public static class TimerControl
             var now = Read(before.Address);
             if (!now.Unchanged(before)) throw new InvalidDataException("Timer ownership changed after review.");
             unwritten = false;
-            if (desired.GetBoolean()) Start(roots); else Stop(roots);
+            if (desired.GetBoolean()) { Start(roots); return; }
+            Stop(roots);
+            if (system) DataFolder.ForgetTimer(Path.GetDirectoryName(Path.GetDirectoryName(roots.Control))!);
         }
         catch (Exception error) when (unwritten) { error.Data[ControlExecution.Unwritten] = true; throw; }
     }

@@ -144,6 +144,14 @@ public static class DataFolder
         Registry.LocalMachine.DeleteSubKey(SuspendKey, false);
     });
 
+    internal static void ForgetTimer(string root)
+    {
+        var marker = PolicyRootSecurity.MarkerName(root);
+        if (Load(marker) is not { Timer: true } record) return;
+        if (record.Tasks.Length == 0) Forget(marker);
+        else Save(marker, record with { Timer = false });
+    }
+
     private static void Suspending(Action change)
     {
         using var gate = new Mutex(false, @"Global\RooIndustriesSuspendedForMove");

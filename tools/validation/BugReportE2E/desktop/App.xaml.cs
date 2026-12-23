@@ -23,7 +23,7 @@ public partial class App : Application
     private OwnedBoundary? boundary;
     private Exception? failure;
     private ProductionHostSpec? productionHost;
-    private sealed record ProductionHostSpec(string SourceSha256, string RootName, ElementTheme Theme, string BrushKey, SolidColorBrush Brush);
+    private sealed record ProductionHostSpec(string SourceSha256, string RootName, ElementTheme Theme, string BrushKey, LinearGradientBrush Brush);
     private readonly List<string> seen = new();
     public App()
     {
@@ -80,7 +80,7 @@ public partial class App : Application
         var background = Regex.Match((string?)root.Attribute("Background") ?? "", @"^\{StaticResource ([A-Za-z_][A-Za-z0-9_]*)\}$");
         ScenarioDriver.Require(background.Success, "MainWindow background must name an explicit shared resource.");
         var key = background.Groups[1].Value;
-        if (!Resources.TryGetValue(key, out var value) || value is not SolidColorBrush brush)
+        if (!Resources.TryGetValue(key, out var value) || value is not LinearGradientBrush brush)
             throw new InvalidOperationException("MainWindow background resource is missing or unsupported.");
         return new ProductionHostSpec(hash, (string)root.Attribute(names + "Name")!, theme, key, brush);
     }
@@ -95,10 +95,13 @@ public partial class App : Application
             && Descendants(page).OfType<TextBox>().All(x => x.ActualTheme == expected.Theme), "Actual report controls did not inherit the MainWindow source theme.");
         ScenarioDriver.Require(Resources.TryGetValue(expected.BrushKey, out var current) && ReferenceEquals(current, expected.Brush)
             && ReferenceEquals(host.Background, expected.Brush), "Actual report background differs from the shared MainWindow resource.");
-        var color = expected.Brush.Color;
+        var brush = expected.Brush;
         return new { mainWindowSha256 = expected.SourceSha256, rootName = host.Name, requestedTheme = host.RequestedTheme.ToString(),
             actualHostTheme = host.ActualTheme.ToString(), actualPageTheme = page.ActualTheme.ToString(),
-            backgroundResourceKey = expected.BrushKey, backgroundColor = $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}", pageIsDirectChild = true };
+            backgroundResourceKey = expected.BrushKey, backgroundStart = FormattableString.Invariant($"{brush.StartPoint.X:0.######},{brush.StartPoint.Y:0.######}"),
+            backgroundEnd = FormattableString.Invariant($"{brush.EndPoint.X:0.######},{brush.EndPoint.Y:0.######}"),
+            backgroundStops = brush.GradientStops.Select(stop => FormattableString.Invariant($"{stop.Offset:0.######} #{stop.Color.A:X2}{stop.Color.R:X2}{stop.Color.G:X2}{stop.Color.B:X2}")).ToArray(),
+            pageIsDirectChild = true };
     }
     private async Task<Surface> CreateSurface(BugReportService service, FixtureSender sender)
     {
@@ -174,7 +177,14 @@ public partial class App : Application
             if (view == "bottom") ScenarioDriver.Require(target > 0, "Bottom capture requires scrollable actual content.");
             scroll.ChangeView(null, target, null, true);
             currentPage.UpdateLayout();
-            await ScenarioDriver.Wait(() => Math.Abs(scroll.VerticalOffset - target) < 2, "Actual ScrollViewer did not settle.");
+            var settled = 0;
+            await ScenarioDriver.Wait(() =>
+            {
+                if (Math.Abs(scroll.VerticalOffset - target) < 2) return ++settled == 20;
+                settled = 0;
+                scroll.ChangeView(null, target, null, true);
+                return false;
+            }, "Actual ScrollViewer did not settle.");
             await Task.Delay(150);
             ScenarioDriver.Require(StateInvariant(vm) == initial, "Screenshot navigation changed VM semantics.");
             using var process = Process.GetCurrentProcess();

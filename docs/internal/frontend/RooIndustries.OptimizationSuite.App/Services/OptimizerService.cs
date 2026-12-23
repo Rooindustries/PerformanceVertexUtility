@@ -58,7 +58,7 @@ public sealed partial class OptimizerService
 
     public async Task<bool> ReleaseEndedCpuSessionAsync(string journal)
     {
-        var saved = await ReadJournalAsync<CpuSetJournal>(journal) ?? throw new InvalidDataException("Saved CPU controls are empty.");
+        var saved = await ReadJournalAsync<CpuSetJournal>(journal).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) ?? throw new InvalidDataException("Saved CPU controls are empty.");
         var identity = saved.Preview.Identity;
         if (identity.ProcessId <= 0 || !long.TryParse(identity.CreationTimeFileTimeUtc, out var created) || created <= 0)
             throw new InvalidDataException("Saved process identity is incomplete.");
@@ -297,10 +297,16 @@ public sealed partial class OptimizerService
             await ScriptStorageAsync().ConfigureAwait(false);
         }
         using var change = confirmed ? DataGeneration.BeginChange() : null;
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var scriptPath = Path.Combine(_locator.ScriptsDirectory ?? throw new InvalidOperationException(AppLog.MissingFiles), script);
         var start = RooIndustries.Optimizer.RuntimeEnvironment.PowerShell(scriptPath, arguments);
         start.WorkingDirectory = _locator.RepoRoot!;
         using var process = new Process { StartInfo = start };
+        if (cancellationToken.IsCancellationRequested)
+        {
+            AppLog.Write("backend", script + " timed out.");
+            throw new TimeoutException(AppLog.TimedOut);
+        }
         if (!process.Start())
         {
             AppLog.Write("backend", script + " did not start.");

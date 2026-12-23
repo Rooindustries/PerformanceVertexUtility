@@ -53,14 +53,6 @@ public sealed class InverseBoolConverter : IValueConverter
         => !(value is bool b && b);
 }
 
-public sealed class RiskToDisplayConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, string language)
-        => (value as string ?? string.Empty).Trim().ToUpperInvariant();
-
-    public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
-}
-
 public sealed class BytesToReadableConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)
@@ -118,12 +110,4 @@ public sealed class CountToVisibilityConverter : IValueConverter
         ICollection c => c.Count,
         _ => 0,
     };
-}
-
-public sealed class CountToInverseVisibilityConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, string language)
-        => CountToVisibilityConverter.GetCount(value) == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();
 }

@@ -25,9 +25,10 @@ $A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT
 $evidence=New-HarnessEvidenceDirectory $OutRoot 'theme'
 $checks=[Collections.Generic.List[object]]::new();$shots=[Collections.Generic.List[object]]::new();$hidden=[Collections.Generic.List[object]]::new()
 $private=@($env:USERPROFILE,$env:USERNAME,$env:COMPUTERNAME)|Where-Object {$_}
-$accents=[int[][]]@(@(0xE8B94A,0xFFD76E,0xFFE9A8,0xC9962E,0xE8C97A),@(0x22D3EE,0x67D9EE,0x38BDF8,0x67E8F9,0x0284C7))
+$accents=[int[][]]@(@(0xD4AF37,0xF5C542,0xFFE9A0,0xB88708,0xDFBA5C),@(0x22D3EE,0x22B8D6,0x38BDF8,0x67E8F9,0x0284C7))
 $pages='Home','Games','Remove apps','Graphics drivers','Memory','Windows tweaks','Tools','Undo changes','Report a bug','Settings'
-$goldKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
+$accentKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
+$accentValues=@{'black-gold'='#FFD4AF37','#FFD4AF37','#FFD4AF37','#FFF5C542','#FFB88708','#FF8F6906','#FF664B04';'roo-industries-blue'='#FF22D3EE','#FF22D3EE','#FF22D3EE','#FF67E8F9','#FF0284C7','#FF0369A1','#FF075985'}
 $themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Blackout Gold';short='gold'})
 $keysFile=Join-Path $evidence 'theme-keys.tsv';$script:keysSeen=0
 $script:app=$null;$script:window=$null;$fixture=$null;$recorder=$null;$frames=$null;$failure=$null;$settingsPath=$null;$settingsBytes=$null;$settingsTouched=$false;$pickId=$null;$failureRecord=$null
@@ -71,7 +72,7 @@ function ThemeList{
  [ordered]@{picked=$picked;names=$names}
 }
 function SaveTheme([string]$id){$values['themeId']=$id;$script:settingsTouched=$true;[IO.File]::WriteAllText((Get-HarnessLongPath $settingsPath),($values|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))}
-function Accents($theme){if($theme.id -eq 'black-gold'){'all seven Gold accent colors'}else{'none of the Blackout Gold accent colors'}}
+function Accents($theme){'all seven '+$theme.name+' accent colors'}
 function Text([string]$id){$e=ById $id;if($e){Scrub $e.Current.Name}else{'missing'}}
 function Private{
  $bounds=[RooIndustriesTour.Desktop]::Bounds([IntPtr]$script:window.Current.NativeWindowHandle);$rows=[Collections.Generic.List[object]]::new()
@@ -102,8 +103,8 @@ function Same($before,$after){($before|ConvertTo-Json -Depth 5 -Compress) -ceq (
 function AccentKeys([string]$label,[string]$when,[string]$theme){
  $path=Get-HarnessLongPath $keysFile;$lines=@(if([IO.File]::Exists($path)){[IO.File]::ReadAllLines($path)})
  $last=if($lines.Count -gt $script:keysSeen){$lines[-1] -split "`t"}else{@('none','none','')};$script:keysSeen=$lines.Count
- $found=@($last[2] -split ','|Where-Object {$_ -like 'SystemAccentColor*'}|Sort-Object);$want=@($(if($theme -eq 'black-gold'){$goldKeys})|Sort-Object)
- Check $label ($last[0] -eq $when -and $last[1] -eq $theme -and ($found -join ',') -ceq ($want -join ',')) @{when=$last[0];theme=$last[1];accentKeys=$found}
+ $found=@($last[2] -split ','|Where-Object {$_ -like 'SystemAccentColor*'}|Sort-Object);$want=@(0..6|ForEach-Object {$accentKeys[$_]+'='+$accentValues[$theme][$_]}|Sort-Object)
+ Check $label ($last[0] -eq $when -and $last[1] -eq $theme -and ($found -join ',') -ceq ($want -join ',')) @{when=$last[0];theme=$last[1];accents=$found}
 }
 function Kept([string]$when,$removal,$tweaks){
  if(-not(Alive)){Check ('The app is still running '+$when) $false;return}
@@ -114,7 +115,7 @@ function Work([string]$short){
  Nav 'Remove apps';Tab 'RemovalTab'
  $list=WaitFor {$l=ById 'RemovalApps';if($l -and $l.Current.IsEnabled -and @($l.FindAll($TS::Children,(Of $CT::ListItem))).Count -ge 2){$l}} 240 'installed apps'
  foreach($item in @($list.FindAll($TS::Children,(Of $CT::ListItem)))[0..1]){(Pattern $item ([Windows.Automation.SelectionItemPattern])).AddToSelection();Start-Sleep -Milliseconds 300}
- Press 'RemovalPreview';WaitFor {(Text 'RemovalSelection') -match 'in this plan'} 120 'removal review'|Out-Null
+ Press 'RemovalPreview';WaitFor {(Text 'RemovalSelection') -match ' to remove$'} 120 'removal review'|Out-Null
  $script:removal=Removal
 
  Nav 'Windows tweaks';$search=WaitFor {$s=ById 'WindowsTweaksSearch';if($s -and $s.Current.IsEnabled){$s}} 300 'tweak search'
