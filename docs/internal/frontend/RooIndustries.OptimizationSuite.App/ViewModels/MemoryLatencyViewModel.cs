@@ -62,7 +62,7 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
         if (percent is null)
         {
             MemoryHeadline = "Couldn't check your RAM use";
-            MemoryDetail = "Windows didn't report free RAM. Select Try again in a moment.";
+            MemoryDetail = "Windows didn't report free RAM. Come back to this page in a moment.";
             MemoryUsedPercent = 0;
             PressureState = "neutral";
             return;
@@ -72,7 +72,7 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
         PressureState = percent >= 85 ? "high" : percent >= 65 ? "medium" : "safe";
         MemoryHeadline = percent + "% of your RAM in use";
         MemoryDetail = Format.Bytes(summary!.AvailableMemoryBytes!.Value) + " free of " + Format.Bytes(totalBytes!.Value) + " · "
-            + summary.ProcessCount + " apps running · "
+            + summary.ProcessCount + " processes running · "
             + summary.BackgroundProcessCount + " in the background";
     }
 

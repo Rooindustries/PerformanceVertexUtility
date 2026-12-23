@@ -137,7 +137,6 @@
                                     <views:AdaptivePanel MinColumnWidth="150" MaxColumns="3">
                                         <Button Content="{x:Bind ViewModel.PrimaryRemovalButtonLabel, Mode=OneWay}" Command="{x:Bind ViewModel.PreviewRemovalCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupCheckRouteButton"
-                                                AutomationProperties.Name="Check how this app uninstalls"
                                                 IsEnabled="{x:Bind ViewModel.CanReviewRemovalAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
                                         <Button Content="Find leftovers" Command="{x:Bind ViewModel.ScanLeftoversCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupScanLeftoversButton"
@@ -145,16 +144,13 @@
                                                 IsEnabled="{x:Bind ViewModel.CanScanAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
                                         <Button Content="Build removal list" Command="{x:Bind ViewModel.BuildCleanupListCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupBuildListButton"
-                                                AutomationProperties.Name="Make the removal list"
                                                 IsEnabled="{x:Bind ViewModel.CanBuildCleanupListAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
                                         <Button Content="Run final check" Command="{x:Bind ViewModel.RunFinalCheckCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRunFinalCheckButton"
-                                                AutomationProperties.Name="Run the final check"
                                                 IsEnabled="{x:Bind ViewModel.CanRunFinalCheckAction, Mode=OneWay}"
                                                 HorizontalAlignment="Stretch" Padding="10,8" />
                                         <Button Content="Remove app" Command="{x:Bind ViewModel.ApplyCleanupCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupApplyReviewedRunButton"
-                                                AutomationProperties.Name="Remove this app"
                                                 IsEnabled="{x:Bind ViewModel.CanApplyCleanupAction, Mode=OneWay}"
                                                 Visibility="{x:Bind ViewModel.CleanupPlanReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                                 Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,8" />
