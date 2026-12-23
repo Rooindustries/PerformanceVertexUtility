@@ -609,7 +609,8 @@ def monotonic():
     if sys._getframe(1).f_globals.get('__file__') == tool:
         calls.append(None)
         if mode == 'jump':
-            offset[0] = 900.0 if len(calls) >= int(value) else 600.0 if len(calls) == 2 else 0.0
+            jumps = value.split(',')
+            offset[0] = float(jumps[min(len(calls), len(jumps)) - 1])
     return real() + offset[0]
 def stop(seconds):
     raise RuntimeError(value)
@@ -628,27 +629,30 @@ runpy.run_path(tool, run_name='__main__')
     for path in slow:
         put(path, dummy.read_bytes(), '2026-09-02T10:00:00.000Z')
         hanging.add('/' + path)
-    held_checks.add('/' + old[1])
+    held_checks.update('/' + path for path in old)
+    slow_order = [old[0]] + slow + [old[1]]
     during_delete.append((feed_key, rollback))
-    slow_args = ['delete-installers', '--yes-delete'] + [part for path in [old[1]] + slow for part in ('--path', path)]
-    slow_text = [repair, 'These URLs were not confirmed gone: '] + [origin + '/' + path + ': ' for path in slow]
+    slow_args = ['delete-installers', '--yes-delete'] + [part for path in slow_order for part in ('--path', path)]
+    slow_text = ['refused: The live feed now points at ' + repair, 'These URLs were not confirmed gone: ']
+    slow_text += [origin + '/' + path + ': ' for path in slow]
     started = time.monotonic()
     def all_checked():
-        unchecked = [path for path in slow + [old[1]] if not gets.get('/' + path)]
-        if unchecked:
-            return 'never checked ' + ', '.join(unchecked)
+        miscounted = [path for path in slow_order if gets.get('/' + path) != 1]
+        if miscounted:
+            return 'not checked exactly once: ' + ', '.join(miscounted)
         if time.monotonic() - started > 120:
             return 'the checks ran ' + str(int(time.monotonic() - started)) + ' seconds'
-        return store_kept(everything - {old[1]}, [origin + '/' + path for path in [old[1]] + slow], rollback)()
-    run('store-delete-slow-checks-and-rollback-both-reported', clock, clocked('jump', 4, slow_args), 1, slow_text,
-        all_checked, store_env)
+        return store_kept(everything - set(old), [origin + '/' + path for path in slow_order], rollback)()
+    run('store-delete-slow-checks-and-rollback-both-reported', clock,
+        clocked('jump', '0,600,0,900,900,900,900,900,0,100', slow_args), 1, slow_text, all_checked, store_env,
+        absent=old_urls[0] + ': ')
     stopped = 'The run stopped early'
     reset()
     during_delete.append((feed_key, rollback))
     rejected_deletes.append(True)
     unconfirmed_live = (old[1] + ', which this run tried to delete but did not confirm gone (it still answers HTTP 200)'
                         ': a publish or rollback ran at the same time. Run list-store before changing the feed.')
-    run('store-delete-rejected-with-rollback-asks-no-repair', clock, clocked('jump', 4, both[:1] + both[3:]), 1,
+    run('store-delete-rejected-with-rollback-asks-no-repair', clock, clocked('jump', '0,600,0,900', both[:1] + both[3:]), 1,
         [unconfirmed_live, 'These URLs were not confirmed gone: ' + old_urls[1] + ': it still answers HTTP 200'],
         store_kept(everything, [old_urls[1]], rollback), store_env, absent='Repair the feed now')
     reset()
@@ -661,7 +665,7 @@ runpy.run_path(tool, run_name='__main__')
     reset()
     during_delete.append((feed_key, rollback))
     failures['/' + old[0]] = [503] * 50
-    run('store-delete-deadline-crossed-between-clock-reads', clock, clocked('jump', 6, both), 1,
+    run('store-delete-deadline-crossed-between-clock-reads', clock, clocked('jump', '0,600,0,0,0,900', both), 1,
         [repair, first_503], store_kept(everything - set(old), old_urls, rollback), store_env, absent=stopped)
     reset()
     served[feed_key] = rollback
