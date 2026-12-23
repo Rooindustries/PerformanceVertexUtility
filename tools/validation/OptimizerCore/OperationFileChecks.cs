@@ -9,7 +9,7 @@ static class OperationFileChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-operation-file-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(DataRootHarness.Local, "roo-industries-operation-file-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
         var original = new Snapshot(1, "original", Enumerable.Range(0, 128).ToArray());
         var replacement = new Snapshot(2, "replacement", Enumerable.Range(128, 128).ToArray());
@@ -94,7 +94,6 @@ static class OperationFileChecks
                 var (_, seen) = DataRootHarness.Child(["--child-deleting-lock", "probe", deleting]);
                 using var child = DataRootHarness.Job(["--child-deleting-lock", "lock", deleting]);
                 DataRootHarness.Ready(child);
-                Thread.Sleep(300);
                 watcher.Dispose();
                 child.Finish(RooIndustriesJobChild.ChildDeadline, "The lock on a file being deleted");
                 var outcome = child.Output.Trim().Split('\n')[^1];
@@ -112,7 +111,13 @@ static class OperationFileChecks
     public static void Child(string what, string path)
     {
         if (what == "probe") { Console.WriteLine(NativeFiles.Probe(path + ".lock")); return; }
-        Console.WriteLine("ready");
+        var refused = false;
+        AppDomain.CurrentDomain.FirstChanceException += (_, thrown) =>
+        {
+            if (refused || thrown.Exception.HResult != unchecked((int)0x80070005)) return;
+            refused = true;
+            Console.WriteLine("ready");
+        };
         Console.WriteLine(LockFailure(path)?.Message ?? "acquired");
     }
     private static Exception? Failure(Action action)
