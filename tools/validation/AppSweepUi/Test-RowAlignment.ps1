@@ -81,7 +81,7 @@ try{
  foreach($name in $names[1..4]){[IO.File]::Copy((Join-Path $fixtures 'Kart.exe'),(Join-Path $fixtures ($name+'.exe')))}
  foreach($name in $names[3..4]){$owned.Add((Start-Process (Join-Path $fixtures ($name+'.exe')) -WindowStyle Hidden -PassThru))}
  $process=Start-Process $App -PassThru;$owned.Add($process)
- $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$process.Id))} 90 'the app window'
+ $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$process.Id),[Windows.Automation.PropertyCondition]::new($A::IsWindowPatternAvailableProperty,$true)))} 90 'the app window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  Open 'Games' 'GameSessionRefresh'
  Boost 'SampleGame' 'SampleLauncher';Press 'GameSessionStop';Ready 'GameSessionNew' 90|Out-Null

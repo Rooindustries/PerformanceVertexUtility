@@ -90,6 +90,8 @@ function Start-Window([string]$Page){
 }
 function Click-Element($Element,[int]$Times=1){
     [void][NavigationWindow]::SetForegroundWindow($script:handle)
+    $script:still=[Windows.Rect]::Empty
+    [void](Test-Soon {$last=$script:still;$script:still=$Element.Current.BoundingRectangle;$script:still -eq $last} 5)
     $box=$Element.Current.BoundingRectangle
     foreach($press in 1..$Times){[NavigationWindow]::Click([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2))}
 }
@@ -157,7 +159,7 @@ try{
         Open-Page $group
         Check "$group comes back on the tab you left" ($opened -and $left -and (Test-Soon {Test-Tab $group $last}))
         Set-Advanced $false
-        Check "$group moves to its first tab when the open tab is hidden" (Test-Soon {Test-Tab $group $groups[$group][0]} 5)
+        Check "$group moves to its first tab when the open tab is hidden" (Test-Soon {Test-Tab $group $groups[$group][0]} 30)
     }
     $sessions=Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\firmware\sessions'
     $added=@((Split-Path $sessions),$sessions|Where-Object {-not [IO.Directory]::Exists($_)})

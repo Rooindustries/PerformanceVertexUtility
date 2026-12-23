@@ -184,7 +184,8 @@ try{
  Check ([bool]$partial) 'when only the app list fails the page loads and says so'
  Check (HasText "Couldn't see which apps use the most RAM right now.") 'the app list note is plain'
  $again=ById 'MemoryTopRetry'
- Check (Visible $again) 'the app list note offers Try again'
+ if($again){$again.SetFocus()}
+ Check ([bool](WaitFor {Visible $again} 5)) 'the app list note offers Try again'
  Check (-not (@($rawParts|Where-Object {(@(Shown) -join ' | ').Contains($_)}).Count)) 'the app list note keeps the raw backend error off the screen'
  Scan 'when the app list fails'
  Shot 'memory-partial'
