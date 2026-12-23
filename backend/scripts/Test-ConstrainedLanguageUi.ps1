@@ -19,6 +19,7 @@ $data=Join-Path $work 'data'
 $markerKey='Software\RooIndustriesConstrainedFixture-'+[guid]::NewGuid().ToString('N')
 $sentence='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed.'
 $app=$null
+$undeleted=$null
 $keptChoices='unread'
 $failures=[Collections.Generic.List[string]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -41,6 +42,7 @@ using System.Text;
 public static class RooIndustriesChildEnvironment {
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr[] info, int length, out int written);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     static byte[] Read(IntPtr process, IntPtr address, long size) {
         byte[] buffer = new byte[size];
         IntPtr read;
@@ -66,11 +68,12 @@ public static class RooIndustriesChildEnvironment {
 function Close-App{
     $open=$script:app
     $script:app=$null
-    if(-not $open -or $open.HasExited){return}
-    $open.CloseMainWindow()|Out-Null
-    if($open.WaitForExit(20000)){return}
-    $problem=Stop-RooIndustriesTestProcess $open
-    if($problem){throw $problem}
+    if(-not $open){return}
+    if(-not $open.HasExited){
+        $open.CloseMainWindow()|Out-Null
+        if(-not $open.WaitForExit(20000) -and ($problem=Stop-RooIndustriesTestProcess $open)){throw $problem}
+    }
+    Wait-RooIndustriesChildren $open
 }
 function Open-App([string]$Nav){
     Close-App
@@ -1186,6 +1189,28 @@ try {
             try{Close-App}finally{Remove-Item -LiteralPath $languageFile,$run,$root,$backups -Recurse -Force -ErrorAction SilentlyContinue}
         }
     }
+    Test-Arm 'A read script the app started ends with the app, even when it could not finish by itself' {
+        $entry='ROO_INDUSTRIES_VALUE_0='+(Join-Path $appRoot 'backend\scripts\Get-InstalledAppInventory.ps1')
+        $read=$null
+        try{
+            Set-LanguageMode 'FullLanguage'
+            $open=$true
+            $why='it was never seen'
+            $deadline=[DateTime]::UtcNow.AddSeconds(240)
+            while(-not $read){
+                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held: '+$why+'. '+(Get-Screen))}
+                if($open){Open-App 'uninstall'}
+                $found=Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,[DateTime]::MinValue)}|Select-Object -First 1
+                try{if($found){$paused=[RooIndustriesChildEnvironment]::NtSuspendProcess($found.Handle);$why='pausing returned '+$paused+', ended: '+$found.HasExited;if($paused -eq 0 -and -not $found.HasExited){$read=$found}}}catch{$why=$_.Exception.Message}
+                $open=$found -and -not $read
+                Start-Sleep -Milliseconds 20
+            }
+            Close-App
+        } finally {
+            try{if($problem=Stop-RooIndustriesTestProcess $read){throw $problem}}
+            finally{try{Close-App}finally{Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue}}
+        }
+    }
     Close-App
     if($failures.Count){throw ($failures.Count.ToString()+' check(s) failed: '+($failures -join '; '))}
 } finally {
@@ -1196,7 +1221,9 @@ try {
         try {
             [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
         } finally {
-            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+            try{if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}}
+            catch{$undeleted='The work folder could not be deleted: '+$_.Exception.Message;Write-Output ('FAIL '+$undeleted)}
         }
     }
 }
+if($undeleted){throw $undeleted}
