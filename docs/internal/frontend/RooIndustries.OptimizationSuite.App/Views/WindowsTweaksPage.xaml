@@ -189,7 +189,7 @@
         </Grid>
         <ScrollViewer x:Name="ReviewView" Padding="22,18,22,0" AutomationProperties.Name="Review changes" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <StackPanel Spacing="14" Padding="0,0,0,18">
-                <TextBlock x:Name="ReviewHeading" Text="Review changes" Style="{StaticResource PageTitleTextBlockStyle}" HorizontalAlignment="Left" IsTabStop="True" UseSystemFocusVisuals="True" AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="WindowsTweaksReviewHeading"/>
+                <TextBlock x:Name="ReviewHeading" Text="Review changes" Style="{StaticResource PageTitleTextBlockStyle}" HorizontalAlignment="Left" IsTextSelectionEnabled="True" AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="WindowsTweaksReviewHeading"/>
                 <InfoBar IsOpen="{x:Bind HasText(ViewModel.SecurityWarning), Mode=OneWay}" IsClosable="False" Severity="Warning" Message="{x:Bind ViewModel.SecurityWarning, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksSecurityWarning"/>
                 <InfoBar IsOpen="{x:Bind ViewModel.HasDataLoss, Mode=OneWay}" IsClosable="False" Severity="Warning" Title="{x:Bind ViewModel.DataLossText, Mode=OneWay}">
                     <InfoBar.Content><CheckBox Content="I understand that deleted data cannot be restored" Margin="0,0,0,12" IsChecked="{x:Bind ViewModel.AcceptedDataLoss, Mode=TwoWay}" AutomationProperties.AutomationId="WindowsTweaksDataLossApproval"/></InfoBar.Content>

@@ -50,6 +50,14 @@ namespace RooIndustries.OptimizationSuite.Services
             }
             Engine = new(Catalog, new FaultingStore(Path.Combine(root, "windows.json"), this));
         }
+        public Fixture WithProtectionControls()
+        {
+            var path = Path.Combine(_root, "windows.json"); var data = OperationFiles.Read<TweakFixture>(path);
+            var mitigations = new ControlAddress("mitigations", "system", "policy"); var launch = new ControlAddress("boot-configuration", "current", "hypervisorlaunchtype");
+            data.Controls[mitigations.Key] = new(mitigations, "mitigations:fixture", "fixture-binding", MitigationControl.Snapshot(null, null, null), "Fixture mitigations");
+            data.Controls[launch.Key] = new(launch, "boot-configuration:fixture", "fixture-binding", ControlValues.From(1), "Fixture boot configuration");
+            OperationFiles.Write(path, data); return this;
+        }
         public TweakEngine EngineFor(TweakCatalog catalog) => new(catalog, new FaultingStore(Path.Combine(_root, "windows.json"), this));
         sealed class FaultingStore(string path, Fixture fixture) : FileTweakStore(path), ITweakStore
         {

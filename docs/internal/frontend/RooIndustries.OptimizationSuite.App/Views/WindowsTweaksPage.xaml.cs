@@ -54,6 +54,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     {
         if (!_focusWaiting || ViewModel.Busy) return;
         _focusWaiting = false;
+        UpdateLayout();
         if (ViewModel.HasReview) { ReviewView.ChangeView(null, 0, null, true); ReviewHeading.Focus(FocusState.Programmatic); }
         else if (!ReviewButton.Focus(FocusState.Programmatic) && !SettingsList.Focus(FocusState.Programmatic)) SearchBox.Focus(FocusState.Programmatic);
     }

@@ -7,7 +7,7 @@ static class PickReviewChecks
 {
     public static async Task Run(string root, TweakCatalog catalog, Action<bool, string> check)
     {
-        var fixture = new Fixture(Path.Combine(root, "pick-review"), catalog) { Missing = false }; App.Operations = fixture;
+        var fixture = new Fixture(Path.Combine(root, "pick-review"), catalog) { Missing = false }.WithProtectionControls(); App.Operations = fixture;
         var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
         WindowsTweakRow Row(string id) => model.Rows.Single(row => row.Id == id);
         async Task<string> Warning(params (string Id, string Option)[] picks)

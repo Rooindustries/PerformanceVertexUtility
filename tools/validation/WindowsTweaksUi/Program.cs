@@ -141,7 +141,7 @@ try
         IconChecks.Run(catalogRepo, catalog, Check);
         if (catalog.Presets.SingleOrDefault(preset => preset.Id == WindowsTweaksViewModel.FpsPresetId) is { } fpsPreset)
         {
-            var shipped = new Fixture(Path.Combine(root, "shipped-fps-preset"), catalog) { Missing = false };
+            var shipped = new Fixture(Path.Combine(root, "shipped-fps-preset"), catalog) { Missing = false }.WithProtectionControls();
             var shippedModel = await Load(shipped); shippedModel.SelectedSection = shippedModel.AllSettings;
             Check(shippedModel.HasFpsPreset, "The shipped catalog's FPS preset shows the preset button");
             shippedModel.FilterPresets("Gaming toggles · Hyper-V"); var hyperV = shippedModel.Presets.Select(preset => preset.Id).ToArray();
