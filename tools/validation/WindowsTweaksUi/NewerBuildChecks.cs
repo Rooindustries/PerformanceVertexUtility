@@ -41,7 +41,7 @@ static class NewerBuildChecks
     static async Task<(Dictionary<string, string> Offered, WindowsTweaksViewModel Model, Fixture Fixture)> Load(string root, TweakCatalog catalog, int build)
     {
         var fixture = new Fixture(Path.Combine(root, "newer-build-" + build), catalog, build) { Missing = false };
-        App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+        App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
         model.ShowAdvanced = true;
         var offered = model.Rows.ToDictionary(row => row.Id, row => row.UnavailableHere ? "unavailable" : string.Join(",", row.Choices.Where(choice => row.CanApplyChoice(choice.Id)).Select(choice => choice.Id)));
         return (offered, model, fixture);

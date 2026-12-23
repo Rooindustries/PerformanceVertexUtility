@@ -221,7 +221,7 @@ public sealed partial class OptimizerService
             timeout ??= HostReadTimeout;
         var preparing = action is "operations-secure" or "data-secure";
         if (confirmed && !preparing) await EnsureStorageAsync().ConfigureAwait(false);
-        using var change = confirmed ? DataGeneration.BeginChange(running: !preparing) : null;
+        using var change = confirmed && action != "operations-secure" ? DataGeneration.BeginChange(running: !preparing) : null;
         var root = _locator.RepoRoot ?? throw new InvalidOperationException(AppLog.MissingFiles);
         var host = Path.Combine(root, "backend", "bin", "optimizer", "Optimizer.Host.dll");
         if (!File.Exists(host))

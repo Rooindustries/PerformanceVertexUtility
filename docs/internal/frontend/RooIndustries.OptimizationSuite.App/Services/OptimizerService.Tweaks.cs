@@ -100,8 +100,8 @@ public sealed partial class OptimizerService
     {
         var preview = await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = profileId, ["selections"] = selections }, timeout: TweakPreviewTimeout);
         var reviewed = preview.GetProperty("plan");
-        var plan = (reviewed.Deserialize<TweakPlan>(OperationFiles.Json) ?? throw new InvalidDataException("The backend returned no operation details.")) with { Scripted = preview.GetProperty("scripted").GetBoolean() };
-        if (plan.ProfileId != profileId) throw new InvalidDataException("The review did not match your choices. Review them again.");
+        var plan = (reviewed.Deserialize<TweakPlan>(OperationFiles.Json) ?? throw new InvalidDataException("The app didn't get a response. Try again.")) with { Scripted = preview.GetProperty("scripted").GetBoolean() };
+        if (plan.ProfileId != profileId) throw new InvalidDataException("The review didn't match your picks. Select Review changes again.");
         var path = Path.Combine(await EnsureStorageAsync(), "windows-settings-" + Guid.NewGuid().ToString("N"), "preview.json");
         OperationFiles.WriteBytes(path, System.Text.Encoding.UTF8.GetBytes(reviewed.GetRawText()), replace: false);
         return new(plan, path, Hash(path), selections);
@@ -123,7 +123,7 @@ public sealed partial class OptimizerService
         ExceptionDispatchInfo? failed = null;
         try
         {
-            if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Review them again.");
+            if (!string.Equals(Hash(review.Path), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed settings changed. Select Review changes again.");
             earlier = restoring && await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
         }
         catch (Exception error) when (AppLog.Refusal(error.Message) is null) { failed = ExceptionDispatchInfo.Capture(error); }

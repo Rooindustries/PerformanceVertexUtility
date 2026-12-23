@@ -17,11 +17,14 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     public WindowsTweaksViewModel ViewModel { get; } = new();
     private WindowsRestorePointReview? _pendingRestorePoint;
     private bool _simpleMode;
+    private bool _reviewing;
+    private bool _focusWaiting;
     public WindowsTweaksPage()
     {
         _simpleMode = App.Theme.SimpleMode;
         ViewModel.ShowAdvanced = !_simpleMode;
         InitializeComponent();
+        ViewModel.PropertyChanged += MoveFocusWithReview;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
@@ -37,6 +40,37 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         _simpleMode = App.Theme.SimpleMode;
         ViewModel.ShowAdvanced = !_simpleMode;
     }
+    private DataTemplate RowTemplate(bool advanced) => (DataTemplate)Resources[advanced ? "AdvancedRowTemplate" : "SimpleRowTemplate"];
+    private Style PresetButtonStyle(bool picked) => (Style)Application.Current.Resources[picked ? "DefaultButtonStyle" : "AccentButtonStyle"];
+    private bool HasText(string text) => text.Length > 0;
+    private string SettingCount(int count) => count == 1 ? "1 setting" : count + " settings";
+    private void MoveFocusWithReview(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is not (nameof(ViewModel.HasReview) or nameof(ViewModel.Busy))) return;
+        if (_reviewing != ViewModel.HasReview) { _reviewing = ViewModel.HasReview; _focusWaiting = true; }
+        if (_focusWaiting && !ViewModel.Busy) DispatcherQueue.TryEnqueue(PlaceFocus);
+    }
+    private void PlaceFocus()
+    {
+        if (!_focusWaiting || ViewModel.Busy) return;
+        _focusWaiting = false;
+        UpdateLayout();
+        if (ViewModel.HasReview) { ReviewView.ChangeView(null, 0, null, true); ReviewHeading.Focus(FocusState.Programmatic); }
+        else if (!ReviewButton.Focus(FocusState.Programmatic) && !SettingsList.Focus(FocusState.Programmatic)) SearchBox.Focus(FocusState.Programmatic);
+    }
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
+    private Thickness SectionMargin(bool advanced) => new(0, advanced ? 0 : 14, 0, 0);
+    private void SimpleRowSizeChanged(object sender, SizeChangedEventArgs args) => PlaceState((Grid)sender, 150);
+    private void PlaceState(Grid row, double width)
+    {
+        var below = XamlRoot.Size.Width < 900 || _uiSettings.TextScaleFactor >= 1.5;
+        var text = (StackPanel)row.Children[0];
+        var state = row.Children.Concat(text.Children).OfType<TextBlock>().Single(child => child.Name == "RowState");
+        if (below && state.Parent == row) { row.Children.Remove(state); text.Children.Insert(1, state); }
+        else if (!below && state.Parent == text) { text.Children.Remove(state); row.Children.Insert(1, state); }
+        state.Margin = new Thickness(0, below ? 4 : 0, 0, 0);
+        row.ColumnDefinitions[1].Width = new GridLength(below ? 0 : width);
+    }
     private void SettingRowSizeChanged(object sender, SizeChangedEventArgs args)
     {
         var row = (Grid)sender;
@@ -44,20 +78,14 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         var title = row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowName");
         var current = (StackPanel)row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowCurrent");
         var actions = (StackPanel)row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowActions");
+        PlaceState((Grid)title, 100);
         Grid.SetColumnSpan(title, compact ? 3 : 1);
-        Grid.SetRow(current, compact ? 1 : 0); Grid.SetColumn(current, compact ? 1 : 2);
-        Grid.SetRow(actions, compact ? 1 : 0); Grid.SetColumn(actions, compact ? 2 : 3); Grid.SetColumnSpan(actions, compact ? 2 : 1);
+        Grid.SetRow(current, compact ? 1 : 0); Grid.SetColumn(current, compact ? 0 : 1);
+        Grid.SetRow(actions, compact ? 1 : 0); Grid.SetColumn(actions, compact ? 1 : 2); Grid.SetColumnSpan(actions, compact ? 2 : 1);
         current.VerticalAlignment = actions.VerticalAlignment = compact ? VerticalAlignment.Top : VerticalAlignment.Center;
         current.Children[0].Visibility = actions.Children[0].Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         row.RowSpacing = compact ? 8 : 0;
         ColumnLabels.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-    }
-    private void ActionControlsSizeChanged(object sender, SizeChangedEventArgs args)
-    {
-        var controls = (Grid)sender;
-        var row = (Grid)((StackPanel)controls.Parent).Parent;
-        var current = (StackPanel)row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowCurrent");
-        ((Grid)current.Children[1]).MinHeight = args.NewSize.Height;
     }
     private void PresetTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
@@ -71,7 +99,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     {
         if (sender is FrameworkElement { Tag: string group } && App.MainWindow is MainWindow window) window.OpenAppGroup(group);
     }
-    private void OpenWindowsTool(object sender, RoutedEventArgs args)
+    private async void OpenWindowsTool(object sender, RoutedEventArgs args)
     {
         try
         {
@@ -79,8 +107,8 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             if (action == "oosu") { if (App.MainWindow is MainWindow window) window.FindTool("ShutUp"); return; }
             if (action == "recall")
             {
-                RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer("ms-settings:privacy");
-                ViewModel.Status = "Use Recall & snapshots in Windows settings";
+                await Task.Run(() => RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer("ms-settings:privacy"));
+                ViewModel.Status = "Open Recall & snapshots in Windows Settings";
                 ViewModel.Detail = "Open Recall & snapshots, expand Delete snapshots, then choose Delete all. Windows asks for Windows Hello where required. Deleted snapshots cannot be restored.";
                 return;
             }
@@ -97,7 +125,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
             if (action == "cleanup")
                 start.Environment["TEMP"] = start.Environment["TMP"] = RooIndustries.Optimizer.RuntimeEnvironment.ExpandUserVariables("%TEMP%");
-            using var process = Process.Start(start);
+            using var process = await Task.Run(() => Process.Start(start));
         }
         catch (Exception error) { ViewModel.Status = "Couldn't open this Windows tool."; ViewModel.Detail = error.Message; }
     }
@@ -109,10 +137,10 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             var picker = new FileOpenPicker(App.MainWindow!.AppWindow.Id); picker.FileTypeFilter.Add(".json");
             var file = await picker.PickSingleFileAsync(); if (file is null) return;
             ViewModel.Busy = true; await App.Operations.ImportWindowsSettingsAsync(file.Path); ViewModel.Busy = false;
-            await ViewModel.RefreshCommand.ExecuteAsync(null); await ViewModel.WaitForLoadAsync(); ViewModel.SelectedSection = ViewModel.Sections[0]; ViewModel.ShowAdvanced = true; ViewModel.Source = "Custom settings";
-            ViewModel.Status = "Custom switches imported"; ViewModel.Detail = "Choose an imported preset or setting, then review before applying. Importing does not change Windows settings.";
+            await ViewModel.RefreshCommand.ExecuteAsync(null); await ViewModel.WaitForLoadAsync(); ViewModel.SelectedSection = ViewModel.AllSettings; ViewModel.ShowAdvanced = true; ViewModel.Source = "Custom settings";
+            ViewModel.Status = "Settings file imported"; ViewModel.Detail = "Pick an imported preset or setting, then select Review changes. Importing does not change Windows.";
         }
-        catch (Exception error) { ViewModel.Status = "Couldn't import these switches."; ViewModel.Detail = error.Message; }
+        catch (Exception error) { ViewModel.Status = "Couldn't import this settings file. Check that it's a valid JSON file and try again."; ViewModel.Detail = error.Message; }
         finally { ViewModel.Busy = false; }
     }
     public async Task ShowOwnershipAsync(string path, bool confirm = false)
@@ -120,14 +148,14 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         var waited = System.Diagnostics.Stopwatch.StartNew();
         while (!IsLoaded || ViewModel.Busy)
         {
-            if (waited.Elapsed > TimeSpan.FromMinutes(2)) { ViewModel.Status = "Couldn't open the file ownership review"; ViewModel.Detail = "Windows settings are still loading. Open the review again from Profiles & tools."; return; }
+            if (waited.Elapsed > TimeSpan.FromMinutes(2)) { ViewModel.Status = "Couldn't open the file ownership review"; ViewModel.Detail = "Windows settings are still loading. Open the review again from Advanced tools."; return; }
             await Task.Delay(50);
         }
         try
         {
             if (confirm && (ViewModel.HasReview || ViewModel.HasPendingChanges))
             {
-                var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Review file ownership", Content = path + "\n\nThis replaces the changes you are reviewing on this page.", PrimaryButtonText = "Review", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+                var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Review file ownership", Content = path + "\n\nThis replaces the changes you are reviewing on this page.", PrimaryButtonText = "Review changes", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             }
             await ViewModel.ReviewOwnershipAsync(path);
@@ -137,16 +165,16 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     private async void ReviewFileOwnership(object sender, RoutedEventArgs args)
     {
         var path = new TextBox { Header = "File or folder", PlaceholderText = @"C:\Path\Item", MinWidth = 440 };
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Review file ownership", Content = path, PrimaryButtonText = "Review", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Review file ownership", Content = path, PrimaryButtonText = "Review changes", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ShowOwnershipAsync(path.Text);
     }
     private async void CreateRestorePoint(object sender, RoutedEventArgs args)
     {
         var pending = _pendingRestorePoint is not null;
         var fresh = new CheckBox { Content = "Allow a new point even if Windows created one recently", Visibility = pending ? Visibility.Collapsed : Visibility.Visible };
-        var text = new TextBlock { Text = pending ? "Checks the previously requested restore point without starting another backup." : "Creates a Windows system restore point. If selected, the app temporarily changes the creation-frequency setting and restores it afterward.", TextWrapping = TextWrapping.Wrap, MaxWidth = 500 };
+        var text = new TextBlock { Text = pending ? "Checks if the restore point you requested is ready without creating a new one." : "Creates a Windows restore point. If you check the box below, the app briefly lifts Windows' restore point cooldown and puts it back afterward.", TextWrapping = TextWrapping.Wrap, MaxWidth = 500 };
         var content = new StackPanel { Spacing = 12 }; content.Children.Add(text); content.Children.Add(fresh);
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = pending ? "Check the requested restore point" : "Create a Windows restore point", Content = content, PrimaryButtonText = pending ? "Check restore point" : "Create restore point", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = pending ? "Check restore point" : "Create a Windows restore point", Content = content, PrimaryButtonText = pending ? "Check restore point" : "Create restore point", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         ViewModel.Busy = true; ViewModel.Status = "Creating Windows restore point…";
         try
@@ -160,7 +188,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
                 ViewModel.Detail = result.Message;
             });
         }
-        catch (Exception error) { ViewModel.Status = "Couldn't confirm the restore point."; ViewModel.Detail = error.Message + " Check System Protection and saved Windows settings for recovery."; }
+        catch (Exception error) { ViewModel.Status = "Couldn't confirm the restore point."; ViewModel.Detail = error.Message + " Check System Protection in Windows, and check Undo if the cooldown setting needs restoring."; }
         finally { ViewModel.Busy = false; }
     }
 }

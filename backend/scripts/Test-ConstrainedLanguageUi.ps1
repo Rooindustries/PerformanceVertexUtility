@@ -325,7 +325,7 @@ function Switch-Constrained{
     } {'Back on '+$script:page+', step '+$script:step+': '+((Get-Texts) -join ' | ')}
 }
 function Show-Advanced($Window){
-    $box=$Window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::ControlTypeProperty $CT::CheckBox),(Has $A::NameProperty 'Show advanced options')))
+    $box=$Window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::ControlTypeProperty $CT::CheckBox),(Has $A::NameProperty 'Show advanced')))
     if(-not $box){return $false}
     $toggle=$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
@@ -336,7 +336,7 @@ function Test-HelperReview{
     $script:step=0
     $script:status=''
     $script:shown=@()
-    $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes.*",'*Windows review needs attention*')
+    $refused=@('*Constrained Language*','*FULL_LANGUAGE_REQUIRED*',"*Couldn't prepare these changes. Select Refresh and try again.*",'*Couldn''t review Windows changes*')
     Wait-Until {
         $window=Get-Window
         if($script:step -eq 0){
@@ -571,12 +571,12 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksPreview'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $before -and ($script:status -clike '*attention' -or $script:status -clike '*review' -or $script:status -ceq 'Selected values already match' -or $script:status -ceq "Couldn't prepare these changes.")
+                $script:clicked -and $script:status -cne $before -and ($script:status -ceq "Couldn't review Windows changes" -or $script:status -clike '*review' -or $script:status -ceq 'Selected values already match' -or $script:status -ceq "Couldn't prepare these changes. Select Refresh and try again.")
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             if(Test-Path -LiteralPath (Join-Path $freshData 'operations')){throw ('The refused review made the operations folder'+$(if($waited){' || '+$waited}))}
             if($waited){throw $waited}
             $detail=[string](Get-Name 'WindowsTweaksDetail')
-            if($script:status -cne 'Save choices; Windows review needs attention' -or -not $detail.Contains($sentence)){throw ('The review was not refused. Status: '+$script:status+' || detail: '+$detail)}
+            if($script:status -cne "Couldn't review Windows changes" -or -not $detail.Contains($sentence)){throw ('The review was not refused. Status: '+$script:status+' || detail: '+$detail)}
             Test-HelperReview
         } finally {
             try{Close-App}finally{
@@ -870,13 +870,13 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
             $after=& $files
             if($waited){Assert-Unchanged 'The saved Windows choices or the operations folder' $before $after $waited}
-            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            if($script:status -cne "Couldn't confirm these changes" -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
             Assert-Unchanged 'The saved Windows choices or the operations folder' $before $after
         } finally {
             try{Close-App}finally{
@@ -923,13 +923,13 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
             $after=& $files
             if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
-            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            if($script:status -cne "Couldn't confirm these changes" -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
             Assert-Unchanged 'The data folder' $before $after
         } finally {
             try{Close-App}finally{
@@ -970,13 +970,13 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
             $after=& $files
             if($waited){Assert-Unchanged 'The data folder' $before $after $waited}
-            if($script:status -cne 'Settings were not confirmed' -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
+            if($script:status -cne "Couldn't confirm these changes" -or $detail -cnotlike ($sentence+'*')){throw ('The refusal was not shown. Status: '+$script:status+' || detail: '+$detail)}
             Assert-Unchanged 'The data folder' $before $after
         } finally {
             try{Close-App}finally{
@@ -1096,7 +1096,7 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike '*attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App

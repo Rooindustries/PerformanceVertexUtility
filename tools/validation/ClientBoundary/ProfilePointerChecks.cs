@@ -104,7 +104,9 @@ internal static class ProfilePointerChecks
 
         await Case("A locked launch profile keeps the list pending and blocks both checks for a second save", async () =>
         {
+            var generation = DataGeneration.Current;
             var storage = await operations.EnsureStorageAsync();
+            if (DataGeneration.Current != generation) throw new InvalidOperationException("Preparing the app's own folder counted as a Windows change");
             var id = Guid.NewGuid().ToString("N");
             var root = Path.Combine(storage, "launch-profile-" + id);
             var plan = new ProtectedSessionPreview

@@ -14849,7 +14849,7 @@
       "id": "windows.07df3877f89b977d",
       "name": "Internet Explorer improvement program",
       "category": "Desktop and File Explorer",
-      "description": "WPD off writes 0, which requires participation under the Microsoft policy contract. Do not call this Disabled. Legacy Internet Explorer component; detect component/policy applicability.",
+      "description": "0 turns on the Microsoft policy Prevent participation in the Customer Experience Improvement Program, so participation is blocked. 1 turns that policy off and requires participation. Legacy Internet Explorer component; detect component/policy applicability.",
       "minimumBuild": 10240,
       "maximumBuild": null,
       "editions": [
@@ -14859,7 +14859,7 @@
       "options": [
         {
           "id": "choice-95a6ed84299d0109",
-          "name": "Participation required",
+          "name": "Blocked",
           "changes": [
             {
               "address": {
@@ -36980,7 +36980,7 @@
       "id": "windows.37098fe0a068a0a0",
       "name": "Diagnostic support uploads",
       "category": "Privacy",
-      "description": "WPD off writes 0; this is the opposite of disabling support-provider communication. MSDT is a retired component on current Windows builds; check availability.",
+      "description": "0 turns off the Microsoft policy that allows MSDT interactive communication, so MSDT cannot collect or send data. 1 allows it. MSDT is a retired component on current Windows builds; check availability.",
       "minimumBuild": 10240,
       "maximumBuild": null,
       "editions": [
@@ -36990,7 +36990,7 @@
       "options": [
         {
           "id": "choice-95a6ed84299d0109",
-          "name": "Allowed",
+          "name": "Blocked",
           "changes": [
             {
               "address": {
