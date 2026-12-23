@@ -1770,6 +1770,7 @@ Check(RooIndustries.OptimizationSuite.Services.BackendScriptPolicy.Timeout(@"C:\
     "Other backend scripts keep the 45 second limit and stop their whole process tree");
 await BulkRemovalChecks.RunAsync(Check);
 await CleanupRunChecks.RunAsync(Check);
+await HomeChecks.RunAsync(Check);
 await RevisitChecks.RunAsync(Check);
 await BugReportChecks.RunAsync(Check);
 await UpdateInstallChecks.RunAsync(Check);

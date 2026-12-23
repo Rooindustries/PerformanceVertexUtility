@@ -11,6 +11,7 @@ namespace RooIndustries.OptimizationSuite
         public static Services.SampleDataService Data { get; } = new();
         public static Services.BugReportService BugReports { get; set; } = null!;
         public static string VersionText => "0.10.0-beta fixture";
+        public static bool IsAdministrator() => true;
     }
 }
 
@@ -235,7 +236,7 @@ namespace RooIndustries.OptimizationSuite.Services
             => Task.FromResult(new LiveDataResult<string>(ShaderRestoreText, OperationError ?? (ShaderRestoreText is null ? LastError : null)));
         public Func<Task>? BeforeInstalledApps { get; set; }
         public Func<Task>? AfterInstalledApps { get; set; }
-        public async Task<InstalledAppInventory?> GetInstalledAppsAsync(CancellationToken cancellationToken = default, bool includeAllAppxUsers = false, bool fresh = false)
+        public async Task<InstalledAppInventory?> GetInstalledAppsAsync(CancellationToken cancellationToken = default, bool includeAllAppxUsers = false, bool fresh = false, bool background = false)
         {
             if (BeforeInstalledApps is { } hold) await hold();
             var apps = InstalledApps;
@@ -451,11 +452,15 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<string, string, ProtectedSessionStatus>? GameSwitch { get; set; }
         public Task<ProtectedSessionStatus> SwitchGameCoresAsync(string sessionRoot, string affinityMask)
             => GameSwitch is { } change ? Task.FromResult(change(sessionRoot, affinityMask)) : throw new InvalidOperationException("Unexpected core switch.");
-        public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false) => Task.FromResult(WindowsRecovery ?? throw new IOException("Controlled Windows recovery failure"));
+        public Func<Task<TweakRecovery>>? RecoveryRead { get; set; }
+        public Func<Task<TweakCatalogResult>>? CatalogRead { get; set; }
+        public Func<Task<TweakInspection>>? InspectionRead { get; set; }
+        public Task PrefetchWindowsTweaks() => Task.CompletedTask;
+        public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false, bool background = false) => RecoveryRead is { } read ? read() : Task.FromResult(WindowsRecovery ?? throw new IOException("Controlled Windows recovery failure"));
         public static readonly TweakContext WindowsContext = new(new("fixture-pc", "fixture-user"), "fixture-store", 26200, "Professional");
-        public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromException<TweakCatalogResult>(new IOException("Controlled Windows catalog read failure"));
+        public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false, bool background = false) => CatalogRead is { } read ? read() : Task.FromException<TweakCatalogResult>(new IOException("Controlled Windows catalog read failure"));
         public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromException<TweakChoiceFile>(new IOException("Controlled saved choices read failure"));
-        public Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool streamed = true) => Task.FromException<TweakInspection>(new IOException("Controlled Windows settings read failure"));
+        public Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool streamed = true, bool background = false) => InspectionRead is { } read ? read() : Task.FromException<TweakInspection>(new IOException("Controlled Windows settings read failure"));
         public event Action<TweakInspection, long>? WindowsTweaksPartial { add { } remove { } }
         public (TweakInspection Inspection, long Generation)? PendingWindowsTweaks => null;
         public Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections) => throw new InvalidOperationException("Unexpected Windows settings preview.");
