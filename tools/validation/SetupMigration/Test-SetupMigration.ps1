@@ -178,7 +178,6 @@ try {
     $session=@{launch=$launch;processId=$timerWorker.Id;creationTime=[long]$timerIdentity.created;executable=$timerIdentity.executable;acquired=$true;released=$false;acquireStatus=0;releaseStatus=$null;returnedInterval=5000;error=$null}
     [IO.File]::WriteAllText((Join-Path $timerState 'session.json'),($session|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     $k=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($suspendPath);try{$k.SetValue($dataMarker,(@{tasks=@();timer=$true;operations=(Join-Path $data 'operations')}|ConvertTo-Json -Compress))}finally{$k.Dispose()}
-    Remove-Item -LiteralPath (Join-Path $Work 'startup-host-output.json')
     $startupProcess=Start-Process -FilePath (Join-Path $startupDirectory 'SetupMigration.Startup.exe') -ArgumentList ('"'+$Work+'"') -RedirectStandardOutput (Join-Path $Work 'startup-timer-output.txt') -RedirectStandardError (Join-Path $Work 'startup-timer-error.txt') -PassThru
     $startupIdentity=ProcessIdentity $startupProcess
     if(-not $startupProcess.WaitForExit(60000)){StopIdentity $startupIdentity;throw 'Startup with a pending timer record exceeded 60 seconds'}
