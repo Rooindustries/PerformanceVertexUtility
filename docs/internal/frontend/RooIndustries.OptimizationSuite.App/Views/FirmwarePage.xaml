@@ -30,7 +30,7 @@
             <Button Content="Back to Hardware" Click="Back" x:Name="BackButton" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,0,0,8" AutomationProperties.AutomationId="FirmwareBack" />
             <TextBlock Text="{x:Bind ViewModel.Board, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" />
             <TextBlock Text="{x:Bind ViewModel.Bios, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
-            <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimental" Message="A wrong BIOS setting can stop your PC from starting. Before you apply changes, make sure you know how to reset the BIOS on your motherboard." Margin="0,8,0,0" AutomationProperties.AutomationId="FirmwareExperimental" />
+            <InfoBar HighContrastAdjustment="None" IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimental" Message="A wrong BIOS setting can stop your PC from starting. Before you apply changes, make sure you know how to reset the BIOS on your motherboard." Margin="0,8,0,0" AutomationProperties.AutomationId="FirmwareExperimental" />
         </StackPanel>
         <Grid Grid.Row="1" ColumnSpacing="12">
             <Grid.ColumnDefinitions>

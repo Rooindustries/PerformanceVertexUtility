@@ -62,7 +62,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     [ObservableProperty] private string _officialPreviewState = "Pick an app to see how it uninstalls.";
     [ObservableProperty] private string _cleanupPlanState = "Find leftovers first, then make the removal list.";
     [ObservableProperty] private string _primaryRemovalButtonLabel = "Check uninstaller";
-    [ObservableProperty] private string _removalPlanState = "Make the removal list to see everything that gets removed.";
+    [ObservableProperty] private string _removalPlanState = "Select Build removal list to see everything that gets removed.";
     [ObservableProperty] private string? _removalPlanDetail;
     [ObservableProperty] private string _cleanupExecutionState = "Remove unlocks after you check the app and make the list.";
     [ObservableProperty] private string? _cleanupExecutionDetail;
@@ -236,7 +236,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             OfficialPreviewState = "Pick an app to see how it uninstalls.";
             CleanupPlanState = "Find leftovers first, then make the removal list.";
             PrimaryRemovalButtonLabel = "Check uninstaller";
-            RemovalPlanState = "Make the removal list to see everything that gets removed.";
+            RemovalPlanState = "Select Build removal list to see everything that gets removed.";
             RemovalPlanDetail = null;
             CleanupExecutionState = "Remove unlocks after you check the app and make the list.";
             CleanupExecutionDetail = null;

@@ -21,6 +21,9 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
         };
     }
 
+    private int _visit;
+    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e) => _visit++;
+
     private async void ReviewTimer(object sender, Microsoft.UI.Xaml.RoutedEventArgs args)
     {
         if (!await ApproveAsync((Button)sender, "Run the timer test?", "Windows uses a faster timer during the test, then goes back to normal.", "Run timer test")) return;
@@ -39,9 +42,10 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
 
     private async Task<bool> ApproveAsync(Button source, string title, string effect, string action)
     {
+        var visit = _visit;
         await ViewModel.CheckStutterPlanCommand.ExecuteAsync(null);
         if (!ViewModel.StutterPlanReviewed) return false;
-        if (!IsLoaded)
+        if (visit != _visit)
         {
             ViewModel.ClearStutterStatus();
             return false;
@@ -58,10 +62,10 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
         try
         {
             if (await dialog.ShowAsync() == ContentDialogResult.Primary) return true;
+            source.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
         }
         catch (Exception error) { AppLog.Write("timer-cache", "The approval could not be shown: " + error.Message); }
         ViewModel.ClearStutterStatus();
-        source.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
         return false;
     }
 

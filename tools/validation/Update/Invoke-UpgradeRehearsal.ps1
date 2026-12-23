@@ -245,11 +245,11 @@ try{
  Start-RehearsalApp $stateEntry;Settings;$ready=WaitStatus ('Version '+$NewVersion+' is ready to install') 15
  Check 'old app accepts signed candidate' @{status=$ready} ($ready -ceq ('Version '+$NewVersion+' is ready to install'))
  Shot 'before-old-ready';$oldApp=$script:owned;$oldRelease=@{version=$OldVersion;images=@($install,$old)};Set-HarnessOldReleaseEnd $oldRelease $oldApp $candidate
- Click 'UpdateInstallButton';WaitFor {ByName 'Install'} 10 'Install confirmation'|Out-Null
+ Click 'UpdateInstallButton';WaitFor {ById 'PrimaryButton'} 10 'Install confirmation'|Out-Null
  Start-Recording;Follow;WaitFor {$script:recording.state.frames -ge 15} 30 'three seconds of recording before Install'|Out-Null
  $script:appLogCursor=Get-ShippedLogCursor (Join-Path $data 'logs\app.log');Set-HarnessOldReleaseEnd $oldRelease -Press;$script:installPressed=[DateTime]::UtcNow;Start-ProcessTrace -Anchor $oldApp|Out-Null
  $script:recording.state.w=0;Start-Sleep -Milliseconds 300
- Assert-HarnessInstallStart $exe;Activate (ByName 'Install')
+ Assert-HarnessInstallStart $exe;Activate (ById 'PrimaryButton')
  $setup=WaitFor {@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -ieq $candidate}|ForEach-Object {Test-OwnedDescendant ([int]$_.ProcessId) -Ancestor $oldApp -PassThru})|Select-Object -First 1} 30 'owned update setup'
  $script:setupReceipts.Add($setup)
  $pendingPath=Join-Path $updates 'pending-install.json'

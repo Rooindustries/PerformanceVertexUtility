@@ -17,8 +17,7 @@ public static class RooIndustriesPagesUi {
 '@
 [void][RooIndustriesPagesUi]::SetProcessDPIAware()
 $A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT=[Windows.Automation.ControlType]
-$dataRoot=Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite'
-$settings=Join-Path $dataRoot 'settings.json'
+. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
 $script:failures=[Collections.Generic.List[string]]::new()
 $script:checked=0
 function Wait-For([scriptblock]$Probe,[string]$What,[int]$Seconds=60){
@@ -121,11 +120,17 @@ function Complete-HeldReview($Held){
 }
 function Test-LeaveReview{
     foreach($case in @{Id='TimerReview';Title='Run the timer test?'},@{Id='ShaderReview';Title='Check the shader cache?'}){
-        $held=Start-HeldReview $case.Id
-        try{Open-Page 'Tools';Wait-For {Find 'RefreshTools'} 'the Tools page'|Out-Null}finally{Complete-HeldReview $held}
-        $asked=@(Find-Name $case.Title).Count
-        Assert-True "Leaving during $($case.Id) asks nothing over another page" (-not $asked)
-        if($asked){Invoke-Element @(Find-Name 'Cancel' $CT::Button)[0];Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null}
+        foreach($back in $false,$true){
+            $held=Start-HeldReview $case.Id
+            try{
+                Open-Page 'Tools';Wait-For {Find 'RefreshTools'} 'the Tools page'|Out-Null
+                if($back){Open-Page 'Timer & cache';Wait-For {Find $case.Id} 'the timer page'|Out-Null}
+            }finally{Complete-HeldReview $held}
+            $asked=@(Find-Name $case.Title).Count
+            Assert-True "Leaving during $($case.Id) asks nothing $(if($back){'after coming back'}else{'over another page'})" (-not $asked)
+            if($asked){Invoke-Element @(Find-Name 'Cancel' $CT::Button)[0];Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null}
+            if($back){Assert-True "Nothing is left on the page after leaving $($case.Id) and coming back" (-not (Find 'StutterStatus'))}
+        }
         Open-Page 'Remove apps';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
         if(-not (Find 'RemovalApply')){
             (Find-Kind (Find 'RemovalApps') $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
@@ -216,9 +221,15 @@ function Test-Pages([int]$Width){
 $running=@(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue)
 if($running.Count){throw 'Close the app before running this check.'}
 $nav=$env:ROO_INDUSTRIES_INITIAL_NAV
-$before=if(Test-Path -LiteralPath $settings){[IO.File]::ReadAllBytes($settings)}
+$settings=$null
 try{
+    Start-App 'dashboard';Stop-App
+    $dataRoot=Get-RooIndustriesLocalDataRoot
     [void][IO.Directory]::CreateDirectory($dataRoot)
+    $path=Join-Path $dataRoot 'settings.json'
+    $existed=Test-Path -LiteralPath $path
+    if($existed){$before=[IO.File]::ReadAllBytes($path)}
+    $settings=$path
     Test-Settings
     [IO.File]::WriteAllText($settings,'{"simpleMode":"0"}',[Text.UTF8Encoding]::new($false))
     Start-App 'uninstall'
@@ -227,7 +238,7 @@ try{
 }finally{
     Stop-App
     $env:ROO_INDUSTRIES_INITIAL_NAV=$nav
-    if($before){[IO.File]::WriteAllBytes($settings,$before)}else{Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue}
+    if($settings){if($existed){[IO.File]::WriteAllBytes($settings,$before)}else{Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue}}
 }
 if($failures.Count){throw ($failures -join [Environment]::NewLine)}
 "Page checks passed: $checked."

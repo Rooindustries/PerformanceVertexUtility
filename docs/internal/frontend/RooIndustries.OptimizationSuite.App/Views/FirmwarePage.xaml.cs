@@ -25,6 +25,8 @@ public sealed partial class FirmwarePage : Page
             await ViewModel.InitializeAsync();
         };
     }
+    private int _visit;
+    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e) => _visit++;
     private void Back(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(ToolsDiagnosticsPage));
     private async void StartOver(object sender, RoutedEventArgs e)
     {
@@ -43,13 +45,14 @@ public sealed partial class FirmwarePage : Page
     private async void ChoosePackage(object sender, RoutedEventArgs e)
     {
         if (ViewModel.Busy || App.MainWindow is null) return;
+        var visit = _visit;
         try
         {
             var picker = new FolderPicker(App.MainWindow.AppWindow.Id);
             var folder = await picker.PickSingleFolderAsync();
             if (folder is null) return;
             var package = await Task.Run(() => ScewinProvider.Inspect(folder.Path));
-            if (!IsLoaded) return;
+            if (visit != _visit) return;
             var details = "Version: " + package.Version + "\nPublisher: " + package.Publisher + "\nSignature: " + package.Signature
                 + "\n\nFiles: " + string.Join(", ", package.Files.Select(f => f.Name))
                 + "\n\nUse the original package supplied for this motherboard. Its helper files will be copied into the app. No BIOS setting is changed during setup."

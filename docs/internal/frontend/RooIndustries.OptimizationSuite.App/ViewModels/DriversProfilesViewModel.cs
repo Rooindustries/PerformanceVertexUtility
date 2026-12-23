@@ -496,8 +496,15 @@ public partial class DriversProfilesViewModel : PageViewModelBase
 
             if (blocking > 0)
             {
-                return statusText + ": " + blocking.ToString(CultureInfo.InvariantCulture)
-                    + " box" + (blocking == 1 ? "" : "s") + " still unchecked. Nothing changed.";
+                var reasons = root.GetProperty("gates").EnumerateArray().Where(gate => ExtractBool(gate, "blocking"))
+                    .Select(gate => ExtractString(gate, "gateId") switch
+                    {
+                        "nvidia-hardware-present" => "this PC doesn't have an NVIDIA graphics card. ",
+                        "nvpi-tool-exists" => "NVIDIA Profile Inspector is missing. ",
+                        "rollback-manifest-bound" or "rollback-export-present" => "the saved backup is missing or belongs to another profile. ",
+                        _ => null,
+                    }).OfType<string>().Distinct().ToArray();
+                return reasons.Length > 0 ? statusText + ": " + string.Concat(reasons) + "Nothing changed." : fallback;
             }
 
             if (exportCreated)
