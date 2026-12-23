@@ -1352,6 +1352,7 @@ public sealed partial class LiveDataService
             AppLog.Write("backend", "Could not start " + Path.GetFileName(scriptPath));
             return new(null, AppLog.Failed);
         }
+        using var readJob = BackendScriptPolicy.EndsWithApp(scriptPath) ? RooIndustries.Optimizer.ProcessJob.OwnRead(process) : null;
         Background.Value?.Register(process);
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync();

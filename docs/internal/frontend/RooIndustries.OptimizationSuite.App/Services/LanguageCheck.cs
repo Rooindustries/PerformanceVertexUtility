@@ -20,6 +20,7 @@ public static class LanguageCheck
         var start = RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("FullLanguage.Common.ps1"), []);
         using var process = new Process { StartInfo = start };
         if (!process.Start()) return AppLog.Failed;
+        using var readJob = ProcessJob.OwnRead(process);
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));

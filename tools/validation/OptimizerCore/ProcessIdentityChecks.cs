@@ -57,6 +57,7 @@ static class ProcessIdentityChecks
         FreeClosing(check);
         Refusing(check);
 #if GOVERNOR_TEST_HOOKS
+        Unowned(check);
         Claimed(check);
         Unlisted(check);
 #endif
@@ -153,6 +154,26 @@ static class ProcessIdentityChecks
     }
 
 #if GOVERNOR_TEST_HOOKS
+    static void Unowned(Action<bool, string> check)
+    {
+        using var probe = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 300 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        var refused = new System.ComponentModel.Win32Exception(5);
+        Exception? raised = null;
+        ProcessJob.Owning = () => throw refused;
+        try
+        {
+            try { using var read = ProcessJob.OwnRead(probe); }
+            catch (Exception error) { raised = error; }
+            var ended = probe.HasExited;
+            check(ReferenceEquals(raised, refused) && ended, "A read that can't be tied to the app is ended before the error is reported (got " + (raised?.Message ?? "no error") + ", " + (ended ? "ended" : "still running") + ")");
+        }
+        finally
+        {
+            ProcessJob.Owning = null;
+            probe.Kill();
+        }
+    }
+
     static void Unlisted(Action<bool, string> check)
     {
         var listed = ProcessSnapshot.Take().Values.First(process => process.ImageName.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));

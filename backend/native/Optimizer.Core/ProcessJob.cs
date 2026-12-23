@@ -30,6 +30,9 @@ public sealed class ProcessJob : IDisposable
         "policy-status" or "policy-summary" or "governor-log-read" or
         "cleanup-authority" or "cleanup-exclusions-status" or "cleanup-exclusions-check" or "cleanup-scan" or "tree-entries";
 
+#if GOVERNOR_TEST_HOOKS
+    internal static Action? Owning { get; set; }
+#endif
     public static IDisposable OwnRead(SafeProcessHandle process)
     {
         var handle = CreateJobObject(IntPtr.Zero, null);
@@ -38,10 +41,28 @@ public sealed class ProcessJob : IDisposable
             Check(!handle.IsInvalid, "CreateJobObject");
             var limits = new ExtendedLimits { Basic = new Limits { Flags = 0x2000 } };
             Check(SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>()), "SetInformationJobObject(kill on close)");
+#if GOVERNOR_TEST_HOOKS
+            Owning?.Invoke();
+#endif
             Check(AssignProcessToJobObject(handle, process), "AssignProcessToJobObject");
             return handle;
         }
         catch { handle.Dispose(); throw; }
+    }
+    public static IDisposable? OwnRead(System.Diagnostics.Process process)
+    {
+        try { return OwnRead(process.SafeHandle); }
+        catch (Win32Exception) when (process.HasExited) { return null; }
+        catch (Exception error)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+                if (!process.WaitForExit(5000)) throw new TimeoutException("Process " + process.Id + " was still closing 5 s after it was ended.");
+            }
+            catch (Exception stop) { throw new AggregateException(error, stop); }
+            throw;
+        }
     }
     public static ProcessJob? Open(string operationId)
     {
