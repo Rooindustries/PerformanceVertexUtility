@@ -369,16 +369,18 @@ public partial class WindowsTweaksViewModel : ObservableObject
         1 => "See 1 change",
         var count => "See the " + count + " changes",
     };
+    private TweakPlan? InterruptedUndo => _reviewingRecovery && !CheckingRestart && _recovery?.Pending is { Plan: { Controls: { } controls } plan } pending
+        ? plan with { Changes = [], Controls = controls with { Changes = controls.Changes.Take(pending.Attempted).Select(change => new ControlMutation(change.Before with { Value = change.After }, change.Before.Value)).ToArray() } } : null;
     public string SecurityWarning
     {
         get
         {
-            var weakened = _review is { } review ? _all.Where(row => WindowsTweakPresentation.Weakens(row.Definition, review.Plan)).ToArray() : [];
+            var weakened = (_review?.Plan ?? InterruptedUndo) is { } plan ? _all.Where(row => WindowsTweakPresentation.Weakens(row.Definition, plan)).ToArray() : [];
             if (weakened.Length == 0) return "";
             var names = WindowsTweakPresentation.Protections(weakened.Select(row => row.Id));
             return "Turns off " + (names.Length == 1 ? names[0] : string.Join(", ", names[..^1]) + " and " + names[^1]) + ". Windows is less protected"
                 + (weakened.Any(row => row.Id == WindowsTweakPresentation.HypervisorId) ? ", and Hyper-V, WSL 2, Windows Sandbox and Docker stop working" : "")
-                + (_restoringChoices ? "." : ". Undo puts it all back" + (weakened.Any(row => row.NeedsRestart) ? " after a restart." : "."));
+                + (_restoringChoices || _reviewingRecovery ? "." : ". Undo puts it all back" + (weakened.Any(row => row.NeedsRestart) ? " after a restart." : "."));
         }
     }
     [RelayCommand]

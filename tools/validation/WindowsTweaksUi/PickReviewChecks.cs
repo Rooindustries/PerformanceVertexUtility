@@ -76,6 +76,7 @@ static class PickReviewChecks
         }
 
         await Outside(root, catalog, check);
+        await Interrupted(root, catalog, check);
 
         var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
         var drift = new WindowsTweakRow(drifted, catalog.Settings.ToDictionary(setting => setting.Id), _ => { }); drift.ShowDetails = false;
@@ -85,6 +86,29 @@ static class PickReviewChecks
         check(drift.Title == title && !drift.ToggleOn && drift.StateLabel == "Will turn off", "A setting changed outside the app after it was turned off keeps its title and shows that it will turn off: " + drift.Title + " " + drift.StateLabel);
         drift.ToggleOn = true;
         check(drift.ToggleOn && !drift.HasPendingChange && drift.Title == title, "Turning that setting back on keeps what Windows has");
+    }
+    private static async Task Interrupted(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var kept = App.Operations; var fixture = new Fixture(Path.Combine(root, "pick-interrupted"), catalog) { Missing = false }; App.Operations = fixture;
+        var setting = catalog.Settings.Single(item => item.Id.StartsWith("windows.7d8fcb29", StringComparison.Ordinal));
+        var registry = catalog.Settings.Single(item => item.Id.StartsWith("windows.53f9e4a9", StringComparison.Ordinal));
+        async Task<string> Warning(string before, string after, int attempted)
+        {
+            var from = setting.Options.Single(option => option.Name == before).Controls!.Single(); var to = setting.Options.Single(option => option.Name == after).Controls!.Single();
+            var plan = fixture.Engine.Preview("interrupted", [new(registry.Id, registry.Options[0].Id)]) with
+            {
+                Controls = new ControlPlan([], [new(new TweakControlRead(from.Address, "interrupted", "interrupted", from.Value), to.Value)], []),
+            };
+            fixture.Recovery = new(null, new ControlJournal(plan, "interrupted", attempted), "interrupted");
+            var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null); model.ReviewRecoveryCommand.Execute(null);
+            check(model.HasReview && model.Status == "Review the interrupted change", "The interrupted change can be reviewed: " + model.Status);
+            return model.SecurityWarning;
+        }
+        var lowered = await Warning("Stopped", "Running", 1);
+        check(lowered == "Turns off the Update Orchestrator service. Windows is less protected.", "Undoing an interrupted change warns when it writes back a value that lowers security: " + lowered);
+        check(await Warning("Running", "Stopped", 1) == "", "Undoing an interrupted change that lowered security doesn't warn");
+        check(await Warning("Stopped", "Running", 0) == "", "A change that never started isn't part of the warning");
+        App.Operations = kept;
     }
     private static async Task Outside(string root, TweakCatalog catalog, Action<bool, string> check)
     {
