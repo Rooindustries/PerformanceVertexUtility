@@ -37,7 +37,7 @@ function Test-Soon([scriptblock]$Probe,[double]$Seconds=20){
 function New-Is($Property,$Value){[Windows.Automation.PropertyCondition]::new($Property,$Value)}
 function Find([string]$Id){$script:window.FindFirst($TS::Descendants,(New-Is $A::AutomationIdProperty $Id))}
 function Find-Kind($Root,$Kind){@($Root.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $Kind)))}
-function Test-Title([string]$Name){@($script:window.FindAll($TS::Descendants,(New-Is $A::HeadingLevelProperty ([Windows.Automation.AutomationHeadingLevel]::Level1)))|Where-Object {-not $_.Current.IsOffscreen -and $_.Current.Name -ceq $Name}).Count -eq 1}
+function Test-Title([string]$Name){@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty $Name))|Where-Object {$_.GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1 -and -not $_.Current.IsOffscreen}).Count -eq 1}
 function Test-Shown([string]$Id){$found=Find $Id;[bool]($found -and -not $found.Current.IsOffscreen)}
 function Get-Item([string]$Name){(Find 'Nav').FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((New-Is $A::NameProperty $Name),(New-Is $A::ControlTypeProperty $CT::ListItem)))}
 function Select-Element($Element){$Element.GetCurrentPattern($selection).Select()}
@@ -131,6 +131,12 @@ try{
     if(Test-Soon {$script:link=Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -like '*BIOS*'}|Select-Object -First 1;$script:link} 60){$link=$script:link}
     if($link){$link.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     Check 'The BIOS link on Undo opens Hardware on its BIOS tab' ($link -and (Test-Soon {Test-Tab 'Hardware' 'BiosTab'}))
+    Open-Page 'Home'
+    [void](Test-Soon {$script:preset=Find 'HomePreset';$script:preset -and $script:preset.Current.IsEnabled} 60)
+    function Test-Review{[bool]@(Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -eq 'Back' -and -not $_.Current.IsOffscreen}).Count}
+    $early=Test-Review
+    if($script:preset){$script:preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    Check "Home's preset button opens the preset's review on Windows" ($script:preset -and -not $early -and (Test-Soon {(Test-Selected (Get-Item 'Windows')) -and (Test-Review)} 60))
     foreach($name in $plain){
         Open-Page $name
         Check "$name has no tabs from another page" (Test-Soon {Test-Plain $name})

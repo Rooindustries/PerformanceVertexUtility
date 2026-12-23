@@ -295,9 +295,7 @@ public sealed partial class MainWindow : Window
         SelectNav("windows");
         if (ContentFrame.Content is not WindowsTweaksPage page) return;
         while (ReferenceEquals(ContentFrame.Content, page) && (!page.IsLoaded || page.ViewModel.Busy)) await Task.Delay(50);
-        if (!ReferenceEquals(ContentFrame.Content, page) || !page.ViewModel.HasFpsPreset) return;
-        page.ViewModel.SelectFpsPresetCommand.Execute(null);
-        await page.ViewModel.ReviewCommand.ExecuteAsync(null);
+        if (ReferenceEquals(ContentFrame.Content, page)) await page.ViewModel.ShowFpsPresetCommand.ExecuteAsync(null);
     }
     public void ShowProcesses()
     {
