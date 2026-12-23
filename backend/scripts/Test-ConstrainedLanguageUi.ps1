@@ -205,11 +205,10 @@ function Test-SavedSettingsOff([switch]$WithSession){
                     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                     $true
                 } {'The page did not offer '+$step+'. Texts: '+((Get-Texts) -join ' | ')}
-                if($step -ceq 'GameSessionNew'){New-ActiveSession $saved $worker|Out-Null}
+                if($step -ceq 'GameSessionNew'){New-ActiveSession $saved $worker|Out-Null;$before=Get-Contents $operations}
             }
         }
-        $before=Get-Contents $operations
-        if(-not $WithSession){Open-App 'profiles'}
+        if(-not $WithSession){$before=Get-Contents $operations;Open-App 'profiles'}
         $script:clicked=$false
         $script:status=''
         $script:detail=''

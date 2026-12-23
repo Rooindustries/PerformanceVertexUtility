@@ -322,6 +322,10 @@ try {
     if ($rowBefore -ne 'No row') { throw "The governor already has rules on this PC ($rowBefore); refusing to add a test rule." }
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
     Invoke-Element (WaitFor { ById 'ProcessRefresh' } 20 'process refresh'); Start-Sleep 2
+    $governor = WaitFor { $s = ById 'GovernorStatus'; if ($s -and $s.Current.Name) { $s.Current.Name } } 60 'governor status'
+    (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
+    $existing = @(Combo-Items 'ProcessRulesList')
+    if ($existing.Count -or (ById 'GovernorDamagedRules')) { throw "The governor already has rules on this PC ($governor; $($existing -join ', ')); refusing to add a test rule." }
     Pick 'ProcessPicker' '*RooIndustriesLoadTimesProbe*'
     Process-Status '^Settings for' 60 'probe controls' | Out-Null
     Pick 'cpuPriority' 'Below normal'
@@ -334,7 +338,8 @@ try {
     $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. App rules are paused|Saved rules need attention)' 180 'rule save'
     Check ($saved -match '^Rule saved') 'the governor rule was saved' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $rowAfter = Governor-Row
+    $rowAfter = $null; $deadline = (Get-Date).AddSeconds(60)
+    do { if ($rowAfter) { Nav 'Games'; Start-Sleep 1 }; $rowAfter = Governor-Row } while ($rowAfter -notmatch '^Running' -and (Get-Date) -lt $deadline)
     Check ($rowAfter -match '^Running') 'cached Undo page shows the governor row for the new rule on return' ("row=" + $rowAfter + " ms=" + $sw.ElapsedMilliseconds)
     Shot '6-undo-after-rule'
 

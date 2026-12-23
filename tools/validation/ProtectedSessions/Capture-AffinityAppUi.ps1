@@ -246,10 +246,11 @@ try{
   Soft {[RooIndustriesAffinityApp]::Io($again) -eq 3 -and [RooIndustriesAffinityApp]::Affinity($again) -eq $groupMask} 90 'High I/O and the cache group after relaunch'|Out-Null
   Start-Sleep -Seconds 2
   ToBottom;Step 'games-relaunched' (@{pid=$again;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}+(Reading $again))|Out-Null
+  $stoppedOpen='Stopped '+[char]0xB7+' restart the game to clear launch priorities'
   $stop=Soft {Enabled 'GameSessionStop'} 30 'Stop and restore'
   if($stop){
    Invoke $stop
-   Soft {(Enabled 'GameSessionNew') -and -not(ById 'GameSessionStop') -and -not(Text 'GameSessionStatus') -and [RooIndustriesAffinityApp]::Io($again) -eq $evidence.games.baselineIo -and ('0x'+[RooIndustriesAffinityApp]::Affinity($again).ToString('X')) -eq $evidence.games.baselineAffinity} 120 'Stop to restore the game'|Out-Null
+   Soft {(Enabled 'GameSessionNew') -and -not(ById 'GameSessionStop') -and [string](Text 'GameSessionStatus') -cin '',$stoppedOpen -and [RooIndustriesAffinityApp]::Io($again) -eq $evidence.games.baselineIo -and ('0x'+[RooIndustriesAffinityApp]::Affinity($again).ToString('X')) -eq $evidence.games.baselineAffinity} 120 'Stop to restore the game'|Out-Null
    Start-Sleep -Seconds 2
    ToBottom;Step 'games-stopped' (@{pid=$again;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}+(Reading $again))|Out-Null
   }
