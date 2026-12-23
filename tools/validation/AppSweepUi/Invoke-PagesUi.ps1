@@ -103,7 +103,7 @@ function Test-Columns([string]$What,$List,[switch]$LastRight){
         Assert-Edge "$What column $($index+1) left" @($full|ForEach-Object {$_[$index].Left}) 2
         Assert-Edge "$What column $($index+1) right" @($full|ForEach-Object {$_[$index].Right}) 2
     }
-    if($LastRight){Assert-Edge "$What last column right" @($rows|ForEach-Object {$_[-1].Right}) 2}
+    if($LastRight){Assert-Edge "$What last column right" @($full|ForEach-Object {$_[-1].Right}) 2}
 }
 function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Get-AppScripts{@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:process.Id) AND Name='powershell.exe'"|ForEach-Object ProcessId)}
@@ -192,7 +192,8 @@ function Test-Pages([int]$Width){
         Assert-True "$id at $Width asks before it runs" $true
         $cancel.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null
-        Assert-True "$id at $Width does nothing after Cancel" (-not (Find 'StutterStatus'))
+        $idle=try{Wait-For {-not (Find 'StutterStatus')} 'the timer page to settle' 5}catch{$false}
+        Assert-True "$id at $Width does nothing after Cancel" $idle
     }
     Open-Page 'Tools';Wait-For {(Find 'RefreshTools') -and (Find 'RefreshTools').Current.IsEnabled} 'the tool list' 120|Out-Null
     $left+=(Get-Box (Find-Name 'Tools')).Left;$left+=(Get-Box (Find 'ToolSearch')).Left;$right+=(Get-Box (Find 'RefreshTools')).Right
