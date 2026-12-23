@@ -72,7 +72,7 @@ function Measure-Rows([string]$Page,[string]$Title,[string]$State,[string]$Actio
  }
 }
 function Remove-Seed{if($script:seeded){[IO.File]::Delete($pointer);[IO.File]::Delete($saved);$script:seeded=$false}}
-function Undo-Rows{Remove-Seed;Open 'Games' 'GamesTab';Open 'Undo changes' '';Start-Sleep -Seconds 3;while((All 'UndoRow').Count){$count=(All 'UndoRow').Count;Press 'UndoRow';WaitFor {(All 'UndoRow').Count -lt $count} 90 'an undone row to leave the list'|Out-Null}}
+function Undo-Rows{Remove-Seed;Open 'Games' 'GamesTab';Open 'Undo changes' '';Start-Sleep -Seconds 3;$script:empty=0;WaitFor {$row=(All 'UndoRow')[0];if(-not$row){(++$script:empty) -ge 10}else{$script:empty=0;if($row.Current.IsEnabled){Invoke-Element $row 'UndoRow'};Start-Sleep -Milliseconds 500}} 120 'every undone row to leave the list'|Out-Null}
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The app is already open; this check does not take over another window.'}
  [IO.Directory]::CreateDirectory($fixtures)|Out-Null
