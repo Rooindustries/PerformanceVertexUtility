@@ -1,5 +1,13 @@
 if($env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE){$ExecutionContext.SessionState.LanguageMode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE}
 . (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+$rooIndustriesLocked=$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'
+if(-not $rooIndustriesLocked -and [Management.Automation.Security.SystemPolicy]::GetSystemLockdownPolicy() -ne 'None'){
+    try{
+        $rooIndustriesFile=[IO.File]::Open($env:ROO_INDUSTRIES_VALUE_0,'Open','Read','ReadWrite,Delete')
+        try{$rooIndustriesLocked=[Management.Automation.Security.SystemPolicy]::GetLockdownPolicy($env:ROO_INDUSTRIES_VALUE_0,$rooIndustriesFile.SafeFileHandle) -eq 'Enforce'}finally{$rooIndustriesFile.Dispose()}
+    }catch{}
+}
+if($rooIndustriesLocked){$ErrorActionPreference='Stop';throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'}
 $env:PSModulePath=(Join-Path $PSHOME 'Modules')+';'+(Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsPowerShell\Modules')
 $ProgressPreference='SilentlyContinue'
 $global:WarningPreference='SilentlyContinue'

@@ -10,34 +10,34 @@
 
     <Page.Resources>
         <DataTemplate x:Key="AppItemTemplate" x:DataType="models:InstalledApp">
-            <StackPanel Padding="4,11" Spacing="3">
-                <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20"
-                           Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind SecondaryLabel}" FontSize="11" LineHeight="16"
-                               VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17"
-                               VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
-                </Grid>
-            </StackPanel>
+            <Grid Padding="0,11" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="90" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="3">
+                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20"
+                               Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SecondaryLabel}" FontSize="11" LineHeight="16"
+                               Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17" TextAlignment="Right"
+                           VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="LeftoverTemplate" x:DataType="models:LeftoverItem">
             <Grid Padding="0,9" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="90" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="110" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{x:Bind TypeLabel}" FontSize="11" VerticalAlignment="Center" Width="78"
+                <TextBlock Grid.Column="0" Text="{x:Bind TypeLabel}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"
                            Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                 <TextBlock Grid.Column="1" Text="{x:Bind Target}" FontSize="12" VerticalAlignment="Center"
                            FontFamily="Consolas, monospace" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="2" Text="{x:Bind ConfidenceLabel}" FontSize="11" VerticalAlignment="Center"
+                <TextBlock Grid.Column="2" Text="{x:Bind ConfidenceLabel}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"
                            Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
             </Grid>
         </DataTemplate>
@@ -62,95 +62,65 @@
             </StackPanel>
         </Border>
 
-        <Grid x:Name="CleanupContent" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" RowSpacing="18"
-              HorizontalAlignment="Center" MaxWidth="1600">
+        <Grid x:Name="CleanupContent" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-
-            <Border Grid.Row="0" Style="{StaticResource CommandHeaderBorderStyle}">
-                <Grid ColumnSpacing="20">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="7">
-                        <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                        <TextBlock Text="Remove apps" Style="{StaticResource PageTitleTextBlockStyle}" />
-                        <TextBlock Text="Uninstall apps you don't need, then clean up what they leave behind." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource RooIndustriesTextMutedBrush}">
-                            <Run Text="{x:Bind BulkRemoval.ViewModel.InstalledAppCount, Mode=OneWay}" /><Run Text=" apps installed" />
-                            <Run Text="" />
-                        </TextBlock>
-                        <TextBlock Text="{x:Bind ViewModel.StaleNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.StaleNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="RemoveAppsStaleNotice" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <TabView x:Name="CleanupTabs" Grid.Row="1" IsAddTabButtonVisible="False" TabWidthMode="SizeToContent" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" AutomationProperties.AutomationId="CleanupTabs">
-                <TabViewItem Header="Remove apps" IsClosable="False" AutomationProperties.AutomationId="RemovalTab">
-                    <views:BulkRemovalPanel x:Name="BulkRemoval" />
-                </TabViewItem>
-                <TabViewItem x:Name="LeftoversTab" Header="Leftover cleanup" IsClosable="False" AutomationProperties.AutomationId="LeftoversTab">
-            <Grid x:Name="MasterDetail" ColumnSpacing="18" RowSpacing="16" SizeChanged="MasterDetail_SizeChanged">
+            <StackPanel>
+                <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" Margin="0,0,0,12" />
+                <TextBlock Text="{x:Bind ViewModel.StaleNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.StaleNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="RemoveAppsStaleNotice" Margin="0,0,0,12" />
+            </StackPanel>
+            <SelectorBar x:Name="CleanupTabs" Grid.Row="1" Margin="0,0,0,12" Style="{StaticResource PageTabsStyle}" SelectionChanged="Tab_Changed" AutomationProperties.Name="Clean up sections" AutomationProperties.AutomationId="CleanupTabs">
+                <SelectorBarItem x:Name="RemovalTab" Text="Apps" AutomationProperties.AutomationId="RemovalTab" />
+                <SelectorBarItem x:Name="LeftoversTab" Text="Leftovers" AutomationProperties.AutomationId="LeftoversTab" />
+            </SelectorBar>
+            <views:BulkRemovalPanel x:Name="BulkRemoval" Grid.Row="2" />
+            <Grid x:Name="MasterDetail" Grid.Row="2" Visibility="Collapsed" ColumnSpacing="24" RowSpacing="12" SizeChanged="MasterDetail_SizeChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="ListColumn" Width="1*" />
                     <ColumnDefinition x:Name="DetailColumn" Width="1.05*" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition x:Name="TopRow" Height="*" />
                     <RowDefinition x:Name="DetailRow" Height="0" />
                 </Grid.RowDefinitions>
 
-                <Grid x:Name="ListPane" Grid.Row="0" Grid.Column="0" RowSpacing="10">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <TextBox Grid.Row="0" PlaceholderText="Search installed apps"
-                             AutomationProperties.AutomationId="AppsCleanupSearchBox"
-                             Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    <Border Grid.Row="1" Style="{StaticResource PanelBorderStyle}" Padding="0">
-                        <StackPanel>
-                            <TextBlock Text="Installed apps" Style="{StaticResource SectionHeaderTextBlockStyle}" Padding="20,16,20,8" />
-                            <TextBlock Text="{x:Bind ViewModel.InventoryNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Padding="20,0,20,8" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.InventoryNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="AppsCleanupInventoryNotice" />
-                            <ListView x:Name="AppsList" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
+                <TextBox Grid.ColumnSpan="2" PlaceholderText="Search installed apps"
+                         AutomationProperties.AutomationId="AppsCleanupSearchBox"
+                         Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <Border x:Name="ListPane" Grid.Row="1" Style="{StaticResource PanelBorderStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Installed apps" Style="{StaticResource SectionHeaderTextBlockStyle}" Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.InventoryNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Padding="0,0,0,8" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.InventoryNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="AppsCleanupInventoryNotice" />
+                            <ListView x:Name="AppsList" Grid.Row="2" Margin="-12,0,0,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
                                       AutomationProperties.AutomationId="AppsCleanupInstalledAppsList"
                                       IsItemClickEnabled="True" ItemClick="AppsList_ItemClick"
                                       SelectedItem="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}"
                                       ItemTemplate="{StaticResource AppItemTemplate}"
-                                      Background="Transparent" Padding="6,0,6,6" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
+                                      Background="Transparent" Padding="0">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+                                        <Setter Property="Padding" Value="12,0,4,0" />
+                                        <Setter Property="Margin" Value="0,0,-4,0" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                            </ListView>
+                        </Grid>
+                </Border>
 
-                <Border x:Name="DetailPane" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelBorderStyle}" Padding="0">
+                <Border x:Name="DetailPane" Grid.Row="1" Grid.Column="1" Style="{StaticResource PanelBorderStyle}">
                   <Grid>
 
-                    <StackPanel VerticalAlignment="Top" Padding="24,18,24,28" Spacing="12"
-                                Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
-                        <StackPanel Spacing="5">
-                            <TextBlock Text="Pick an app to review" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                            <TextBlock Text="Pick an app to remove it and clean up what it leaves behind."
-                                       FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                        </StackPanel>
-                        <StackPanel Spacing="9">
-                            <TextBlock TextWrapping="Wrap" FontSize="13" LineHeight="18">
-                                <Run Text="Check" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" /><Run Text=": See how this app uninstalls." Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </TextBlock>
-                            <TextBlock TextWrapping="Wrap" FontSize="13" LineHeight="18">
-                                <Run Text="Find leftovers" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" /><Run Text=": See what it leaves behind. Nothing is removed." Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </TextBlock>
-                            <TextBlock TextWrapping="Wrap" FontSize="13" LineHeight="18">
-                                <Run Text="Remove" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" /><Run Text=": Check the list, then remove the app." Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </TextBlock>
-                        </StackPanel>
-                    </StackPanel>
-
-                    <ScrollViewer Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                                  VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                                  Padding="0,0,4,0">
-                        <StackPanel Padding="24,20,24,24" Spacing="20">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Padding="0,0,0,24" Spacing="20">
 
                             <StackPanel Spacing="7">
                                 <TextBlock Text="{x:Bind ViewModel.SelectedName, Mode=OneWay}" FontSize="20" FontWeight="SemiBold"
@@ -175,43 +145,30 @@
                                                       VerticalAlignment="Center" />
                                     </Grid>
 
-                                    <Grid ColumnSpacing="10" RowSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <Button Grid.Row="0" Grid.Column="0" Content="{x:Bind ViewModel.PrimaryRemovalButtonLabel, Mode=OneWay}" Command="{x:Bind ViewModel.PreviewRemovalCommand}"
+                                    <views:AdaptivePanel MinColumnWidth="150" MaxColumns="3">
+                                        <Button Content="{x:Bind ViewModel.PrimaryRemovalButtonLabel, Mode=OneWay}" Command="{x:Bind ViewModel.PreviewRemovalCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupCheckRouteButton"
-                                                AutomationProperties.Name="Check how this app uninstalls"
                                                 IsEnabled="{x:Bind ViewModel.CanReviewRemovalAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="0" Grid.Column="1" Content="Find leftovers" Command="{x:Bind ViewModel.ScanLeftoversCommand}"
+                                        <Button Content="Find leftovers" Command="{x:Bind ViewModel.ScanLeftoversCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupScanLeftoversButton"
                                                 AutomationProperties.Name="Find leftovers"
                                                 IsEnabled="{x:Bind ViewModel.CanScanAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="0" Grid.Column="2" Content="Make list" Command="{x:Bind ViewModel.BuildCleanupListCommand}"
+                                        <Button Content="Build removal list" Command="{x:Bind ViewModel.BuildCleanupListCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupBuildListButton"
-                                                AutomationProperties.Name="Make the removal list"
                                                 IsEnabled="{x:Bind ViewModel.CanBuildCleanupListAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="1" Grid.Column="0" Content="Final check" Command="{x:Bind ViewModel.RunFinalCheckCommand}"
+                                        <Button Content="Run final check" Command="{x:Bind ViewModel.RunFinalCheckCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRunFinalCheckButton"
-                                                AutomationProperties.Name="Run the final check"
                                                 IsEnabled="{x:Bind ViewModel.CanRunFinalCheckAction, Mode=OneWay}"
                                                 HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="1" Grid.Column="1" Content="Remove app" Command="{x:Bind ViewModel.ApplyCleanupCommand}"
+                                        <Button Content="Remove app" Command="{x:Bind ViewModel.ApplyCleanupCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupApplyReviewedRunButton"
-                                                AutomationProperties.Name="Remove this app"
                                                 IsEnabled="{x:Bind ViewModel.CanApplyCleanupAction, Mode=OneWay}"
+                                                Visibility="{x:Bind ViewModel.CleanupPlanReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                                 Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="1" Grid.Column="2" Content="Restore from backup" Command="{x:Bind ViewModel.RestoreCleanupCommand}"
+                                        <Button Content="Undo cleanup" Command="{x:Bind ViewModel.RestoreCleanupCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRestoreFromBackupButton"
-                                                AutomationProperties.Name="Restore from backup"
                                                 IsEnabled="{x:Bind ViewModel.CanRestoreCleanupAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                    </Grid>
+                                    </views:AdaptivePanel>
 
                                     <CheckBox AutomationProperties.AutomationId="AppsCleanupApproveRemovalCheckBox"
                                               IsChecked="{x:Bind ViewModel.RemovalApproved, Mode=TwoWay}"
@@ -232,7 +189,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="1" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="1" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.OfficialPreviewState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
@@ -241,7 +198,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="2" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="2" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.LeftoverState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
@@ -250,7 +207,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="3" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="3" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.RemovalPlanState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
@@ -259,7 +216,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="4" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="4" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <StackPanel Grid.Column="1" Spacing="3">
                                                 <TextBlock Text="{x:Bind ViewModel.CleanupExecutionState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                            TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
@@ -302,15 +259,13 @@
                                            Foreground="{StaticResource RooIndustriesTextMutedBrush}"
                                            Visibility="{x:Bind ViewModel.LeftoverState, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <TextBlock Text="{x:Bind ViewModel.LeftoverSummary, Mode=OneWay}" FontSize="13" LineHeight="19" FontWeight="SemiBold"
-                                           Foreground="{StaticResource RooIndustriesTextDisplayBrush}"
+                                           Foreground="{StaticResource RooIndustriesTextSecondaryBrush}"
                                            Visibility="{x:Bind ViewModel.LeftoverSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.Leftovers}" ItemTemplate="{StaticResource LeftoverTemplate}" />
                             </StackPanel>
 
                             <StackPanel Spacing="12">
                                 <TextBlock Text="Removal list" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                                <TextBlock Text="Nothing is removed until you press Remove app."
-                                           FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 <TextBlock Text="{x:Bind ViewModel.CleanupPlanState, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap"
                                            Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 <Border CornerRadius="8" Background="{StaticResource RooIndustriesSurfaceInputBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="1" Padding="14,12">
@@ -329,8 +284,6 @@
                   </Grid>
                 </Border>
             </Grid>
-                </TabViewItem>
-            </TabView>
         </Grid>
     </Grid>
 </Page>

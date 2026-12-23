@@ -60,9 +60,9 @@ function Action([string]$Kind,[string]$Selector,$Element=$null,[double]$Value=0)
   'section' {$parent=FindId 'WindowsTweakSections';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
   'simple' {if($Selector -cne 'SimpleModeToggle'){throw 'Toggle is not allowed'};$target=FindId $Selector;$patternName='TogglePattern.Toggle'}
   'theme' {if($Selector -cne 'ThemePicker'){throw 'ComboBox is not allowed'};$target=FindId $Selector;$patternName='ExpandCollapsePattern.Expand'}
-  'theme-choice' {if($Selector -notin 'Blue','Blackout Gold'){throw 'Theme is not allowed'};$parent=FindId 'ThemePicker';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
+  'theme-choice' {if($Selector -notin 'Blue','Gold'){throw 'Theme is not allowed'};$parent=FindId 'ThemePicker';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
   'firmware' {if($Selector -cne 'OpenFirmware'){throw 'Button is not allowed'};$target=FindId $Selector;$patternName='InvokePattern.Invoke'}
-  'back' {if($Selector -cne ([string][char]0x2190+' Tools')){throw 'Button is not allowed'};$target=Unique $parent '' $Selector $CT::Button;$patternName='InvokePattern.Invoke'}
+  'back' {if($Selector -cne 'Back to Hardware'){throw 'Button is not allowed'};$target=Unique $parent '' $Selector $CT::Button;$patternName='InvokePattern.Invoke'}
   'scroll' {
    if(-not$Element -or ($Element.Current.ClassName -ne 'ScrollViewer' -and $Element.Current.AutomationId -notin 'WindowsTweaksList','RemovalApps','AppsCleanupInstalledAppsList')){throw 'Only a page ScrollViewer or its named list viewport may scroll'}
    $parent=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($Element)
@@ -128,7 +128,7 @@ function CapturePage([string]$page,[string]$tab='main',[switch]$TopOnly){
  }
  if($scroll.pattern.Current.VerticalScrollPercent -lt 99.8){throw 'Page scroll did not reach the bottom'};SetScroll $scroll 0
 }
-function Simple([bool]$value){Nav Settings;$toggle=FindId 'SimpleModeToggle';$old=$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On;if($old -ne $value){Action simple 'SimpleModeToggle';WaitFor {((FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -eq $value} 10 'simple mode'|Out-Null}}
+function Simple([bool]$value){Nav Settings;$toggle=FindId 'SimpleModeToggle';$old=$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off;if($old -ne $value){Action simple 'SimpleModeToggle';WaitFor {((FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) -eq $value} 10 'simple mode'|Out-Null}}
 function Theme([string]$value){
  Nav Settings;$picker=FindId 'ThemePicker';$selected=$picker.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name;if($selected -ceq $value){return}
  Action theme 'ThemePicker';Write-HarnessResult $directory 'theme-expanded.json' @{elements=@(WindowTree);matches=@($script:window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'ThemePicker'))|ForEach-Object {$parent=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($_);@{id=$_.Current.AutomationId;name=$_.Current.Name;class=$_.Current.ClassName;runtimeId=($_.GetRuntimeId() -join ',');parentId=$parent.Current.AutomationId;parentName=$parent.Current.Name;parentClass=$parent.Current.ClassName;parentRuntimeId=($parent.GetRuntimeId() -join ',')}})}|Out-Null;Action theme-choice $value
@@ -148,7 +148,7 @@ function CapturePass([string]$value){
   if($name -eq 'Games'){foreach($tab in @(@('GamesTab','games'),@('ProcessesTab','processes'),@('BackgroundTab','background-apps'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
   elseif($name -eq 'Remove apps'){foreach($tab in @(@('RemovalTab','remove-apps'),@('LeftoversTab','leftover-cleanup'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
   elseif($name -eq 'Windows tweaks'){Sections}
-  else{CapturePage $slug;if($name -eq 'Tools'){Action firmware 'OpenFirmware';Start-Sleep -Seconds 3;CapturePage 'bios';Action back ([string][char]0x2190+' Tools');Start-Sleep -Seconds 2}}
+  else{CapturePage $slug;if($name -eq 'Tools'){Action firmware 'OpenFirmware';Start-Sleep -Seconds 3;CapturePage 'bios';Action back 'Back to Hardware';Start-Sleep -Seconds 2}}
  }
 }
 $status='fail';$tourMovie=$null;$failure=$null
@@ -159,10 +159,10 @@ try{
  $script:app=Start-OwnedProcess -FilePath (Get-HarnessToolPath $exe) -WindowStyle Normal -WorkingDirectory (Get-HarnessToolPath ([IO.Path]::GetDirectoryName($exe))) -Purpose tour-app
  $win=WaitFor {AppWindow} 30 'app window';AttachWindow $win;FitApp
  $tourFrames=Join-Path $directory 'tour-frames';New-HarnessDirectory $tourFrames 'tour-video-frames'|Out-Null;$script:recorder=[RooIndustriesTour.Recorder]::new((Get-HarnessLongPath $tourFrames));AttachWindow $win;Nav Settings
- $originalSimple=(FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On
+ $originalSimple=(FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off
  $originalTheme=(FindId 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name
  $captureError=$null
- try{foreach($requestedPass in $Passes){Simple ($requestedPass -eq 'A');if($requestedPass -eq 'C'){Theme 'Blackout Gold'};CapturePass $requestedPass}}
+ try{foreach($requestedPass in $Passes){Simple ($requestedPass -eq 'A');if($requestedPass -eq 'C'){Theme 'Gold'};CapturePass $requestedPass}}
  catch{$captureError=$_}finally{Invoke-HarnessFinish $captureError @({Theme $originalTheme},{Simple $originalSimple})}
  $script:recorder.Dispose();$tourMovie=@{folder=$tourFrames;frames=$script:recorder.Count;skippedTicks=$script:recorder.Skipped;wallSeconds=$script:recorder.Seconds;fps=15};$script:recorder=$null
  $script:missing.Add(@{state='BIOS inventory/session states';reason='Loading a firmware package/session, review or restart is outside the read-only tour.'})

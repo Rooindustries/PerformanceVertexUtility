@@ -5,7 +5,7 @@ using RooIndustries.Optimizer;
 
 internal static class ProfilePointerChecks
 {
-    private const string Finishing = "The apply is still finishing. Restore will be offered once it's done.";
+    private const string Finishing = "The change is still finishing. Undo will unlock once it's done.";
 
     private sealed record Folder(LiveDataService Service, string Settings, string Pointer, string Apply, string Generation, string Backup);
 
@@ -51,7 +51,7 @@ internal static class ProfilePointerChecks
             var pending = StillFinishing<ProcessProfileRecovery>(folder.Pointer) &&
                 folder.Service.ProcessProfileRestorePending && !folder.Service.ProcessProfileApplyFinishing;
             var refused = await folder.Service.ApplyProcessProfileResultAsync();
-            return (pending && refused.Error == "Restore the last change first" && !File.Exists(folder.Apply), pending + " " + refused.Error);
+            return (pending && refused.Error == "Undo the last change first" && !File.Exists(folder.Apply), pending + " " + refused.Error);
         });
 
         await Case("A profile apply saved only under its temporary name shows as still finishing and refuses a new Apply", async () =>

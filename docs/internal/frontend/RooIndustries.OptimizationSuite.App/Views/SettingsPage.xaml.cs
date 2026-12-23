@@ -26,11 +26,8 @@ public sealed partial class SettingsPage : Page
             App.Theme.ThemeChanged += RefreshAppearance;
             RefreshAppearance();
             RefreshUpdates();
-            ResizeContent();
             await ViewModel.InitializeAsync();
-            ResizeContent();
         };
-        SizeChanged += (_, _) => ResizeContent();
         Unloaded += (_, _) =>
         {
             App.Updates.Changed -= RefreshUpdates;
@@ -44,7 +41,7 @@ public sealed partial class SettingsPage : Page
         if (!App.Settings.IsReady) return;
         ViewModel.SelectedThemeId = App.Theme.CurrentThemeId;
         ViewModel.ReducedEffects = App.Theme.ReducedEffects;
-        ViewModel.SimpleMode = App.Theme.SimpleMode;
+        ViewModel.AdvancedOptions = !App.Theme.SimpleMode;
     }
 
     private void RefreshUpdates()
@@ -75,7 +72,6 @@ public sealed partial class SettingsPage : Page
     private async void UpdateDownload_Click(object sender, RoutedEventArgs args) => await App.Updates.DownloadAsync();
     private async void UpdateInstall_Click(object sender, RoutedEventArgs args) => await App.Updates.InstallAsync(XamlRoot);
 
-    private void ResizeContent() => ResponsiveContentSizer.Apply(this, SettingsContent, 1100);
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e) => Open(ViewModel.LogFolder, folder: true);
 

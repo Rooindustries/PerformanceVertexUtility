@@ -312,7 +312,7 @@ static class UpdateInstallChecks
             }
             check(queued, "A confirmed BIOS write counts as running before its worker starts, so the window X and Install both wait for it");
             await write;
-            check(!RunningChanges.Any && closed.SequenceEqual([true]) && firmware.Message == "Load settings to set up SCEWIN first." && !firmware.Busy,
+            check(!RunningChanges.Any && closed.SequenceEqual([true]) && firmware.Message == "Select Download tool and load BIOS first to set up the tool." && !firmware.Busy,
                 "The fixture BIOS write has no SCEWIN package, so nothing is written, and Close when done fires once when it ends");
 
             Pause();
@@ -331,7 +331,7 @@ static class UpdateInstallChecks
             App.Live.CleanupApply = (_, _, _, _) => throw new IOException("Controlled cleanup input write failure");
             await removing.ApplyCommand.ExecuteAsync(null);
             await cleanup.ApplyCleanupCommand.ExecuteAsync(null);
-            check(!RunningChanges.Any && closed.SequenceEqual([true, true]) && removing.Status == "Removal needs checking." && cleanup.CleanupExecutionDetail == "If Restore is offered, use it before you try again.",
+            check(!RunningChanges.Any && closed.SequenceEqual([true, true]) && removing.Status == "Removal needs checking." && cleanup.CleanupExecutionDetail == "If Undo is available, use it before trying again.",
                 "A removal or cleanup that fails while preparing its files stops counting as running, and Close when done fires for each");
         }
         finally

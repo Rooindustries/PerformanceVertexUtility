@@ -37,7 +37,7 @@ if($CacheOnly){
 }
 if($TimeoutOnly){
  try{
-  $message="Couldn't check for updates. The request timed out."
+  $message="Couldn't check for updates because the connection timed out. Check your internet and try again."
   $values=@(foreach($seconds in 17.9,18,30,30.1){@{text=$message;seconds=$seconds;accepted=(Test-ShippedRequestTimeout $message $seconds)}})
   if($values[0].accepted -or -not$values[1].accepted -or -not$values[2].accepted -or $values[3].accepted -or (Test-ShippedRequestTimeout "Couldn't check for updates. Other failure." 20)){throw 'Hanging-network predicate accepts an incorrect status or deadline.'}
   Passed 'F12 hanging check requires the exact request timeout at 18 through 30 seconds' $values

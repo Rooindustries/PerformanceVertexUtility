@@ -19,8 +19,14 @@ public sealed partial class FirmwarePage : Page
         FirmwareViewModel.WriteTestsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "firmware-write-tests.json") : null;
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
-        Loaded += async (_, _) => await ViewModel.InitializeAsync();
+        Loaded += async (_, _) =>
+        {
+            BackButton.Visibility = Frame?.BackStack.LastOrDefault()?.SourcePageType == typeof(ToolsDiagnosticsPage) ? Visibility.Visible : Visibility.Collapsed;
+            await ViewModel.InitializeAsync();
+        };
     }
+    private int _visit;
+    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e) => _visit++;
     private void Back(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(ToolsDiagnosticsPage));
     private async void StartOver(object sender, RoutedEventArgs e)
     {
@@ -29,7 +35,7 @@ public sealed partial class FirmwarePage : Page
         {
             if (ViewModel.HasUnsavedPicks)
             {
-                var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Discard your BIOS changes?", Content = new TextBlock { Text = "The values you picked will be cleared. Nothing was written to the BIOS, and the original export stays under Saved BIOS sessions.", TextWrapping = TextWrapping.Wrap, MaxWidth = 550 }, PrimaryButtonText = "Discard changes", CloseButtonText = "Keep editing", DefaultButton = ContentDialogButton.Close };
+                var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Discard your BIOS changes?", Content = new TextBlock { Text = "Your picked changes will be cleared. Nothing was written to your BIOS, and your original backup stays under Saved BIOS sessions.", TextWrapping = TextWrapping.Wrap, MaxWidth = 550 }, PrimaryButtonText = "Discard changes", CloseButtonText = "Keep editing", DefaultButton = ContentDialogButton.Close };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             }
             await ViewModel.StartOverAsync();
@@ -39,12 +45,14 @@ public sealed partial class FirmwarePage : Page
     private async void ChoosePackage(object sender, RoutedEventArgs e)
     {
         if (ViewModel.Busy || App.MainWindow is null) return;
+        var visit = _visit;
         try
         {
             var picker = new FolderPicker(App.MainWindow.AppWindow.Id);
             var folder = await picker.PickSingleFolderAsync();
             if (folder is null) return;
             var package = await Task.Run(() => ScewinProvider.Inspect(folder.Path));
+            if (visit != _visit) return;
             var details = "Version: " + package.Version + "\nPublisher: " + package.Publisher + "\nSignature: " + package.Signature
                 + "\n\nFiles: " + string.Join(", ", package.Files.Select(f => f.Name))
                 + "\n\nUse the original package supplied for this motherboard. Its helper files will be copied into the app. No BIOS setting is changed during setup."
@@ -86,7 +94,7 @@ public sealed partial class FirmwarePage : Page
     private async void Restart(object sender, RoutedEventArgs e)
     {
         if (_restarting || !ViewModel.CanRestart) return;
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Restart this PC now?", Content = "Save your work first. Windows will restart immediately. Reopen this BIOS session afterward to verify the settings.", PrimaryButtonText = "Restart now", CloseButtonText = "Later", DefaultButton = ContentDialogButton.Close };
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Restart this PC now?", Content = "Save your work first. Your PC will restart right away. Reopen this BIOS session afterward to check your settings.", PrimaryButtonText = "Restart now", CloseButtonText = "Later", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         try
         {

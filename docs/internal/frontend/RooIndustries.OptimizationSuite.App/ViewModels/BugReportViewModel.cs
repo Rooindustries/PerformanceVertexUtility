@@ -137,7 +137,7 @@ public partial class BugReportViewModel : ObservableObject
             switch (outcome.Status)
             {
                 case BugSendStatus.Sent:
-                    Status = "Thanks! Your report was sent to the developers.";
+                    Status = "Your report was sent. Thank you.";
                     Description = "";
                     Contact = "";
                     _attachment = null;
@@ -172,7 +172,7 @@ public partial class BugReportViewModel : ObservableObject
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             AppLog.Write("bug-report", error.ToString());
-            Status = "The report couldn't be prepared. Attach logs again, then retry.";
+            Status = "Couldn't prepare your report. Attach logs again, then try again.";
             ShowSave = true;
         }
         finally

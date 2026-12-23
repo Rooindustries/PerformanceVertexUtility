@@ -63,7 +63,7 @@ function Wait-SavedPreferences{
     try{
         Wait-Until {
             (Find-Id 'AutomaticUpdatesToggle').Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off' -and
-                (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'Off' -and
+                (Toggle-State 'EffectsToggle') -eq 'On' -and (Toggle-State 'SimpleModeToggle') -eq 'On' -and
                 (Find-Id 'ThemePicker').Current.IsEnabled -and
                 (Find-Id 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name -ceq 'Blue'
         } 'saved update and appearance settings' 30
@@ -145,7 +145,7 @@ function Stop-App{
     if($problem){throw $problem}
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE','ROO_INDUSTRIES_TEST_UPDATE_READY')
-$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE','DOTNET_ROOT')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -176,6 +176,7 @@ try {
     $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
     $offsets=@(50,150,250,350)
     $counted=0
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
@@ -217,7 +218,7 @@ try {
         if(-not $loaded){$name}
     })
     $null=Select-Nav 'Tools'
-    $open=Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60
+    $open=Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS button' 60
     $shim="ParentProcessId=$($app.Id) AND CommandLine LIKE '%Invoke-RooIndustriesScript%'"
     $earlier=@(Get-CimInstance Win32_Process -Filter $shim|ForEach-Object ProcessId)
     $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -229,8 +230,8 @@ try {
     if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
     Start-Sleep -Seconds 2
     $null=Select-Nav 'Tools'
-    (Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $firmwareLoaded=try{Wait-Until {(Find-Id 'LoadFirmwareSettings').Current.IsEnabled} 'BIOS settings to finish loading' 120;$true}catch{$false}
+    (Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS button' 60).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $firmwareLoaded=try{Wait-Until {$busy=Find-Id 'FirmwareBusy';(Find-Id 'LoadFirmwareSettings') -and (-not $busy -or $busy.Current.IsOffscreen) -and -not (Find-Name ('Reading motherboard details'+[char]0x2026))} 'BIOS settings to finish loading' 120;$true}catch{$false}
     $failed=@(Get-LogLine '* Page load failed: *'|Select-Object -Skip $failedBefore|ForEach-Object {[regex]::Match($_,'\[(\w+)\] Page load failed').Groups[1].Value}|Select-Object -Unique)
     Check (-not $stuck.Count -and -not $failed.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, BIOS settings opened through Tools included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')})+$(if($failed.Count){': load ended in its error state on '+($failed -join ', ')}))
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
