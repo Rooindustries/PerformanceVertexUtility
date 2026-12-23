@@ -1,4 +1,4 @@
-<Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:views="using:RooIndustries.OptimizationSuite.Views" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="RooIndustries.OptimizationSuite.Views.DashboardPage" xmlns:vm="using:RooIndustries.OptimizationSuite.ViewModels">
+<Page xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:views="using:RooIndustries.OptimizationSuite.Views" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:services="using:RooIndustries.OptimizationSuite.Services" x:Class="RooIndustries.OptimizationSuite.Views.DashboardPage" xmlns:vm="using:RooIndustries.OptimizationSuite.ViewModels">
     <Page.Resources>
         <DataTemplate x:Key="StatusLineTemplate" x:DataType="vm:StatusLine">
             <Grid Padding="0,10" ColumnSpacing="16">
@@ -35,18 +35,11 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Border Style="{StaticResource CommandHeaderBorderStyle}">
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Image Source="ms-appx:///Assets/Icons/home.svg" Style="{StaticResource PageHeaderIconStyle}" />
-                    <StackPanel Grid.Column="1" Spacing="4">
-                        <TextBlock Text="Home" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock Text="Pick what you want to do. Most changes can be undone. Removed apps must be installed again." Style="{StaticResource PageSubtitleTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        <TextBlock Text="Most changes need administrator rights. Close the app, right-click it, and choose Run as administrator." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextAccentBrush}" Visibility="{x:Bind ViewModel.NotAdministrator, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="DashboardAdminNotice" />
-                    </StackPanel>
-                </Grid>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Home" Style="{StaticResource PageTitleTextBlockStyle}" />
+                    <TextBlock Text="Pick what you want to do. Most changes can be undone. Removed apps must be installed again." Style="{StaticResource PageSubtitleTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                    <TextBlock Text="Most changes need administrator rights. Close the app, right-click it, and choose Run as administrator." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextAccentBrush}" Visibility="{x:Bind ViewModel.NotAdministrator, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="DashboardAdminNotice" />
+                </StackPanel>
             </Border>
             <Button Grid.Column="1" Content="Refresh" Click="Refresh_Click" IsEnabled="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource InverseBool}}" VerticalAlignment="Top" AutomationProperties.AutomationId="DashboardRefresh" />
         </Grid>
@@ -54,7 +47,7 @@
             <StackPanel Spacing="20" Padding="0,0,12,12">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Start here" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="Start here" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                     <views:AdaptivePanel MinColumnWidth="240" MaxColumns="3">
                         <Button Tag="windows" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Speed up Windows">
                             <Grid ColumnSpacing="14">
@@ -62,7 +55,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="32" Height="32" Source="ms-appx:///Assets/Icons/windows.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="32" Height="32" Source="{x:Bind services:ThemeIcons.Accent('windows')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Speed up Windows" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Flip switches to turn off things that slow your PC" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -75,7 +68,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="32" Height="32" Source="ms-appx:///Assets/Icons/game.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="32" Height="32" Source="{x:Bind services:ThemeIcons.Accent('game')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Get ready to game" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Give your game more of the PC while you play" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -88,7 +81,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="32" Height="32" Source="ms-appx:///Assets/Icons/apps.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="32" Height="32" Source="{x:Bind services:ThemeIcons.Accent('apps')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Remove apps" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Uninstall what you do not use and clean what is left" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -107,7 +100,7 @@
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Image Width="20" Height="20" Source="ms-appx:///Assets/Icons/memory.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="20" Height="20" Source="{x:Bind services:ThemeIcons.Accent('memory')}" AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock Text="Memory" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                             </StackPanel>
                             <TextBlock Text="{x:Bind ViewModel.MemoryValue, Mode=OneWay}" FontSize="30" FontWeight="SemiBold" />
@@ -118,7 +111,7 @@
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Image Width="20" Height="20" Source="ms-appx:///Assets/Icons/activity.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="20" Height="20" Source="{x:Bind services:ThemeIcons.Accent('activity')}" AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock Text="Processes" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                             </StackPanel>
                             <TextBlock Text="{x:Bind ViewModel.ProcessCount, Mode=OneWay}" FontSize="30" FontWeight="SemiBold" />
@@ -128,7 +121,7 @@
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Image Width="20" Height="20" Source="ms-appx:///Assets/Icons/game.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="20" Height="20" Source="{x:Bind services:ThemeIcons.Accent('game')}" AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock Text="Running game" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                             </StackPanel>
                             <TextBlock Text="{x:Bind ViewModel.GameName, Mode=OneWay}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -139,14 +132,14 @@
                 <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="Hardware" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="Hardware" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <ItemsRepeater ItemsSource="{x:Bind ViewModel.DriverLines}" ItemTemplate="{StaticResource StatusLineTemplate}" />
                             <Button Content="Drivers &amp; GPU" Tag="drivers" Click="OnDashboardActionClick" />
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="Largest processes" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="Largest processes" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <ItemsRepeater ItemsSource="{x:Bind ViewModel.TopMemoryUsers}" ItemTemplate="{StaticResource UsageLineTemplate}" />
                             <Button Content="All processes" Tag="profiles" Click="OnProcessesClick" />
                         </StackPanel>
@@ -154,7 +147,7 @@
                 </views:AdaptivePanel>
                 </StackPanel>
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Tools &amp; settings" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="Tools &amp; settings" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                     <views:AdaptivePanel MinColumnWidth="240" MaxColumns="4">
                         <Button Tag="uninstall" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="16" AutomationProperties.Name="Installed apps">
                             <Grid ColumnSpacing="12">
@@ -162,7 +155,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="24" Height="24" Source="ms-appx:///Assets/Icons/apps.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="24" Height="24" Source="{x:Bind services:ThemeIcons.Accent('apps')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Remove apps" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Uninstall apps and scan leftovers" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -175,7 +168,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="24" Height="24" Source="ms-appx:///Assets/Icons/timer.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="24" Height="24" Source="{x:Bind services:ThemeIcons.Accent('timer')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Timer &amp; cache" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Timer and shader cache controls" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -188,7 +181,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="24" Height="24" Source="ms-appx:///Assets/Icons/tools.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="24" Height="24" Source="{x:Bind services:ThemeIcons.Accent('tools')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Tools" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Open diagnostics and utilities" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -201,7 +194,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Image Width="24" Height="24" Source="ms-appx:///Assets/Icons/history.svg" AutomationProperties.AccessibilityView="Raw" />
+                                <Image Width="24" Height="24" Source="{x:Bind services:ThemeIcons.Accent('history')}" AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" Spacing="5">
                                     <TextBlock Text="Undo changes" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                     <TextBlock Text="Review changes and saved settings" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />

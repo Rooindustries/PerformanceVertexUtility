@@ -200,6 +200,8 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { NavStartup, NavTimer }) item.Visibility = advanced;
     }
 
+    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
+
     private void ApplyEffects()
     {
         RadialOverlay.Visibility = App.Settings.IsReady && !App.Theme.ReducedEffects ? Visibility.Visible : Visibility.Collapsed;

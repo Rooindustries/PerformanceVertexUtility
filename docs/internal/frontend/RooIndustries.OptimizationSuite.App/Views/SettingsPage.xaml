@@ -8,22 +8,15 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Grid Grid.Column="0" ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Image Grid.Column="0" Source="ms-appx:///Assets/Icons/settings.svg" Style="{StaticResource PageHeaderIconStyle}" />
-                            <StackPanel Grid.Column="1" Spacing="7">
-                                <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                <TextBlock Text="Appearance and app information." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </StackPanel>
-                        </Grid>
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="Settings" Style="{StaticResource PageTitleTextBlockStyle}" />
+                            <TextBlock Text="Appearance and app information." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        </StackPanel>
                     </Grid>
                 </Border>
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="12">
-                        <TextBlock Text="Updates" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        <TextBlock Text="Updates" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <TextBlock x:Name="UpdateStatusText" TextWrapping="Wrap" AutomationProperties.AutomationId="UpdateStatusText" />
                         <TextBlock x:Name="UpdateNotesText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="UpdateNotesText" />
                         <ToggleSwitch x:Name="AutomaticUpdatesToggle" Header="Download updates automatically" Toggled="AutomaticUpdates_Toggled" AutomationProperties.AutomationId="AutomaticUpdatesToggle" />
@@ -36,7 +29,7 @@
                 </Border>
                 <Border x:Name="Appearance" Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="14">
-                        <TextBlock Text="Appearance" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        <TextBlock Text="Appearance" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">
                             <StackPanel Spacing="5" VerticalAlignment="Center">
                                 <TextBlock Text="Simple mode" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
@@ -62,7 +55,7 @@
                 </Border>
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="6">
-                        <TextBlock Text="About" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        <TextBlock Text="About" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <TextBlock Text="{x:Bind ViewModel.ProductName, Mode=OneWay}" FontSize="16" LineHeight="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
                         <TextBlock Text="{x:Bind ViewModel.VersionText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />

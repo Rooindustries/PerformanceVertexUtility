@@ -2,21 +2,14 @@
     <Grid Padding="{StaticResource RooIndustriesPageMargin}">
         <StackPanel VerticalAlignment="Top" HorizontalAlignment="Stretch" Spacing="12" Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <Border Style="{StaticResource CommandHeaderBorderStyle}">
-                <Grid ColumnSpacing="14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Image Grid.Column="0" Source="ms-appx:///Assets/Icons/memory.svg" Style="{StaticResource PageHeaderIconStyle}" />
-                    <StackPanel Grid.Column="1" Spacing="7">
-                        <TextBlock Text="Memory" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <ProgressRing IsActive="True" Width="14" Height="14" />
-                            <TextBlock Text="Checking your RAM" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                        </StackPanel>
-                        <TextBlock Text="See what's using your RAM and how to free it up for games." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                <StackPanel Spacing="7">
+                    <TextBlock Text="Memory" Style="{StaticResource PageTitleTextBlockStyle}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ProgressRing IsActive="True" Width="14" Height="14" />
+                        <TextBlock Text="Checking your RAM" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                     </StackPanel>
-                </Grid>
+                    <TextBlock Text="See what's using your RAM and how to free it up for games." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                </StackPanel>
             </Border>
         </StackPanel>
         <Border MaxWidth="520" VerticalAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.ErrorMessage, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
@@ -30,29 +23,22 @@
             <StackPanel Spacing="16" MaxWidth="1600" HorizontalAlignment="Stretch" Padding="0,0,6,0">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 <Border Style="{StaticResource CommandHeaderBorderStyle}">
-                    <Grid ColumnSpacing="14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Image Grid.Column="0" Source="ms-appx:///Assets/Icons/memory.svg" Style="{StaticResource PageHeaderIconStyle}" />
-                        <StackPanel Grid.Column="1" Spacing="7">
-                            <TextBlock Text="Memory" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Ellipse Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center" Fill="{x:Bind ViewModel.PressureState, Mode=OneWay, Converter={StaticResource RiskToBrush}}" />
-                                <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.MemoryHeadline, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                            </Grid>
-                            <TextBlock Text="See what's using your RAM and how to free it up for games." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                    </Grid>
+                    <StackPanel Spacing="7">
+                        <TextBlock Text="Memory" Style="{StaticResource PageTitleTextBlockStyle}" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Ellipse Grid.Column="0" Width="8" Height="8" VerticalAlignment="Center" Fill="{x:Bind ViewModel.PressureState, Mode=OneWay, Converter={StaticResource RiskToBrush}}" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.MemoryHeadline, Mode=OneWay}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                        </Grid>
+                        <TextBlock Text="See what's using your RAM and how to free it up for games." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                    </StackPanel>
                 </Border>
                 <Border Style="{StaticResource FocalPanelBorderStyle}">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="Memory usage" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        <TextBlock Text="Memory usage" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <ProgressBar Minimum="0" Maximum="100" Visibility="{x:Bind ViewModel.HasMemory, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Value="{x:Bind ViewModel.MemoryUsedPercent, Mode=OneWay}" Height="8" CornerRadius="4" Foreground="{x:Bind ViewModel.PressureState, Mode=OneWay, Converter={StaticResource RiskToBrush}}" Background="{StaticResource RooIndustriesSurfaceInputBrush}" />
                         <TextBlock Text="{x:Bind ViewModel.MemoryDetail, Mode=OneWay}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                     </StackPanel>
@@ -61,7 +47,7 @@
                 <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Apps using the most RAM" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                            <TextBlock Text="Apps using the most RAM" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.TopMemoryNote, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -93,7 +79,7 @@
                     </Border>
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Tools to check your PC" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                            <TextBlock Text="Tools to check your PC" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.DiagnosticRows}">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vm:DiagnosticRow">
@@ -115,7 +101,7 @@
                     </Border>
                     <Border Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.SensorRows.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Sensors" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                            <TextBlock Text="Sensors" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.SensorRows}">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vm:StatusLine">
