@@ -70,7 +70,8 @@ try {
     if ($FixtureMarkerKey) { $FixtureMarkerKey = Assert-RooIndustriesFixtureKey $FixtureMarkerKey }
     if ([string]::IsNullOrWhiteSpace($RollbackManifestPath)) { throw 'RollbackManifestPath is required.' }
     $manifestPath = Resolve-RooIndustriesUninstallPath $RollbackManifestPath $RollbackManifestPath
-    $manifest = Read-RooIndustriesUninstallJsonFile $manifestPath
+    $journal = Read-RooIndustriesOperationJson $manifestPath
+    $manifest = $journal.data
     $fixtureRoot = [string](Get-RooIndustriesUninstallPropertyValue $manifest 'fixtureRoot' '')
     $realSystemRollback = [bool](Get-RooIndustriesUninstallPropertyValue $manifest 'realSystemRollback' $false)
     $legacyScope = (-not $realSystemRollback) -or ($FixtureMarkerKey -and @(Get-RooIndustriesUninstallPropertyArray $manifest 'fileBackups' | Where-Object { Get-RooIndustriesFixtureOwner ([string](Get-RooIndustriesUninstallPropertyValue $_ 'source' '')) }).Count -gt 0)
@@ -143,6 +144,7 @@ try {
             }
         }
         $lock = Lock-RooIndustriesOperation $manifestPath
+        if (-not (Test-RooIndustriesOperationComplete $manifestPath $journal.sha256)) { throw 'This removal changed while its undo was starting, so nothing was restored. Open Undo and try again.' }
         foreach ($backup in $backups) {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesUninstallPropertyValue $backup 'source' '')

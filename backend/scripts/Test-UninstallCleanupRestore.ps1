@@ -272,6 +272,30 @@ try {
         Add-Pass 'Repeating the same restore recognizes both files as already present'
     } else { Add-Failure 'Repeating the same restore must recognize both files as already present' }
 
+    $case = New-RestoreCase 'removal-finishes-first'
+    $saved = Join-Path $case.backup 'late.txt'; $late = Join-Path $case.target 'late.txt'
+    Write-FixtureFile $saved 'removed late'; Write-FixtureFile $late 'removed late'
+    $lateBackups = @([pscustomobject]@{ itemId = 'late'; type = 'file'; source = $late; backupPath = $saved; copied = $true })
+    Write-RestoreManifest $case @()
+    $lateLock = $case.manifest + '.lock'
+    Write-FixtureFile $lateLock ''
+    [IO.File]::SetAttributes($lateLock, [IO.FileAttributes]::ReadOnly)
+    function Start-Sleep {
+        param([int]$Milliseconds)
+        Write-RestoreManifest $case $lateBackups
+        [IO.File]::Delete($late)
+        [IO.File]::SetAttributes($lateLock, [IO.FileAttributes]::Normal)
+    }
+    try { $result = Invoke-RestoreCase $case } finally { Remove-Item -LiteralPath Function:\Start-Sleep }
+    if ($result.status -eq 'failed' -and $result.dryRun -and $result.errors[0].message -like '*Open Undo and try again.' -and
+        @($result.restoredItems).Count -eq 0 -and -not (Test-Path -LiteralPath $late)) {
+        Add-Pass 'A removal that finishes while its undo is starting stops the undo before it changes anything'
+    } else { Add-Failure ('A removal that finishes while its undo is starting must stop the undo, got ' + $result.status + ' with ' + $result.summary.restoredCount + ' restored') }
+    $retry = Invoke-RestoreCase $case
+    if ($retry.status -eq 'success' -and $retry.summary.restoredCount -eq 1 -and [IO.File]::ReadAllText($late) -ceq 'removed late') {
+        Add-Pass 'A second undo puts back what the finished removal took'
+    } else { Add-Failure 'A second undo must put back what the finished removal took' }
+
     $case = New-RestoreCase 'absent-folder'
     $saved = Join-Path $case.backup 'tree'; $target = Join-Path $case.target 'tree'
     Write-FixtureFile (Join-Path $saved 'first.txt') 'first file'
