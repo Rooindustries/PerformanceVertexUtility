@@ -177,7 +177,14 @@ public partial class App : Application
             if (view == "bottom") ScenarioDriver.Require(target > 0, "Bottom capture requires scrollable actual content.");
             scroll.ChangeView(null, target, null, true);
             currentPage.UpdateLayout();
-            await ScenarioDriver.Wait(() => Math.Abs(scroll.VerticalOffset - target) < 2, "Actual ScrollViewer did not settle.");
+            var settled = 0;
+            await ScenarioDriver.Wait(() =>
+            {
+                if (Math.Abs(scroll.VerticalOffset - target) < 2) return ++settled == 20;
+                settled = 0;
+                scroll.ChangeView(null, target, null, true);
+                return false;
+            }, "Actual ScrollViewer did not settle.");
             await Task.Delay(150);
             ScenarioDriver.Require(StateInvariant(vm) == initial, "Screenshot navigation changed VM semantics.");
             using var process = Process.GetCurrentProcess();
