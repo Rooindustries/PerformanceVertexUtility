@@ -24,52 +24,6 @@ public partial class App : Application
     public static BugReportService BugReports { get; } = new(BugReportService.ReadWebhook(typeof(App).Assembly), new DiscordWebhookSender(),
         System.IO.Path.Combine(RooIndustries.Optimizer.BrandCompatibility.LocalDataRoot, "bug-reports"), AppLog.Folder, BugRedactor.Current());
 
-    private static readonly string[] AccentKeys =
-    {
-        "NavigationViewSelectionIndicatorForeground",
-        "ToggleSwitchFillOn",
-        "ToggleSwitchFillOnPointerOver",
-        "ToggleSwitchFillOnPressed",
-        "ToggleSwitchStrokeOn",
-        "ProgressBarForeground",
-        "ProgressRingForeground",
-        "AccentButtonBackground",
-        "AccentButtonBackgroundPointerOver",
-        "AccentButtonBackgroundPressed",
-    };
-
-    private static readonly string[] BlackoutControlKeys =
-    {
-        "TextControlBorderBrush",
-        "TextControlBorderBrushPointerOver",
-        "TextControlBorderBrushFocused",
-        "TextControlButtonBorderBrush",
-        "ComboBoxBorderBrush",
-        "ComboBoxBorderBrushPointerOver",
-        "ComboBoxBorderBrushPressed",
-        "ComboBoxBorderBrushDisabled",
-        "ComboBoxBorderBrushFocused",
-        "ComboBoxDropDownBorderBrush",
-        "ComboBoxDropDownBackground",
-        "ButtonBorderBrush",
-        "ButtonBorderBrushPointerOver",
-        "ButtonBorderBrushPressed",
-        "ButtonBorderBrushDisabled",
-        "ToggleSwitchStrokeOff",
-        "ToggleSwitchStrokeOffPointerOver",
-        "ToggleSwitchStrokeOffPressed",
-        "ToggleSwitchKnobFillOff",
-        "ToggleSwitchKnobFillOffPointerOver",
-        "ToggleSwitchKnobFillOffPressed",
-        "ToggleSwitchKnobFillOn",
-        "ToggleSwitchKnobFillOnPointerOver",
-        "ToggleSwitchKnobFillOnPressed",
-        "ProgressBarBackground",
-        "ProgressBarBorderBrush",
-        "FocusVisualPrimaryBrush",
-        "FocusVisualSecondaryBrush",
-    };
-
     public App()
     {
         if (!DataReady) return;
@@ -127,11 +81,7 @@ public partial class App : Application
         // Closing the window doesn't end the app while saved launch settings are on (WindowClosed decides).
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-        if (Settings.IsReady)
-        {
-            Theme.ApplyPersistedTheme();
-            ApplyAccentResourceOverrides();
-        }
+        if (Settings.IsReady) Theme.ApplyPersistedTheme();
 
         if (savedSettings)
         {
@@ -163,7 +113,6 @@ public partial class App : Application
             try { await Settings.WaitUntilReadyAsync(Closing.Token); }
             catch (OperationCanceledException) when (Closing.IsCancellationRequested) { return; }
             Theme.ApplyPersistedTheme();
-            if (MainWindow is null) ApplyAccentResourceOverrides();
             Updates.RefreshAutomaticDownloads();
         }
     }
@@ -344,96 +293,4 @@ public partial class App : Application
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
     [System.Runtime.InteropServices.DllImport("advapi32.dll")] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
     [System.Runtime.InteropServices.DllImport("advapi32.dll")] private static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int length, out int returned);
-
-    public static void ApplyAccentResourceOverrides()
-    {
-        var resources = Current.Resources;
-        if (!(resources.TryGetValue("RooIndustriesAccentBrush", out var accentValue) && accentValue is Brush accent))
-        {
-            return;
-        }
-
-        foreach (var key in AccentKeys)
-        {
-            resources[key] = accent;
-        }
-
-        var paneBackground = ResolveBrush("RooIndustriesGlassMenuBrush", accent);
-        resources["NavigationViewDefaultPaneBackground"] = paneBackground;
-        resources["NavigationViewExpandedPaneBackground"] = paneBackground;
-
-        if (Theme.CurrentThemeId != ThemeService.BlackoutGold.Id)
-        {
-            foreach (var key in BlackoutControlKeys)
-            {
-                resources.Remove(key);
-            }
-
-            return;
-        }
-
-        var border = ResolveBrush("RooIndustriesControlBorderBrush", accent);
-        var focus = ResolveBrush("RooIndustriesFocusVisualBrush", accent);
-        var muted = ResolveBrush("RooIndustriesTextMutedBrush", border);
-        var onAccent = ResolveBrush("RooIndustriesOnAccentBrush", accent);
-        var elevated = ResolveBrush("RooIndustriesSurfaceElevatedBrush", border);
-        var input = ResolveBrush("RooIndustriesSurfaceInputBrush", border);
-        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-
-        string[] borderKeys =
-        {
-            "TextControlBorderBrush",
-            "TextControlBorderBrushPointerOver",
-            "ComboBoxBorderBrush",
-            "ComboBoxBorderBrushPointerOver",
-            "ComboBoxBorderBrushPressed",
-            "ComboBoxBorderBrushDisabled",
-            "ComboBoxDropDownBorderBrush",
-            "ButtonBorderBrush",
-            "ButtonBorderBrushPointerOver",
-            "ButtonBorderBrushPressed",
-            "ButtonBorderBrushDisabled",
-            "TextControlButtonBorderBrush",
-            "ToggleSwitchStrokeOff",
-            "ToggleSwitchStrokeOffPointerOver",
-            "ToggleSwitchStrokeOffPressed",
-        };
-        foreach (var key in borderKeys)
-        {
-            resources[key] = border;
-        }
-
-        string[] mutedKnobKeys =
-        {
-            "ToggleSwitchKnobFillOff",
-            "ToggleSwitchKnobFillOffPointerOver",
-            "ToggleSwitchKnobFillOffPressed",
-        };
-        foreach (var key in mutedKnobKeys)
-        {
-            resources[key] = muted;
-        }
-
-        string[] onKnobKeys =
-        {
-            "ToggleSwitchKnobFillOn",
-            "ToggleSwitchKnobFillOnPointerOver",
-            "ToggleSwitchKnobFillOnPressed",
-        };
-        foreach (var key in onKnobKeys)
-        {
-            resources[key] = onAccent;
-        }
-
-        resources["TextControlBorderBrushFocused"] = accent;
-        resources["ComboBoxBorderBrushFocused"] = accent;
-        resources["ComboBoxDropDownBackground"] = elevated;
-        resources["ProgressBarBackground"] = input;
-        resources["ProgressBarBorderBrush"] = border;
-        resources["FocusVisualPrimaryBrush"] = focus;
-        resources["FocusVisualSecondaryBrush"] = transparent;
-    }
-
-    private static Brush ResolveBrush(string key, Brush fallback)
-        => Current.Resources.TryGetValue(key, out var value) && value is Brush brush ? brush : fallback;
 }

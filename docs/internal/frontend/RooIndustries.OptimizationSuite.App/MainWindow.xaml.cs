@@ -27,6 +27,20 @@ public sealed partial class MainWindow : Window
         ["restore"] = typeof(RestoreLogsPage),
         ["bug"] = typeof(BugReportPage),
     };
+    private static readonly Dictionary<string, string> NavIcons = new()
+    {
+        ["dashboard"] = "home",
+        ["profiles"] = "game",
+        ["uninstall"] = "apps",
+        ["startup"] = "startup",
+        ["drivers"] = "gpu",
+        ["memory"] = "memory",
+        ["windows"] = "windows",
+        ["monitoring"] = "timer",
+        ["tools"] = "tools",
+        ["restore"] = "undo",
+        ["bug"] = "bug",
+    };
 
     private string _pendingTag;
     private string? _ownershipPath;
@@ -142,7 +156,7 @@ public sealed partial class MainWindow : Window
     private void ConfigureTitleBar()
     {
         var titleBar = AppWindow.TitleBar;
-        var canvas = ThemeColor("RooIndustriesCanvasDeepBrush", Color.FromArgb(255, 7, 7, 7));
+        var canvas = ThemeColor("RooIndustriesAppBackgroundBrush", Color.FromArgb(255, 7, 7, 7));
         var surface = ThemeColor("RooIndustriesSurfaceElevatedBrush", Color.FromArgb(255, 9, 9, 9));
         var hover = ThemeColor("RooIndustriesSurfaceBrush", Color.FromArgb(255, 13, 13, 13));
         var text = ThemeColor("RooIndustriesTextPrimaryBrush", Color.FromArgb(255, 255, 255, 255));
@@ -258,8 +272,7 @@ public sealed partial class MainWindow : Window
     private void OnNavLoaded(object sender, RoutedEventArgs e)
     {
         ApplyNavFocusBrushes();
-        if (Nav.SettingsItem is NavigationViewItem settingsItem)
-            settingsItem.Icon = new ImageIcon { Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/Icons/settings.svg")) };
+        ShowNavIcons();
 
         _onSettings = false;
         _currentTag = _pendingTag;
@@ -272,8 +285,18 @@ public sealed partial class MainWindow : Window
         if (_ownershipPath is not null && ContentFrame.Content is WindowsTweaksPage ownershipPage) _ = ownershipPage.ShowOwnershipAsync(_ownershipPath);
     }
 
+    private void ShowNavIcons()
+    {
+        foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).Append(Nav.SettingsItem).OfType<NavigationViewItem>())
+        {
+            var name = ReferenceEquals(item, Nav.SettingsItem) ? "settings" : NavIcons[(string)item.Tag];
+            item.Icon = new ImageIcon { Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem)) };
+        }
+    }
+
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        ShowNavIcons();
         if (args.IsSettingsSelected)
         {
             _onSettings = true;
@@ -318,7 +341,6 @@ public sealed partial class MainWindow : Window
 
     private void OnThemeChanged()
     {
-        App.ApplyAccentResourceOverrides();
         ConfigureTitleBar();
         _stalePages.UnionWith(_pages);
         if (ContentFrame.Content is Page current) _stalePages.Remove(current);

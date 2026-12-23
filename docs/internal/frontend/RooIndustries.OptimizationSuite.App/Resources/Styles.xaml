@@ -3,15 +3,129 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:conv="using:RooIndustries.OptimizationSuite.Converters">
 
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+            <StaticResource x:Key="ButtonBackground" ResourceKey="RooIndustriesSecondaryButtonBrush" />
+            <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="RooIndustriesSecondaryButtonBrush" />
+            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="RooIndustriesSurfaceHoverBrush" />
+            <StaticResource x:Key="ButtonForeground" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="RooIndustriesBorderAccentBrush" />
+            <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="AccentButtonBackground" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="RooIndustriesNavCtaHoverBrush" />
+            <StaticResource x:Key="AccentButtonForeground" ResourceKey="RooIndustriesOnCtaBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="RooIndustriesOnCtaBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="RooIndustriesOnCtaBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrush" ResourceKey="RooIndustriesNavCtaBorderBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrushPointerOver" ResourceKey="RooIndustriesNavCtaBorderBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrushPressed" ResourceKey="RooIndustriesNavCtaBorderBrush" />
+            <StaticResource x:Key="ToggleSwitchFillOff" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="ToggleSwitchFillOffPointerOver" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="ToggleSwitchFillOffPressed" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="ToggleSwitchStrokeOff" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ToggleSwitchStrokeOffPointerOver" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ToggleSwitchStrokeOffPressed" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ToggleSwitchKnobFillOff" ResourceKey="RooIndustriesTextMutedBrush" />
+            <StaticResource x:Key="ToggleSwitchKnobFillOffPressed" ResourceKey="RooIndustriesTextMutedBrush" />
+            <StaticResource x:Key="ToggleSwitchKnobFillOffPointerOver" ResourceKey="RooIndustriesTextSecondaryBrush" />
+            <StaticResource x:Key="ToggleSwitchFillOn" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchFillOnPointerOver" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchStrokeOn" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchStrokeOnPointerOver" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchStrokeOnPressed" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchKnobFillOn" ResourceKey="RooIndustriesOnAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="RooIndustriesOnAccentBrush" />
+            <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="RooIndustriesOnAccentBrush" />
+            <StaticResource x:Key="TextControlBackground" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="ComboBoxBackground" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="RooIndustriesBorderInputBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="RooIndustriesBorderInputBrush" />
+            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrushPressed" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="FlyoutBorderThemeBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="RooIndustriesTextMutedBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="RooIndustriesTextMutedBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="RooIndustriesTextMutedBrush" />
+            <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ComboBoxBackgroundPressed" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ToolTipBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ContentDialogBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="ProgressBarForeground" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ProgressBarBackground" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
+            <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
+            <StaticResource x:Key="NavigationViewContentBackground" ResourceKey="RooIndustriesContentVeilBrush" />
+            <StaticResource x:Key="NavigationViewContentGridBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="NavigationViewItemSeparatorForeground" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="NavigationViewItemBackgroundPointerOver" ResourceKey="RooIndustriesSurfaceHoverBrush" />
+            <StaticResource x:Key="NavigationViewItemBackgroundPressed" ResourceKey="RooIndustriesSurfaceHoverBrush" />
+            <StaticResource x:Key="NavigationViewItemBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="NavigationViewItemBackgroundSelectedPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="NavigationViewItemBackgroundSelectedPressed" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="NavigationViewItemForeground" ResourceKey="RooIndustriesTextSecondaryBrush" />
+            <StaticResource x:Key="NavigationViewItemForegroundPointerOver" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="NavigationViewItemForegroundPressed" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="NavigationViewItemForegroundSelected" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="NavigationViewItemForegroundSelectedPointerOver" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="NavigationViewItemForegroundSelectedPressed" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="SelectorBarItemForeground" ResourceKey="RooIndustriesTextMutedBrush" />
+            <StaticResource x:Key="SelectorBarItemForegroundPointerOver" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="SelectorBarItemForegroundSelected" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="SelectorBarItemForegroundPressed" ResourceKey="RooIndustriesTextPrimaryBrush" />
+            <StaticResource x:Key="SelectorBarItemPillFill" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ComboBoxItemBackgroundSelectedPressed" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="RooIndustriesSurfaceHoverBrush" />
+            <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="RooIndustriesSurfaceHoverBrush" />
+            <StaticResource x:Key="ExpanderHeaderBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
+            <StaticResource x:Key="ExpanderHeaderBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="ExpanderContentBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillUnchecked" ResourceKey="RooIndustriesSurfaceInputBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUnchecked" ResourceKey="RooIndustriesBorderStrongBrush" />
+            <StaticResource x:Key="HyperlinkButtonForeground" ResourceKey="RooIndustriesTextDisplayBrush" />
+            <StaticResource x:Key="HyperlinkButtonForegroundPointerOver" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="HyperlinkButtonForegroundPressed" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="InfoBarInformationalSeverityBackgroundBrush" ResourceKey="RooIndustriesSurfaceCardBrush" />
+            <StaticResource x:Key="InfoBarBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="FocusStrokeColorOuterBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
+            <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
+            <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
+            <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="Transparent" />
+            <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
+            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
     <conv:RiskToBrushConverter x:Key="RiskToBrush" />
-    <conv:RiskToDisplayConverter x:Key="RiskToDisplay" />
     <conv:BytesToReadableConverter x:Key="BytesToReadable" />
     <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
     <conv:InverseBoolConverter x:Key="InverseBool" />
     <conv:StringToVisibilityConverter x:Key="StringToVisibility" />
     <conv:CountToVisibilityConverter x:Key="CountToVisibility" />
-    <conv:CountToInverseVisibilityConverter x:Key="CountToInverseVisibility" />
 
     <DataTemplate x:Key="PageRefreshNoticeTemplate">
         <Grid ColumnSpacing="12" Padding="12" Background="{StaticResource RooIndustriesCanvasDeepBrush}">
@@ -30,47 +144,38 @@
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
     </Style>
 
-    <Style TargetType="Button">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+    <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="CornerRadius" Value="7" />
-        <Setter Property="MinHeight" Value="34" />
-        <Setter Property="Padding" Value="12,6" />
-        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesControlBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="16,7" />
     </Style>
 
-    <Style TargetType="TextBox">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="CornerRadius" Value="7" />
-        <Setter Property="MinHeight" Value="34" />
+    <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Padding" Value="16,7" />
     </Style>
 
-    <Style TargetType="ComboBox">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="CornerRadius" Value="7" />
-        <Setter Property="MinHeight" Value="34" />
+    <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+        <Setter Property="MinHeight" Value="36" />
     </Style>
 
-    <Style TargetType="AutoSuggestBox">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="CornerRadius" Value="7" />
-        <Setter Property="MinHeight" Value="34" />
+    <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+        <Setter Property="MinHeight" Value="36" />
     </Style>
 
-    <Style TargetType="ToggleSwitch">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+    <Style TargetType="AutoSuggestBox" BasedOn="{StaticResource DefaultAutoSuggestBoxStyle}">
+        <Setter Property="MinHeight" Value="36" />
     </Style>
 
-    <Style TargetType="CheckBox">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+    <Style x:Key="PageTabsStyle" TargetType="SelectorBar" BasedOn="{StaticResource DefaultSelectorBarStyle}">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="CornerRadius" Value="0" />
     </Style>
 
-    <Style TargetType="Expander">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-    </Style>
-
-    <Style x:Key="StretchListViewItemStyle" TargetType="ListViewItem">
+    <Style x:Key="StretchListViewItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="Padding" Value="0" />
@@ -80,8 +185,12 @@
     <Style x:Key="PageTitleTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
         <Setter Property="FontSize" Value="28" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="36" />
+        <Setter Property="FontWeight" Value="ExtraBold" />
+        <Setter Property="CharacterSpacing" Value="-25" />
+        <Setter Property="LineHeight" Value="34" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{StaticResource RooIndustriesTextPrimaryBrush}" />
+        <Setter Property="AutomationProperties.HeadingLevel" Value="Level1" />
     </Style>
 
     <Style x:Key="PageSubtitleTextBlockStyle" TargetType="TextBlock">
@@ -93,100 +202,90 @@
 
     <Style x:Key="SectionHeaderTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="16" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="22" />
+        <Setter Property="FontSize" Value="17" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="CharacterSpacing" Value="-10" />
+        <Setter Property="LineHeight" Value="24" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{StaticResource RooIndustriesTextPrimaryBrush}" />
+        <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
     </Style>
 
     <Style x:Key="MetricValueTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
         <Setter Property="FontSize" Value="26" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="30" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="LineHeight" Value="32" />
     </Style>
 
     <Style x:Key="MetricLabelTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="16" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="LineHeight" Value="18" />
     </Style>
 
     <Style x:Key="CaptionTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="LineHeight" Value="17" />
+        <Setter Property="LineHeight" Value="19" />
+    </Style>
+
+    <Style x:Key="ListRowBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="Padding" Value="0,12" />
+    </Style>
+
+    <Style x:Key="StickyBarBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceElevatedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,1,0,0" />
+        <Setter Property="Padding" Value="20,12" />
     </Style>
 
     <Style x:Key="CardBorderStyle" TargetType="Border">
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="14" />
+        <Setter Property="Padding" Value="16" />
         <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
-    </Style>
-
-    <Style x:Key="DisplayHeadingTextBlockStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="34" />
-        <Setter Property="FontWeight" Value="Bold" />
-        <Setter Property="LineHeight" Value="42" />
-    </Style>
-
-    <Style x:Key="HeroSubtextTextBlockStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="15" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="LineHeight" Value="21" />
-    </Style>
-
-    <Style x:Key="NavCtaButtonStyle" TargetType="Button">
-        <Setter Property="CornerRadius" Value="7" />
-        <Setter Property="Padding" Value="16,9,16,9" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderAccentBrush}" />
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
     </Style>
 
     <Style x:Key="PanelBorderStyle" TargetType="Border">
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="14" />
-        <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,1,0,0" />
+        <Setter Property="Padding" Value="0,18,0,6" />
     </Style>
 
     <Style x:Key="FocalPanelBorderStyle" TargetType="Border">
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="14" />
-        <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceCardBrush}" />
+        <Setter Property="Padding" Value="20,14,16,14" />
+        <Setter Property="Background" Value="{StaticResource RooIndustriesGlassBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderAccentBrush}" />
     </Style>
 
     <Style x:Key="CommandHeaderBorderStyle" TargetType="Border">
-        <Setter Property="Padding" Value="0,0,0,14" />
-        <Setter Property="BorderThickness" Value="0,0,0,1" />
-        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderAccentBrush}" />
+        <Setter Property="Padding" Value="0,0,0,4" />
     </Style>
+
+    <Style x:Key="NavCtaButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}" />
 
     <Style x:Key="PanelLabelTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="CharacterSpacing" Value="0" />
-        <Setter Property="LineHeight" Value="15" />
+        <Setter Property="LineHeight" Value="18" />
     </Style>
 
     <Style x:Key="PageHeaderIconStyle" TargetType="Image">
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
         <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Margin" Value="0,2,0,0" />
+        <Setter Property="Margin" Value="0,3,0,0" />
         <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
     </Style>
 </ResourceDictionary>
