@@ -466,8 +466,9 @@ function Get-TimerRecord {
 
 function Save-TimerRecord($Workers){
     try {
-        if(@($Workers|Where-Object {$_.ownerSid -ne $me}).Count -gt 0){Write-Log 'Stopped the timer of another Windows user; it starts again at their next sign-in if they chose that, otherwise when they turn it on'}
-        $ended=@($Workers|Where-Object {$_.ownerSid -eq $me -and -not (Get-Process -Id $_.processId -ErrorAction SilentlyContinue)})
+        $ended=@($Workers|Where-Object {-not (Get-Process -Id $_.processId -ErrorAction SilentlyContinue)})
+        if(@($ended|Where-Object {$_.ownerSid -ne $me}).Count -gt 0){Write-Log 'Stopped a timer that was not matched to this Windows user; it starts at the next sign-in if that is turned on, otherwise when its user turns it on again'}
+        $ended=@($ended|Where-Object {$_.ownerSid -eq $me})
         if($ended.Count -eq 0){return}
         $record=Get-TimerRecord
         $json=@{tasks=@($record.saved.tasks|Where-Object {$_});timer=$true;operations=(Join-Path $record.root 'operations')}|ConvertTo-Json -Compress
