@@ -42,7 +42,6 @@ using System.Text;
 public static class RooIndustriesChildEnvironment {
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr[] info, int length, out int written);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
-    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     static byte[] Read(IntPtr process, IntPtr address, long size) {
         byte[] buffer = new byte[size];
         IntPtr read;
@@ -1190,25 +1189,30 @@ try {
         }
     }
     Test-Arm 'A read script the app started ends with the app, even when it could not finish by itself' {
-        $entry='ROO_INDUSTRIES_VALUE_0='+(Join-Path $appRoot 'backend\scripts\Get-InstalledAppInventory.ps1')
+        $inventory=Join-Path $appRoot 'backend\scripts\Get-InstalledAppInventory.ps1'
+        $started=Join-Path $appRoot 'backend\scripts\started-read.txt'
         $read=$null
         try{
             Set-LanguageMode 'FullLanguage'
-            $open=$true
-            $why='it was never seen'
+            [IO.File]::WriteAllText($inventory,'$file=Join-Path $PSScriptRoot ''started-read.txt'';[IO.File]::WriteAllText($file+''.next'',$PID);[IO.File]::Move($file+''.next'',$file);[Threading.Thread]::Sleep(-1)')
             $deadline=[DateTime]::UtcNow.AddSeconds(240)
-            while(-not $read){
-                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held: '+$why+'. '+(Get-Screen))}
-                if($open){Open-App 'uninstall'}
-                $found=Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,[DateTime]::MinValue)}|Select-Object -First 1
-                try{if($found){$paused=[RooIndustriesChildEnvironment]::NtSuspendProcess($found.Handle);$why='pausing returned '+$paused+', ended: '+$found.HasExited;if($paused -eq 0 -and -not $found.HasExited){$read=$found}}}catch{$why=$_.Exception.Message}
-                $open=$found -and -not $read
-                Start-Sleep -Milliseconds 20
+            while(-not $read -or $read.HasExited){
+                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held. '+(Get-Screen))}
+                Close-App
+                Remove-Item -LiteralPath $started -Force -ErrorAction SilentlyContinue
+                Open-App 'uninstall'
+                $next=[DateTime]::UtcNow.AddSeconds(60)
+                while(-not (Test-Path -LiteralPath $started) -and [DateTime]::UtcNow -lt $next){Start-Sleep -Milliseconds 100}
+                $id=if(Test-Path -LiteralPath $started){[IO.File]::ReadAllText($started) -as [int]}
+                $read=if($id -and (Get-CimInstance Win32_Process -Filter "ProcessId=$id AND ParentProcessId=$($script:app.Id)")){Get-Process -Id $id -ErrorAction SilentlyContinue}
             }
             Close-App
         } finally {
             try{if($problem=Stop-RooIndustriesTestProcess $read){throw $problem}}
-            finally{try{Close-App}finally{Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue}}
+            finally{try{Close-App}finally{
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -Destination $inventory -Force
+                Remove-Item -LiteralPath $languageFile,$started -Force -ErrorAction SilentlyContinue
+            }}
         }
     }
     Close-App
