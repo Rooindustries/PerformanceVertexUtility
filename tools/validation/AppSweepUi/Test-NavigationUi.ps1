@@ -126,11 +126,20 @@ try{
         Set-Advanced $false
         Check "$group moves to its first tab when the open tab is hidden" (Test-Soon {Test-Tab $group $groups[$group][0]} 5)
     }
-    Open-Page 'Undo'
+    $sessions=Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\firmware\sessions'
+    $added=@((Split-Path $sessions),$sessions|Where-Object {-not [IO.Directory]::Exists($_)})
+    $session=Join-Path $sessions "navigation-$([guid]::NewGuid().ToString('N'))"
     $link=$null
-    if(Test-Soon {$script:link=Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -like '*BIOS*'}|Select-Object -First 1;$script:link} 60){$link=$script:link}
-    if($link){$link.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
-    Check 'The BIOS link on Undo opens Hardware on its BIOS tab' ($link -and (Test-Soon {Test-Tab 'Hardware' 'BiosTab'}))
+    try{
+        [void][IO.Directory]::CreateDirectory($session);[IO.File]::WriteAllText("$session\session.json",'{')
+        Open-Page 'Undo'
+        if(Test-Soon {$script:link=$script:window.FindAll($TS::Descendants,(New-Is $A::AutomationIdProperty 'UndoRow'))|Where-Object {$_.Current.Name -like '*BIOS*' -and $_.Current.IsEnabled}|Select-Object -First 1;$script:link} 60){$link=$script:link}
+        if($link){$link.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+        Check 'The BIOS row on Undo opens Hardware on its BIOS tab' ($link -and (Test-Soon {Test-Tab 'Hardware' 'BiosTab'}))
+    }finally{
+        [IO.File]::Delete("$session\session.json")
+        foreach($folder in @($session)+@($added|Sort-Object Length -Descending)){if([IO.Directory]::Exists($folder) -and -not [IO.Directory]::GetFileSystemEntries($folder)){[IO.Directory]::Delete($folder)}}
+    }
     Open-Page 'Home'
     [void](Test-Soon {$script:preset=Find 'HomePreset';$script:preset -and $script:preset.Current.IsEnabled} 60)
     function Find-Back{Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -eq 'Back' -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
