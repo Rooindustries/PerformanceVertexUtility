@@ -40,7 +40,7 @@ static class ProfileNameChecks
             model.SelectedProfile = model.Profiles.Single(profile => profile.Id == id);
             await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             check(!Active(fixture).Contains(id) && Active(fixture).Contains(id == Own ? BuiltIn : Own), "Undoing " + id + " removes that profile only: " + Active(fixture) + "; " + model.Status + " " + model.Detail);
-            if (id == Own) check(Names(model) == "Other = Other, Windows settings = my-settings" && model.ProfileId == BuiltIn && model.ProfileName == Own, "Once the saved profile is gone, Windows settings means the built-in one again: " + Names(model) + "; " + model.ProfileId);
+            if (id == Own) check(Names(model) == "Other = Other, my-settings = my-settings" && model.ProfileId == Own && model.ProfileName == Own, "While Undo still lists the removed profile, Windows settings never means the built-in one: " + Names(model) + "; " + model.ProfileId);
         }
 
         var (choices, listed) = await Open("choices", (BuiltIn, "first"));
@@ -65,5 +65,37 @@ static class ProfileNameChecks
         check(listed.Detail.Contains("\"Windows settings\" profile") && !listed.Detail.Contains(BuiltIn), "A clash names the built-in profile the way the list does: " + listed.Detail);
         choices.Choices.Save(choices.Catalog, Own, [new("second", "on")], null); await listed.RefreshCommand.ExecuteAsync(null);
         check(Names(listed) == "Windows settings · saved choices = Windows settings, my-settings = my-settings", "A profile that only has saved choices keeps its name too: " + Names(listed));
+
+        static string Saved(Fixture fixture, string id) => string.Join("+", (fixture.Choices.Read().Profiles.SingleOrDefault(profile => profile.Id == id)?.Selections ?? []).Select(item => item.SettingId + ":" + item.OptionId));
+        foreach (var (read, set) in new (string, Action<Fixture, Func<Task>?>)[] { ("recovery", (fixture, wait) => fixture.FailRead = wait is not null), ("choices", (fixture, wait) => fixture.BeforeChoices = wait) })
+        {
+            var (fixture, _) = await Open("failed-" + read, (BuiltIn, "first"), (Own, "second"));
+            fixture.Choices.Save(catalog, Own, [new("second", "on")], fixture.Choices.Save(catalog, BuiltIn, [new("first", "on")], null).Revision);
+            set(fixture, () => throw new IOException("Controlled read failure"));
+            var failed = Fixture.OpenPage(); await failed.RefreshCommand.ExecuteAsync(null);
+            check(failed.Status.StartsWith("Couldn't load", StringComparison.Ordinal) && failed.ProfileId == BuiltIn && failed.ProfileName == BuiltIn, "Without the " + read + " the built-in profile shows as my-settings: " + failed.ProfileName + " for " + failed.ProfileId + "; " + failed.Status);
+            set(fixture, null); failed.ProfileName = Own; Pick(failed, "second", "off");
+            await failed.ReviewCommand.ExecuteAsync(null); failed.Approved = true; await failed.ApplyCommand.ExecuteAsync(null);
+            check(Saved(fixture, Own).Contains("second:off") && Saved(fixture, BuiltIn) == "first:on" && Active(fixture).Contains("my-settings first:on"),
+                "A pick saved under Windows settings after the " + read + " couldn't be read lands in that profile: Windows settings " + Saved(fixture, Own) + ", my-settings " + Saved(fixture, BuiltIn) + "; " + Active(fixture) + "; " + failed.Status + " " + failed.Detail);
+        }
+
+        foreach (var own in new[] { true, false })
+        {
+            foreach (var fails in new[] { true, false })
+            {
+                var (fixture, _) = await Open("typed-" + own + fails, own ? [(BuiltIn, "first"), (Own, "second")] : [(BuiltIn, "first")]);
+                foreach (var typed in new[] { "", Own, BuiltIn })
+                {
+                    var gate = new TaskCompletionSource();
+                    fixture.BeforeChoices = async () => { await gate.Task; if (fails) throw new IOException("Controlled read failure"); };
+                    var model = Fixture.OpenPage(); var load = model.RefreshCommand.ExecuteAsync(null);
+                    if (typed.Length > 0) { model.ProfileName = "W"; model.ProfileName = typed; }
+                    gate.SetResult(); await load;
+                    var name = typed.Length > 0 ? typed : own || fails ? BuiltIn : Own; var id = typed == Own && (own || fails) ? Own : BuiltIn;
+                    check(model.ProfileName == name && model.ProfileId == id, "The name box after " + (typed.Length > 0 ? "typing " + typed + " during " : "") + "a load that " + (fails ? "fails" : "ends") + (own ? " with" : " without") + " a profile called Windows settings: " + model.ProfileName + " for " + model.ProfileId);
+                }
+            }
+        }
     }
 }

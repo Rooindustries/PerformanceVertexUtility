@@ -74,7 +74,12 @@ namespace RooIndustries.OptimizationSuite.Services
             }
         }
         public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromResult(new TweakCatalogResult(Catalog, Catalog.Digest));
-        public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromResult(Choices.Read());
+        public Func<Task>? BeforeChoices { get; set; }
+        public async Task<TweakChoiceFile> ReadWindowsChoicesAsync()
+        {
+            if (BeforeChoices is { } wait) await wait();
+            return Choices.Read();
+        }
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
         public Action? BeforeSave { get; set; }
         public Action? AfterSave { get; set; }

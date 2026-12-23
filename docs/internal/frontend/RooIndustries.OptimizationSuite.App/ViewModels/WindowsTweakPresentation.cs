@@ -173,15 +173,18 @@ public static class WindowsTweakPresentation
     public const string DefaultProfileId = "my-settings";
     public const string DefaultProfileName = "Windows settings";
     public const string RestorePointLimit = "Restore point time limit";
-    public static string ProfileName(string id, IEnumerable<string> saved, IEnumerable<TweakControlRead>? targets = null)
+    public static string[]? ProfileIds(TweakChoiceFile? choices, TweakRecovery? recovery) => choices is null || recovery is null ? null
+        : [.. choices.Profiles.Select(profile => profile.Id), .. (recovery.State?.Profiles ?? []).Select(profile => profile.Id), .. (recovery.State?.History ?? []).Select(entry => entry.ProfileId)];
+    private static bool NamesDefault(string[]? ids) => ids?.Contains(DefaultProfileName) == false;
+    public static string ProfileName(string id, string[]? ids, IEnumerable<TweakControlRead>? targets = null)
     {
         var file = targets?.FirstOrDefault(target => target.Address.Kind == "file-ownership")?.Address.Target;
         if (file is not null) return "File ownership: " + Path.GetFileName(file.StartsWith("selected:", StringComparison.Ordinal) ? file[9..] : file);
         if (id.StartsWith("file-permissions-", StringComparison.Ordinal)) return "File ownership";
         if (id.StartsWith("restore-point-", StringComparison.Ordinal)) return RestorePointLimit;
-        return id == DefaultProfileId && !saved.Contains(DefaultProfileName) ? DefaultProfileName : id;
+        return id == DefaultProfileId && NamesDefault(ids) ? DefaultProfileName : id;
     }
-    public static string ProfileId(string name, IEnumerable<string> saved) => name.Trim() == DefaultProfileName && !saved.Contains(DefaultProfileName) ? DefaultProfileId : name;
+    public static string ProfileId(string name, string[]? ids) => name.Trim() == DefaultProfileName && NamesDefault(ids) ? DefaultProfileId : name;
     public static string PlainChoice(string choice) => Regex.Replace(choice, @" \(\d+\)$", "");
     public static string Title(TweakPresentation presentation, string name, TweakChoice choice, bool reset)
     {

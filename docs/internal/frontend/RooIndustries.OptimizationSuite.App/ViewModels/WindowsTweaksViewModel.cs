@@ -347,7 +347,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     [ObservableProperty] private string _source = "All sources";
     [ObservableProperty] private string _profileId = WindowsTweakPresentation.DefaultProfileId;
     [ObservableProperty] private string _profileName = WindowsTweakPresentation.DefaultProfileName;
-    private IEnumerable<string> SavedIds => Profiles.Select(profile => profile.Id);
+    private string[]? _profileIds;
+    private bool _nameShown = true;
     [ObservableProperty] private WindowsProfileChoice? _selectedProfile;
     [ObservableProperty] private TweakChoice? _selectedPreset;
     [ObservableProperty] private bool _busy;
@@ -451,12 +452,21 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     partial void OnApprovedChanged(bool value) => Notify();
     partial void OnAcceptedDataLossChanged(bool value) => Notify();
-    private void ShowName() { if (ShowProfileName) ProfileName = WindowsTweakPresentation.ProfileName(ProfileId, SavedIds); }
-    private string NameProfile(string message) => message.Replace("\"" + WindowsTweakPresentation.DefaultProfileId + "\"", "\"" + WindowsTweakPresentation.ProfileName(WindowsTweakPresentation.DefaultProfileId, SavedIds) + "\"");
-    partial void OnProfileNameChanged(string value) => ProfileId = WindowsTweakPresentation.ProfileId(value, SavedIds);
+    private void ShowName()
+    {
+        if (!ShowProfileName) return;
+        ProfileName = WindowsTweakPresentation.ProfileName(ProfileId, _profileIds);
+        _nameShown = true;
+    }
+    private string NameProfile(string message) => message.Replace("\"" + WindowsTweakPresentation.DefaultProfileId + "\"", "\"" + WindowsTweakPresentation.ProfileName(WindowsTweakPresentation.DefaultProfileId, _profileIds) + "\"");
+    partial void OnProfileNameChanged(string value)
+    {
+        _nameShown = false;
+        ProfileId = WindowsTweakPresentation.ProfileId(value, _profileIds);
+    }
     partial void OnProfileIdChanged(string value)
     {
-        if (WindowsTweakPresentation.ProfileId(ProfileName, SavedIds) != value) ShowName();
+        if (WindowsTweakPresentation.ProfileId(ProfileName, _profileIds) != value) ShowName();
         if (!_loading && ShowProfileName) _changedProfile = null;
         Invalidate();
         if (!_loading) SetSelectionStatus("Profile name changed");
@@ -542,23 +552,22 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var statuses = new Dictionary<string, TweakSettingStatus>(StringComparer.Ordinal);
         foreach (var item in inspection.Settings) if (!statuses.TryAdd(item.Id, item)) return;
         _loading = true;
-        _recovery = recovery; _inspection = inspection;
+        _recovery = recovery; _inspection = inspection; _profileIds = WindowsTweakPresentation.ProfileIds(_savedChoices, recovery);
         foreach (var row in _all) row.Observe(statuses.GetValueOrDefault(row.Id), inspection.Context);
-        FillProfiles(inspection);
+        FillProfiles(inspection.State);
         LoadProfile(); Filter();
         _loading = false;
         SetLoadedStatus(inspection);
         _loadedGeneration = generation; _loadedTicks = Environment.TickCount64;
         OnPropertyChanged(nameof(HasPendingRecovery)); Notify();
     }
-    private void FillProfiles(TweakInspection inspection)
+    private void FillProfiles(TweakState? state)
     {
-        var saved = (inspection.State?.Profiles ?? []).Select(profile => profile.Id).Concat((_savedChoices?.Profiles ?? []).Select(profile => profile.Id)).ToArray();
-        SelectedProfile = null; Profiles.Clear(); foreach (var profile in inspection.State?.Profiles ?? [])
-            Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, saved, profile.Controls?.Select(claim => claim.Target))));
-        foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, saved) + " · saved choices"));
-        ProfileId = WindowsTweakPresentation.ProfileId(ProfileId, saved); _profileLoaded = WindowsTweakPresentation.ProfileId(_profileLoaded, saved);
-        if (WindowsTweakPresentation.ProfileId(ProfileName, saved) != ProfileId) ShowName();
+        SelectedProfile = null; Profiles.Clear(); foreach (var profile in state?.Profiles ?? [])
+            Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, _profileIds, profile.Controls?.Select(claim => claim.Target))));
+        foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, _profileIds) + " · saved choices"));
+        ProfileId = WindowsTweakPresentation.ProfileId(ProfileId, _profileIds); _profileLoaded = WindowsTweakPresentation.ProfileId(_profileLoaded, _profileIds);
+        if (_nameShown || WindowsTweakPresentation.ProfileId(ProfileName, _profileIds) != ProfileId) ShowName();
     }
     [RelayCommand]
     private Task RefreshAsync() => LoadAsync(fresh: true);
@@ -603,7 +612,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private async Task LoadOnceAsync(bool fresh)
     {
-        Busy = true; _inspection = null; StaleNotice = ""; _userPicked = false; _userRows.Clear(); Invalidate(); _loadVersion++;
+        Busy = true; _inspection = null; _profileIds = null; StaleNotice = ""; _userPicked = false; _userRows.Clear(); Invalidate(); _loadVersion++;
         var version = _loadVersion; _partial = null; _rowsReady = false;
         var context = SynchronizationContext.Current;
         void OnPartial(TweakInspection partial, long partialGeneration)
@@ -641,6 +650,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if ((_partial ?? App.Operations.PendingWindowsTweaks) is { } early) ShowPartial(early.Inspection, early.Generation, version);
             _savedChoices = await choicesRead;
             _recovery = await recoveryRead;
+            _profileIds = WindowsTweakPresentation.ProfileIds(_savedChoices, _recovery);
             OnPropertyChanged(nameof(HasPendingRecovery));
             var inspection = await inspectionRead;
             _loading = true;
@@ -653,7 +663,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (!Categories.Contains(Category)) Category = "All groups";
             if (!Sources.Contains(Source)) Source = "All sources";
             OnPropertyChanged(nameof(Category)); OnPropertyChanged(nameof(Source));
-            FillProfiles(inspection);
+            FillProfiles(inspection.State);
             _presets.Clear(); foreach (var preset in _catalog.Presets.Where(preset => !ControlPlanning.HiddenPresets.Contains(preset.Id))) _presets.Add(new(preset.Id, preset.Name));
             FilterPresets("");
             SelectedPreset = null; _loading = false;
@@ -664,7 +674,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
         catch (Exception error)
         {
             _ = Task.WhenAll(catalogRead, choicesRead, recoveryRead, inspectionRead).ContinueWith(task => task.Exception, TaskScheduler.Default);
-            _loadedGeneration = -1; _inspection = null; _loading = true; foreach (var row in _all) row.Observe(null); LoadProfile(); Filter(); Status = "Couldn't load Windows settings. Select Refresh to try again."; Detail = error.Message;
+            try { _profileIds = WindowsTweakPresentation.ProfileIds(await choicesRead, await recoveryRead); } catch (Exception) { _profileIds = null; }
+            _loadedGeneration = -1; _inspection = null; _loading = true; foreach (var row in _all) row.Observe(null); FillProfiles(_recovery?.State); LoadProfile(); Filter(); Status = "Couldn't load Windows settings. Select Refresh to try again."; Detail = error.Message;
         }
         finally { App.Operations.WindowsTweaksPartial -= OnPartial; _partial = null; _loading = false; Busy = false; }
     }

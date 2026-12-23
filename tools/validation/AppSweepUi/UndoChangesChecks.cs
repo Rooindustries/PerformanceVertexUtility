@@ -79,6 +79,7 @@ static class UndoChangesChecks
             Session("unknown", "active", "applied", "applied", "applied", null),
         ];
         var file = new ControlAddress("file-ownership", "selected:" + Folder + "game.cfg", "owner");
+        App.Operations.WindowsChoices = new(1, FakeOptimizerService.WindowsContext.Owner, null, []);
         App.Operations.WindowsRecovery = new TweakRecovery(new TweakState
         {
             SchemaVersion = 1, Context = FakeOptimizerService.WindowsContext, Revision = "fixture-revision", Held = [], CreatedKeys = [], Notices = [],
@@ -149,17 +150,27 @@ static class UndoChangesChecks
 
     private static async Task ProfileNamesAsync(Action<bool, string> check)
     {
-        static async Task<(string Rows, string History)> Shown(string[] active, string[] history, string[] choices)
+        async Task<(string Rows, string History)> Shown(string[] active, string[] history, string[]? choices)
         {
             App.Operations.WindowsRecovery = new TweakRecovery(new TweakState
             {
                 SchemaVersion = 1, Context = FakeOptimizerService.WindowsContext, Revision = "fixture-revision", Held = [], CreatedKeys = [], Notices = [],
                 Profiles = active.Select(id => Profile(id, 1)).ToArray(), History = history.Select(id => History(id, id, 1, null)).ToArray(),
             }, null, null);
-            App.Operations.WindowsChoices = new(1, FakeOptimizerService.WindowsContext.Owner, "fixture-revision", choices.Select(id => new TweakSavedChoices(id, [])).ToArray());
+            App.Operations.WindowsChoices = choices is null ? null : new(1, FakeOptimizerService.WindowsContext.Owner, "fixture-revision", choices.Select(id => new TweakSavedChoices(id, [])).ToArray());
             var page = new RestoreLogsViewModel();
             await page.InitializeAsync();
-            return (string.Join(", ", page.RestoreRows.Where(row => row.Kind == UndoKind.OpenWindowsProfile).Select(row => row.Label + " = " + row.Target)),
+            var rows = string.Join(", ", page.RestoreRows.Where(row => row.Kind == UndoKind.OpenWindowsProfile).Select(row => row.Label + " = " + row.Target));
+            App.Operations.CatalogRead = () => Task.FromResult(new TweakCatalogResult(new(1, "fixture", [], []), "fixture"));
+            App.Operations.InspectionRead = () => Task.FromResult(new TweakInspection(FakeOptimizerService.WindowsContext, "fixture", App.Operations.WindowsRecovery.State, []));
+            try
+            {
+                var windows = new WindowsTweaksViewModel(); await windows.RefreshCommand.ExecuteAsync(null);
+                var listed = string.Join(", ", windows.Profiles.Where(profile => active.Contains(profile.Id)).Select(profile => profile + " = " + profile.Id));
+                check((choices is null || listed == rows) && rows.Contains(windows.ProfileName + " = my-settings"), "The Windows page and Undo give each profile the same name: " + listed + " with " + windows.ProfileName + " in the box; Undo " + rows + "; " + windows.Status);
+            }
+            finally { App.Operations.CatalogRead = null; App.Operations.InspectionRead = null; }
+            return (rows,
                 string.Join(", ", page.HistoryRows.Where(row => row.Action == "Windows").Select(row => row.Change)));
         }
         const string Own = "Windows settings", BuiltIn = "my-settings";
@@ -171,6 +182,8 @@ static class UndoChangesChecks
         check(undone == ("my-settings = my-settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo keeps the two apart while its history still lists the removed profile: " + undone);
         var alone = await Shown([BuiltIn], [BuiltIn], [BuiltIn]);
         check(alone == ("Windows settings = my-settings", "Windows settings · 1 change"), "Without such a profile the built-in one is called Windows settings: " + alone);
+        var unread = await Shown([BuiltIn], [BuiltIn], null);
+        check(unread == ("my-settings = my-settings", "my-settings · 1 change"), "While the saved choices can't be read the built-in one is called my-settings: " + unread);
     }
 
     private static async Task FromRowAsync(Action<bool, string> check)

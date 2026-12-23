@@ -49,7 +49,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var rulesRead = ReadRulesAsync();
         var biosRead = ReadBiosAsync();
         var savedRead = Task.Run(ReadSaved);
-        var choicesRead = ReadChoiceNamesAsync();
+        var choicesRead = ReadChoicesAsync();
         var windows = await windowsRead;
         var rules = await rulesRead;
         var sessionResult = await sessionRead;
@@ -59,7 +59,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var games = await gamesRead;
         var bios = await biosRead;
         var saved = await savedRead;
-        string[] profiles = [.. await choicesRead, .. (windows?.State?.Profiles ?? []).Select(profile => profile.Id), .. (windows?.State?.History ?? []).Select(entry => entry.ProfileId)];
+        var profiles = WindowsTweakPresentation.ProfileIds(await choicesRead, windows);
         _shownRules = rules;
         _sessionRefusal = AppLog.Refusal(sessionResult.Error);
         _governorRefusal = AppLog.Refusal(governorResult.Error);
@@ -77,9 +77,9 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception error) { _windowsRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
-    private static async Task<string[]> ReadChoiceNamesAsync()
+    private static async Task<TweakChoiceFile?> ReadChoicesAsync()
     {
-        try { return (await App.Operations.ReadWindowsChoicesAsync()).Profiles.Select(profile => profile.Id).ToArray(); } catch (Exception error) { AppLog.Write("undo", "Saved Windows choices couldn't be read: " + error.Message); return []; }
+        try { return await App.Operations.ReadWindowsChoicesAsync(); } catch (Exception error) { AppLog.Write("undo", "Saved Windows choices couldn't be read: " + error.Message); return null; }
     }
 
     private static async Task<bool?> ReadBiosAsync()
@@ -92,7 +92,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         try { return await App.Operations.ReadGovernorAsync(); } catch (Exception error) { _rulesRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
-    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios, SavedRows saved, string[] profiles)
+    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios, SavedRows saved, string[]? profiles)
     {
         RestoreRows.Clear();
         void Row(string label, string value, UndoKind kind = UndoKind.None, string? target = null, string state = "safe") => RestoreRows.Add(new UndoRow(label, value, state, kind, target));
@@ -218,7 +218,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
     private static (string Status, string Detail) Titled(string label, (string Status, string Detail) result) => (label + ": " + result.Status, result.Detail);
 
-    private void BuildHistory(GameTuneSessionStatus? session, ProcessGovernorSessionStatus? governor, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, string[] profiles)
+    private void BuildHistory(GameTuneSessionStatus? session, ProcessGovernorSessionStatus? governor, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, string[]? profiles)
     {
         HistoryRows.Clear();
 
