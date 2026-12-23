@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
+        if (RunningChanges.Held) { args.Cancel = true; return; }
         if (!RunningChanges.Any || !ReferenceEquals(App.MainWindow, this)) return;
         args.Cancel = true;
         if (_askingToClose) return;
