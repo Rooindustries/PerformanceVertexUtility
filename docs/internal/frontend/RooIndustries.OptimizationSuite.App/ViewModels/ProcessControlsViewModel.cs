@@ -451,6 +451,15 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (RestoreAvailable) { Status = "An earlier change can be undone."; Detail = "Select Undo before making another one-time change. Saved rules work separately."; }
     }
 
+    public void CatchUpUndo()
+    {
+        if (Busy || !RestoreAvailable || _journal is null || ProcessControlEngine.ReadJournal(_journal).Status is not ("restored" or "expired")) return;
+        ReadSavedChange();
+        if (RestoreAvailable) return;
+        Invalidate();
+        (Status, Detail) = _snapshot is not null && SelectedProcess is not null ? ("Settings for " + SelectedProcess.Name, ReadDetail(_snapshot)) : ("", "");
+    }
+
     public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
 
     [RelayCommand]
@@ -713,7 +722,7 @@ public partial class ProcessControlsViewModel : ObservableObject
                 registration = await App.Operations.PolicyWorkerAsync("Sync");
             }
             await RefreshRulesAsync();
-            Status = registration.Paused ? "Rule saved. App rules are paused, so select Start rules to use it." : "Rule saved and on.";
+            Status = registration.Paused ? RulePaused : RuleOn;
             Detail = "App rules keep this active after you close the app. If another app changes the same setting, it puts it back up to three times, then leaves it alone.";
             Invalidate();
         }
@@ -734,9 +743,12 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     private GovernorSnapshot? _shownGovernor;
 
+    private const string RuleOn = "Rule saved and on.", RulePaused = "Rule saved. App rules are paused, so select Start rules to use it.";
+
     private void ShowGovernor(GovernorSnapshot snapshot)
     {
         _shownGovernor = snapshot;
+        if (snapshot.Summary.Paused && Status == RuleOn) Status = RulePaused;
         GovernorState = GovernorDisplay.State(snapshot);
         GovernorHeadline = GovernorDisplay.Headline(GovernorState, snapshot);
         GovernorDetail = GovernorDisplay.Detail(GovernorState, snapshot);
