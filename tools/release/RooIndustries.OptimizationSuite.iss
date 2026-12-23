@@ -88,6 +88,7 @@ Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinst
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\setup"
+Type: filesandordirs; Name: "{app}\previous"
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
 Type: dirifempty; Name: "{app}\backend\bin"
 Type: dirifempty; Name: "{app}\backend"
@@ -107,6 +108,7 @@ var
   SavedSettingsCopyClosed: Boolean;
   AppFolderPassed: Boolean;
   AppFolderChecked: Boolean;
+  ReplacingFiles: Boolean;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
 
@@ -309,8 +311,146 @@ begin
     GovernorSuspended := True;
 end;
 
+procedure ListFiles(const Root, Folder: String; const Files: TStringList);
+var
+  Entry: TFindRec;
+begin
+  if not FindFirst(Root + Folder + '*', Entry) then
+    exit;
+  try
+    repeat
+      if (Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        Files.Add(Folder + Entry.Name)
+      else if (Entry.Name <> '.') and (Entry.Name <> '..') and
+        ((Folder <> '') or ((CompareText(Entry.Name, 'setup') <> 0) and (CompareText(Entry.Name, 'previous') <> 0))) then
+        ListFiles(Root, Folder + Entry.Name + '\', Files);
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+function FileInUse(const Root: String; const Files: TStringList): String;
+var
+  Attempt, Index: Integer;
+  Handle: Longint;
+begin
+  for Attempt := 1 to 20 do
+  begin
+    Result := '';
+    for Index := 0 to Files.Count - 1 do
+    begin
+      Handle := CloseOpenFile(Root + Files[Index], $10002, 7, 0, 3, 0, 0);
+      if Handle <> -1 then
+        CloseHandle(Handle)
+      else if DLLGetLastError = 32 then
+      begin
+        Result := Root + Files[Index];
+        break;
+      end;
+    end;
+    if Result = '' then
+      exit;
+    Sleep(250);
+  end;
+end;
+
+function CopyBack(const Source, Target: String): Boolean;
+var
+  Attempt: Integer;
+begin
+  ForceDirectories(ExtractFileDir(Target));
+  for Attempt := 1 to 10 do
+  begin
+    Result := FileCopy(Source, Target, False);
+    if not Result then
+      try
+        Result := FileExists(Target) and (CompareText(GetSHA256OfFile(Source), GetSHA256OfFile(Target)) = 0);
+      except
+      end;
+    if Result then
+      exit;
+    Sleep(250);
+  end;
+  Log('Could not put back ' + Target);
+end;
+
+procedure DropPreviousVersion;
+begin
+  DeleteFile(ExpandConstant('{app}\previous\ready'));
+  DelTree(ExpandConstant('{app}\previous'), True, True, True);
+end;
+
+procedure RestorePreviousVersion;
+var
+  Files: TStringList;
+  Index: Integer;
+  Complete: Boolean;
+begin
+  Complete := True;
+  Files := TStringList.Create;
+  try
+    ListFiles(ExpandConstant('{app}\previous\files\'), '', Files);
+    for Index := 0 to Files.Count - 1 do
+      if not CopyBack(ExpandConstant('{app}\previous\files\') + Files[Index], ExpandConstant('{app}\') + Files[Index]) then
+        Complete := False;
+    Log('Put back ' + IntToStr(Files.Count) + ' files of the installed version.');
+  finally
+    Files.Free;
+  end;
+  if Complete then
+    DropPreviousVersion;
+end;
+
+procedure SavePreviousVersion;
+var
+  Files: TStringList;
+  Index: Integer;
+  Root, Saved, Blocked: String;
+begin
+  Root := ExpandConstant('{app}\');
+  if FileExists(Root + 'previous\ready') then
+    RestorePreviousVersion
+  else
+    DropPreviousVersion;
+  Files := TStringList.Create;
+  try
+    ListFiles(Root, '', Files);
+    if Files.Count = 0 then
+      exit;
+    repeat
+      Blocked := FileInUse(Root, Files);
+      if (Blocked <> '') and (SuppressibleMsgBox(Blocked + ' is open in another program, so nothing was changed; close that program and press Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY) then
+        Abort;
+    until Blocked = '';
+    for Index := 0 to Files.Count - 1 do
+    begin
+      Saved := Root + 'previous\files\' + Files[Index];
+      if not FileExists(Saved) and not (ForceDirectories(ExtractFileDir(Saved)) and FileCopy(Root + Files[Index], Saved, True)) then
+      begin
+        if not FileExists(Root + 'previous\ready') then
+          DropPreviousVersion;
+        SuppressibleMsgBox('Setup could not keep a copy of the installed version, so nothing was changed; free some disk space and run setup again.', mbError, MB_OK, IDOK);
+        Abort;
+      end;
+    end;
+    if not SaveStringToFile(Root + 'previous\ready', '', False) then
+      RaiseException('Setup could not keep a copy of the installed version, so nothing was changed.');
+    ReplacingFiles := True;
+  finally
+    Files.Free;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    SavePreviousVersion;
+  if (CurStep = ssPostInstall) and ReplacingFiles then
+  begin
+    ReplacingFiles := False;
+    DropPreviousVersion;
+  end;
   if (CurStep = ssPostInstall) and GovernorSuspended then
   begin
     GovernorResumed := True;
@@ -324,6 +464,8 @@ var
   AppPath, Refusal: String;
   Code: Integer;
 begin
+  if ReplacingFiles then
+    RestorePreviousVersion;
   if GovernorSuspended and not GovernorResumed then
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
