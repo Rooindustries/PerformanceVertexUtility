@@ -1194,7 +1194,7 @@ try {
         $read=$null
         try{
             Set-LanguageMode 'FullLanguage'
-            [IO.File]::WriteAllText($inventory,'$file=Join-Path $PSScriptRoot ''started-read.txt'';[IO.File]::WriteAllText($file+''.next'',$PID);[IO.File]::Move($file+''.next'',$file);[Threading.Thread]::Sleep(-1)')
+            [IO.File]::WriteAllText($inventory,'$file=Join-Path $PSScriptRoot ''started-read.txt'';[IO.File]::WriteAllText($file+''.next'',$PID);[IO.File]::Move($file+''.next'',$file);while([IO.File]::Exists($file)){[Threading.Thread]::Sleep(100)}')
             $deadline=[DateTime]::UtcNow.AddSeconds(240)
             while(-not $read -or $read.HasExited){
                 if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held. '+(Get-Screen))}
