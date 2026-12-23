@@ -28,7 +28,7 @@ static class EditionLimitedChecks
         var subset = catalog with { Settings = [diagnostic, settingsDiagnostic, tips, spotlight], Presets = [], Incompatible = null };
         async Task<WindowsTweaksViewModel> Load(Fixture fixture)
         {
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null); return model;
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null); return model;
         }
         foreach (var edition in new[] { "Core", "Professional", "Enterprise" })
         {
@@ -40,7 +40,7 @@ static class EditionLimitedChecks
                 var row = model.Rows.Single(item => item.Id == definition.Id);
                 var on = definition.Options.Single(option => option.Changes is [{ Dword: 1 }]).Id;
                 check(row.UnavailableHere == limitedHere && !row.CanRetry && row.Current == (limitedHere ? "Not available here" : "No override") && row.CanApplyChoice(on) == !limitedHere &&
-                    row.Detail == (limitedHere ? "This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation." : ""),
+                    row.Detail == (limitedHere ? "Not available on this version of Windows. You can still save it for later." : ""),
                     row.Name + " reads Not available here only where Windows ignores it: " + edition);
             }
             var tipsRow = model.Rows.Single(item => item.Id == tips.Id);

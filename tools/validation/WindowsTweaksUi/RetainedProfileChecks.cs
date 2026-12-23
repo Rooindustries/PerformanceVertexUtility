@@ -28,7 +28,7 @@ static class RetainedProfileChecks
                 data.Controls[service.Key] = new(service, "service:fixture:running", "fixture-binding", ControlValues.From(false), "Fixture service");
                 OperationFiles.Write(path, data);
             }
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
             foreach (var row in model.Rows) row.Selected = row.Choices.Single(choice => choice.Id == "on");
             await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             var applied = fixture.Windows.ReadState()!;
@@ -43,7 +43,7 @@ static class RetainedProfileChecks
                     "checking" => TweakEngine.FeaturesPending,
                     _ => TweakEngine.FeaturesTimedOut,
                 } }).ToArray() };
-            model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+            model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
             var firstRow = model.Rows.Single(row => row.Id == "first");
             var secondRow = model.Rows.Single(row => row.Id == second.Id);
             firstRow.Selected = firstRow.Choices.Single(choice => choice.Id == "off");

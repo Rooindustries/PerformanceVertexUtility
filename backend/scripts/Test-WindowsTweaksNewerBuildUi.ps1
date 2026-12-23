@@ -94,7 +94,7 @@ function Read-FixtureValue([string]$KeySuffix,[string]$Name){
 function Submit-Review([string]$OpenId,[string]$What){
     Invoke-Element (Wait-Until {Find-Id $OpenId} ('the button to review '+$What)) -Seconds 120
     $approval=Wait-Until {
-        $box=Find-Named '2. Yes, these changes look right'
+        $box=Find-Named 'These changes look right'
         if($box -and $box.Current.IsEnabled){$box}
     } ('the review of '+$What)
     $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
@@ -126,7 +126,7 @@ function Choose-Preset([string]$Search,[string]$Name){
     while($item -and $item.Current.ControlType -ne $CT::ListItem){$item=$walker.GetParent($item)}
     if(-not $item){throw "No list item for the $Name suggestion"}
     $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    Wait-Until {$text=Get-Status;if($text -like '*preset choice*added'){$text}} ('the '+$Name+' preset to queue')
+    Wait-Until {$text=Get-Status;if($text -match '^\d+ changes? picked$'){$text}} ('the '+$Name+' preset to queue')
 }
 function Get-Sections{
     Wait-Until {
@@ -139,12 +139,12 @@ function Get-SectionRows{
     foreach($section in Get-Sections){
         $name=$section.Current.Name
         $section.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-        Wait-Until {(Find-Id 'WindowsTweakSectionTitle').Current.Name -eq $name} ('the '+$name+' group') 20|Out-Null
+        Wait-Until {(Find-Id 'WindowsTweaksList').Current.Name -eq $name} ('the '+$name+' group') 20|Out-Null
         $count=Wait-Until {
-            $texts=(Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::Text))
-            @($texts|Where-Object {$_.Current.Name -match '^\d+ settings?$'})[0]
+            $list=Find-Id 'WindowsTweaksList'
+            if($list.Current.HelpText -match '^\d+ settings?$'){$list}
         } ('the '+$name+' setting count') 20
-        $counts[$name]=[int]($count.Current.Name -replace '\D','')
+        $counts[$name]=[int]($count.Current.HelpText -replace '\D','')
     }
     $counts
 }
@@ -264,7 +264,7 @@ try {
     }
     $step='Open advanced options and profile tools'
     (Get-Sections)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-    $advanced=Wait-Until {Find-Named 'Show advanced options'} 'Show advanced options'
+    $advanced=Wait-Until {Find-Named 'Show advanced'} 'Show advanced'
     $advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     $tools=Wait-Until {Find-Id 'WindowsTweaksProfileTools'} 'the profiles and tools panel'
     $tools.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
@@ -326,7 +326,7 @@ try {
         Send-Literal $switches
         [Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $status=Wait-Until {$text=Get-Status;if($text -match 'import'){$text}} 'the import'
-        Check ($status -eq 'Custom switches imported') ('The custom switch imports'+$on+': '+$status)
+        Check ($status -eq 'Settings file imported') ('The custom switch imports'+$on+': '+$status)
         Wait-Ready
         Choose-Preset 'Newer build switch' ('Newer build switch'+$dot+'On')|Out-Null
         $status=Submit-Review 'WindowsTweaksPreview' 'the custom switch'

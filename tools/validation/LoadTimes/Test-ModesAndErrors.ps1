@@ -86,7 +86,7 @@ function Set-Simple([bool]$simple) {
     return $was
 }
 function Timer-Tile { @(Named 'Timer & cache' $CT::Button).Count -gt 0 }
-function Tweaks-Advanced { @(Named 'Profiles & tools').Count -gt 0 }
+function Tweaks-Advanced { [bool](ById 'WindowsTweaksProfileTools') }
 function Check-Mode([bool]$simple, [string]$when) {
     Nav 'Home'
     WaitFor { Named 'Start here' } 30 'Home' | Out-Null
@@ -106,7 +106,7 @@ function App-Log {
 }
 function Hook-Count { $log = App-Log; if ($log) { @(Get-Content $log | Select-String '\[test\] test hooks enabled').Count } else { 0 } }
 function Tweaks-Settled([double]$seconds) {
-    WaitFor { $r = ById 'WindowsTweaksRefresh'; $s = ById 'WindowsTweaksStatus'; if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading|checking Windows features') { $s.Current.Name } } $seconds 'Windows tweaks settled'
+    WaitFor { $r = ById 'WindowsTweaksRefresh'; if (-not $r) { $r = ById 'WindowsTweaksBack' }; $s = ById 'WindowsTweaksStatus'; if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading|checking Windows features') { $s.Current.Name } } $seconds 'Windows tweaks settled'
 }
 function Row-Current([string]$name) {
     $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'

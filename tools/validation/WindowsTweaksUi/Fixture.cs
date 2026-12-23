@@ -13,6 +13,7 @@ namespace RooIndustries.OptimizationSuite.Services
     public sealed record WindowsTweakReview(TweakPlan Plan, string Path, string Hash);
     public sealed class Fixture
     {
+        public static ViewModels.WindowsTweaksViewModel OpenPage() { var model = new ViewModels.WindowsTweaksViewModel(); model.SelectedSection = model.AllSettings; return model; }
         public TweakCatalog Catalog { get; }
         public TweakChoiceStore Choices { get; }
         public FileTweakStore Windows { get; }

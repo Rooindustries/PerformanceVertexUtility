@@ -11,13 +11,15 @@ public partial class TweakSection : ObservableObject
 {
     public string Id { get; }
     public string Name { get; }
-    public string Description { get; }
-    public string Icon => "ms-appx:///Assets/Icons/tweak-" + Id + ".svg";
-    [ObservableProperty] private int _count;
-    [ObservableProperty] private int _selectedCount;
-    public string Selection => SelectedCount == 0 ? "" : SelectedCount + " selected";
-    partial void OnSelectedCountChanged(int value) => OnPropertyChanged(nameof(Selection));
-    public TweakSection(string id, string name, string description) { Id = id; Name = name; Description = description; }
+    public string Icon => "tweak-" + Id;
+    [ObservableProperty] private bool _isSelected;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Selection))]
+    [NotifyPropertyChangedFor(nameof(SelectionAccessibleName))]
+    private int _selectedCount;
+    public string Selection => SelectedCount == 0 ? "" : SelectedCount.ToString();
+    public string SelectionAccessibleName => SelectedCount + " picked";
+    public TweakSection(string id, string name) { Id = id; Name = name; }
     public override string ToString() => Name;
 }
 
@@ -40,17 +42,17 @@ public static class WindowsTweakPresentation
         : "ms-appx:///Assets/Icons/tweak-" + For(definition).Section + ".svg";
     public static TweakSection[] Sections() =>
     [
-        new("all", "All tweaks", "Search every setting in one place."),
-        new("gaming", "Gaming", "Game, display, and processor preferences."),
-        new("network", "Network", "Connection preferences, DNS, and network protection."),
-        new("debloat", "Debloat", "Remove unwanted apps and reduce bundled extras and suggestions."),
-        new("apps", "Apps", "Browser and application preferences."),
-        new("privacy", "Privacy", "Choose what Windows and your apps can access or share."),
-        new("windows", "Windows", "Desktop, File Explorer, and system preferences."),
-        new("updates", "Updates", "Choose how Windows downloads and installs updates."),
-        new("devices", "Devices", "Input, sound, and connected-device preferences."),
-        new("security", "Security", "Windows protection and sign-in settings."),
-        new("services", "Services", "Background services and scheduled activity."),
+        new("gaming", "Gaming"),
+        new("network", "Network"),
+        new("debloat", "Debloat"),
+        new("apps", "Apps"),
+        new("privacy", "Privacy"),
+        new("windows", "Windows"),
+        new("updates", "Updates"),
+        new("devices", "Devices"),
+        new("security", "Security"),
+        new("services", "Services"),
+        new("all", "All settings"),
     ];
     public static TweakPresentation For(TweakDefinition definition) => Entries.Value.GetValueOrDefault(definition.Id) ?? new(definition.Category switch
     {

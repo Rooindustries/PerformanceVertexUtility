@@ -36,7 +36,7 @@ static class FreshnessChecks
         async Task<(Fixture Fixture, WindowsTweaksViewModel Model)> Load(string name)
         {
             var fixture = new Fixture(Path.Combine(root, name)) { Missing = false };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             return (fixture, model);
         }
         static async Task ChangeElsewhere(Fixture fixture, string option)
@@ -113,7 +113,7 @@ static class FreshnessChecks
         {
             var fixture = new Fixture(Path.Combine(root, "straddle-saved")) { Missing = false };
             fixture.Choices.Save(fixture.Catalog, "my-settings", [new("setting", "on")], null);
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             var reads = fixture.StatusReads;
             var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             fixture.AfterStatus = () => { fixture.AfterStatus = null; return hold.Task; };
@@ -134,7 +134,7 @@ static class FreshnessChecks
                 [new("on", "On", [new(address, 1)]), new("off", "Off", [new(address, 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
             var fixture = new Fixture(Path.Combine(root, "renamed-review"), new TweakCatalog(1, "three", [Setting("first", first), Setting("second", second), Setting("third", third)], [])) { Missing = false };
             fixture.Choices.Save(fixture.Catalog, "my-settings", [new("first", "on"), new("second", "on")], null);
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             var row = model.Rows.Single(item => item.Id == "third");
             row.Selected = row.Choices.Single(choice => choice.Id == "on");
             model.ProfileId = "gaming";
@@ -182,7 +182,7 @@ static class FreshnessChecks
                 }
             }
             Apply([new("first", "on"), new("second", "on")]);
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             var row = model.Rows.Single(item => item.Id == "first");
             row.Selected = row.Choices.Single(choice => choice.Id == "off");
             Apply([new("first", "on")]);
@@ -197,7 +197,7 @@ static class FreshnessChecks
             var advanced = new TweakDefinition("advanced", "advanced", "Apps", "Fixture", 10240, 26200, ["*"], "none",
                 [new("on", "On", [new(address, 1)]), new("off", "Off", [new(address, 0)])], [new("Fixture", "fixture", "isolated UI validation")], null, true);
             var fixture = new Fixture(Path.Combine(root, "simple-pending"), new TweakCatalog(1, "advanced", [advanced], [])) { Missing = false };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false; var hidden = model.Rows.Count == 0;
             model.ShowAdvanced = true; var shown = model.Rows.Count == 1;
             model.Rows[0].Selected = model.Rows[0].Choices.Single(choice => choice.Id == "off");
@@ -246,7 +246,7 @@ static class FreshnessChecks
             var plan = fixture.Engine.Preview("my-settings", [new("setting", "off")]);
             var file = Path.Combine(Path.GetTempPath(), "roo-industries-restore-result-" + Guid.NewGuid().ToString("N") + ".json"); OperationFiles.Write(file, plan);
             try { fixture.Engine.Apply(file, OperationFiles.HashFile(file)); } finally { File.Delete(file); }
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             Action settled = () => _ = model.RevalidateAsync();
             DataGeneration.Settled += settled;
             try
@@ -285,7 +285,7 @@ static class FreshnessChecks
                 [new("on", "On", [new(address, 1)]), new("off", "Off", [new(address, 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
             var fixture = new Fixture(Path.Combine(root, "clear-then-pick"), new TweakCatalog(1, "three", [Setting("first", first), Setting("second", second), Setting("third", third)], [])) { Missing = false };
             fixture.Choices.Save(fixture.Catalog, "my-settings", [new("first", "on"), new("second", "on")], null);
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ClearSelectionCommand.Execute(null);
             var row = model.Rows.Single(item => item.Id == "third");
             row.Selected = row.Choices.Single(choice => choice.Id == "on");
@@ -301,7 +301,7 @@ static class FreshnessChecks
             var advanced = new TweakDefinition("advanced", "advanced", "Apps", "Fixture", 10240, 26200, ["*"], "none",
                 [new("on", "On", [new(address, 1)]), new("off", "Off", [new(address, 0)])], [new("Fixture", "fixture", "isolated UI validation")], null, true);
             var fixture = new Fixture(Path.Combine(root, "preset-advanced"), new TweakCatalog(1, "advanced", [advanced], [new("advanced-preset", "Advanced preset", [new("advanced", "off")])])) { Missing = false };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var hidden = model.Rows.Count == 0;
             model.SelectedPreset = model.Presets.Single();
@@ -340,7 +340,7 @@ static class FreshnessChecks
                 [new("on", "On", [new(address, 1)]), new("off", "Off", [new(address, 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
             var fixture = new Fixture(Path.Combine(root, "feature-timeout"), new TweakCatalog(1, "two", [Setting("first", first), Setting("second", second)], [])) { Missing = false };
             fixture.TransformStatus = inspection => inspection with { Settings = inspection.Settings.Select(setting => setting.Id == "first" ? setting with { Error = TweakEngine.FeaturesTimedOut, Supported = false } : setting).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             var timedOut = model.Rows.Single(row => row.Id == "first"); var other = model.Rows.Single(row => row.Id == "second");
             other.Selected = other.Choices.Single(choice => choice.Id == "off");
             return timedOut.Current == "Couldn't check" && !timedOut.Available && other.Current != "Couldn't check" && other.Available && model.CanReview && !model.Busy;
@@ -474,7 +474,7 @@ static class FreshnessChecks
                 "unsupported" => status with { Error = "No choice applies to this Windows version, edition or installed product.", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var listed = model.Rows.Select(row => row.Id).Order().ToArray();
             var timedOut = model.Rows.SingleOrDefault(row => row.Id == "timedout");
@@ -507,7 +507,7 @@ static class FreshnessChecks
                 "office" => status with { Error = "A supported Microsoft Office installation could not be identified.", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var listed = model.Rows.Select(row => row.Id).Order().ToArray();
             var retries = model.Rows.Where(row => row.CanRetry).Select(row => row.Id).Order().ToArray();
@@ -528,15 +528,15 @@ static class FreshnessChecks
                 failing => status with { Error = "LSO configuration is unavailable for Ethernet 3", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var simple = model.Rows.Select(row => row.Id).ToArray();
             model.ShowAdvanced = true;
             var absent = model.Rows.SingleOrDefault(row => row.Id == lacking);
             var failed = model.Rows.SingleOrDefault(row => row.Id == failing);
             var passed = simple.SequenceEqual([failing])
-                && absent is { IsNetwork: true, CanRetry: false, UnavailableHere: true } && absent.Detail == "The current adapter does not expose this option. You can save a choice for a compatible adapter."
-                && failed is { IsNetwork: true, CanRetry: true, Current: "Couldn't check" } && failed.Detail == "Windows could not read this preference. Refresh to try again.";
+                && absent is { IsNetwork: true, CanRetry: false, UnavailableHere: true } && absent.Detail == "Your network adapter doesn't support this option. You can still save it for a compatible adapter."
+                && failed is { IsNetwork: true, CanRetry: true, Current: "Couldn't check" } && failed.Detail == "Couldn't read this setting from Windows. Select Refresh to try again.";
             if (!passed) Console.WriteLine("  simple mode lists [" + string.Join(", ", simple) + "], lacking " + (absent is null ? "missing" : absent.CanRetry + "/" + absent.UnavailableHere + "/" + absent.Detail) + ", failing " + (failed is null ? "missing" : failed.CanRetry + "/" + failed.Current + "/" + failed.Detail));
             return passed;
         });
@@ -555,7 +555,7 @@ static class FreshnessChecks
                 chosen => status with { ConfiguredChoices = ["off"], Controls = [LastAccess(1)] },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = true;
             var current = model.Rows.ToDictionary(row => row.Id, row => row.Current);
             var passed = current.GetValueOrDefault(managed) == "Updated (Windows managed)" && current.GetValueOrDefault(managedOff) == "Not updated (Windows managed)" && current.GetValueOrDefault(chosen) == "Do not update timestamps";
@@ -575,7 +575,7 @@ static class FreshnessChecks
                 failing => status with { Error = "Access is denied.", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = true;
             var current = model.Rows.ToDictionary(row => row.Id, row => row.Current);
             var passed = current.GetValueOrDefault(missing) == "Not available here" && current.GetValueOrDefault(failing) == "Couldn't check";
@@ -599,7 +599,7 @@ static class FreshnessChecks
                 partial => status with { ConfiguredChoices = [], Observations = [.. Found(status, Dword(1)), status.Observations[0] with { Value = null }] },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = true;
             var current = model.Rows.ToDictionary(row => row.Id, row => row.Current);
             var passed = current.GetValueOrDefault(number) == "Custom value: 7" && current.GetValueOrDefault(text) == "Custom value: 21" && current.GetValueOrDefault(mixed) == "Custom value" && current.GetValueOrDefault(partial) == "Custom value";
@@ -618,7 +618,7 @@ static class FreshnessChecks
             var configured = current with { Value = ControlValues.From(new Dictionary<string, object> { [MitigationControl.SnapshotField] = Raw(new { name = "MitigationOptions", type = 3, bytes = "AAAAAAAAAAAAAAAAAAAAMA==" }), ["Aslr.BottomUp"] = "NOTSET", ["Aslr.OverrideAslr"] = false }) };
             var fixture = new Fixture(Path.Combine(root, "mitigation-default"), new TweakCatalog(1, "mitigations", [Mitigation(dep, "Dep.Enable", "ON"), Mitigation(cfg, "Cfg.Enable", "OFF"), Mitigation(overridden, "Sehop.Enable", "ON"), Mitigation(reserved, "Aslr.BottomUp", "ON")], [])) { Missing = false };
             fixture.TransformStatus = inspection => inspection with { Settings = inspection.Settings.Select(status => status with { Supported = true, Error = null, ConfiguredChoices = [], AvailableChoices = ["set"], Controls = [status.Id == overridden ? forced : status.Id == reserved ? configured : current] }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = true;
             var values = model.Rows.ToDictionary(row => row.Id, row => row.Current);
             var passed = values.GetValueOrDefault(dep) == "Windows default" && values.GetValueOrDefault(cfg) == "Custom value" && values.GetValueOrDefault(overridden) == "Custom value" && values.GetValueOrDefault(reserved) == "Custom value";
@@ -640,7 +640,7 @@ static class FreshnessChecks
                 matched => status with { ConfiguredChoices = ["off"], Controls = [Service("PcaSvc", "startup", 3)] },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = true;
             var current = model.Rows.ToDictionary(row => row.Id, row => row.Current);
             var passed = current.GetValueOrDefault(startup) == "Disabled" && current.GetValueOrDefault(running) == "Running" && current.GetValueOrDefault(matched) == "Off";
@@ -661,7 +661,7 @@ static class FreshnessChecks
                 failing => status with { Error = "Access is denied.", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var simple = model.Rows.Select(row => row.Id).ToArray();
             model.ShowAdvanced = true;
@@ -690,7 +690,7 @@ static class FreshnessChecks
                 failing => status with { Error = "Access is denied.", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var simple = model.Rows.Select(row => row.Id).ToArray();
             model.ShowAdvanced = true;
@@ -720,7 +720,7 @@ static class FreshnessChecks
                 failing => status with { Error = "Access is denied.", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var simple = model.Rows.Select(row => row.Id).ToArray();
             model.ShowAdvanced = true;
@@ -751,13 +751,13 @@ static class FreshnessChecks
                 network => status with { Error = loadError.Replace("Windows Firewall", "Network adapter configuration", StringComparison.Ordinal), Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var simple = model.Rows.Select(row => row.Id).ToArray();
             model.ShowAdvanced = true;
             var rows = new[] { firewall, damaged, network }.Select(id => model.Rows.SingleOrDefault(row => row.Id == id)).ToArray();
             var passed = loadError.Contains(thrown, StringComparison.Ordinal) && simple.Order().SequenceEqual(new[] { firewall, damaged, network }.Order())
-                && rows.All(row => row is { CanRetry: true, UnavailableHere: false, Current: "Couldn't check" }) && rows[2]?.Detail == "Windows could not read this preference. Refresh to try again.";
+                && rows.All(row => row is { CanRetry: true, UnavailableHere: false, Current: "Couldn't check" }) && rows[2]?.Detail == "Couldn't read this setting from Windows. Select Refresh to try again.";
             if (!passed) Console.WriteLine("  helper said " + loadError + "; simple mode lists [" + string.Join(", ", simple) + "], rows " + string.Join(" | ", rows.Select(row => row is null ? "missing" : row.CanRetry + "/" + row.UnavailableHere + "/" + row.Current)));
             return passed;
         });
@@ -775,7 +775,7 @@ static class FreshnessChecks
                 settling => status with { Error = "The service is transitioning. Try again after it settles: PrintWorkflowUserSvc", Supported = false },
                 _ => status,
             }).ToArray() };
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.ShowAsync();
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
             model.ShowAdvanced = false;
             var simple = model.Rows.Select(row => row.Id).ToArray();
             model.ShowAdvanced = true;

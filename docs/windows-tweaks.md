@@ -358,7 +358,7 @@ backup. They require a new review before Windows applies them. Backups & history
 the actual recovery state. An empty list does not become a sample backup.
 
 The section list separates Gaming, Network, Debloat, Apps, Privacy, Windows,
-Updates, Devices, Security, and Services. All tweaks provides a combined search.
+Updates, Devices, Security, and Services. All settings provides a combined search.
 Selections and reviewed changes survive switching sections. Network opens first
 and describes each preference's purpose, scope and material effects. Registry
 paths and native command details stay in the internal review and recovery data.

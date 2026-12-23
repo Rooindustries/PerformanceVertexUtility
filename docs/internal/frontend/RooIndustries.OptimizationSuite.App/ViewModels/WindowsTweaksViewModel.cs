@@ -33,7 +33,6 @@ public partial class WindowsTweakRow : ObservableObject
     public TweakPresentation Presentation { get; }
     public string SectionId => Presentation.Section;
     public string Topic => Presentation.Topic ?? Category;
-    public string Icon => WindowsTweakPresentation.Icon(Definition);
     public bool IsNetwork => SectionId == "network";
     public string Scope
     {
@@ -52,31 +51,12 @@ public partial class WindowsTweakRow : ObservableObject
     public string Help => Presentation.Description ?? Definition.Description;
     public string Sources => string.Join(" · ", Definition.Sources.Select(source => source.Product).Distinct());
     public string Refresh => Definition.Refresh.StartsWith("Policy supports live refresh", StringComparison.OrdinalIgnoreCase) ? "" : Definition.Refresh switch { "none" => "", "restart" => "Restart Windows after applying", "sign-out" => "Sign out after applying", "reopen affected apps" => "Reopen affected apps after applying", "explorer-refresh" => "Reopen Explorer after applying", "new-windows-or-sign-out" => "Reopen affected apps or sign out", _ => Definition.Refresh };
-    public string RefreshLabel => Definition.Refresh switch
-    {
-        "restart" or "Restart Windows." or "Restart Windows to activate adapter DNS settings." => "Restart Windows",
-        "sign-out" => "Sign out",
-        "reopen affected apps" or "Restart apps already open when policy changed." => "Reopen apps",
-        "explorer-refresh" or "Refresh File Explorer." => "Reopen Explorer",
-        "new-windows-or-sign-out" => "Reopen apps or sign out",
-        "Browser restart required." => "Restart browser",
-        "Restart Outlook." => "Restart Outlook",
-        "Restart affected game." => "Restart game",
-        "Adapter capability and provider determine whether reconnection/restart is needed." => "May need reconnect/restart",
-        "Use input-settings refresh; verify effective cursor behavior." => "Refresh input settings",
-        "Notify shell and affected apps; recheck visible result." => "Refresh shell and apps",
-        "Sign out or restart Explorer as required by target build." => "Sign out/reopen Explorer",
-        "Next applicable crash screen; do not trigger a crash to test." => "Next crash screen",
-        "Next sign-in or sign-out." => "Next sign-in/out",
-        "Restart affected applications; some existing processes may require reboot." => "May need app/PC restart",
-        "Refresh taskbar." => "Refresh taskbar",
-        _ => Refresh.Length == 0 ? "" : "See details",
-    };
+    public bool NeedsRestart => Definition.Refresh is "restart" or "Restart Windows." or "Restart Windows to activate adapter DNS settings.";
+    public string RestartNote => NeedsRestart ? "Restart needed" : "";
     public string DetailsAccessibleName => Name + " details";
     public string ActionAccessibleName => "Change " + Name + " to";
     public string SelectionAccessibleName => "Select " + Name + " for review";
     public string CurrentAccessibleName => Name + ": current value " + Current;
-    public string ScopeAndRefresh => RefreshLabel.Length == 0 ? Scope : Scope + " · " + RefreshLabel;
     public string ActionAutomationId => Id + ".value";
     public string SelectionAutomationId => Id + ".select";
     public string DetailsAutomationId => Id + ".details";
@@ -197,13 +177,16 @@ public partial class WindowsTweakRow : ObservableObject
     private bool _showDetails = true;
     public bool ShowValuePicker => ShowDetails && HasValuePicker;
     public bool ShowValueText => ShowDetails && !HasValuePicker;
-    public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : _pendingOff ? StateLabel + " · " + Action.Name : NeedsRepair ? "Needs repair" : HasPendingChange ? StateLabel + " · " + Action.Name : IsApplied ? "On · " + Action.Name : "";
+    public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : _pendingOff ? "Will go back to " + (_resetIds.Contains(Selected.Id) ? "Windows default" : Selected.Name) : NeedsRepair ? "Needs repair" : UnavailableHere ? "Not available here" : (HasPendingChange ? "Will be set to " : IsApplied ? "Set to " : "Sets it to ") + (Action.Name == "Use Windows default" ? "Windows default" : Action.Name);
     public string ToggleOnLabel => "On";
     public string ToggleOffLabel => "Off";
-    public string ActionNote => Action.Name == "Use Windows default" ? "Clears this local override. Another Windows policy may still control the setting." : "";
+    public string ActionNote => Action.Name == "Use Windows default" ? "Returns this setting to Windows' default. A Windows policy may still override it." : "";
     public bool CanApplySelected => CanApplyChoice(Selected.Id);
     public bool CanApplyChoice(string id) => id.Length > 0 && Available && _observed?.AvailableChoices?.Contains(id) != false;
-    public string ChoiceStatus => _cannotRevert ? "Already on. This one can't be turned off from here." : Selected.Id.Length == 0 || CanApplySelected ? "" : "Selected · save for later";
+    public string ChoiceStatus => _cannotRevert ? "Already on. This one can't be turned off from here." : Selected.Id.Length == 0 || CanApplySelected ? "" : "Picked · save for later";
+    public string Problem => _observed is null || _observed.Error == TweakEngine.FeaturesPending || Available && !NeedsRepair ? "" : Detail;
+    public bool IsSet(string id) => _observed is { Supported: true, Error: null } status && status.ConfiguredChoices.Contains(id);
+    public bool WouldChange(string id) => _observed is null || CanApplyChoice(id) && !IsSet(id);
     private bool _cannotRevert;
     private bool _onlyDefaultHere;
     partial void OnToggleOnChanged(bool value)
@@ -255,7 +238,7 @@ public partial class WindowsTweakRow : ObservableObject
     {
         _observed = status;
         if (context is not null) _context = context;
-        OnPropertyChanged(nameof(Scope)); OnPropertyChanged(nameof(Context)); OnPropertyChanged(nameof(ScopeAndRefresh));
+        OnPropertyChanged(nameof(Scope)); OnPropertyChanged(nameof(Context));
         AppliedChoice = FindApplied(status);
         _cannotRevert = false;
         if (AppliedChoice is not null && Selected.Id.Length == 0 && _action != AppliedChoice) { _action = AppliedChoice; OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote)); }
@@ -264,7 +247,7 @@ public partial class WindowsTweakRow : ObservableObject
         OnPropertyChanged(nameof(AppliedChoice)); OnPropertyChanged(nameof(IsApplied));
         Name = Presentation.Name ?? (status?.Controls?.FirstOrDefault() is { Address.Kind: "service", DisplayName: { } serviceName } && ReadableName(serviceName) ? serviceName : Definition.Name);
         Available = Choices.Length > 1 && status is { Supported: true, Error: null } && status.Controls?.Any(control => control.RestartPending) != true;
-        Detail = status is null ? "Refresh to read this setting." : status.Controls?.Any(control => control.RestartPending) == true ? "Restart Windows to finish this feature change." : status.Error ?? status.Controls?.FirstOrDefault(control => control.NeedsRepair is not null)?.NeedsRepair ?? (status.Supported == false ? "Not available on this Windows build or edition." : "");
+        Detail = status is null ? "Refresh to read this setting." : status.Controls?.Any(control => control.RestartPending) == true ? "Restart Windows to finish this feature change." : status.Error ?? status.Controls?.FirstOrDefault(control => control.NeedsRepair is not null)?.NeedsRepair ?? (status.Supported == false ? "Not available on this version of Windows." : "");
         if (Detail.Length == 0) Detail = string.Join("\n", (status?.Controls ?? []).Where(control => control.Address.Kind is "timer" or "download-blocker" or "firewall-profile").Select(control => control.DisplayName).Where(text => !string.IsNullOrWhiteSpace(text)));
         var unset = status is not null && status.Observations.All(read => read.Value is null) && (status.Controls ?? []).All(read => read.Value.ValueKind == System.Text.Json.JsonValueKind.Null);
         _onlyDefaultHere = context is not null && status is { Supported: true, Error: null } && unset && Definition.Options.Where(option => !_resetIds.Contains(option.Id)).ToArray() is { Length: > 0 } actions
@@ -288,15 +271,15 @@ public partial class WindowsTweakRow : ObservableObject
             && found.All(read => read.Value is not null && TweakRead.SameValue(read.Value, first.Value)) && RegistryText(first.Value!) is { } value) Current = "Custom value: " + value;
         if (NeedsRepair) Current = "Needs repair";
         if (AppLog.Refusal(status?.Error) is { } refusal) Detail = refusal;
-        else if (_onlyDefaultHere) Detail = "This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation.";
+        else if (_onlyDefaultHere) Detail = "Not available on this version of Windows. You can still save it for later.";
         else if (Detail.Contains("Office installation", StringComparison.Ordinal)) Detail = "Office was not detected. You can save this choice before installing it.";
-        else if (Detail.StartsWith("No choice applies", StringComparison.Ordinal)) Detail = "This Windows or app version does not use this setting. You can keep a saved choice for a matching installation.";
+        else if (Detail.StartsWith("No choice applies", StringComparison.Ordinal)) Detail = "Not available on this version of Windows or this app. You can still save it for later.";
         else if (Detail.Contains("Win32 1060", StringComparison.Ordinal)) Detail = "This Windows service is not installed.";
         else if (Detail.Contains("Hard-linked file permissions", StringComparison.Ordinal)) Detail = "Windows links this file to other copies, so its permissions can't be changed safely here.";
         else if (Detail.Contains("0x80070002", StringComparison.Ordinal) && Definition.Options.SelectMany(option => option.Controls ?? []).Any(control => control.Address.Kind == "scheduled-task")) Detail = "This Windows task is not installed.";
         else if (IsNetwork && status?.Error is { } error && !error.Contains("is not available with this Windows version", StringComparison.Ordinal)) Detail = !error.Contains("couldn't load its PowerShell commands", StringComparison.Ordinal) && (error.Contains("adapter", StringComparison.OrdinalIgnoreCase) || error.Contains("devices expose", StringComparison.OrdinalIgnoreCase))
-            ? "The current adapter does not expose this option. You can save a choice for a compatible adapter." : "Windows could not read this preference. Refresh to try again.";
-        OnPropertyChanged(nameof(CouldNotCheck)); OnPropertyChanged(nameof(CanRetry)); OnPropertyChanged(nameof(UnavailableHere));
+            ? "Your network adapter doesn't support this option. You can still save it for a compatible adapter." : "Couldn't read this setting from Windows. Select Refresh to try again.";
+        OnPropertyChanged(nameof(Problem)); OnPropertyChanged(nameof(CouldNotCheck)); OnPropertyChanged(nameof(CanRetry)); OnPropertyChanged(nameof(UnavailableHere));
         UpdatePicker(); SyncToggle(); NotifyPending(); OnPropertyChanged(nameof(CanApplySelected));
     }
 }
@@ -343,27 +326,49 @@ public partial class WindowsTweaksViewModel : ObservableObject
     [ObservableProperty] private string _status = "Loading Windows settings…";
     [ObservableProperty] private string _staleNotice = "";
     [ObservableProperty] private string _detail = "";
-    [ObservableProperty] private string _summary = "";
-    public WindowsTweaksViewModel() { _selectedSection = Sections[0]; }
+    public TweakSection AllSettings => Sections[^1];
+    public WindowsTweaksViewModel() { _selectedSection = Sections[0]; _selectedSection.IsSelected = true; }
     public const string FpsPresetId = "fps-boost";
-    public bool HasFpsPreset => !Busy && !HasPendingRecovery && _catalog?.Presets.Any(preset => preset.Id == FpsPresetId) == true;
+    private TweakSelection[] FpsSelections => _catalog?.Presets.FirstOrDefault(preset => preset.Id == FpsPresetId)?.Selections ?? [];
+    public bool ShowFpsPreset => _catalog is null || FpsSelections.Length > 0;
+    public bool HasFpsPreset => !Busy && !HasPendingRecovery && FpsSelections.Length > 0;
+    private int FpsChanges => FpsSelections.Count(selection => _all.Any(row => row.Id == selection.SettingId && row.WouldChange(selection.OptionId)));
+    public bool CanShowFpsPreset => HasFpsPreset && FpsChanges > 0;
+    public string FpsPresetLabel => FpsChanges switch
+    {
+        0 when _catalog is null => "See the changes",
+        0 => FpsSelections.Any(selection => _all.Any(row => row.Id == selection.SettingId && row.IsSet(selection.OptionId))) ? "Already set" : "Not available here",
+        1 => "See 1 change",
+        var count => "See the " + count + " changes",
+    };
+    public string SecurityWarning => FpsSelections.Count(selection => _reviewedChoices?.Any(item => item.SettingId == selection.SettingId && item.OptionId == selection.OptionId) == true) switch
+    {
+        0 => "",
+        var count when count == FpsSelections.Length => "Turns off Memory Integrity, VBS, Credential Guard, Secure Launch, the Windows hypervisor, Spectre and Meltdown protections and Control Flow Guard. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker stop working. Undo puts it all back after a restart.",
+        _ => "Turns off some Windows security features. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker can stop working. Undo puts it all back after a restart.",
+    };
     [RelayCommand]
     private void SelectFpsPreset()
     {
         if (!HasFpsPreset) return;
-        SelectedSection = Sections[0];
+        SelectedSection = AllSettings;
         SelectedPreset = null;
         SelectedPreset = new(FpsPresetId, _catalog!.Presets.Single(preset => preset.Id == FpsPresetId).Name);
     }
-    public string SectionTitle => SelectedSection?.Name ?? "All tweaks";
-    public string SectionDescription => SelectedSection?.Description ?? "";
-    public string SectionIcon => SelectedSection?.Icon ?? Sections[0].Icon;
-    public bool IsDebloat => SelectedSection?.Id == "debloat";
-    public string VisibleCount => Rows.Count + " settings";
+    [RelayCommand]
+    private Task ShowFpsPresetAsync()
+    {
+        if (!CanShowFpsPreset) return Task.CompletedTask;
+        SelectFpsPreset();
+        return Review(false);
+    }
+    public bool Searching => !string.IsNullOrWhiteSpace(Search);
+    public string SectionTitle => Searching ? Rows.Count == 1 ? "1 result" : Rows.Count + " results" : (SelectedSection ?? AllSettings).Name;
+    public string SearchHint => _all.Count(Listed) is > 0 and var count ? "Search " + count + " settings" : "Search settings";
     partial void OnSelectedSectionChanged(TweakSection? value)
     {
+        foreach (var section in Sections) section.IsSelected = section == value;
         _focusedSetting = null; Search = ""; Category = "All groups"; UpdateTopics(); Filter(); FilterPresets("");
-        foreach (var name in new[] { nameof(SectionTitle), nameof(SectionDescription), nameof(SectionIcon), nameof(IsDebloat) }) OnPropertyChanged(name);
     }
     public bool CanRefresh => !Busy;
     public bool CanEdit => !Busy && !HasPendingRecovery;
@@ -375,15 +380,17 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool HasDataLoss => _review?.Plan.DataLoss.Length > 0;
     public string DataLossText => string.Join("\n", _review?.Plan.DataLoss ?? []);
     public bool HasPendingRecovery => _recovery?.Pending is not null;
+    public bool CanPickReview => CanReview && (ShowAdvanced || HasPicks);
+    public bool CanClear => CanEdit && (ShowAdvanced || HasPicks);
     public bool CanRestore => !Busy && !HasPendingRecovery && _inspection is not null && (_inspection.State?.Profiles.Any(profile => profile.Id == ProfileId.Trim()) == true || _savedChoices?.Profiles.Any(profile => profile.Id == ProfileId.Trim()) == true);
     public bool HasValueChanges => Changes.Count > 0;
     public bool HasReview => _review is not null || _reviewedChoices is not null || _reviewingRecovery;
     public bool HasRows => Rows.Count > 0;
     public bool ShowEmpty => !Busy && _inspection is not null && !HasRows;
     public bool CheckingRestart => _recovery?.Pending is { Phase: "awaiting-restart" } pending && _recovery.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
-    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check restart completion" : "Recover interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Restore settings" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Restore == true ? "Restore settings" : _review is not null && Changes.Count == 0 ? "Save profile" : "3. Apply";
-    public string SelectionText => _all.Count(row => row.HasPendingChange) switch { 0 => "No changes yet", 1 => "1 change", var count => count + " changes" };
-    partial void OnShowAdvancedChanged(bool value) { foreach (var row in _all) row.ShowDetails = value; Filter(); }
+    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Undo changes" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Restore == true ? "Undo changes" : _review is not null && Changes.Count == 0 ? "Save profile" : "Apply changes";
+    public string SelectionText => _all.Count(row => row.HasPendingChange) switch { 0 => "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
+    partial void OnShowAdvancedChanged(bool value) { foreach (var row in _all) row.ShowDetails = value; Filter(); Notify(); }
     partial void OnSearchChanged(string value) { _focusedSetting = null; Filter(); }
     partial void OnCategoryChanged(string value) { _focusedSetting = null; Filter(); }
     partial void OnSourceChanged(string value) { _focusedSetting = null; Filter(); }
@@ -402,7 +409,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     partial void OnProfileIdChanged(string value)
     {
         Invalidate();
-        if (!_loading) SetSelectionStatus("Profile name changed", "Review the current selection before applying.");
+        if (!_loading) SetSelectionStatus("Profile name changed");
     }
     partial void OnSelectedProfileChanged(WindowsProfileChoice? value)
     {
@@ -411,7 +418,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         LoadProfile(); _userPicked = true;
         foreach (var row in _all) _userRows.Add(row.Id);
         Filter();
-        SetSelectionStatus("Profile loaded", "Review this profile before applying or restoring settings.");
+        SetSelectionStatus("Profile loaded");
     }
     partial void OnSelectedPresetChanged(TweakChoice? value)
     {
@@ -419,7 +426,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var preset = _catalog.Presets.Single(item => item.Id == value.Id);
         var available = preset.Selections.Where(selection => _all.Any(row => row.Id == selection.SettingId && row.Choices.Any(choice => choice.Id == selection.OptionId))).ToArray();
         var conflicts = available.GroupBy(selection => selection.SettingId).Where(group => group.Select(selection => selection.OptionId).Distinct().Count() > 1).ToArray();
-        if (conflicts.Length > 0) { Status = "This preset has conflicting choices"; Detail = string.Join(", ", conflicts.Select(group => _all.Single(row => row.Id == group.Key).Name)) + ". Choose these settings individually."; return; }
+        if (conflicts.Length > 0) { Status = "This preset has conflicting settings"; Detail = string.Join(", ", conflicts.Select(group => _all.Single(row => row.Id == group.Key).Name)) + ". Choose these settings individually."; return; }
         _loading = true;
         foreach (var selection in available)
         {
@@ -428,7 +435,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             _userRows.Add(row.Id);
         }
         _loading = false; _userPicked = true; Invalidate(); Notify(); Filter();
-        SetSelectionStatus(available.Length == 1 ? "1 preset choice added" : available.Length + " preset choices added", "Review the selected values. Choices with missing requirements can be saved without changing Windows.");
+        SetSelectionStatus(SelectionText);
     }
     private long _loadedGeneration = -2;
     private long _loadedTicks;
@@ -447,7 +454,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (HasUserWork) NoteChanged();
         else await LoadAsync(fresh: true);
     }
-    private void NoteChanged() => StaleNotice = "Windows settings changed elsewhere. Your picks are kept and any review reads the current values; select Refresh to see them here (this clears your picks).";
+    private void NoteChanged() => StaleNotice = "Windows settings changed outside this app. Your picks are kept and Review changes checks current values. Select Refresh to reload (this clears your picks).";
     public async Task ShowAsync()
     {
         if (_loadedGeneration == -2) { await LoadAsync(fresh: false); return; }
@@ -484,7 +491,6 @@ public partial class WindowsTweaksViewModel : ObservableObject
         LoadProfile(); Filter();
         _loading = false;
         SetLoadedStatus(inspection);
-        Summary = "Windows build " + inspection.Context.WindowsBuild + " · " + inspection.Context.Edition;
         _loadedGeneration = generation; _loadedTicks = Environment.TickCount64;
         OnPropertyChanged(nameof(HasPendingRecovery)); Notify();
     }
@@ -514,8 +520,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
         _loading = true;
         foreach (var row in _all) row.Observe(statuses.GetValueOrDefault(row.Id), partial.Context);
         _loading = false;
-        Status = _all.Count + " settings · checking Windows features";
-        Detail = "Settings that depend on Windows optional features are still being read. You can review changes once every setting is read.";
+        Status = "Still checking Windows features";
+        Detail = "";
     }
     private bool _staleLoad;
     private async Task LoadCoreAsync(bool fresh)
@@ -529,13 +535,13 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (DataGeneration.Changing)
             {
                 Status = "Windows settings changed while loading";
-                Detail = "They are read again when the change finishes. Review is available after that.";
+                Detail = "They'll reload when the change finishes. Review changes unlocks after that.";
                 break;
             }
             if (attempt == 2)
             {
                 Status = "Windows settings kept changing while loading";
-                Detail = "Select Refresh to read them again. Review is available after a complete read.";
+                Detail = "Select Refresh to try again. Review changes unlocks once loading finishes.";
             }
         }
         Notify();
@@ -597,13 +603,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
             SelectedPreset = null; _loading = false;
             LoadProfile(); Filter();
             SetLoadedStatus(inspection);
-            Summary = "Windows build " + inspection.Context.WindowsBuild + " · " + inspection.Context.Edition;
             _loadedGeneration = generation == DataGeneration.Current ? generation : -1; _loadedTicks = Environment.TickCount64;
         }
         catch (Exception error)
         {
             _ = Task.WhenAll(catalogRead, choicesRead, recoveryRead, inspectionRead).ContinueWith(task => task.Exception, TaskScheduler.Default);
-            _loadedGeneration = -1; _inspection = null; foreach (var row in _all) row.Observe(null); LoadProfile(); Filter(); Status = "Couldn't load Windows settings."; Detail = error.Message;
+            _loadedGeneration = -1; _inspection = null; _loading = true; foreach (var row in _all) row.Observe(null); LoadProfile(); Filter(); Status = "Couldn't load Windows settings. Select Refresh to try again."; Detail = error.Message;
         }
         finally { App.Operations.WindowsTweaksPartial -= OnPartial; _partial = null; _loading = false; Busy = false; }
     }
@@ -621,25 +626,22 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private void RowChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (_loading || HasPendingRecovery || args.PropertyName != nameof(WindowsTweakRow.Selected)) return;
+        if (_loading || HasPendingRecovery || args.PropertyName is not (nameof(WindowsTweakRow.Selected) or nameof(WindowsTweakRow.HasPendingChange))) return;
+        if (args.PropertyName == nameof(WindowsTweakRow.HasPendingChange)) { Notify(); if (!HasReview) SetSelectionStatus(SelectionText); return; }
         _userPicked = true;
         if (sender is WindowsTweakRow row) _userRows.Add(row.Id);
         Invalidate();
-        SetSelectionStatus("Selection changed", "Review the current selection before applying.");
     }
-    private void SetSelectionStatus(string status, string detail)
+    private void SetSelectionStatus(string status)
     {
         if (HasPendingRecovery || _inspection is null) return;
         Status = status;
-        Detail = detail;
+        Detail = "";
     }
     private void UpdateSections()
     {
         foreach (var section in Sections)
-        {
-            section.Count = _all.Count(row => section.Id == "all" || row.SectionId == section.Id);
             section.SelectedCount = _all.Count(row => (section.Id == "all" || row.SectionId == section.Id) && row.HasPendingChange);
-        }
     }
     private void UpdateTopics()
     {
@@ -655,7 +657,15 @@ public partial class WindowsTweaksViewModel : ObservableObject
         _loading = true; foreach (var row in _all) { row.Selected = row.Choices[0]; _userRows.Add(row.Id); } SelectedPreset = null; _loading = false; _userPicked = false; Invalidate(); Notify();
         if (StaleNotice.Length > 0 && !DataGeneration.Changing && !DataGeneration.IsCurrent(_loadedGeneration)) { _ = LoadAsync(fresh: true); return; }
         if (!ShowProfileName && _inspection?.State?.Profiles.Any(profile => profile.Id == ProfileId) != true) ProfileId = "my-settings";
-        SetSelectionStatus("Nothing selected", "Choose settings, review the changes, then apply.");
+        SetSelectionStatus(SelectionText);
+    }
+    [RelayCommand]
+    private void CloseReview()
+    {
+        if (Busy || !HasReview) return;
+        Invalidate();
+        if (!ShowProfileName && _inspection?.State?.Profiles.Any(profile => profile.Id == ProfileId) != true) ProfileId = "my-settings";
+        if (_inspection is { } inspection) SetLoadedStatus(inspection);
     }
     [RelayCommand] private Task ReviewAsync() => Review(false);
     [RelayCommand] private Task ReviewRestoreAsync() => Review(true);
@@ -698,7 +708,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (ready.Length == 0 && (!restore || state?.Profiles.Any(profile => profile.Id == ProfileId.Trim()) != true))
             {
                 Status = _restoringChoices ? "Remove this saved profile" : "Save the selected choices";
-                Detail = _restoringChoices ? "Only this profile's saved choices will be removed." : "These choices will be saved. Windows settings will stay unchanged until their requirements are met and you apply them.\n" + _deferredDetail;
+                Detail = _restoringChoices ? "Only this profile's saved choices will be removed." : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail;
                 Notify(); return;
             }
             WindowsTweakReview review;
@@ -706,8 +716,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
             catch (Exception error) when (!restore)
             {
                 if (revision != _revision) return;
-                Status = "Save choices; Windows review needs attention";
-                Detail = "The requested choices can be saved, but no Windows changes will be applied.\n" + error.Message;
+                Status = "Couldn't review Windows changes";
+                Detail = "You can still save these choices, but no Windows settings will change.\n" + error.Message;
                 Notify(); return;
             }
             if (revision != _revision) return;
@@ -723,7 +733,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             }
             foreach (var change in _review.Plan.Controls?.Changes ?? []) AddNativeChange(change, (state?.Profiles ?? []).Concat(_review.Plan.Profiles));
             Status = Changes.Count == 0 ? "Selected values already match" : Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
-            Detail = restore ? "Shared settings stay active while another profile needs them." : Changes.Count == 0 ? "Save this profile to keep track of these choices." : "Review these values and confirm before applying.";
+            Detail = restore && state?.Profiles.Length > 1 ? "Shared settings stay active while another profile needs them." : "";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;
             foreach (var name in _review.Plan.Skipped) Detail += "\n" + name + " is not supported on this Windows build or edition.";
             if (_review.Plan.LeftAsChanged.Length > 0)
@@ -731,10 +741,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 if (Changes.Count == 0) Status = "Windows already changed these settings";
                 Detail += "\nWindows or another app changed or removed these, or they could not be read, so they stay as they are now:\n" + string.Join("\n", _review.Plan.LeftAsChanged.Select(id => _all.FirstOrDefault(row => row.Id == id)?.Name ?? id).Distinct());
             }
+            Detail = Detail.TrimStart('\n');
         }
-        catch (Exception error) { Invalidate(); Status = "Couldn't prepare these changes."; Detail = error.Message; }
+        catch (Exception error) { Invalidate(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = error.Message; }
         finally { Busy = false; }
     }
+    private static string FinishNote(WindowsTweakRow[] changed) => changed.Any(row => row.NeedsRestart) ? "Restart Windows to finish."
+        : changed.Any(row => row.Definition.Refresh is "sign-out" or "new-windows-or-sign-out" or "Next sign-in or sign-out." or "Sign out or restart Explorer as required by target build.") ? "Sign out to finish."
+        : changed.Any(row => row.Refresh.Length > 0) ? "Reopen any open apps to finish." : "";
     [RelayCommand]
     private async Task ApplyAsync()
     {
@@ -748,6 +762,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         {
             var choiceOnly = _review is null;
             var deferred = _deferredDetail;
+            var finish = FinishNote(_all.Where(row => Changes.Any(change => change.Name == row.Name)).ToArray());
             TweakApplyResult? result = null;
             using (RunningChanges.Begin())
             {
@@ -785,16 +800,16 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (recovering) { Invalidate(); Busy = false; await RefreshAsync(); await WaitForLoadAsync(); return; }
             _inspection = null; Invalidate();
             Busy = false; await RefreshAsync(); await WaitForLoadAsync();
-            if (_inspection is null) { Status = "Settings saved; current values could not be reloaded."; return; }
+            if (_inspection is null) { Status = "Changes applied, but couldn't reload the list. Select Refresh to see current values."; return; }
             Status = choiceOnly ? restoring ? "Saved choices removed" : "Choices saved" : result!.Changed ? "Windows settings saved" : "Profile saved";
-            Detail = choiceOnly ? "No Windows settings were changed.\n" + deferred : result!.State.Notices.Length > 0 ? string.Join("\n", result.State.Notices) : deferred.Length > 0 ? "Applied the reviewed Windows changes. These saved choices still need their requirements:\n" + deferred : "Current settings have been refreshed. Follow the restart or sign-out notes shown with the settings.";
+            Detail = choiceOnly ? "No Windows settings were changed.\n" + deferred : result!.State.Notices.Length > 0 ? string.Join("\n", result.State.Notices) : deferred.Length > 0 ? "Applied the reviewed Windows changes. These saved choices still need their requirements:\n" + deferred : finish;
         }
         catch (Exception error)
         {
             Invalidate(); Busy = false; await RefreshAsync(); await WaitForLoadAsync();
             Status = windowsApplied ? restoring ? "Windows settings restored; saved choices need attention" : "Windows settings applied; saved choices need attention"
-                : choicesSaved ? "Choices saved; Windows changes were not confirmed" : "Settings were not confirmed";
-            Detail = error.Message + (HasPendingRecovery ? "\nReview the interrupted operation before applying more changes." : "");
+                : choicesSaved ? "Choices saved; Windows changes were not confirmed" : "Couldn't confirm these changes";
+            Detail = error.Message + (HasPendingRecovery ? "\nReview the interrupted change before making more changes." : "");
         }
         finally { Busy = false; }
     }
@@ -809,8 +824,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
             var shown = written is null ? change : new ControlMutation(change.Before with { Value = ControlValues.Pick(change.Before.Value, written.Contains) }, ControlValues.Pick(change.After, written.Contains));
             AddNativeChange(new(shown.Before with { Value = shown.After }, shown.Before.Value), (_recovery.State?.Profiles ?? []).Concat(pending.Plan.Profiles));
         }
-        Status = CheckingRestart ? "Check Windows feature changes after restarting" : "Review recovery of the interrupted operation";
-        Detail = CheckingRestart ? "Restart Windows first. This checks the final feature states before closing the pending record." : "Only values still matching the interrupted operation will be restored. Newer edits are preserved.";
+        Status = CheckingRestart ? "Check Windows feature changes after restarting" : "Review the interrupted change";
+        Detail = CheckingRestart ? "Restart Windows first, then check that the Windows feature changes finished." : "Only settings from the interrupted change will be undone. Newer changes stay as they are.";
         Notify();
     }
     public const string OwnershipRefresh = "Re-take ownership (no value change)";
@@ -955,14 +970,15 @@ public partial class WindowsTweaksViewModel : ObservableObject
         Presets.Clear(); foreach (var preset in _presets.Where(preset => preset.Name.Contains(text ?? "", StringComparison.OrdinalIgnoreCase) &&
             (SelectedSection?.Id is null or "all" || _catalog!.Presets.Single(item => item.Id == preset.Id).Selections.All(selection => _all.Any(row => row.Id == selection.SettingId && row.SectionId == SelectedSection.Id)))).Take(50)) Presets.Add(preset);
     }
-    public void FindSetting(string query) { SelectedSection = Sections[0]; Search = query; }
+    public void FindSetting(string query) { CloseReview(); SelectedSection = AllSettings; Search = query; }
+    private bool Listed(WindowsTweakRow row) => ShowAdvanced || row.HasPendingChange || !row.Definition.Advanced && !row.UnavailableHere;
     private void Filter()
     {
-        var searching = !string.IsNullOrWhiteSpace(Search);
-        Rows = new(_all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && (ShowAdvanced || row.HasPendingChange || !row.Definition.Advanced && !row.UnavailableHere) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
+        var searching = Searching;
+        Rows = new(_all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && Listed(row) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
             (!searching || (row.Name + " " + row.Description + " " + row.Sources).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)))
             .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase));
-        OnPropertyChanged(nameof(HasRows)); OnPropertyChanged(nameof(ShowEmpty)); OnPropertyChanged(nameof(VisibleCount));
+        OnPropertyChanged(nameof(HasRows)); OnPropertyChanged(nameof(ShowEmpty)); OnPropertyChanged(nameof(Searching)); OnPropertyChanged(nameof(SectionTitle)); OnPropertyChanged(nameof(SearchHint));
     }
     public async Task ReviewOwnershipAsync(string path)
     {
@@ -979,7 +995,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             foreach (var change in review.Plan.Controls?.Changes ?? []) AddNativeChange(change, review.Plan.Profiles);
             Status = "Review file ownership"; Detail = path + "\nChanges this item's permissions only. File contents and child items are not changed.";
         }
-        catch (Exception error) { Status = "Couldn't review file ownership."; Detail = error.Message; }
+        catch (Exception error) { Status = "Couldn't review file ownership. Check the path and try again."; Detail = error.Message; }
         finally { DataGeneration.EndOwn(); Busy = false; }
     }
     private void AcceptOwn(long before, DataGeneration.OwnChanges own)
@@ -997,7 +1013,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private void Notify()
     {
         UpdateSections();
-        foreach (var name in new[] { nameof(HasValueChanges), nameof(HasFpsPreset), nameof(ShowEmpty), nameof(CanRefresh), nameof(CanEdit), nameof(CanReviewRecovery), nameof(CanApproveReview), nameof(ShowProfileName), nameof(CanReview), nameof(CanApply), nameof(CanRestore), nameof(HasReview), nameof(HasDataLoss), nameof(DataLossText), nameof(ApplyLabel), nameof(SelectionText) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(HasValueChanges), nameof(HasFpsPreset), nameof(ShowFpsPreset), nameof(CanShowFpsPreset), nameof(FpsPresetLabel), nameof(SecurityWarning), nameof(SearchHint), nameof(CanPickReview), nameof(CanClear), nameof(ShowEmpty), nameof(CanRefresh), nameof(CanEdit), nameof(CanReviewRecovery), nameof(CanApproveReview), nameof(ShowProfileName), nameof(CanReview), nameof(CanApply), nameof(CanRestore), nameof(HasReview), nameof(HasDataLoss), nameof(DataLossText), nameof(ApplyLabel), nameof(SelectionText) }) OnPropertyChanged(name);
     }
 
     private void SetLoadedStatus(TweakInspection inspection)
@@ -1005,14 +1021,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (_recovery?.Pending is { } pending)
         {
             Status = pending.Phase == "awaiting-restart"
-                ? "Restart required to finish Windows settings recovery"
-                : "Windows settings recovery needs review";
+                ? "Restart needed to finish undoing Windows changes"
+                : "An earlier Windows change didn't finish";
             Detail = pending.Phase == "awaiting-restart"
-                ? "Restart Windows (choose Restart, not Shut down), then refresh and review recovery before selecting more settings."
-                : "An earlier Windows settings change was interrupted. Review recovery before selecting more settings.";
+                ? "Restart Windows (use Restart, not Shut down), then select Refresh and Review recovery before making more changes."
+                : "An earlier Windows change was interrupted. Select Review recovery before making more changes.";
             return;
         }
-        Status = _all.Count + " settings";
-        Detail = inspection.State?.Notices.Length > 0 ? string.Join("\n", inspection.State.Notices) : "Flip the switches you want, check the changes, then apply. Switches that are already on are already set on this PC.";
+        Status = SelectionText;
+        Detail = string.Join("\n", inspection.State?.Notices ?? []);
     }
 }
