@@ -31,12 +31,10 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(ApplyApprovalSummary))]
     [NotifyPropertyChangedFor(nameof(RemovalPanelLabel))]
     [NotifyPropertyChangedFor(nameof(RemovalPathHeadline))]
-    [NotifyPropertyChangedFor(nameof(RemovalPathHelp))]
     private bool _selectedProtected;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemovalPanelLabel))]
     [NotifyPropertyChangedFor(nameof(RemovalPathHeadline))]
-    [NotifyPropertyChangedFor(nameof(RemovalPathHelp))]
     [NotifyPropertyChangedFor(nameof(RemovalApprovalLabel))]
     private bool _selectedHasOfficialRemover;
     [ObservableProperty] private string? _officialCommand;
@@ -128,9 +126,6 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     public string RemovalPathHeadline => SelectedHasOfficialRemover
         ? "With the app's own uninstaller"
         : "Without an uninstaller";
-    public string RemovalPathHelp => SelectedHasOfficialRemover
-        ? "Runs the app's own uninstaller. Afterwards, find leftovers again to clean up what it leaves."
-        : "This app didn't come with an uninstaller. Its files can be deleted instead, and they're backed up first.";
     public string RemovalApprovalLabel => SelectedHasOfficialRemover
         ? "Run its uninstaller. This can't be undone, and games or apps that need it may stop working."
         : "Delete its files. Games or apps that need them may stop working until you restore them.";

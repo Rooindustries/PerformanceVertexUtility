@@ -86,7 +86,7 @@
                                 <ItemsControl ItemsSource="{x:Bind ViewModel.Cores}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <views:AdaptivePanel MinColumnWidth="104" MaxColumns="8" />
+                                            <views:AdaptivePanel MinColumnWidth="104" MaxColumns="8" FitText="True" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
@@ -184,7 +184,6 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button Content="Back" Command="{x:Bind ViewModel.BackCommand}" Visibility="{x:Bind ViewModel.ShowBack, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanChooseSession, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="GameSessionBack" />
-                <TextBlock Text="Settings stay on until you select Stop and restore." Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="GameSessionStays" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button Content="Next" Command="{x:Bind ViewModel.ContinueCommand}" Visibility="{x:Bind ViewModel.ShowGame, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanContinue, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionNext" />
                     <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionPreview" />

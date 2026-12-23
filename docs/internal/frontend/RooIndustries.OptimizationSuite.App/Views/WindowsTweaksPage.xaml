@@ -106,9 +106,6 @@
                 <Setter Target="SectionPane.Visibility" Value="Collapsed"/><Setter Target="SectionColumn.Width" Value="0"/><Setter Target="SectionLayout.ColumnSpacing" Value="0"/>
                 <Setter Target="CompactSections.Visibility" Value="Visible"/>
             </VisualState.Setters></VisualState>
-        </VisualStateGroup><VisualStateGroup>
-            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="720"/></VisualState.StateTriggers></VisualState>
-            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters><Setter Target="PageLayout.Padding" Value="24,52,24,0"/><Setter Target="ReviewView.Padding" Value="24,52,24,0"/><Setter Target="ActionBar.Margin" Value="24,0"/></VisualState.Setters></VisualState>
         </VisualStateGroup></VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid x:Name="PageLayout" Padding="32,24,32,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">

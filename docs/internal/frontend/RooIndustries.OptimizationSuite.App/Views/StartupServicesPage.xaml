@@ -14,7 +14,7 @@
         <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="16">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2">
+                <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2" FitText="True">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
                             <TextBlock Text="Background apps using the most RAM" Style="{StaticResource SectionHeaderTextBlockStyle}" />
@@ -28,7 +28,7 @@
                                                 <ColumnDefinition Width="110" />
                                                 <ColumnDefinition Width="90" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                                            <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="WrapWholeWords" TextTrimming="CharacterEllipsis" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                             <TextBlock Grid.Column="2" Text="{x:Bind Ram}" FontSize="13" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind StateText}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                         </Grid>

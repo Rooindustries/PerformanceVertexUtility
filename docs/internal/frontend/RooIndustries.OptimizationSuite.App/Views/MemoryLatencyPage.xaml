@@ -23,7 +23,7 @@
                     </StackPanel>
                 </Border>
                 <views:MemoryGuidesPanel />
-                <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2">
+                <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2" FitText="True">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
                             <TextBlock Text="Apps using the most RAM" Style="{StaticResource SectionHeaderTextBlockStyle}" />

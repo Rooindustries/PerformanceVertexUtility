@@ -222,7 +222,13 @@ public sealed partial class MainWindow : Window
 
     private void FitMenuToText() => Nav.OpenPaneLength = 224 * Math.Min(1.4, _uiSettings.TextScaleFactor);
 
-    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
+    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode == NavigationViewDisplayMode.Minimal ? open : mode == NavigationViewDisplayMode.Compact || !open;
+
+    private Visibility MenuBesideTitle(NavigationViewDisplayMode mode) => mode == NavigationViewDisplayMode.Minimal ? Visibility.Visible : Visibility.Collapsed;
+
+    private Thickness PageMargin(NavigationViewDisplayMode mode) => new(mode == NavigationViewDisplayMode.Minimal ? 24 : 0, 0, 0, 0);
+
+    private void MenuButton_Click(object sender, RoutedEventArgs args) => Nav.IsPaneOpen = true;
 
     private void ApplyEffects()
     {

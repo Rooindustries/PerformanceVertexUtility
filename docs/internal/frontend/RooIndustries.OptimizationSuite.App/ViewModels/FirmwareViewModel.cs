@@ -34,7 +34,7 @@ public partial class FirmwareViewModel : ObservableObject
     private readonly Dictionary<string, FirmwareVerificationMatch> _verificationMatches = new();
     [ObservableProperty] private string _board = "Reading motherboard details…";
     [ObservableProperty] private string _bios = "";
-    [ObservableProperty] private string _packageText = "First time downloads about 560 MB. After that, it uses the saved tool.";
+    [ObservableProperty] private string _packageText = "";
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private bool _busy;
@@ -53,7 +53,7 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsResult => Stage == "result";
     public bool CanLoad => !Busy && (_packageDirectory is not null || !_boardUnreadable);
     public bool CanCancelSetup => _setupCancellation is not null;
-    public string LoadLabel => _packageDirectory is null ? "Download tool and load BIOS" : "Load BIOS settings";
+    public string LoadLabel => _packageDirectory is null ? "Download tool (560 MB) and load BIOS" : "Load BIOS";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
     public bool CanApply => !Busy && IsReview && _reviewHash is not null;
     public bool CanRestart => !Busy && ResultStatus == "restartRequired";
@@ -149,7 +149,7 @@ public partial class FirmwareViewModel : ObservableObject
         OperationFiles.Write(Path.Combine(Root, "workspace.json"), new FirmwareWorkspace(_packageDirectory));
         PackageText = PackageStatus(reviewed);
         Stage = "setup"; _sessionDirectory = null; _reviewHash = null;
-        Message = "Package saved. Select Load BIOS settings to check your motherboard and save a backup.";
+        Message = "Package saved. Select Load BIOS to check your motherboard and save a backup.";
         RefreshActions();
     });
 

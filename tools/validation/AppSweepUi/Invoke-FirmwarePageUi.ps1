@@ -210,7 +210,7 @@ try {
     Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
-    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First time*' } 'the SCEWIN package status' 150)
+    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' } 'the SCEWIN package status' 150)
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 

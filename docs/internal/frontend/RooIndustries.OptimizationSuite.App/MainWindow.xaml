@@ -65,7 +65,11 @@
                         <Button Content="Later" Click="UpdateLater_Click" AutomationProperties.AutomationId="UpdateLaterButton" />
                     </StackPanel>
                 </InfoBar>
-                <Grid x:Name="TabsHeader" Grid.Row="1" Padding="32,24,32,0" ColumnSpacing="16" RowSpacing="8" Visibility="Collapsed">
+                <Grid Grid.Row="1" Grid.RowSpan="2" Canvas.ZIndex="1" Margin="4,24,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="{x:Bind MenuBesideTitle(Nav.DisplayMode), Mode=OneWay}">
+                    <TextBlock Text=" " Style="{StaticResource PageTitleTextBlockStyle}" AutomationProperties.AccessibilityView="Raw" />
+                    <Button Style="{StaticResource PaneToggleButtonStyle}" Width="40" VerticalAlignment="Center" Click="MenuButton_Click" ToolTipService.ToolTip="Open menu" AutomationProperties.Name="Open menu" AutomationProperties.AutomationId="MenuButton" />
+                </Grid>
+                <Grid x:Name="TabsHeader" Grid.Row="1" Margin="{x:Bind PageMargin(Nav.DisplayMode), Mode=OneWay}" Padding="32,24,32,0" ColumnSpacing="16" RowSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -88,7 +92,7 @@
                     </SelectorBar>
                     <CheckBox x:Name="ShowAdvancedTabs" Grid.Column="1" Content="Show advanced" MinWidth="0" Click="ShowAdvancedTabs_Click" AutomationProperties.AutomationId="ShowAdvancedTabs" />
                 </Grid>
-                <Frame x:Name="ContentFrame" Grid.Row="2" />
+                <Frame x:Name="ContentFrame" Grid.Row="2" Margin="{x:Bind PageMargin(Nav.DisplayMode), Mode=OneWay}" />
             </Grid>
         </NavigationView>
     </Grid>

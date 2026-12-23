@@ -25,8 +25,8 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <Expander Header="CPU cores" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="ProcessCoresExpander">
-            <ContentControl HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasProcess, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
+        <Expander Header="CPU cores" IsEnabled="{x:Bind ViewModel.HasProcess, Mode=OneWay}" IsExpanded="{x:Bind ViewModel.CoresOpen, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="ProcessCoresExpander">
+            <ContentControl HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
                 <StackPanel Spacing="10">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>

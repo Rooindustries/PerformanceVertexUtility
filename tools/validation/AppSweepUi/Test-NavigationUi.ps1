@@ -1,8 +1,8 @@
-param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges')][string]$Part='all')
+param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges','layout')][string]$Part='all')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -140,11 +140,95 @@ function Stop-Window{
     if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
     $script:process=$null
 }
+function Get-Texts($Root=$script:window){@(Find-Kind $Root $CT::Text|Where-Object {-not $_.Current.IsOffscreen})}
+function Find-Text([string[]]$Like){@(Get-Texts|ForEach-Object {$_.Current.Name}|Where-Object {$name=$_;@($Like|Where-Object {$name -like $_}).Count})}
+function Get-InkMiddle($Bitmap,[int]$From,[int]$To){
+    $back=$Bitmap.GetPixel($From,0)
+    $rows=@(foreach($y in 0..($Bitmap.Height-1)){foreach($x in $From..($To-1)){$pixel=$Bitmap.GetPixel($x,$y);if([Math]::Abs($pixel.R-$back.R)+[Math]::Abs($pixel.G-$back.G)+[Math]::Abs($pixel.B-$back.B) -gt 90){$y;break}}})
+    if($rows.Count){($rows[0]+$rows[-1])/2}
+}
+function Get-CheckBoxOffset($Element){
+    [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+    $box=$Element.Current.BoundingRectangle;$bitmap=[Drawing.Bitmap]::new([int]$box.Width,[int]$box.Height);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+    try{
+        $canvas.CopyFromScreen([int]$box.Left,[int]$box.Top,0,0,$bitmap.Size)
+        $mark=Get-InkMiddle $bitmap 0 ([int](21*$script:scale));$label=Get-InkMiddle $bitmap ([int](25*$script:scale)) $bitmap.Width
+        if($null -ne $mark -and $null -ne $label){[Math]::Abs($mark-$label)/$script:scale}else{99}
+    }finally{$canvas.Dispose();$bitmap.Dispose()}
+}
+function Find-Menu{'MenuButton','TogglePaneButton'|ForEach-Object {Find $_}|Where-Object {$_ -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
+function Find-Heading([string]$Name){$script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty $Name))|Where-Object {$_.GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1 -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
+function Check-MenuButton([string]$Name){
+    $title=Find-Heading $Name
+    $menu=Find-Menu
+    $space=$level=99
+    if($title -and $menu){$button=Get-Box $menu;$line=Get-Box $title;$space=$line.Left-$button.Right;$level=[Math]::Abs(($line.Top+$line.Bottom-$button.Top-$button.Bottom)/2)}
+    Check "700 wide: the menu button is beside the title of $Name ($([Math]::Round($space)) px apart, $([Math]::Round($level)) px off)" ($space -ge 8 -and $space -le 40 -and $level -le 2)
+}
+function Check-ActionBar([string]$Heading,[string]$Button){foreach($width in 719,720,1366){
+    Set-Size $width 900
+    $line=Get-Box (Find-Heading $Heading)
+    Check-Edge "$width wide: the bottom bar starts where the page does under $Heading" @($line.Left,(Get-Box (Find 'WindowsTweaksStatus')).Left)
+    Check-Edge "$width wide: the bottom bar ends where the page does under $Heading" @(($script:right-32),(Get-Box (Find $Button)).Right)
+}}
+function Test-Layout{
+    $text=if($textScale){$textScale/100}else{1}
+    Set-Size 1366 768
+    Open-Page 'Games';[void](Test-Soon {Find 'ProcessesTab'} 60);Select-Element (Find 'ProcessesTab')
+    [void](Test-Soon {($picker=Find 'ProcessPicker') -and $picker.Current.IsEnabled} 60)
+    $cores=Find 'ProcessCoresExpander'
+    Check 'CPU cores is closed and greyed out until an app is picked' ($cores -and -not $cores.Current.IsEnabled -and $cores.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq 'Collapsed')
+    Select-Element (Find 'BackgroundTab');[void](Test-Soon {($found=Find 'BackgroundPriorityPreset') -and $found.Current.IsEnabled} 90)
+    $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();Start-Sleep -Milliseconds 700
+    $choice=@(Find-Kind $preset $CT::ListItem)[-1];$usable=$choice.Current.IsEnabled;$name=$choice.Current.Name;$open.Collapse()
+    Check "A background choice this CPU lacks says so itself ($name)" ($usable -or $name -like '*Not available here' -and -not (Find-Text 'This CPU has*','*processor group*','Windows did not report*'))
+    [void](Test-Soon {Get-Item 'Hardware'});Open-Page 'Hardware';[void](Test-Soon {Find 'BiosTab'} 60);Select-Element (Find 'BiosTab')
+    [void](Test-Soon {(Find 'LoadFirmwareSettings') -and (Test-Loaded)} 60)
+    $load=(Find 'LoadFirmwareSettings').Current.Name
+    Check "The BIOS button names the download size ($load)" ($load -cin 'Download tool (560 MB) and load BIOS','Load BIOS' -and -not (Find-Text 'First time*'))
+    Open-Page 'Clean up';[void](Test-Soon {Find 'ShowAdvancedTabs'} 60);Set-Advanced $true
+    [void](Test-Soon {Test-Shown 'LeftoversTab'} 5);Select-Element (Find 'LeftoversTab')
+    [void](Test-Soon {(Find 'AppsCleanupInstalledAppsList') -and @(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem).Count} 120)
+    $rows=@(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem)
+    Check "None of the $($rows.Count) apps on Leftovers shows a dash for its size" ($rows.Count -and -not @($rows|ForEach-Object {Find-Kind $_ $CT::Text}|Where-Object {$_.Current.Name -eq '-'}).Count)
+    Select-Element $rows[0];$picked=Test-Soon {Find 'AppsCleanupCommandDetails'} 30
+    Check 'The picked app on Leftovers has no explanation under its heading' ($picked -and -not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -like "Runs the app's own uninstaller*" -or $_.Current.Name -like "This app didn't come with*"}).Count)
+    foreach($width in 1366,760){
+        Set-Size $width 900
+        Select-Element (Find 'RemovalTab');[void](Test-Soon {($found=Find 'RemovalRefresh') -and $found.Current.IsEnabled} 120)
+        $search=Get-Box (Find 'RemovalSearch');$other=Find 'RemovalAllUsers'
+        Check "$width wide: the app search has room for its hint ($([Math]::Round($search.Right-$search.Left)))" ($search.Right-$search.Left -ge 200*$text)
+        foreach($box in $other,(Find 'ShowAdvancedTabs')){$gap=Get-CheckBoxOffset $box;Check "$width wide: $($box.Current.Name) sits level with its box ($([Math]::Round($gap,1)) px apart)" ($gap -le 2)}
+        Select-Element (Find 'StartupTab');[void](Test-Soon {(Find 'StartupApps') -and @(Find-Kind (Find 'StartupApps') $CT::ListItem).Count} 120)
+        $list=Get-Box (Find 'StartupApps');$second=@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Startup apps')))[0];$beside=if($second -and -not $second.Current.IsOffscreen){Get-Box $second}
+        Check "$width wide: Startup's two lists sit side by side only when both have room" ($second -and (-not $beside -or $beside.Top -ge $list.Bottom -or $beside.Left-$list.Left -ge 380*$text))
+        $names=@(Find-Kind (Find 'StartupApps') $CT::ListItem|ForEach-Object {@(Find-Kind $_ $CT::Text)[0]}|Where-Object {$_.Current.Name -notmatch '[\s-]'})
+        $broken=@($names|Where-Object {$box=Get-Box $_;$box -and $box.Bottom-$box.Top -gt 26*$text}|ForEach-Object {$_.Current.Name})
+        Check "$width wide: no app name on Startup breaks in the middle ($($broken -join ', '))" ($names.Count -and -not $broken.Count)
+    }
+    foreach($name in $plain[1..6]+@($groups.Keys)){
+        Set-Size 1366 768;Open-Page $name
+        [void](Test-Soon {Test-Title $name} 60);Set-Size 700 900
+        Check-MenuButton $name
+    }
+    Set-Size 1366 768;Open-Page 'Windows';[void](Test-Soon {($found=Find 'WindowsTweaksRefresh') -and $found.Current.IsEnabled} 60)
+    Check-ActionBar 'Windows' 'WindowsTweaksPreview'
+    Set-Size 1366 768;Open-Page 'Home'
+    if(Wait-Preset){$script:preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    [void](Test-Soon {Find-Back} 60);Set-Size 700 900
+    Check-MenuButton 'Review changes'
+    Check-ActionBar 'Review changes' 'WindowsTweaksApply'
+    Set-Size 700 900
+    Close-Review
+    $menu=Find-Menu
+    if($menu){$menu.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    Check '700 wide: the menu button opens the menu' (Test-Soon {-not (Get-Item 'Home').Current.IsOffscreen} 5)
+}
 $before=$env:ROO_INDUSTRIES_INITIAL_NAV
 $textScale=(Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor
 Write-Output "Text size $(if($textScale){$textScale}else{100})%"
 try{
-    if($Part -ne 'edges'){foreach($link in @(@('uninstall','Clean up','RemovalTab'),@('leftovers','Clean up','LeftoversTab'),@('startup','Clean up','StartupTab'),@('drivers','Hardware','GraphicsTab'),@('memory','Hardware','MemoryTab'),@('bios','Hardware','BiosTab'),@('monitoring','Hardware','TimerTab'))){
+    if($Part -in 'all','moves'){foreach($link in @(@('uninstall','Clean up','RemovalTab'),@('leftovers','Clean up','LeftoversTab'),@('startup','Clean up','StartupTab'),@('drivers','Hardware','GraphicsTab'),@('memory','Hardware','MemoryTab'),@('bios','Hardware','BiosTab'),@('monitoring','Hardware','TimerTab'))){
         Start-Window $link[0]
         Check "Opening the app at $($link[0]) shows $($link[1]) with its $($link[2])" (Test-Soon {Test-Tab $link[1] $link[2]})
         Stop-Window
@@ -156,7 +240,7 @@ try{
     }}
     Start-Window 'dashboard'
     Set-Size 1366 768
-    if($Part -ne 'edges'){
+    if($Part -in 'all','moves'){
     Check 'Home opens without tabs' (Test-Soon {Test-Plain 'Home'})
     $menu=@(Find-Kind (Find 'MenuItemsHost') $CT::ListItem|ForEach-Object {$_.Current.Name}) -join ', '
     Check "The menu lists $menu" ($menu -ceq 'Home, Windows, Games, Clean up, Hardware, Tools, Undo')
@@ -260,7 +344,7 @@ try{
     [void](Test-Soon {(Find 'WindowsTweaksRefresh').Current.IsEnabled -and (Get-Status) -match 'picked$'} 120)
     Check "The preset's review does not open after you left ($(Get-Status))" (-not (Find-Back) -and (Get-Status) -ceq 'No changes picked')
     }
-    if($Part -ne 'moves'){
+    if($Part -in 'all','edges'){
     foreach($size in @(1366,768),@(1920,1040),@(760,900)){
         Set-Size $size[0] $size[1];$at="$($size[0]) wide:"
         Open-Page 'Home'
@@ -303,6 +387,7 @@ try{
         }
     }
     }
+    if($Part -in 'all','layout'){Test-Layout}
 }finally{
     Stop-Window
     $env:ROO_INDUSTRIES_INITIAL_NAV=$before

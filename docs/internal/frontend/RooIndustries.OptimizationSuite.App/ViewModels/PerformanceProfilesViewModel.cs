@@ -101,8 +101,8 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
             using var placementDocument = JsonDocument.Parse(placement.Value);
             var value = placementDocument.RootElement;
             PlacementAvailable = value.TryGetProperty("available", out var available) && available.ValueKind == JsonValueKind.True;
-            PlacementLabel = ExtractString(value, "label") ?? PlacementLabel;
-            PlacementReason = ExtractString(value, "reason") ?? "Moving apps to specific CPU cores isn't available on this PC.";
+            PlacementLabel = ExtractString(value, "label") + (PlacementAvailable ? "" : " · Not available here");
+            PlacementReason = "";
         }
         else
         {
