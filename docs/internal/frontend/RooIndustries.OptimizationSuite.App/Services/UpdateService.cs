@@ -41,6 +41,7 @@ public sealed class UpdateService
     private bool _later;
     private bool _handoff;
     private bool _waiting;
+    private bool _incomplete;
     public event Action? Changed;
     public UpdateState State { get; private set; }
 #if ROO_INDUSTRIES_TEST_HOOKS
@@ -88,6 +89,7 @@ public sealed class UpdateService
     private void Notify() => _dispatcher?.TryEnqueue(() => Changed?.Invoke());
     private void Set(UpdateState state)
     {
+        if (_incomplete) state = state with { Banner = State.Banner, BannerKind = State.BannerKind };
         if (state.Status != State.Status) state = state with { Refused = false };
         State = _waiting && state.Ready && !state.Busy && RunningChanges.Any ? state with { Status = InstallGate.ChangeRunning, Refused = true } : state;
         Notify();
@@ -229,10 +231,12 @@ public sealed class UpdateService
             var root = Storage();
             var pendingPath = Path.Combine(root, "pending-install.json");
             var pending = ReadPending(pendingPath);
+            var incomplete = File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "previous", "ready"));
             if (pending is not null)
             {
-                var success = CurrentVersion == pending.ToVersion;
-                var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish. Setup log: " + pending.LogPath;
+                var success = CurrentVersion == pending.ToVersion && !incomplete;
+                var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish" +
+                    (incomplete ? ", so the app may be incomplete. Run setup again" : "") + ". Setup log: " + pending.LogPath;
                 Set(State with { Status = message, Banner = message, BannerKind = success ? "updated" : "failed" });
                 AppLog.Write("update", message);
                 OperationFiles.Retire(pendingPath);
@@ -247,7 +251,14 @@ public sealed class UpdateService
                     catch (Exception error) { AppLog.Write("update", "Couldn't clean up the installed update: " + error.Message); }
                 }
             }
-            _ = CleanInstalledCacheAsync(root);
+            else if (incomplete)
+            {
+                const string message = "The last setup didn't finish, so the app may be incomplete. Run setup again.";
+                Set(State with { Status = message, Banner = message, BannerKind = "failed" });
+                AppLog.Write("update", message);
+            }
+            _incomplete = incomplete;
+            if (!incomplete) _ = CleanInstalledCacheAsync(root);
             if (_feed is null) return;
             if (!SemanticVersion.TryParse(CurrentVersion, out var installedVersion)) return;
             var candidates = Directory.EnumerateDirectories(root).Select(folder => new { Folder = folder, Name = Path.GetFileName(folder) })
@@ -273,7 +284,7 @@ public sealed class UpdateService
                     continue;
                 }
                 _release = release; _envelope = bytes;
-                var failed = State.BannerKind == "failed" && (pending is null || pending.ToVersion == release.Version);
+                var failed = incomplete || State.BannerKind == "failed" && (pending is null || pending.ToVersion == release.Version);
                 Set(State with { Ready = true, Notes = release.Notes, Status = failed ? State.Status : "Version " + release.Version + " is ready to install",
                     Banner = failed ? State.Banner : "Version " + release.Version + " is ready to install", BannerKind = failed ? "failed" : "ready" });
                 KeepVersion(release.Version);
