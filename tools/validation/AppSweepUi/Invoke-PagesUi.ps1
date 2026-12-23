@@ -155,7 +155,8 @@ function Test-Pages([int]$Width){
     Assert-True "Apps at $Width offer Review before Remove" ((Find 'RemovalPreview') -and -not (Find 'RemovalApply'))
     $row=(Find-Kind $list $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
     $row.AddToSelection();Wait-For {(Find 'RemovalSelection') -and (Find 'RemovalSelection').Current.Name -eq '1 selected'} 'the picked app'|Out-Null
-    Assert-True "Apps at $Width make room for the review once one is picked" ((Get-Box (Find 'RemovalApps')).Right -lt (Get-Box (Find 'RemovalReviewScroller')).Left)
+    $apart=try{Wait-For {$review=Get-Box (Find 'RemovalReviewScroller');$review -and (Get-Box (Find 'RemovalApps')).Right -lt $review.Left} 'the review beside the apps' 10}catch{$false}
+    Assert-True "Apps at $Width make room for the review once one is picked" $apart
     $row.RemoveFromSelection()
     Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
     $search=Get-Box (Find 'AppsCleanupSearchBox');$left+=$search.Left;$right+=$search.Right
@@ -170,10 +171,13 @@ function Test-Pages([int]$Width){
     $left+=(Get-Box (Find-Name 'This PC')).Left;$left+=(Get-Box (Find-Name 'Network')).Left;$right+=(Get-Box (Find 'DriversRefresh')).Right
     Assert-Edge "Hardware labels at $Width" @(Get-Boxes @((Find-Name 'System'),(Find-Name 'Processor'),(Find-Name 'Graphics'))|ForEach-Object Left) 3
     Open-Page 'Memory';$memory=Get-Box (Wait-For {Find-Name 'Memory usage'} 'the memory details' 120);$left+=$memory.Left;$right+=$memory.Right
+    $scroll=@(Find-Kind $script:window $CT::Pane|ForEach-Object {$pattern=$null;if($_.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$pattern) -and $pattern.Current.VerticallyScrollable){$pattern}})[0]
+    if($scroll){$scroll.SetScrollPercent(-1,100);Start-Sleep -Seconds 1}
     $tools=@(Get-Boxes @((Find-Name 'LatencyMon'),(Find-Name 'HWiNFO'),(Find-Name 'UnparkCPU'))|ForEach-Object Left)
     $details=@(Get-Boxes @((Find-Name 'Find drivers that cause stutter and crackling audio.'),(Find-Name 'See temperatures, clock speeds and fan speeds.'),(Find-Name 'See which CPU cores Windows puts to sleep, and wake them up.'))|ForEach-Object Left)
     Assert-True "Memory at $Width says what each tool does" ($details.Count -eq 3)
     Assert-Edge "Memory tool text at $Width" ($tools+$details) 6
+    if($scroll){$scroll.SetScrollPercent(-1,0)}
     Open-Page 'Timer & cache';$left+=(Get-Box (Wait-For {Find-Name 'Timer test'} 'the timer page' 120)).Left
     $buttons=Get-Boxes @((Find 'TimerReview'),(Find 'ShaderReview'));Assert-Edge "Timer buttons at $Width left" @($buttons|ForEach-Object Left) 2;$right+=@($buttons|ForEach-Object Right)
     Assert-True "Undo at $Width is hidden with nothing to undo" (-not (Find 'ShaderUndo'))
