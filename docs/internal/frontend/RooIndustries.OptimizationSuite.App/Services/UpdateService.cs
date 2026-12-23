@@ -207,13 +207,15 @@ public sealed class UpdateService
             var root = Storage();
             var pendingPath = Path.Combine(root, "pending-install.json");
             var pending = OperationFiles.ReadIfPresent<PendingUpdate>(pendingPath);
+            var incomplete = File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "previous", "ready"));
             if (pending is not null)
             {
                 if (!SemanticVersion.TryParse(pending.FromVersion, out _) || !SemanticVersion.TryParse(pending.ToVersion, out _) ||
                     !string.Equals(pending.LogPath, InstallLog(pending.ToVersion), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The pending update record is inconsistent. Check the update folder before trying again.");
-                var success = CurrentVersion == pending.ToVersion;
-                var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish. Setup log: " + pending.LogPath;
+                var success = CurrentVersion == pending.ToVersion && !incomplete;
+                var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish" +
+                    (incomplete ? ", so the app may be incomplete. Run setup again" : "") + ". Setup log: " + pending.LogPath;
                 Set(State with { Status = message, Banner = message, BannerKind = success ? "updated" : "failed" });
                 AppLog.Write("update", message);
                 OperationFiles.Retire(pendingPath);
@@ -228,7 +230,13 @@ public sealed class UpdateService
                     catch (Exception error) { AppLog.Write("update", "Couldn't clean up the installed update: " + error.Message); }
                 }
             }
-            _ = CleanInstalledCacheAsync(root);
+            else if (incomplete)
+            {
+                const string message = "The last setup didn't finish, so the app may be incomplete. Run setup again.";
+                Set(State with { Status = message, Banner = message, BannerKind = "failed" });
+                AppLog.Write("update", message);
+            }
+            if (!incomplete) _ = CleanInstalledCacheAsync(root);
             if (_feed is null) return;
             if (!SemanticVersion.TryParse(CurrentVersion, out var installedVersion)) return;
             var candidates = Directory.EnumerateDirectories(root).Select(folder => new { Folder = folder, Name = Path.GetFileName(folder) })
@@ -254,7 +262,7 @@ public sealed class UpdateService
                     continue;
                 }
                 _release = release; _envelope = bytes;
-                var failed = pending is not null && CurrentVersion != pending.ToVersion && pending.ToVersion == release.Version;
+                var failed = incomplete || pending is not null && CurrentVersion != pending.ToVersion && pending.ToVersion == release.Version;
                 Set(State with { Ready = true, Notes = release.Notes, Status = failed ? State.Status : "Version " + release.Version + " is ready to install",
                     Banner = failed ? State.Banner : "Version " + release.Version + " is ready to install", BannerKind = failed ? "failed" : "ready" });
                 KeepVersion(release.Version);
