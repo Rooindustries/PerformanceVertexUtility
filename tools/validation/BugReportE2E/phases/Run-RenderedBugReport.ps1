@@ -20,12 +20,13 @@ Assert-RooIndustries (@('Dark','Light') -ccontains $hostTheme) 'Original host ne
 Assert-RooIndustries ($hostBackground -cmatch '^\{StaticResource ([A-Za-z_][A-Za-z0-9_]*)\}$') 'Original host background resource differs.'
 $hostBrushKey=$Matches[1]
 [xml]$themeSource=Read-RooIndustriesSourceText $Source 'docs/internal/frontend/RooIndustries.OptimizationSuite.App/Resources/Theme.BlackoutGold.xaml' $binding.manifest
-$brushes=@($themeSource.DocumentElement.ChildNodes|Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -ceq 'SolidColorBrush' -and $_.NamespaceURI -ceq $presentation -and $_.GetAttribute('Key',$names) -ceq $hostBrushKey})
+$brushes=@($themeSource.DocumentElement.ChildNodes|Where-Object {$_ -is [Xml.XmlElement] -and $_.LocalName -ceq 'LinearGradientBrush' -and $_.NamespaceURI -ceq $presentation -and $_.GetAttribute('Key',$names) -ceq $hostBrushKey})
 Assert-RooIndustries ($brushes.Count -eq 1) 'Shared host background brush missing or ambiguous.'
-$hostColor=$brushes[0].GetAttribute('Color')
-Assert-RooIndustries ($hostColor -cmatch '^#(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{8})$') 'Shared host background color is unsupported.'
-if($hostColor.Length -eq 7){$hostColor='#FF'+$hostColor.Substring(1)}
-$expectedHost=@{mainWindowSha256=(ConvertTo-RooIndustriesSha256 $binding.manifest.files.'docs/internal/frontend/RooIndustries.OptimizationSuite.App/MainWindow.xaml');rootName=$hostSource.GetAttribute('Name',$names);requestedTheme=$hostTheme;actualHostTheme=$hostTheme;actualPageTheme=$hostTheme;backgroundResourceKey=$hostBrushKey;backgroundColor=$hostColor.ToUpperInvariant();pageIsDirectChild=$true}
+$hostGradient=$brushes[0];$hostStops=@($hostGradient.ChildNodes|Where-Object {$_ -is [Xml.XmlElement]})
+Assert-RooIndustries ($hostGradient.Attributes.Count -eq 3 -and @('StartPoint','EndPoint'|Where-Object {$hostGradient.GetAttribute($_) -cnotmatch '^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$'}).Count -eq 0) 'Shared host background line is unsupported.'
+Assert-RooIndustries ($hostStops.Count -ge 2 -and @($hostStops|Where-Object {$_.LocalName -cne 'GradientStop' -or $_.NamespaceURI -cne $presentation -or $_.Attributes.Count -ne 2 -or $_.GetAttribute('Offset') -cnotmatch '^\d+(?:\.\d+)?$' -or $_.GetAttribute('Color') -cnotmatch '^#(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{8})$'}).Count -eq 0) 'Shared host background stops are unsupported.'
+function Format-RooIndustriesGradientNumber([string]$Text){$culture=[Globalization.CultureInfo]::InvariantCulture;return @($Text.Split(',')|ForEach-Object {[double]::Parse($_,$culture).ToString('0.######',$culture)}) -join ','}
+$expectedHost=@{mainWindowSha256=(ConvertTo-RooIndustriesSha256 $binding.manifest.files.'docs/internal/frontend/RooIndustries.OptimizationSuite.App/MainWindow.xaml');rootName=$hostSource.GetAttribute('Name',$names);requestedTheme=$hostTheme;actualHostTheme=$hostTheme;actualPageTheme=$hostTheme;backgroundResourceKey=$hostBrushKey;backgroundStart=(Format-RooIndustriesGradientNumber $hostGradient.GetAttribute('StartPoint'));backgroundEnd=(Format-RooIndustriesGradientNumber $hostGradient.GetAttribute('EndPoint'));backgroundStops=@($hostStops|ForEach-Object {(Format-RooIndustriesGradientNumber $_.GetAttribute('Offset'))+' #'+$_.GetAttribute('Color').Substring(1).PadLeft(8,'F').ToUpperInvariant()});pageIsDirectChild=$true}
 $ffmpeg=Get-Command ffmpeg -CommandType Application -ErrorAction SilentlyContinue
 Assert-RooIndustries ($null -ne $ffmpeg) 'Existing ffmpeg/libx264 required; install nothing.'
 $encoders=Invoke-RooIndustriesOwnedCommand $ffmpeg.Source @('-hide_banner','-encoders') $CaptureOut $CaptureOut 'roo70-ffmpeg-prerequisite' 10
