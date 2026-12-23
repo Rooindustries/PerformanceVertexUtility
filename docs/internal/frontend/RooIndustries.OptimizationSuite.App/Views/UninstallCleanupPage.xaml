@@ -162,9 +162,8 @@
                                                 IsEnabled="{x:Bind ViewModel.CanApplyCleanupAction, Mode=OneWay}"
                                                 Visibility="{x:Bind ViewModel.CleanupPlanReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                                 Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Content="Restore from backup" Command="{x:Bind ViewModel.RestoreCleanupCommand}"
+                                        <Button Content="Undo cleanup" Command="{x:Bind ViewModel.RestoreCleanupCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRestoreFromBackupButton"
-                                                AutomationProperties.Name="Undo cleanup"
                                                 IsEnabled="{x:Bind ViewModel.CanRestoreCleanupAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
                                     </views:AdaptivePanel>
 
