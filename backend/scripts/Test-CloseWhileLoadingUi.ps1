@@ -297,7 +297,7 @@ try {
     $offered=try{
         $section=Wait-Until {
             $window=Get-RequiredWindow 'CPU recovery'
-            $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Restore earlier CPU settings'))
+            $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Undo earlier CPU settings'))
         } 'the earlier CPU settings' 60
         $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
         Wait-Until {

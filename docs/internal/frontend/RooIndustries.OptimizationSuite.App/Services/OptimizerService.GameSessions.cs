@@ -61,7 +61,9 @@ public sealed partial class OptimizerService
         return RunCoreAsync<ProtectedSessionStatus>("protected-session-status", new() { ["sessionRoot"] = sessionRoot });
     }
 
-    public async Task<GameSessionEntry[]> ReadGameSessionsAsync()
+    public Task<GameSessionEntry[]> ReadGameSessionsAsync() => Task.Run(ReadGameSessionsCoreAsync);
+
+    private async Task<GameSessionEntry[]> ReadGameSessionsCoreAsync()
     {
         if (!Directory.Exists(_storage)) return [];
         var roots = Directory.EnumerateDirectories(_storage, "game-session-*").OrderByDescending(Directory.GetLastWriteTimeUtc)

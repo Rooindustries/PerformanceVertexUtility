@@ -17,7 +17,7 @@ if (args is not ([] or ["firmware-fixture", _, _] or ["without-base-priority", "
     or ["governor-records", _]
     or ["bug-report" or "game-session-presets" or "bug-report-account-forms" or "bug-report-folder" or "governor-actions"
         or "governor-left-as-set" or "action-order" or "poll-guard" or "process-undo" or "native-policy-undo" or "update-install" or "revisit"
-        or "cleanup-run" or "game-tune-restore-skips" or "process" or "process-cores" or "game-session-setup" or "startup"
+        or "cleanup-run" or "game-tune-restore-skips" or "process" or "process-cores" or "game-session-setup" or "startup" or "undo-changes"
         or "sessions" or "history" or "responses" or "cleanup" or "race"]
     or (["restore-summary" or "restore-summary-setup-failure" or "restore-summary-body-failure" or "restore-summary-cleanup-failure"
         or "restore-summary-body-cleanup-failure", ..] and { Length: <= 2 })))
@@ -28,6 +28,8 @@ if (args is ["without-base-priority", .. var withoutBasePriority]) { ProcessUndo
 if (args is ["native-policy-undo"]) { await ProcessUndoChecks.NativePolicyAsync(Check); Console.WriteLine($"Completed {count} native process policy undo checks."); return; }
 
 if (args is ["bug-report"]) { await BugReportChecks.RunAsync(Check); Console.WriteLine($"Completed {count} bug report checks."); return; }
+
+if (args is ["undo-changes"]) { await UndoChangesChecks.RunAsync(Check); Console.WriteLine($"Completed {count} undo page checks."); return; }
 
 if (args is ["game-session-presets"]) { await GameSessionPresetChecks.RunAsync(Check); Console.WriteLine($"Completed {count} game session preset checks."); return; }
 
@@ -793,7 +795,7 @@ if (args is [] or ["sessions"])
     var unreviewed = new PerformanceProfilesViewModel { HasGameRunning = true };
     App.Live.GameTuneText = JsonSerializer.Serialize(new { actionId = "performance.gameTune.startSession", dryRun = false, status = "completed" });
     await unreviewed.StartMatchTuneCommand.ExecuteAsync(null);
-    Check(!unreviewed.CanStartMatchTune && unreviewed.MatchTuneStatus == "Review first" && App.Live.LastGameTuneStartReview is null,
+    Check(!unreviewed.CanStartMatchTune && unreviewed.MatchTuneStatus == "Review changes first" && App.Live.LastGameTuneStartReview is null,
         "Start without a review runs nothing and asks for a review");
 
     App.Live.GameTuneText = JsonSerializer.Serialize(new
@@ -1062,7 +1064,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     Check(profiles.ActionTitle == "Couldn't review changes", "A process preview without explicit dry-run evidence remains unknown");
     App.Live.ProcessPreviewText = JsonSerializer.Serialize(new { actionId = "performance.previewProfile", dryRun = true, status = "preview", preview = Array.Empty<object>() });
     await profiles.PreviewPlanCommand.ExecuteAsync(null);
-    Check(profiles.ActionTitle == "Plan ready", "An identity-bound dry-run process preview is accepted");
+    Check(profiles.ActionTitle == "Ready to apply", "An identity-bound dry-run process preview is accepted");
     App.Live.ProcessPreviewText = JsonSerializer.Serialize(new
     {
         actionId = "performance.previewProfile", dryRun = true, status = "preview", result = (object?)null,
@@ -1071,7 +1073,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         errors = Array.Empty<object>(),
     });
     await profiles.PreviewPlanCommand.ExecuteAsync(null);
-    Check(profiles.ActionTitle == "Plan ready" && profiles.ActionDetail == "preview: 1 process control item reviewed.\nPeer: CPU Normal → BelowNormal",
+    Check(profiles.ActionTitle == "Ready to apply" && profiles.ActionDetail == "preview: 1 process control item reviewed.\nPeer: CPU Normal → BelowNormal",
         "A matching preview shows the item count and proposed control despite the routine preview notice | " + profiles.ActionDetail);
 
     App.Live.ProcessApplyText = null;
@@ -1216,7 +1218,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         App.Live.NvidiaRestoreError = null;
         App.Live.LastError = "Controlled NVIDIA restore failure";
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Couldn't confirm undo" && drivers.CanRestoreNvidiaProfile
+        Check(drivers.NvidiaActionTitle == "Restore not confirmed" && drivers.CanRestoreNvidiaProfile
                 && App.Live.LastNvidiaRestoreRecovery == recovery,
             "A missing NVIDIA restore response preserves and requests the exact retained artifact");
 
@@ -1233,7 +1235,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             summary = new { blockingGateCount = 1, exportAttempted = false, importAttempted = true, importCompleted = true },
         });
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Couldn't confirm undo" && drivers.CanRestoreNvidiaProfile,
+        Check(drivers.NvidiaActionTitle == "Restore not confirmed" && drivers.CanRestoreNvidiaProfile,
             "A nominal NVIDIA restore success with a blocking gate cannot clear recovery");
 
         App.Live.NvidiaRestoreText = JsonSerializer.Serialize(new
@@ -1582,7 +1584,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             summary = new { restoredCount = 1, blockingGateCount = 0 },
         }));
         await oldRestore;
-        Check(cleanup.SelectedApp == appB && !cleanup.CleanupExecutionState.StartsWith("Changes undone", StringComparison.Ordinal),
+        Check(cleanup.SelectedApp == appB && !cleanup.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal),
             "A late restore response cannot report completion on another app");
         cleanup.SelectedApp = appA;
         Check(!cleanup.CleanupRestoreAvailable, "A completed stale restore clears only its initiating app recovery");
@@ -1670,7 +1672,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
                 Check(page.CanRestoreCleanup && !page.CanReviewRemoval && !page.CanScan && page.ApplyApprovalSummary.StartsWith("This app is already removed", StringComparison.Ordinal),
                     "A removed app offers only Restore from its saved cleanup" + " | got: " + page.ApplyApprovalSummary);
                 await page.RestoreCleanupCommand.ExecuteAsync(null);
-                Check(page.CleanupExecutionState.StartsWith("Changes undone", StringComparison.Ordinal) && !page.CanRestoreCleanup,
+                Check(page.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal) && !page.CanRestoreCleanup,
                     "Restore works for an app that is no longer installed" + " | got: " + page.CleanupExecutionState);
                 page.SelectedApp = null;
                 await page.ReloadAsync();

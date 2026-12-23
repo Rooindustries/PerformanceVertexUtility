@@ -64,26 +64,26 @@ try {
   $recorder=Own (Start-Process $Ffmpeg -ArgumentList @('-y','-f','gdigrab','-framerate','30','-offset_x',[int]$r.X,'-offset_y',[int]$r.Y,'-video_size',($w.ToString()+'x'+$h),'-draw_mouse','0','-i','desktop','-t','18','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',('"'+(Join-Path $directory 'restore-offer.mp4')+'"')) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $directory 'ffmpeg.log'))
   Start-Sleep 1
  }
- Nav 'Games';Activate (WaitFor {ById 'BackgroundTab'} 90 'Background tab');$null=WaitFor {ProcessButton 'Restore'} 90 'Background limits card'
+ Nav 'Games';Activate (WaitFor {ById 'BackgroundTab'} 90 'Background tab');$null=WaitFor {ProcessButton 'Undo'} 90 'Background limits card'
  if($Label -eq 'before'){
-  Start-Sleep 5;$restore=ProcessButton 'Restore'
-  Save 'no-offer' @{restoreEnabled=$restore.Current.IsEnabled;applyEnabled=(ProcessButton 'Apply').Current.IsEnabled;stillChanged=(Changed $fixtures).Count;pointer=(Test-Path -LiteralPath $pointer);journal=(Test-Path -LiteralPath $journal)}
+  Start-Sleep 5;$restore=ProcessButton 'Undo'
+  Save 'no-offer' @{restoreEnabled=$restore.Current.IsEnabled;applyEnabled=(ProcessButton 'Apply changes').Current.IsEnabled;stillChanged=(Changed $fixtures).Count;pointer=(Test-Path -LiteralPath $pointer);journal=(Test-Path -LiteralPath $journal)}
   Shot 'no-offer'
   if($restore.Current.IsEnabled){throw 'Main offered Restore after an interrupted apply'}
  } else {
-  $restore=WaitFor {$b=ProcessButton 'Restore';if($b.Current.IsEnabled){$b}} 45 'Restore offered'
+  $restore=WaitFor {$b=ProcessButton 'Undo';if($b.Current.IsEnabled){$b}} 45 'Restore offered'
   $null=WaitFor {@(Texts) -contains "Last apply didn't finish"} 20 'interrupted apply notice'
-  Save 'offer' @{restoreEnabled=$true;applyEnabled=(ProcessButton 'Apply').Current.IsEnabled;stillChanged=(Changed $fixtures).Count;pointer=(Test-Path -LiteralPath $pointer);journal=(Test-Path -LiteralPath $journal)}
+  Save 'offer' @{restoreEnabled=$true;applyEnabled=(ProcessButton 'Apply changes').Current.IsEnabled;stillChanged=(Changed $fixtures).Count;pointer=(Test-Path -LiteralPath $pointer);journal=(Test-Path -LiteralPath $journal)}
   Start-Sleep 3;Shot 'offer';Activate $restore
-  $outcome=WaitFor {if(-not(Test-Path -LiteralPath $pointer) -and (ProcessButton 'Apply').Current.IsEnabled){'restored'}elseif(@(Texts) -contains 'Undo needs attention'){'unconfirmed'}} 90 'restore result'
+  $outcome=WaitFor {if(-not(Test-Path -LiteralPath $pointer) -and (ProcessButton 'Apply changes').Current.IsEnabled){'restored'}elseif(@(Texts) -contains 'Undo needs attention'){'unconfirmed'}} 90 'restore result'
   if($outcome -eq 'unconfirmed'){
    $left=@($fixtures|Where-Object {$p=$_;$now=Read $p;@('priorityClass','affinityMask','ioPriority','memoryPriority'|Where-Object {[string]$now.$_ -cne [string]$before[$p.Id].$_}).Count})
-   if($left.Count -ne 1 -or -not(Test-Path -LiteralPath $pointer) -or (ProcessButton 'Apply').Current.IsEnabled -or -not(@(Texts) -match [regex]::Escape($left[0].ProcessName+'.exe')).Count){throw ('Restore kept more than the one control in flight at the cut: '+(@($left|ForEach-Object {$_.ProcessName}) -join ', '))}
+   if($left.Count -ne 1 -or -not(Test-Path -LiteralPath $pointer) -or (ProcessButton 'Apply changes').Current.IsEnabled -or -not(@(Texts) -match [regex]::Escape($left[0].ProcessName+'.exe')).Count){throw ('Restore kept more than the one control in flight at the cut: '+(@($left|ForEach-Object {$_.ProcessName}) -join ', '))}
    Save 'unconfirmed' @{process=$left[0].ProcessName;state=(Read $left[0]);applyEnabled=$false;pointer=$true}
    Start-Sleep 3;Shot 'unconfirmed'
    Stop-OwnedProcess ($owned|Where-Object {$_.Identity.pid -eq $left[0].Id}|Select-Object -First 1);$null=$left[0].WaitForExit(15000)
-   Activate (WaitFor {$b=ProcessButton 'Restore';if($b.Current.IsEnabled){$b}} 45 'Restore offered after the app closed')
-   $null=WaitFor {-not(Test-Path -LiteralPath $pointer) -and (ProcessButton 'Apply').Current.IsEnabled} 90 'restored after the app closed'
+   Activate (WaitFor {$b=ProcessButton 'Undo';if($b.Current.IsEnabled){$b}} 45 'Restore offered after the app closed')
+   $null=WaitFor {-not(Test-Path -LiteralPath $pointer) -and (ProcessButton 'Apply changes').Current.IsEnabled} 90 'restored after the app closed'
   }
   $after=@{};foreach($p in $fixtures){if($p.HasExited){continue};$now=Read $p;$after[[string]$p.Id]=$now;foreach($field in 'priorityClass','affinityMask','ioPriority','memoryPriority'){if([string]$now.$field -cne [string]$before[$p.Id].$field){throw ('UI restore left '+$p.ProcessName+' '+$field+' at '+$now.$field)}}}
   Save 'restored' $after;Start-Sleep 3;Shot 'restored'

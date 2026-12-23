@@ -32,6 +32,10 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
                 (App.MainWindow as MainWindow)?.SelectNav("windows");
                 if (frame.Content is WindowsTweaksPage windows) await OpenReviewAsync(frame, windows, row);
                 break;
+            case UndoKind.OpenBios:
+                (App.MainWindow as MainWindow)?.SelectNav("tools");
+                frame.Navigate(typeof(FirmwarePage));
+                break;
             default:
                 await ViewModel.UndoAsync(row);
                 break;
@@ -55,12 +59,5 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
             if (windows.ProfileId == row.Target && windows.CanRestore) windows.ReviewRestoreCommand.Execute(null);
             return;
         }
-    }
-
-    private void OpenBiosBackups(object sender, RoutedEventArgs e)
-    {
-        var frame = Frame;
-        if (App.MainWindow is MainWindow window) window.SelectNav("tools");
-        frame.Navigate(typeof(FirmwarePage));
     }
 }

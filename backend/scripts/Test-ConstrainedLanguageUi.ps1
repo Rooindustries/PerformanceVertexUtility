@@ -620,7 +620,7 @@ try {
                 $panel=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Review changes'),(Has $A::ControlTypeProperty $CT::Button)))
                 while($panel -and -not $script:apply){
                     $panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($panel)
-                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply'),(Has $A::ControlTypeProperty $CT::Button)))})
+                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply changes'),(Has $A::ControlTypeProperty $CT::Button)))})
                     if($found.Count -eq 1){$script:apply=$found[0]}
                 }
                 $script:apply -and $script:apply.Current.IsEnabled
@@ -634,7 +634,7 @@ try {
             $waited=Wait-Result {
                 if((Test-Path -LiteralPath $lock) -or (-not $hadSettings -and (Test-Path -LiteralPath $settings))){$script:made=$true}
                 $script:texts=@(Get-Texts)
-                $script:texts -ccontains 'Couldn't confirm changes' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
+                $script:texts -ccontains 'Couldn''t confirm changes' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
             } {'Texts: '+($script:texts -join ' | ')}
             Close-App
             $after=& $files
@@ -663,10 +663,10 @@ try {
             Wait-Until {Invoke-ById 'ProcessesTab'} {'The Processes tab did not open.'}
             Wait-Until {Invoke-ById 'ProcessRefresh'} {'The process list did not load.'}
             Select-ComboChoice (Get-Window) 'ProcessPicker' ('*'+$name+'*')|Out-Null
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Controls for*'} {'Status: '+$script:status}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Settings for*'} {'Status: '+$script:status}
             Select-ComboChoice (Get-Window) 'cpuPriority' 'Below normal'|Out-Null
             Wait-Until {Invoke-ById 'ProcessPreview'} {'Status: '+(Get-Name 'ProcessStatus')}
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review the requested controls.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review these changes.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
             (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules')).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             Wait-Until {$box=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessRuleName'));if($box){$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Constrained rule')};[bool]$box} {'The rule name box is missing.'}
             $ready={$save=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSaveRule'));$save -and $save.Current.IsEnabled}
@@ -1132,7 +1132,7 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Changes undone*'}).Count
+                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
             } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             if($waited){
                 Close-App
@@ -1148,7 +1148,7 @@ try {
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and $script:shown -ccontains 'Changes undone: 1 item put back.'
+                $script:clicked -and $script:shown -ccontains 'Restore complete: 1 item put back.'
             } {'The refused restore did not finish in Full Language. Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             Close-App
             if([IO.File]::ReadAllText($target) -cne 'restored'){throw 'The removed file was not put back'}

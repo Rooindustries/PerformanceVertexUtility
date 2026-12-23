@@ -192,6 +192,22 @@ public sealed class FirmwareWorkflow
         catch { Directory.Delete(next, recursive: true); throw; }
     }
 
+    public static bool HasChanges(string root, Func<FirmwareIdentity> current)
+    {
+        if (!Directory.Exists(root)) return false;
+        var identity = new Lazy<FirmwareIdentity>(current);
+        var net = new Dictionary<string, (string Before, string? After)>();
+        var imports = Directory.GetDirectories(root).Select(directory => (Directory: directory, Session: OperationFiles.ReadIfPresent<FirmwareSession>(Path.Combine(directory, "session.json")),
+            Journal: OperationFiles.ReadIfPresent<FirmwareJournal>(Path.Combine(directory, "journal.json"))));
+        foreach (var import in imports.Where(import => import is { Session: not null, Journal: not null }).OrderBy(import => import.Session!.CreatedAt))
+        {
+            if (!import.Session!.Identity.SameFirmware(identity.Value)) continue;
+            foreach (var change in OperationFiles.Read<FirmwareReview>(Path.Combine(import.Directory, "review.json"), import.Journal!.ReviewHash).Changes)
+                net[change.Id] = (net.TryGetValue(change.Id, out var first) ? first.Before : change.Before, import.Journal.Status is "restartRequired" or "applied" ? change.After : null);
+        }
+        return net.Values.Any(change => change.Before != change.After);
+    }
+
     private FileStream Lock()
     {
         try { return OperationFiles.Lock(Path.Combine(_root, "operation")); }

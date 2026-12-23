@@ -26,7 +26,7 @@
                                 <Border Style="{StaticResource ListRowBorderStyle}">
                                     <views:RowPanel>
                                         <TextBlock Text="{x:Bind Name}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AutomationId="GameRowTitle" />
-                                        <TextBlock Text="{x:Bind Launcher}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameRowState" />
+                                        <TextBlock Text="{x:Bind Via}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameRowState" />
                                         <Button Content="Boost" HorizontalAlignment="Stretch" Loaded="Boost_Loaded" Click="Boost_Click" AutomationProperties.Name="{x:Bind BoostName}" AutomationProperties.AutomationId="GameSessionBoost" />
                                     </views:RowPanel>
                                 </Border>
@@ -64,66 +64,82 @@
                         </Grid>
                     </StackPanel>
                 </ContentControl>
-                <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel Spacing="4">
-                        <ComboBox Header="Preset" ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedPreset, Mode=TwoWay}" PlaceholderText="{x:Bind ViewModel.PresetPlaceholder, Mode=OneWay}" HorizontalAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionPreset" />
-                        <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.PresetHint, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionPresetHint" />
+                <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <ComboBox Header="Preset" ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.SelectedPreset, Mode=TwoWay}" PlaceholderText="{x:Bind ViewModel.PresetPlaceholder, Mode=OneWay}" HorizontalAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionPreset" />
+                    <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.PresetHint, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionPresetHint" />
+                </StackPanel>
+                <Expander Header="Fine-tune" IsExpanded="{x:Bind ViewModel.FineTuneOpen, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.ShowCores, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="GameSessionFineTune">
+                    <StackPanel Spacing="16">
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Settings}" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <views:AdaptivePanel MinColumnWidth="210" MaxColumns="3" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:GameSessionSetting">
+                                    <ComboBox Header="{x:Bind Label}" ItemsSource="{x:Bind Options}" SelectedItem="{x:Bind Selected, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.Name="{x:Bind Label}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="CPU cores" />
+                            <TextBlock Text="{x:Bind ViewModel.CoresSummary, Mode=OneWay}" Visibility="{x:Bind ViewModel.ShowCoresSummary, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" TextWrapping="Wrap" AutomationProperties.AutomationId="GameSessionCoresText" />
+                            <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.Cores.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
+                                <CheckBox Content="All cores" IsChecked="{x:Bind ViewModel.AllCores, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionAllCores" />
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.CoreChoices}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}" Visibility="{x:Bind ViewModel.CoreChoices.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GameCoreChoice">
+                                            <Button Content="{x:Bind Label}" Click="CoreChoice_Click" FontSize="12" Padding="10,3" AutomationProperties.Name="{x:Bind Label}" AutomationProperties.AutomationId="GameSessionCoreChoice" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.Cores}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <views:AdaptivePanel MinColumnWidth="104" MaxColumns="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GameCoreBox">
+                                            <CheckBox IsChecked="{x:Bind IsChecked, Mode=TwoWay}" IsEnabled="{x:Bind Enabled}" MinWidth="0" AutomationProperties.Name="{x:Bind Label}" AutomationProperties.AutomationId="{x:Bind AutomationId}">
+                                                <StackPanel>
+                                                    <TextBlock Text="{x:Bind Label}" />
+                                                    <TextBlock Text="{x:Bind Kind}" FontSize="11" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Kind, Converter={StaticResource StringToVisibility}}" />
+                                                </StackPanel>
+                                            </CheckBox>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <Button Content="Update CPU cores" Command="{x:Bind ViewModel.SwitchCoresCommand}" Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionSwitchCores" />
+                        </StackPanel>
                     </StackPanel>
-                    <ItemsControl ItemsSource="{x:Bind ViewModel.Settings}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <views:AdaptivePanel MinColumnWidth="210" MaxColumns="3" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
+                </Expander>
+                <TextBlock Text="{x:Bind ViewModel.CoreHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.CoreHint, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionCoreHint" />
+                <CheckBox IsChecked="{x:Bind ViewModel.KeepArmed, Mode=TwoWay}" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionKeep">
+                    <TextBlock Text="Turn on automatically when this launcher opens" TextWrapping="Wrap" />
+                </CheckBox>
+                <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.ShowReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.ReviewRows}" IsTabStop="False" AutomationProperties.Name="{x:Bind ViewModel.ReviewSummary, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionReview">
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:GameSessionSetting">
-                                <ComboBox Header="{x:Bind Label}" ItemsSource="{x:Bind Options}" SelectedItem="{x:Bind Selected, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.Name="{x:Bind Label}" />
+                            <DataTemplate x:DataType="vm:GameReviewRow">
+                                <Border Style="{StaticResource ListRowBorderStyle}">
+                                    <views:RowPanel WideAt="480">
+                                        <TextBlock Text="{x:Bind Label}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AutomationId="GameReviewLabel" />
+                                        <TextBlock Text="{x:Bind Value}" TextWrapping="Wrap" AutomationProperties.AutomationId="GameReviewValue" />
+                                    </views:RowPanel>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <TextBlock Text="{x:Bind ViewModel.ReviewNotes, Mode=OneWay}" Visibility="{x:Bind ViewModel.ReviewNotes, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" />
                 </StackPanel>
-                <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.ShowCores, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="CPU cores" />
-                    <TextBlock Text="{x:Bind ViewModel.CoresSummary, Mode=OneWay}" Visibility="{x:Bind ViewModel.ShowCoresSummary, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" TextWrapping="Wrap" AutomationProperties.AutomationId="GameSessionCoresText" />
-                    <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.Cores.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
-                        <CheckBox Content="All cores" IsChecked="{x:Bind ViewModel.AllCores, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionAllCores" />
-                        <ItemsControl ItemsSource="{x:Bind ViewModel.CoreChoices}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}" Visibility="{x:Bind ViewModel.CoreChoices.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:GameCoreChoice">
-                                    <Button Content="{x:Bind Label}" Click="CoreChoice_Click" FontSize="12" Padding="10,3" AutomationProperties.Name="{x:Bind Label}" AutomationProperties.AutomationId="GameSessionCoreChoice" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <ItemsControl ItemsSource="{x:Bind ViewModel.Cores}" IsEnabled="{x:Bind ViewModel.CanChooseCores, Mode=OneWay}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <views:AdaptivePanel MinColumnWidth="104" MaxColumns="8" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:GameCoreBox">
-                                    <CheckBox IsChecked="{x:Bind IsChecked, Mode=TwoWay}" IsEnabled="{x:Bind Enabled}" MinWidth="0" AutomationProperties.Name="{x:Bind Label}" AutomationProperties.AutomationId="{x:Bind AutomationId}">
-                                        <StackPanel>
-                                            <TextBlock Text="{x:Bind Label}" />
-                                            <TextBlock Text="{x:Bind Kind}" FontSize="11" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Kind, Converter={StaticResource StringToVisibility}}" />
-                                        </StackPanel>
-                                    </CheckBox>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="{x:Bind ViewModel.CoreHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.CoreHint, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionCoreHint" />
-                    </StackPanel>
-                    <Button Content="Update CPU cores" Command="{x:Bind ViewModel.SwitchCoresCommand}" Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanSwitch, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionSwitchCores" />
-                </StackPanel>
-                <CheckBox IsChecked="{x:Bind ViewModel.KeepArmed, Mode=TwoWay}" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionKeep">
-                    <TextBlock Text="Save for next time: turn these settings on automatically whenever this launcher opens, even after a restart." TextWrapping="Wrap" />
-                </CheckBox>
-                <TextBlock Text="{x:Bind ViewModel.ReviewSummary, Mode=OneWay}" Visibility="{x:Bind ViewModel.ShowReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" TextWrapping="Wrap" LineHeight="24" AutomationProperties.AutomationId="GameSessionReview" />
                 <Expander Header="Previous sessions" IsExpanded="{x:Bind ViewModel.HistoryOpen, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.ShowHistory, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="GameSessionPrevious">
                     <ComboBox ItemsSource="{x:Bind ViewModel.Sessions}" SelectedItem="{x:Bind ViewModel.SelectedSession, Mode=TwoWay}" PlaceholderText="Previous sessions" HorizontalAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanChooseSession, Mode=OneWay}" AutomationProperties.Name="Previous game sessions" AutomationProperties.AutomationId="GameSessionHistory" />
                 </Expander>
@@ -172,7 +188,7 @@
                     <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionPreview" />
                     <Button x:Name="StartButton" Content="Start boost" Command="{x:Bind ViewModel.StartCommand}" Visibility="{x:Bind ViewModel.ShowReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanStart, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionStart" />
                     <Button Content="Recover settings" Command="{x:Bind ViewModel.RecoverCommand}" Visibility="{x:Bind ViewModel.CanRecover, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanRecover, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionRecover" />
-                    <Button Content="Stop and restore" Command="{x:Bind ViewModel.StopCommand}" Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanStop, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionStop" />
+                    <Button x:Name="StopButton" Content="Stop and restore" Command="{x:Bind ViewModel.StopCommand}" Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanStop, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionStop" />
                 </StackPanel>
             </Grid>
         </Border>

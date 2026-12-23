@@ -868,7 +868,7 @@ static partial class GovernorChecks
         foreach (var governorRecovery in recovery)
         {
             count++;
-            build.Invoke(history, [gameRecovery, governorRecovery, games, windowValue, snapshot]);
+            build.Invoke(history, [gameRecovery, governorRecovery, games, windowValue, snapshot, (bool?)false]);
             var headline = history.RestoreHeadline;
             var rows = history.RestoreRows.ToArray();
             var governor = rows.SingleOrDefault(row => row.Label == "App rules")?.Value ?? "no row";

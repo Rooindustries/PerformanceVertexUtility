@@ -29,6 +29,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     public ObservableCollection<AuditRow> HistoryRows { get; } = new();
     public bool HasHistory => HistoryRows.Count > 0;
 
+    public static Func<bool> BiosChanged { get; set; } = () => FirmwareWorkflow.HasChanges(Path.Combine(FirmwareViewModel.Root, "sessions"), ScewinProvider.CurrentIdentity);
     private string? _refusal, _sessionRefusal, _governorRefusal, _windowsRefusal, _rulesRefusal;
 
     protected override async Task LoadCoreAsync()
@@ -39,6 +40,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var gamesRead = App.Operations.ReadGameSessionsAsync();
         var windowsRead = ReadWindowsAsync();
         var rulesRead = ReadRulesAsync();
+        var biosRead = ReadBiosAsync();
         var windows = await windowsRead;
         var rules = await rulesRead;
         var sessionResult = await sessionRead;
@@ -46,13 +48,14 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var session = sessionResult.Value;
         var governor = governorResult.Value;
         var games = await gamesRead;
+        var bios = await biosRead;
         _sessionRefusal = AppLog.Refusal(sessionResult.Error);
         _governorRefusal = AppLog.Refusal(governorResult.Error);
         _refusal = _windowsRefusal ?? _rulesRefusal ?? _sessionRefusal ?? _governorRefusal ?? games.Select(game => AppLog.Refusal(game.Worker.Error)).FirstOrDefault(text => text is not null);
 
         BuildRestore(
             session?.DryRun == false || session?.Status == "notFound" ? RecoveryAvailable(session.Status, session.Restorable) : null,
-            governor?.DryRun == false || governor?.Status == "notFound" ? RecoveryAvailable(governor.Status, governor.Restorable) : null, games, windows, rules);
+            governor?.DryRun == false || governor?.Status == "notFound" ? RecoveryAvailable(governor.Status, governor.Restorable) : null, games, windows, rules, bios);
         BuildHistory(session, governor, games, windows, rules);
         IsEmpty = false;
     }
@@ -62,12 +65,17 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         try { return await App.Operations.ReadWindowsRecoveryAsync(); } catch (Exception error) { _windowsRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
+    private static async Task<bool?> ReadBiosAsync()
+    {
+        try { return await Task.Run(BiosChanged); } catch (Exception error) { AppLog.Write("firmware", "Saved BIOS changes couldn't be read: " + error.Message); return null; }
+    }
+
     private async Task<GovernorSnapshot?> ReadRulesAsync()
     {
         try { return await App.Operations.ReadGovernorAsync(); } catch (Exception error) { _rulesRefusal = AppLog.Refusal(error.Message); return null; }
     }
 
-    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules)
+    private void BuildRestore(bool? gameRecovery, bool? governorRecovery, GameSessionEntry[] games, TweakRecovery? windows, GovernorSnapshot? rules, bool? bios)
     {
         RestoreRows.Clear();
         void Row(string label, string value, UndoKind kind = UndoKind.None, string? target = null, string state = "safe") => RestoreRows.Add(new UndoRow(label, value, state, kind, target));
@@ -91,7 +99,9 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             Row(ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings"),
                 windows!.Pending is null ? UndoKind.OpenWindowsProfile : UndoKind.None, profile.Id);
 
-        var unavailable = windows is null || gameRecovery is null || governorRecovery is null || rules is null || GovernorDisplay.State(rules) == "notResponding" || rules.Worker.HostRunning is null || rules.Summary.UnreadableRules is { Length: > 0 } || rules.Summary.RulesError is not null || rules.Summary.SecurityProblem is not (null or "missing")
+        if (bios != false) Row("BIOS", bios == true ? "BIOS settings changed" : CouldNotCheck, UndoKind.OpenBios, state: bios == true ? "safe" : "medium");
+
+        var unavailable = windows is null || bios is null || gameRecovery is null || governorRecovery is null || rules is null || GovernorDisplay.State(rules) == "notResponding" || rules.Worker.HostRunning is null || rules.Summary.UnreadableRules is { Length: > 0 } || rules.Summary.RulesError is not null || rules.Summary.SecurityProblem is not (null or "missing")
             || games.Any(game => game.Worker.HostRunning is null);
         RestoreHeadline = restart ? "A Windows feature change needs a restart. After restarting, select Review recovery in Windows." : windows?.Pending is not null ? "A Windows change didn't finish. Select Review recovery in Windows."
             : unavailable ? _refusal ?? "Couldn't check everything. Reopen Undo to try again."

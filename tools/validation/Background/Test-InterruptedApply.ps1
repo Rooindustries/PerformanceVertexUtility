@@ -174,7 +174,7 @@ try {
      if($point -in 'backup-before','backup-flushed'){
       $inspect=Service 'inspect' $settings ($name+'-relaunch');if($inspect.pending -or $inspect.recovery -or -not(Same $atCut $before[$fixtures[0].Id])){throw 'An apply killed before its backup left changes or blocked Apply'}
      }else{
-      $null=Offered $settings ($name+'-relaunch');$null=RestoreAll $fixtures $before $settings ($name+'-restore') @{} 'Changes undoned for 1 app(s).'
+      $null=Offered $settings ($name+'-relaunch');$null=RestoreAll $fixtures $before $settings ($name+'-restore') @{} 'Restore completed for 1 app(s).'
       if(-not$fixtures[0].HasExited -and [RooIndustriesBackgroundOracle]::Gpu($fixtures[0]) -ne $gpuBefore){throw ('Restore changed the original GPU priority at '+$point)}
      }
      $results[$name]='passed'
@@ -218,12 +218,12 @@ try {
    if([string]$cut.result.Error -notlike 'This took too long and was stopped.*'){throw ('The cut apply did not report the time limit: '+$cut.result.Error)}
    if(-not$cut.recovery -or -not$cut.pending -or -not$cut.result.RecoveryPath){throw 'The timed-out apply offered no Restore'}
    $inspect=Offered $settings 'timeout-relaunch';if($inspect.recovery.Path -ne $cut.recovery.Path){throw 'Relaunch offered a different Restore'}
-   $results.timeout=RestoreAll $fixtures $before $settings 'timeout-restore' @{} ('Changes undoned for '+$fixtures.Count+' app(s).')
+   $results.timeout=RestoreAll $fixtures $before $settings 'timeout-restore' @{} ('Restore completed for '+$fixtures.Count+' app(s).')
   } finally {StopFixtures $fixtures}
  }
  if($Cases -contains 'killed'){
   $fixtures=Fixtures 'killed';Profile $fixtures;$before=Before $fixtures;$settings=Settings 'killed'
-  try {KillApply $settings $fixtures 'killed';Save 'killed-state' (State $settings);$null=Offered $settings 'killed-relaunch';$results.killed=RestoreAll $fixtures $before $settings 'killed-restore' @{} ('Changes undoned for '+$fixtures.Count+' app(s).')}
+  try {KillApply $settings $fixtures 'killed';Save 'killed-state' (State $settings);$null=Offered $settings 'killed-relaunch';$results.killed=RestoreAll $fixtures $before $settings 'killed-restore' @{} ('Restore completed for '+$fixtures.Count+' app(s).')}
   finally {StopFixtures $fixtures}
  }
  if($Cases -contains 'closed'){
@@ -268,7 +268,7 @@ try {
    $target=@($fixtures|Where-Object {$_.Refresh();[string]$_.PriorityClass -eq 'Normal'})[0];$target.PriorityClass='Idle';Save 'unwritten-other-program' (Read $target)
    [IO.File]::WriteAllText($commonPath,$commonText,$utf8)
    $inspect=Offered $settings 'unwritten-relaunch';Save 'unwritten-backup' (Get-Content -Raw -LiteralPath $inspect.recovery.Path|ConvertFrom-Json)
-   $said='Changes undoned for 2 app(s). Left as another program set it: '
+   $said='Restore completed for 2 app(s). Left as another program set it: '
    $said+=$target.ProcessName+'.exe CPU priority (Idle).'
    $results.unwritten=RestoreAll $fixtures $before $settings 'unwritten-restore' @{$target.Id='Idle'} $said
    $named=@($script:firstRestore.result.leftAsSetItems|Where-Object {$_.processId -eq $target.Id -and $_.control -eq 'priorityClass'})
@@ -284,7 +284,7 @@ try {
    $saved=@($backup.snapshots|Where-Object {@($_.controlChanges|Where-Object {$_.control -eq 'priorityClass' -and $_.outcome -ceq 'applied'}).Count}|ForEach-Object {$_.processId})
    $target=@($fixtures|Where-Object {$saved -contains $_.Id})[0];if(-not$target){throw 'No priority was saved as applied before the cut'}
    $target.PriorityClass='Idle';Save 'other-program-target' (Read $target)
-   $said='Changes undoned for '+$fixtures.Count+' app(s). Left as another program set it: '
+   $said='Restore completed for '+$fixtures.Count+' app(s). Left as another program set it: '
    $said+=$target.ProcessName+'.exe CPU priority (Idle).'
    $results['other-program']=RestoreAll $fixtures $before $settings 'other-program-restore' @{$target.Id='Idle'} $said
    if(@($script:firstRestore.result.leftAsSetItems|Where-Object {$_.processId -eq $target.Id -and $_.control -eq 'priorityClass' -and [string]$_.currentValue -eq 'Idle'}).Count -ne 1){throw 'Restore did not name the priority another program set'}

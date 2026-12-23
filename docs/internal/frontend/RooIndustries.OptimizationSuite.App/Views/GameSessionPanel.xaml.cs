@@ -39,6 +39,7 @@ public sealed partial class GameSessionPanel : UserControl
         Unloaded += (_, _) => { _poll.Stop(); _watch.Stop(); App.Operations.GameSessionsChanged -= SessionsChanged; };
         Loaded += async (_, _) =>
         {
+            ViewModel.ShowAdvanced = !App.Theme.SimpleMode;
             _watch.Start();
             App.Operations.GameSessionsChanged += SessionsChanged;
             if (!_initialized) { _initialized = true; _watch.MarkSeen(); await ViewModel.InitializeAsync(); }
@@ -57,7 +58,7 @@ public sealed partial class GameSessionPanel : UserControl
         if (!IsLoaded || !_moved || ViewModel.Busy) return;
         _moved = false;
         Scroller.ChangeView(null, 0, null, disableAnimation: true);
-        (ViewModel.ShowGame ? LauncherPicker : ViewModel.ShowReview ? StartButton : FocusManager.FindFirstFocusableElement(Scroller) as Control)?.Focus(FocusState.Programmatic);
+        (ViewModel.ShowGame ? LauncherPicker : ViewModel.ShowReview ? StartButton : ViewModel.CanStop ? StopButton : FocusManager.FindFirstFocusableElement(Scroller) as Control)?.Focus(FocusState.Programmatic);
     });
 
     private static void SetAccent(Button button, bool accent)

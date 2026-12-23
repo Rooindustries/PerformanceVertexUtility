@@ -8,11 +8,9 @@ namespace RooIndustries.OptimizationSuite.Views;
 
 public sealed class RowPanel : Panel
 {
-    private const double Gap = 16;
+    private const double Gap = 16, StateWidth = 300, ActionWidth = 148;
     private static readonly UISettings Text = new();
 
-    public double StateWidth { get; set; } = 260;
-    public double ActionWidth { get; set; } = 148;
     public double WideAt { get; set; } = 680;
 
     protected override Size MeasureOverride(Size availableSize) => Layout(availableSize.Width, null);

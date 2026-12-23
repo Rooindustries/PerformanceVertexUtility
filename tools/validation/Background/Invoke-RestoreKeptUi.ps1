@@ -123,7 +123,7 @@ try{
  for($i=0;$i -lt 12;$i++){Frame;Start-Sleep -Milliseconds 60}
  $clicked=$clock.ElapsedMilliseconds;Activate $restore
  $deadline=[DateTime]::UtcNow.AddSeconds(60);$done=$null
- while([DateTime]::UtcNow -lt $deadline){Frame;$card=Card;if($card -contains 'Game priority undone' -or $card -contains 'Undo needs attention' -or $card -contains 'Couldn't confirm undo'){$done=$clock.ElapsedMilliseconds;break}}
+ while([DateTime]::UtcNow -lt $deadline){Frame;$card=Card;if($card -contains 'Game priority undone' -or $card -contains 'Undo needs attention' -or $card -contains "Couldn't confirm undo"){$done=$clock.ElapsedMilliseconds;break}}
  if(-not$done){throw 'The game restore result did not appear.'}
  $settle=[DateTime]::UtcNow.AddSeconds(3);while([DateTime]::UtcNow -lt $settle){Frame}
  $result=Card;Save 'card-result.json' $result;Shot 'result'
@@ -134,7 +134,7 @@ try{
  if($Scenario -eq 'saved-change'){
   if($after.priorityClass -ne 'High'){throw ('Restore overwrote the priority the saved one-time change holds: '+$after.priorityClass)}
   if($result -notcontains 'Undo needs attention' -or $detail -notmatch ([regex]::Escape($process.ProcessName)+'(\.exe)? \(CPU priority\): Another saved change still uses this control\. Undo that change first, then try again\.')){throw 'The restore result does not name the setting another saved change holds.'}
-  if($detail -match 'Undo that change first|Run Undo again|Undo couldn'){throw ('The Game priority card uses Undo wording on a page whose button says Restore: '+$detail)}
+  if($detail -match 'Restore that change first|Run Undo again|Restore couldn'){throw ('The Game priority card uses Restore wording on a page whose button says Undo: '+$detail)}
  }else{
   if($after.priorityClass -ne 'BelowNormal'){throw ('Restore overwrote the priority another program set: '+$after.priorityClass)}
   if($result -notcontains 'Game priority undone' -or $detail -notmatch ([regex]::Escape($process.ProcessName)+'(\.exe)? CPU priority \(BelowNormal\)') -or $detail -notmatch 'Left as another program set it'){throw 'The restore result does not name the priority it left.'}

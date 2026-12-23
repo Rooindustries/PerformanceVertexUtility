@@ -137,9 +137,10 @@ try {
     if ($Scenario -ne 'processes') {
         InvokeId 'GamesTab'; InvokeId 'GameSessionNew'
         Start-Sleep -Seconds 2
-        if ((ById 'GameSessionDetail').Current.Name -like 'Stop or recover the existing session*') { throw 'BUSY: another game session is still open on this PC; retry after it stops.' }
+        if ((ById 'GameSessionDetail').Current.Name -like 'Select Stop and restore on the active session*') { throw 'BUSY: another game session is still open on this PC; retry after it stops.' }
         SetValue 'GameSessionExecutable' $gamePath
         ChooseId 'GameSessionLauncher' 'PollingFixtureLauncher'
+        InvokeId 'GameSessionNext'
         InvokeId 'GameSessionPreview'
         WaitFor { (ById 'GameSessionStart').Current.IsEnabled } 60 'session review' | Out-Null
         InvokeId 'GameSessionStart'
@@ -195,7 +196,7 @@ try {
         $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } else { 'Needs recovery*' }
         $returned = Focus $appWindow 'app'
         $shown = $null
-        try { $shown = WaitFor { $text = (ById 'GameSessionStatus').Current.Name; if ($text -like $expected) { $text } } 3 'ended session shown after return' } catch {}
+        try { $shown = WaitFor { $text = [string](ById 'GameSessionStatus').Current.Name; if ($text -like $expected) { $text } elseif ($ended.status -eq 'stopped' -and -not $text -and (ById 'GameSessionNew') -and -not (ById 'GameSessionStop')) { 'Games list with nothing left to restore' } } 3 'ended session shown after return' } catch {}
         Shot 'games-ended-after-return'
         Case 'games-session-ended-while-inactive' $from $returned 0 0 @{ sessionStatus = $ended.status; statusBeforeReturn = $beforeReturn; statusAfterReturn = $shown; expectedAfterReturn = $expected; passed = [bool]$shown }
     }

@@ -168,18 +168,21 @@ Value =0A
             File.AppendAllText(changesPath, "\nmodified");
             Reject(() => flow.Apply(ready.Directory, ready.Hash), "An altered import script cannot bypass the review");
             File.WriteAllBytes(changesPath, intended);
+            check(!FirmwareWorkflow.HasChanges(root, () => provider.Identity), "Loading and reviewing settings leaves nothing to undo");
             check(flow.Apply(ready.Directory, ready.Hash).Status == "restartRequired" && provider.Mode == "01" && provider.Delay == "7" && provider.Cache == "0A", "Reviewed choice and numeric changes reach the provider while an unselected setting stays unchanged");
             calls = provider.ImportCalls;
             check(flow.Apply(ready.Directory, ready.Hash).Status == "restartRequired" && provider.ImportCalls == calls, "Duplicate apply returns the recorded result without importing twice");
             check(flow.Verify(ready.Directory).Status == "restartRequired", "Matching values before a restart are not described as verified after restart");
             provider.Identity = before with { Boot = "boot-2" };
             check(flow.Verify(ready.Directory).Status == "applied", "Verification requires a changed boot identity and matching values");
+            check(FirmwareWorkflow.HasChanges(root, () => provider.Identity) && !FirmwareWorkflow.HasChanges(root, () => before with { Bios = "F9" }), "An imported change can be undone until the BIOS itself changes");
             provider.Mode = "02";
             Reject(() => flow.ReviewUndo(ready.Directory), "Undo does not overwrite a setting changed again by someone else");
             provider.Mode = "01";
             var inverse = flow.ReviewUndo(ready.Directory);
             var inverseHash = OperationFiles.HashFile(Path.Combine(inverse, "review.json"));
             check(flow.Apply(inverse, inverseHash).Status == "restartRequired" && provider.Mode == "00" && provider.Delay == "5", "Undo creates a fresh review and restores only settings still owned by the earlier change");
+            check(!FirmwareWorkflow.HasChanges(root, () => provider.Identity), "Undoing a BIOS change leaves nothing to undo");
             check(File.ReadAllText(originalPath) == ExportText, "Apply, verification and undo retain the original export unchanged");
 
             foreach (var failure in new[] { "nonzero", "partial", "exception", "export", "reportedError" })
@@ -189,6 +192,7 @@ Value =0A
                 provider.FailExportAfterImport = failure == "export";
                 var result = flow.Apply(attempt.Directory, attempt.Hash);
                 check(result.Status == "needsAttention", "A " + failure + " import outcome never reports success");
+                check(FirmwareWorkflow.HasChanges(root, () => provider.Identity), "A " + failure + " import outcome still counts as a change to undo");
                 var count = provider.ImportCalls;
                 check(flow.Apply(attempt.Directory, attempt.Hash).Status == "needsAttention" && provider.ImportCalls == count, "Retry after " + failure + " does not repeat an uncertain write");
                 provider.FailExport = false; provider.FailExportAfterImport = false;

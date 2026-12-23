@@ -109,15 +109,15 @@ static class GameSessionPresetChecks
             {
                 model.SelectedPreset = preset;
                 check(model.Settings.All(setting => preset.Settings.TryGetValue(setting.Name, out var value) ? setting.Selected.Value?.GetRawText() == value.GetRawText() : setting.Selected.Value is null)
-                    && model.SelectedPreset == preset && model.PresetHint == preset.Description && model.AffinityMask == cores && model.AllCores,
-                    "Picking " + preset.Name + " fills in exactly its settings, resets the rest to Keep current, preserves cores and shows its description");
+                    && model.SelectedPreset == preset && model.PresetHint.Length == 0 && !model.FineTuneOpen && model.AffinityMask == cores && model.AllCores,
+                    "Picking " + preset.Name + " fills in exactly its settings, resets the rest to Keep current, preserves cores, repeats nothing under the picker and leaves Fine-tune closed");
             }
             var picked = model.Presets[0];
             model.SelectedPreset = picked;
             var edited = model.Settings.First(setting => !picked.Settings.ContainsKey(setting.Name));
             edited.Selected = edited.Options[^1];
-            check(model.SelectedPreset is null && model.PresetPlaceholder == LaunchPresetCatalog.Custom && model.PresetHint == "Your own mix. Picking a preset changes the priorities but keeps your cores.",
-                "Changing a setting after picking " + picked.Name + " shows Custom");
+            check(model.SelectedPreset is null && model.PresetPlaceholder == LaunchPresetCatalog.Custom && model.PresetHint.Length == 0 && model.FineTuneOpen,
+                "Changing a setting after picking " + picked.Name + " shows Custom and opens Fine-tune");
             edited.Selected = edited.Options[0];
             check(model.SelectedPreset is null && model.PresetPlaceholder == LaunchPresetCatalog.Custom, "Putting a setting back keeps Custom until a preset is picked again");
             model.GamePath = Path.Combine(fixtures, "game.exe"); model.KeepArmed = true;
@@ -142,7 +142,7 @@ static class GameSessionPresetChecks
             model.SelectedPreset = picked;
             await model.PreviewCommand.ExecuteAsync(null);
             Core(model, 1).IsChecked = false;
-            check(!model.CanStart && model.ReviewSummary.Length == 0 && model.SelectedPreset == picked && model.PresetHint == picked.Description && !model.AllCores && model.AffinityMask == "0x3FE",
+            check(!model.CanStart && model.ReviewSummary.Length == 0 && model.SelectedPreset == picked && model.PresetHint.Length == 0 && !model.AllCores && model.AffinityMask == "0x3FE",
                 "Unchecking a core after review clears Start, unchecks All cores and keeps " + picked.Name);
             await model.PreviewCommand.ExecuteAsync(null);
             check(model.CanStart && Lines(model)[1] == "Preset: " + picked.Name && Lines(model).Contains("Cores: 2–10"), "Reviewing cores picked after " + picked.Name + " still names the preset and lists the cores by number");
@@ -152,7 +152,7 @@ static class GameSessionPresetChecks
             var first = model.SelectedLauncher;
             App.Operations.ProcessReads = _ => Snapshot("0x3F");
             model.SelectedLauncher = new GameLauncherChoice(4200, "other.exe", "other");
-            check(model.SelectedPreset == picked && model.PresetHint == picked.Description && model.AffinityMask == "0x3F" && model.AllCores && Boxes(model, box => box.Enabled) == "1,2,3,4,5,6",
+            check(model.SelectedPreset == picked && model.PresetHint.Length == 0 && model.AffinityMask == "0x3F" && model.AllCores && Boxes(model, box => box.Enabled) == "1,2,3,4,5,6",
                 "Switching launchers after picking " + picked.Name + " loads the new launcher's cores and keeps the preset");
             App.Operations.ProcessReads = null;
             model.SelectedLauncher = first;
@@ -179,7 +179,7 @@ static class GameSessionPresetChecks
             model.SelectedPreset = picked;
             await model.PreviewCommand.ExecuteAsync(null);
             lines = Lines(model);
-            check(model.CanStart && lines[0] == "game.exe via launcher.exe" && lines[1] == "Preset: " + picked.Name && sent is not null && Written(sent) == Written(picked.Controls())
+            check(model.CanStart && lines[0] == "Game: " + Friendly("game") && lines[1] == "Preset: " + picked.Name && model.ReviewRows[^1] == new GameReviewRow("Launcher", Friendly("launcher.exe")) && model.ReviewRows.All(row => row.Value.Length > 0) && !model.ReviewNotes.Contains("Preset", StringComparison.Ordinal) && sent is not null && Written(sent) == Written(picked.Controls())
                 && sent["affinity"].Deserialize<AffinityState>(OperationFiles.Json) == new AffinityState(0, "0xFF"),
                 "Review sends exactly " + picked.Name + "'s settings with the chosen cores and the summary names the preset");
             check(lines.Contains("Cores: 1–8") && !model.ReviewSummary.Contains("0x", StringComparison.OrdinalIgnoreCase) && lines[^2] == "Other apps this launcher opens get the same cores." && lines[^1] == SavedLine,
@@ -216,7 +216,7 @@ static class GameSessionPresetChecks
             await manual.InitializeAsync();
             manual.SelectedLauncher = manual.Launchers.Single();
             Pick(manual, 1, 2, 3, 4, 7, 9, 10);
-            check(manual.PresetPlaceholder == "Choose a preset" && manual.PresetHint == "Pick one to fill in the settings below. You can still change them.",
+            check(manual.PresetPlaceholder == "Choose a preset" && manual.PresetHint.Length == 0,
                 "Custom cores alone leave the picker on Choose a preset, since presets don't set cores");
             var notified = new List<string?>();
             manual.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
@@ -228,7 +228,7 @@ static class GameSessionPresetChecks
             Setting(manual, "memoryPriority").Selected = Option(Setting(manual, "memoryPriority"), "Below normal");
             manual.GamePath = Path.Combine(fixtures, "game.exe");
             await manual.PreviewCommand.ExecuteAsync(null);
-            check(manual.ReviewSummary == string.Join("\n", "game.exe via launcher.exe", "Disk priority: Low", "Memory priority: Below normal", "Cores: 1–4, 7, 9–10",
+            check(manual.ReviewSummary == string.Join("\n", "Game: " + Friendly("game"), "Disk priority: Low", "Memory priority: Below normal", "Cores: 1–4, 7, 9–10", "Launcher: " + Friendly("launcher.exe"),
                     "Other apps this launcher opens get the same cores, disk priority and memory priority."),
                 "A custom review lists each setting, the cores by number, and everything other apps this launcher opens also get");
             manual.AllCores = true;
@@ -329,6 +329,37 @@ static class GameSessionPresetChecks
             }
             finally { App.Operations.GameStop = null; App.Operations.RemovedSessions.Clear(); }
 
+            var ended = Session();
+            ended.Status = "stopped"; ended.RegistryStatus = "restored"; ended.JobStatus = "cleared";
+            var restored = new GameSessionEntry(@"C:\Fixture\game-session-done", new ProtectedSessionStatus(ended, false, null));
+            App.Operations.GameSessions = [restored];
+            App.Live.Inventory = new ProcessInventory { Processes = [] };
+            var listed = new GameSessionViewModel();
+            await listed.InitializeAsync();
+            await listed.ObserveAsync();
+            check(listed.ShowList && !listed.HasMessage && !listed.ShowHistory && listed.Games.Single() is { } offered && offered.Via == "via " + Friendly("launcher.exe"),
+                "A finished session shows its game to boost again with no status line and no list of previous sessions");
+            await listed.BoostAsync(listed.Games.Single());
+            check(listed.ShowGame && listed.Status == Friendly("launcher.exe") + " isn't open" && listed.Detail == "Open it, then select Refresh." && !listed.CanStart,
+                "Boost with the launcher closed asks for it to be opened and changes nothing");
+            listed.BackCommand.Execute(null);
+            check(listed.ShowList && !listed.HasMessage, "Back returns to the list with no leftover message");
+            App.Live.Inventory = inventory;
+            await listed.BoostAsync(listed.Games.Single());
+            check(listed.ShowReview && listed.CanStart && App.Operations.StartedSessions.Count == started + 1, "Boost with the launcher open goes to the review and starts nothing");
+            listed.BackCommand.Execute(null);
+            check(listed.ShowSettings && !listed.CanStart, "Back from the review returns to the settings and needs a new review");
+            listed.ShowAdvanced = true;
+            check(listed.FineTuneOpen, "Advanced options open Fine-tune");
+            foreach (var attention in new[] { new ProtectedSessionStatus(null, false, null), new ProtectedSessionStatus(null, null, "unreadable") })
+            {
+                App.Operations.GameSessions = [restored, new GameSessionEntry(@"C:\Fixture\game-session-odd", attention)];
+                var odd = new GameSessionViewModel();
+                await odd.InitializeAsync();
+                if (odd.Active) odd.SelectedSession = odd.Sessions[0];
+                check(odd.ShowList && odd.ShowHistory, "A session no game row offers stays reachable under Previous sessions");
+            }
+
             GameSessionViewModel.PresetsPath = Path.Combine(fixtures, "missing-launch-presets.json");
             App.Operations.GameSessions = [];
             var missing = new GameSessionViewModel();
@@ -349,7 +380,7 @@ static class GameSessionPresetChecks
                 "A bad catalog after a good load removes stale preset choices and says what failed");
             File.Copy(Path.Combine(fixtures, "launch-presets.json"), catalog, true);
             await retry.InitializeAsync();
-            check(retry.Presets.Length == shipped.Length && !retry.PresetHint.StartsWith("Launch presets couldn't", StringComparison.Ordinal),
+            check(retry.Presets.Length == shipped.Length && retry.PresetHint.Length == 0,
                 "Restoring the catalog lets the Games tab load presets again");
         }
         finally

@@ -19,14 +19,7 @@
                       VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Padding="32,24">
             <StackPanel Spacing="16">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="Undo" Style="{StaticResource PageTitleTextBlockStyle}" />
-                    <Button Grid.Column="1" Content="Open BIOS" Click="OpenBiosBackups" VerticalAlignment="Center" AutomationProperties.AutomationId="OpenBiosBackups" />
-                </Grid>
+                <TextBlock Text="Undo" Style="{StaticResource PageTitleTextBlockStyle}" />
                 <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.UndoStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                     <TextBlock Text="{x:Bind ViewModel.UndoStatus, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="UndoStatus" />
                     <TextBlock Text="{x:Bind ViewModel.UndoDetail, Mode=OneWay}" Visibility="{x:Bind ViewModel.UndoDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="UndoDetail" />
@@ -36,7 +29,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:UndoRow">
                             <Border Style="{StaticResource ListRowBorderStyle}">
-                                <views:RowPanel StateWidth="300" MinHeight="36">
+                                <views:RowPanel MinHeight="36">
                                     <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="UndoRowTitle" />
                                     <TextBlock Text="{x:Bind Value}" FontSize="13" TextWrapping="Wrap" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" AutomationProperties.AutomationId="UndoRowState" />
                                     <Button Content="{x:Bind Action}" HorizontalAlignment="Stretch" Click="Undo_Click" Visibility="{x:Bind HasAction, Converter={StaticResource BoolToVisibility}}" AutomationProperties.Name="{x:Bind ActionName}" AutomationProperties.AutomationId="UndoRow" />
@@ -50,7 +43,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:AuditRow">
                                 <Border Style="{StaticResource ListRowBorderStyle}">
-                                    <views:RowPanel StateWidth="200" ActionWidth="140">
+                                    <views:RowPanel>
                                         <StackPanel Spacing="2">
                                             <TextBlock TextWrapping="Wrap"><Run Text="{x:Bind Target}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{x:Bind Action}" /></TextBlock>
                                             <TextBlock Text="{x:Bind Change}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
