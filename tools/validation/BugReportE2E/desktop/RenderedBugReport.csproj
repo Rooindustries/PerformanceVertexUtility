@@ -12,7 +12,6 @@
 <ProjectReference Include="../../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
 <Compile Include="../shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
 <Compile Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/BugReportPage.xaml.cs" Link="Views/BugReportPage.xaml.cs" />
-<Compile Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/ResponsiveContentSizer.cs" Link="Views/ResponsiveContentSizer.cs" />
 <Compile Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/BugReportViewModel.cs" Link="ViewModels/BugReportViewModel.cs" />
 <Compile Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugReportService.cs" Link="Services/BugReportService.cs" />
 <Compile Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Services/BugRedactor.cs" Link="Services/BugRedactor.cs" />

@@ -37,7 +37,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
         ProtectedCount = processes.Count(p => p.Protected || p.Protection == "protected");
         LoadSummary = background.Count == 0
             ? "No background apps running."
-            : background.Count + " background apps running.";
+            : "";
 
         BackgroundRows.SyncWith(background.OrderByDescending(p => p.WorkingSetBytes).Take(8).Select(p => new BackgroundRow(
             string.IsNullOrWhiteSpace(p.DisplayName) ? Naming.FriendlyName(p.Name) : p.DisplayName!,

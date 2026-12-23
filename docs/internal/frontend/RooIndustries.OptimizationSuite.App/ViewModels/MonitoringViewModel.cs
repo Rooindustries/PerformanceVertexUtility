@@ -15,9 +15,8 @@ namespace RooIndustries.OptimizationSuite.ViewModels;
 
 public partial class MonitoringViewModel : PageViewModelBase
 {
-    [ObservableProperty] private string _subtitle = "Timer settings, shader cache review, and performance readings.";
     [ObservableProperty] private string _stutterActionTitle = "Timer and shader cache";
-    [ObservableProperty] private string _stutterActionDetail = "Review the settings before running a temporary timer change or checking the shader cache.";
+    [ObservableProperty] private string _stutterActionDetail = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRunStutterAction))]
     [NotifyPropertyChangedFor(nameof(CanRunTimerSession))]
@@ -129,7 +128,7 @@ public partial class MonitoringViewModel : PageViewModelBase
         StutterActionTitle = "Running timer test";
         StutterActionDetail = LatencySessionApproved
             ? "Testing a faster Windows timer. It returns to normal when the test ends."
-            : "Check "Allow temporary timer test" first.";
+            : "Check \"Allow temporary timer test\" first.";
         try
         {
             var response = await App.Live.CheckTimerResolutionResultAsync(LatencySessionApproved);
@@ -160,7 +159,7 @@ public partial class MonitoringViewModel : PageViewModelBase
         StutterActionTitle = "Reviewing shader cache";
         StutterActionDetail = ShaderCacheApproved
             ? "Checking shader cache folders and backup space."
-            : "Check "Allow shader cache review" first.";
+            : "Check \"Allow shader cache review\" first.";
         try
         {
             var response = await App.Live.CheckShaderCacheCleanupResultAsync(ShaderCacheApproved);
@@ -301,7 +300,7 @@ public partial class MonitoringViewModel : PageViewModelBase
 
                 if (blocking > 0)
                 {
-                    return "Waiting: check "Allow temporary timer test" first. Nothing changed.";
+                    return "Waiting: check \"Allow temporary timer test\" first. Nothing changed.";
                 }
             }
 
@@ -314,7 +313,7 @@ public partial class MonitoringViewModel : PageViewModelBase
 
                 if (blocking > 0)
                 {
-                    return "Waiting: check "Allow shader cache review" first. Nothing changed.";
+                    return "Waiting: check \"Allow shader cache review\" first. Nothing changed.";
                 }
             }
 

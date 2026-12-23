@@ -52,7 +52,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
     private bool _nvidiaActionShown;
     private long _nvidiaActionGeneration = -1;
     [ObservableProperty] private string _nvidiaActionTitle = "NVIDIA profile";
-    [ObservableProperty] private string _nvidiaActionDetail = "Check NVIDIA Profile Inspector, review the profile, and confirm the requirements below.";
+    [ObservableProperty] private string _nvidiaActionDetail = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCheckNvidiaAction))]
     [NotifyPropertyChangedFor(nameof(CanApproveNvidiaProfile))]
