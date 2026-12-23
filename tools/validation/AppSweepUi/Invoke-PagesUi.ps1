@@ -106,6 +106,7 @@ function Test-Pages([int]$Width){
     Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
     $search=Get-Box (Find 'AppsCleanupSearchBox');$left+=$search.Left;$right+=$search.Right
     Test-Columns "Leftovers at $Width" (Find 'AppsCleanupInstalledAppsList')
+    Assert-True "Leftovers at $Width shows at least four apps" ((Find 'AppsCleanupInstalledAppsList').Current.BoundingRectangle.Height/$script:scale -ge 200)
     Select-Element (Find 'RemovalTab')
     Open-Page 'Startup & services';$left+=(Get-Box (Wait-For {Find-Name 'Running background apps'} 'the background apps' 120)).Left
     $rows=Wait-For {$found=Find 'StartupApps';if($found -and @(Find-Kind $found $CT::ListItem).Count -gt 1){$found}} 'the background app rows'

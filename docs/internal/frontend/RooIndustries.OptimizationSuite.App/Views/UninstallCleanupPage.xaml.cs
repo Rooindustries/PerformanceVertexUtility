@@ -1,3 +1,4 @@
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RooIndustries.OptimizationSuite.Models;
@@ -63,6 +64,7 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
     private void MasterDetail_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         var compact = e.NewSize.Width > 0 && e.NewSize.Width < CompactThreshold;
+        ListPane.MaxHeight = compact ? Math.Max(220, e.NewSize.Height / 2) : double.PositiveInfinity;
         if (_layoutApplied && compact == _compact)
         {
             return;
@@ -79,7 +81,6 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
             DetailRow.Height = new GridLength(1, GridUnitType.Star);
             Grid.SetRow(DetailPane, 2);
             Grid.SetColumn(DetailPane, 0);
-            ListPane.MaxHeight = 220;
         }
         else
         {
@@ -89,7 +90,6 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
             DetailRow.Height = new GridLength(0);
             Grid.SetRow(DetailPane, 1);
             Grid.SetColumn(DetailPane, 1);
-            ListPane.MaxHeight = double.PositiveInfinity;
         }
     }
 }
