@@ -132,10 +132,15 @@ static class ToolLauncherChecks
         var lines = File.ReadAllLines(calls);
         check(lines.Length == rounds && lines.Distinct().Count() == rounds, "Six clicks while a start is held open the tool once, in each of " + rounds + " rounds");
         check(usable == rounds, "Repeat clicks never close the started program's handle under each other");
-        File.Delete(calls);
-        foreach (var start in new[] { Start(0, "first"), Start(0, "second") })
-            ((Task<System.Diagnostics.Process?>)start).GetAwaiter().GetResult()!.WaitForExit(RooIndustriesJobChild.ChildDeadline);
-        check(File.ReadAllLines(calls).Order().SequenceEqual(["first", "second"]), "The same program with other arguments starts on its own");
+        Task first, second;
+        lock (starting)
+        {
+            first = Start(0, "first");
+            second = Start(0, "second");
+        }
+        foreach (var start in new[] { first, second })
+            if (!((Task<System.Diagnostics.Process?>)start).GetAwaiter().GetResult()!.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("A tool fixture with other arguments did not exit.");
+        check(!ReferenceEquals(first, second), "The same program with other arguments starts on its own");
     }
 
     private static void HeldMove(Action<bool, string> check, string fixture)

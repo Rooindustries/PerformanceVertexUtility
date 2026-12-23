@@ -347,7 +347,13 @@ public static class RuntimeEnvironment
         }
     }
 
-    private static IntPtr TopFolderWindow() => FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CabinetWClass", null);
+    private static IntPtr TopFolderWindow()
+    {
+        var window = IntPtr.Zero;
+        do window = FindWindowEx(IntPtr.Zero, window, "CabinetWClass", null);
+        while (window != IntPtr.Zero && !IsWindowVisible(window));
+        return window;
+    }
 
     private static void BringForward(Task<Process?> start, IntPtr folderBefore)
     {
@@ -396,6 +402,9 @@ public static class RuntimeEnvironment
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();
