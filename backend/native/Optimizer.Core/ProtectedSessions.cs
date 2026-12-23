@@ -465,7 +465,7 @@ public sealed class ProtectedSessions
         void Observe(int processId)
         {
             using var target = new ProcessTarget(processId);
-            var identity = ReadIdentity(target);
+            var identity = target.Identity();
             if (!string.Equals(identity.ExecutablePath, state.Preview.GamePath, StringComparison.OrdinalIgnoreCase) || !job.Contains(processId)) return;
             var game = state.Games.SingleOrDefault(item => item.Identity == identity);
             if (game is null)
@@ -563,7 +563,7 @@ public sealed class ProtectedSessions
         var tuned = state.Games.Where(game => game.Identity != identity && Created(game.Identity) < created)
             .Select(game => (Game: game, Original: SessionOriginal(game, desired))).Where(item => item.Original is not null).ToArray();
         if (tuned.Length == 0) return null;
-        var parent = tuned.FirstOrDefault(item => item.Game.Identity.ProcessId == parentId && !Replaced(item.Game.Identity));
+        var parent = tuned.FirstOrDefault(item => item.Game.Identity.ProcessId == parentId && !Replaced(item.Game.Identity, created));
         if (parent.Original is not null) return parent.Original;
         return LauncherMayHave(state.Preview.Launcher, desired) ? null : tuned.MaxBy(item => Created(item.Game.Identity)).Original;
     }
@@ -580,11 +580,10 @@ public sealed class ProtectedSessions
         return change is { Status: "applied" } && ProcessTarget.Equivalent("ioPriority", change.Desired, desired) ? ControlRead.From(change.Original) : null;
     }
 
-    private static bool Replaced(RunningProcess identity)
+    internal static bool Replaced(RunningProcess identity, long before)
     {
-        try { using var live = new ProcessTarget(identity.ProcessId); return ReadIdentity(live).CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc; }
-        catch (ProcessEndedException) { return false; }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
+        try { return ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var listed) && listed.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc && long.Parse(listed.CreationTimeFileTimeUtc, System.Globalization.CultureInfo.InvariantCulture) < before; }
+        catch (InvalidOperationException) { return false; }
     }
 
     private static bool LauncherMayHave(RunningProcess launcher, JsonElement desired)
@@ -592,13 +591,13 @@ public sealed class ProtectedSessions
         try
         {
             using var live = new ProcessTarget(launcher.ProcessId, readControls: ["ioPriority"]);
-            if (ReadIdentity(live).CreationTimeFileTimeUtc != launcher.CreationTimeFileTimeUtc) return false;
+            if (live.Identity().CreationTimeFileTimeUtc != launcher.CreationTimeFileTimeUtc) return false;
             var read = live.Read("ioPriority");
             return !read.Known || ProcessTarget.Equivalent("ioPriority", read.Require(), desired);
         }
         catch (ProcessEndedException) { return false; }
         catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
-        catch (Exception error) when (ProcessFailures.Refused(error)) { return true; }
+        catch (Exception error) when (ProcessFailures.Refused(error)) { return !ProcessPolicyStore.Exited(launcher); }
     }
 
     private void Release(string root, ProtectedSessionState state, ProcessJob? job, LaunchGpuHandles? gpuHandles)
@@ -827,26 +826,12 @@ public sealed class ProtectedSessions
         try { return processes.Select(process => process.Id).ToArray(); }
         finally { foreach (var process in processes) process.Dispose(); }
     }
-    private static bool Alive(RunningProcess identity)
+    internal static bool Alive(RunningProcess identity)
     {
-        try { using var process = new ProcessTarget(identity.ProcessId); var actual = ReadIdentity(process); if (actual.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc) return false; identity.Verify(actual); return true; }
+        try { using var process = new ProcessTarget(identity.ProcessId); var actual = process.Identity(); if (actual.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc) return false; identity.Verify(actual); return true; }
         catch (ProcessEndedException) { return false; }
         catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
-    }
-    internal static RunningProcess ReadIdentity(ProcessTarget process)
-    {
-        try { return process.Identity(); }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error)
-        {
-            if (error.Api == "QueryFullProcessImageName" && error.NativeErrorCode == 5)
-            {
-                // Windows can deny the image query during teardown before signaling the process handle.
-                var timer = Stopwatch.StartNew();
-                while (!process.HasExited && timer.Elapsed < TimeSpan.FromSeconds(2)) Thread.Sleep(20);
-            }
-            if (process.HasExited) throw new ProcessEndedException();
-            throw;
-        }
+        catch (Exception error) when (ProcessFailures.Denied(error)) { return !ProcessPolicyStore.Exited(identity); }
     }
     private static void ValidateAffinity(AffinityState value, AffinityState original)
     {
