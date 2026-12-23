@@ -135,7 +135,7 @@ public partial class GameSessionViewModel : ObservableObject
     public bool HasMessage => Status.Length + Detail.Length > 0;
     public bool ShowHistory => ShowList && Sessions.Any(entry => entry.Worker.State is null || !GameSessionDisplay.Restored(entry.Worker));
     public bool ShowFields => (Active || ShowHistory && HistoryOpen) && Fields.Count > 0;
-    public bool NoGames => Games.Count == 0;
+    public bool NoGames => !Busy && Games.Count == 0;
     public bool CanContinue => CanEdit && _launcher is not null && SelectedLauncher?.Id == _launcher.Identity.ProcessId && !string.IsNullOrWhiteSpace(GamePath);
     public string Heading => Active ? _current?.State is { } state ? Naming.FriendlyName(Path.GetFileNameWithoutExtension(state.Preview.GamePath)) : "Game boost" : Step switch
     {
@@ -748,6 +748,6 @@ public partial class GameSessionViewModel : ObservableObject
     private void Invalidate() { ClearReview(); NotifyState(); }
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(Active), nameof(ShowList), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(NoGames), nameof(Active), nameof(ShowList), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading) }) OnPropertyChanged(name);
     }
 }

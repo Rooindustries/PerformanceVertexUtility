@@ -19,7 +19,7 @@ $directory=Join-Path ([IO.Path]::GetFullPath($OutRoot)) ('row-alignment-'+[Guid]
 $fixtures=Join-Path $directory 'fixtures'
 $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
 $before=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)})
-$owned=[Collections.Generic.List[Diagnostics.Process]]::new();$window=$null;$failure=$null
+$owned=[Collections.Generic.List[Diagnostics.Process]]::new();$window=$null;$failure=$null;$pointer=Join-Path $operations 'cpu-active.txt';$saved=Join-Path $operations ('row-alignment-'+[Guid]::NewGuid().ToString('N')+'.json');$seeded=$false
 $evidence=[ordered]@{status='fail';measured=[Collections.Generic.List[object]]::new();unexpected=[Collections.Generic.List[string]]::new();cleanupError=[Collections.Generic.List[string]]::new()}
 function WaitFor([scriptblock]$Probe,[double]$Limit,[string]$What){$deadline=[DateTime]::UtcNow.AddSeconds($Limit);while([DateTime]::UtcNow -lt $deadline){try{$value=& $Probe}catch{$value=$null};if($value){return $value};Start-Sleep -Milliseconds 150};throw ('Timed out waiting for '+$What)}
 function All([string]$Id){@($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id)))}
@@ -45,16 +45,14 @@ function Choose([string]$Id,[string]$Like){
 function Open([string]$Item,[string]$Id){
  [RooIndustriesRowAlignment]::SetWindowPos($hwnd,[IntPtr]::Zero,0,0,1366,900,0x0044)|Out-Null
  $entry=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Item),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30 $Item
- Invoke-Element $entry $Item -SelectFirst;Ready $Id 120|Out-Null
+ Invoke-Element $entry $Item -SelectFirst;if($Id){Ready $Id 120|Out-Null}
 }
 function Boost([string]$Game,[string]$Launcher){
  if(-not(All 'GameSessionExecutable').Count){Press 'GameSessionNew'}
  (Ready 'GameSessionExecutable').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue((Join-Path $fixtures ($Game+'.exe')))
  Choose 'GameSessionLauncher' ('*'+$Launcher+'*');Press 'GameSessionNext';Press 'GameSessionPreview';Press 'GameSessionStart';Ready 'GameSessionStop' 90|Out-Null
 }
-function Change([string]$Name){
- Press 'ProcessRefresh';Choose 'ProcessPicker' ('*'+$Name+'*');Choose 'cpuPriority' 'Below normal';Press 'ProcessPreview';Press 'ProcessApply';Ready 'ProcessRestore'|Out-Null
-}
+function Review-Change([string]$Name){Press 'ProcessRefresh';Choose 'ProcessPicker' ('*'+$Name+'*');Choose 'cpuPriority' 'Below normal';Press 'ProcessPreview'}
 function Measure-Rows([string]$Page,[string]$Title,[string]$State,[string]$Action){
  foreach($width in 1366,760){
   [RooIndustriesRowAlignment]::SetWindowPos($hwnd,[IntPtr]::Zero,0,0,$width,900,0x0044)|Out-Null;Start-Sleep -Milliseconds 900
@@ -73,7 +71,8 @@ function Measure-Rows([string]$Page,[string]$Title,[string]$State,[string]$Actio
   if($width -eq 760 -and $columns.title.Count -and $columns.state.Count -and [Math]::Abs($columns.title[0].left-$columns.state[0].left) -gt 1){$evidence.unexpected.Add("$Page $width state text starts off the title's edge")}
  }
 }
-function Undo-Rows{while((All 'UndoRow').Count){$count=(All 'UndoRow').Count;Press 'UndoRow';WaitFor {(All 'UndoRow').Count -lt $count} 90 'an undone row to leave the list'|Out-Null}}
+function Remove-Seed{if($script:seeded){[IO.File]::Delete($pointer);[IO.File]::Delete($saved);$script:seeded=$false}}
+function Undo-Rows{Remove-Seed;Open 'Games' 'GamesTab';Open 'Undo changes' '';Start-Sleep -Seconds 3;while((All 'UndoRow').Count){$count=(All 'UndoRow').Count;Press 'UndoRow';WaitFor {(All 'UndoRow').Count -lt $count} 90 'an undone row to leave the list'|Out-Null}}
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The app is already open; this check does not take over another window.'}
  [IO.Directory]::CreateDirectory($fixtures)|Out-Null
@@ -92,8 +91,10 @@ try{
  Measure-Rows 'Games' 'GameRowTitle' 'GameRowState' 'GameSessionBoost'
  [RooIndustriesRowAlignment]::SetWindowPos($hwnd,[IntPtr]::Zero,0,0,1366,900,0x0044)|Out-Null;Start-Sleep -Milliseconds 500
  Boost 'SampleGame' 'SampleLauncher'
- foreach($name in $names[1..2]){$owned.Add((Start-Process (Join-Path $fixtures ($name+'.exe')) -WindowStyle Hidden -PassThru))}
- Press 'ProcessesTab';Change $names[1];Change $names[2]
+ foreach($name in $names[0,1]){$owned.Add((Start-Process (Join-Path $fixtures ($name+'.exe')) -WindowStyle Hidden -PassThru))}
+ Press 'ProcessesTab';Review-Change $names[0];Press 'ProcessApply';Ready 'ProcessRestore'|Out-Null
+ if([IO.File]::Exists($pointer)){throw ('Earlier CPU settings are already saved: '+$pointer)}
+ $seeded=$true;[IO.File]::WriteAllText($saved,'{}');[IO.File]::WriteAllText($pointer,$saved)
  Open 'Undo changes' 'UndoRow'
  WaitFor {(All 'UndoRowTitle').Count -ge 3} 30 'three things to undo'|Out-Null
  Measure-Rows 'Undo' 'UndoRowTitle' 'UndoRowState' 'UndoRow'
@@ -104,7 +105,8 @@ try{
  if($evidence.unexpected.Count){throw ($evidence.unexpected -join '; ')}
  $evidence.status='pass'
 }catch{$failure=$_;$evidence.error=$_.Exception.Message}finally{
- if($window){try{Open 'Undo changes' 'UndoRow'}catch{};try{Undo-Rows}catch{$evidence.cleanupError.Add($_.Exception.Message)};try{$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();$process.WaitForExit(20000)|Out-Null}catch{$evidence.cleanupError.Add($_.Exception.Message)}}
+ try{Remove-Seed}catch{$evidence.cleanupError.Add($_.Exception.Message)}
+ if($window){try{Undo-Rows}catch{$evidence.cleanupError.Add($_.Exception.Message)};try{$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close();$process.WaitForExit(20000)|Out-Null}catch{$evidence.cleanupError.Add($_.Exception.Message)}}
  foreach($item in $owned){try{if(-not$item.HasExited){$item.Kill();$item.WaitForExit(10000)|Out-Null}}catch{$evidence.cleanupError.Add($_.Exception.Message)}}
  $created=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)|Where-Object {$before -notcontains $_}})
  foreach($folder in $created){
