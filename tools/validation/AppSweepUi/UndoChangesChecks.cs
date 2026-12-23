@@ -538,6 +538,9 @@ static class UndoChangesChecks
     {
         var views = Views();
         if (views is null) { check(false, "Undo page source is next to the checks"); return; }
+        var opens = new[] { views, Path.Combine(views, "..", "Services"), Path.Combine(views, "..", "ViewModels") }.SelectMany(folder => Directory.EnumerateFiles(folder, "*.cs")).SelectMany(File.ReadLines)
+            .Where(line => line.Contains("RuntimeEnvironment.OpenInExplorer(", StringComparison.Ordinal)).ToArray();
+        check(opens.Length >= 6 && opens.All(line => line.Contains("await ", StringComparison.Ordinal)), "Every caller waits for Explorer to start, so a failed start reaches its message");
         var xaml = File.ReadAllText(Path.Combine(views, "RestoreLogsPage.xaml"));
         var code = File.ReadAllText(Path.Combine(views, "RestoreLogsPage.xaml.cs"));
         check(!Regex.IsMatch(xaml + code, @"ContentDialog|CheckBox|MessageBox|Are you sure|I understand", RegexOptions.IgnoreCase),
