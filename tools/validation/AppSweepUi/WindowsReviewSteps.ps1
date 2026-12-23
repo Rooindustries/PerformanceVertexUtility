@@ -47,7 +47,7 @@ function Test-WindowsReview{
         foreach($visit in 1..3){Open-Page 'Settings';[void](Test-Soon {Find 'UpdateCheckButton'} 5);Open-Page 'Home';[void](Test-Soon {Test-Shown 'HomePreset'} 5)}
         Start-Sleep -Seconds 20;$later=@(Get-StatusReads|Select-Object -Skip $reads.Count)
         $gap=if($later){[int]($later[0].Started-$reads[-1].Ended).TotalSeconds}
-        Check "Quick returns to Home start no new read of the settings within 10 seconds of the last ($($reads.Count) before, $($later.Count) new, gap $gap s)" ($reads -and (-not $later -or $gap -ge 9))
+        Check "Quick returns to Home start no new read of the settings within 10 seconds of the last ($($reads.Count) before, $($later.Count) new$(if($later){", the first $gap s after"}))" ($reads -and (-not $later -or $gap -ge 9))
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
         Set-Search 'variable refresh rate';$first=Get-Switch $rate
         $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
