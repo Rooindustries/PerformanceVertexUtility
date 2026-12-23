@@ -26,7 +26,7 @@
         <StackPanel Margin="32,24,32,0" Spacing="12">
             <TextBlock Text="Games" Style="{StaticResource PageTitleTextBlockStyle}" />
             <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource RooIndustriesBorderBrush}">
-                <SelectorBar x:Name="ProcessTabs" Margin="-12,0,0,0" Padding="0" SelectionChanged="Tab_Changed" AutomationProperties.Name="Games sections" AutomationProperties.AutomationId="ProcessTabs">
+                <SelectorBar x:Name="ProcessTabs" Padding="0" SelectionChanged="Tab_Changed" AutomationProperties.Name="Games sections" AutomationProperties.AutomationId="ProcessTabs">
                     <SelectorBarItem Text="Boost a game" AutomationProperties.AutomationId="GamesTab" />
                     <SelectorBarItem Text="Running apps" AutomationProperties.AutomationId="ProcessesTab" />
                     <SelectorBarItem Text="Background limits" AutomationProperties.AutomationId="BackgroundTab" />
