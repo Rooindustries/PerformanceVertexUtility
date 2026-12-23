@@ -16,13 +16,11 @@
                     <ColumnDefinition Width="90" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="3">
-                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20"
-                               Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{x:Bind SecondaryLabel}" FontSize="11" LineHeight="16"
-                               Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SecondaryLabel}" Style="{ThemeResource RowMutedTextStyle}" FontSize="11" LineHeight="16" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17" TextAlignment="Right"
-                           VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                           VerticalAlignment="Center" Style="{ThemeResource RowMutedTextStyle}" />
             </Grid>
         </DataTemplate>
 
@@ -103,7 +101,7 @@
                                       ItemTemplate="{StaticResource AppItemTemplate}"
                                       Background="Transparent" Padding="0">
                                 <ListView.ItemContainerStyle>
-                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource SelectableListViewItemStyle}">
                                         <Setter Property="Padding" Value="12,0,4,0" />
                                         <Setter Property="Margin" Value="0,0,-4,0" />
                                     </Style>

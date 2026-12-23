@@ -87,7 +87,7 @@
             <Grid Padding="10,8" ColumnSpacing="10"><Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Image Source="{x:Bind services:ThemeIcons.For(Icon, IsSelected), Mode=OneWay}" Width="18" Height="18" AutomationProperties.AccessibilityView="Raw"/>
                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="2" Text="{x:Bind Selection, Mode=OneWay}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesAccentBrush}" Visibility="{x:Bind Selection, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                <TextBlock Grid.Column="2" Text="{x:Bind Selection, Mode=OneWay}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" Style="{ThemeResource RowAccentTextStyle}" FontSize="12" VerticalAlignment="Center" Visibility="{x:Bind Selection, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="ChangeTemplate" x:DataType="vm:WindowsChangeRow">
@@ -165,7 +165,7 @@
             <Grid x:Name="SectionLayout" Grid.Row="4" Margin="0,14,0,0" ColumnSpacing="24">
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="SectionColumn" Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Grid x:Name="SectionPane" MinWidth="176" MaxWidth="260" RowSpacing="8" Padding="0,0,0,12"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <ListView Margin="{x:Bind SectionMargin(ViewModel.ShowAdvanced), Mode=OneWay}" ItemsSource="{x:Bind ViewModel.ShownSections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" SelectionMode="Single" IsItemClickEnabled="False" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemTemplate="{StaticResource SectionTemplate}" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakSections"/>
+                    <ListView Margin="{x:Bind SectionMargin(ViewModel.ShowAdvanced), Mode=OneWay}" ItemsSource="{x:Bind ViewModel.ShownSections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" SelectionMode="Single" IsItemClickEnabled="False" ItemContainerStyle="{StaticResource SelectableListViewItemStyle}" ItemTemplate="{StaticResource SectionTemplate}" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakSections"/>
                     <CheckBox Grid.Row="1" Content="Show advanced" IsChecked="{x:Bind ViewModel.ShowAdvanced, Mode=TwoWay}"/>
                 </Grid>
                 <Grid Grid.Column="1">
