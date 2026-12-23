@@ -37,7 +37,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
             string.IsNullOrWhiteSpace(p.DisplayName) ? Naming.FriendlyName(p.Name) : p.DisplayName!,
             Naming.CategoryLabel(p.Category),
             Format.Bytes(p.WorkingSetBytes),
-            p.Protected ? "Excluded" : "Normal")));
+            p.Protected ? "Never limited" : "")));
 
         IsEmpty = false;
     }

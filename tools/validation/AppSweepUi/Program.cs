@@ -678,7 +678,7 @@ if (args is [] or ["startup"])
         ],
     };
     await startup.ReloadAsync();
-    Check(startup.IsReady && startup.BackgroundRows.Select(row => row.StateText).SequenceEqual(new[] { "Excluded", "Normal" }),
+    Check(startup.IsReady && startup.BackgroundRows.Select(row => row.StateText).SequenceEqual(new[] { "Never limited", "" }),
         "A populated classification lists each app with its own state, largest first");
 }
 

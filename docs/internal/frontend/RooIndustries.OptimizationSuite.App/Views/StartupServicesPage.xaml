@@ -17,9 +17,9 @@
                 <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
-                            <TextBlock Text="Running background apps" Style="{StaticResource SectionHeaderTextBlockStyle}" />
+                            <TextBlock Text="Background apps using the most RAM" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <TextBlock Text="{x:Bind ViewModel.LoadSummary, Mode=OneWay}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.LoadSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                            <ListView AutomationProperties.AutomationId="StartupApps" AutomationProperties.Name="Running background apps" SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.BackgroundRows}">
+                            <ListView AutomationProperties.AutomationId="StartupApps" AutomationProperties.Name="Background apps using the most RAM" SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.BackgroundRows}">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vm:BackgroundRow">
                                         <Grid ColumnSpacing="14" Padding="0,9" VerticalAlignment="Center">

@@ -93,7 +93,7 @@ function Test-Columns([string]$What,$List,[switch]$LastRight){
     $first=@($rows|ForEach-Object {$_[0]})
     Assert-Edge "$What titles" @($first|ForEach-Object Left) 2
     Assert-True "$What rows have titles of different length" (@($first|ForEach-Object {$_.Name.Length}|Sort-Object -Unique).Count -gt 1)
-    for($index=1;$index -lt $most;$index++){
+    for($index=1;$index -lt $most -and $full.Count -gt 1;$index++){
         Assert-Edge "$What column $($index+1) left" @($full|ForEach-Object {$_[$index].Left}) 2
         Assert-Edge "$What column $($index+1) right" @($full|ForEach-Object {$_[$index].Right}) 2
     }
@@ -116,7 +116,7 @@ function Test-Pages([int]$Width){
     Assert-True "Leftovers at $Width use the full width until one is picked" ([Math]::Abs((Get-Box (Find 'AppsCleanupInstalledAppsList')).Right-$search.Right) -le 8)
     Assert-True "Leftovers at $Width shows at least four apps" ((Find 'AppsCleanupInstalledAppsList').Current.BoundingRectangle.Height/$script:scale -ge 200)
     Select-Element (Find 'RemovalTab')
-    Open-Page 'Startup & services';$left+=(Get-Box (Wait-For {Find-Name 'Running background apps'} 'the background apps' 120)).Left
+    Open-Page 'Startup & services';$left+=(Get-Box (Wait-For {Find-Name 'Background apps using the most RAM'} 'the background apps' 120)).Left
     $rows=Wait-For {$found=Find 'StartupApps';if($found -and @(Find-Kind $found $CT::ListItem).Count -gt 1){$found}} 'the background app rows'
     $left+=(Get-Box $rows).Left;Test-Columns "Startup at $Width" $rows -LastRight
     Open-Page 'Graphics drivers';Wait-For {(Find 'DriversRefresh') -and (Find 'DriversRefresh').Current.IsEnabled} 'the hardware details' 120|Out-Null

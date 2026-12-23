@@ -86,7 +86,7 @@
                             </StackPanel>
                             <ProgressRing Grid.Column="1" Width="20" Height="20" IsActive="{x:Bind ViewModel.StutterBusy, Mode=OneWay}" VerticalAlignment="Center" />
                         </Grid>
-                        <HyperlinkButton Content="Open persistent timer settings in Windows" Click="OpenTimerSettings" HorizontalAlignment="Left" Padding="0" AutomationProperties.AutomationId="PersistentTimerSettings"/>
+                        <HyperlinkButton Content="Keep the timer on" Click="OpenTimerSettings" HorizontalAlignment="Left" Padding="0" AutomationProperties.AutomationId="PersistentTimerSettings"/>
                     </StackPanel>
                 <Expander Header="Performance readings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="PerformanceReadings">
                     <StackPanel Spacing="12">
