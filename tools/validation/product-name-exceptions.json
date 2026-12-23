@@ -275,6 +275,13 @@
         "tools/release/RooIndustries.OptimizationSuite.iss"
       ],
       "reason": "Removes the install folder's parent when it is empty."
+    },
+    {
+      "text": "Text=\"Roo Industries\"",
+      "files": [
+        "docs/internal/frontend/RooIndustries.OptimizationSuite.App/MainWindow.xaml"
+      ],
+      "reason": "The company name beside its logo in the menu. The app name is in the window title."
     }
   ]
 }
