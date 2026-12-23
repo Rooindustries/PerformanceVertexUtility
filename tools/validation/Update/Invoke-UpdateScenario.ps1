@@ -351,15 +351,20 @@ try{
     if([string]$toggle.Current.ToggleState -eq 'Off'){$toggle.Toggle()}
    }
    if($Scenario -eq 'ready'){
+    StopApp
+    $previous=Join-Path $install 'previous';$previousEntry=New-HarnessDirectory $previous 'interrupted-setup' 'invocation'
+    $markEntry=New-HarnessText (Join-Path $previous 'ready') '' 'interrupted-setup' 'invocation'
+    $interrupted="The last setup didn't finish, so the app may be incomplete. Run setup again."
+    Launch;Settings;WaitStatus $interrupted 60|Out-Null
+    if(ById 'UpdateInstallButton'){throw 'The interrupted setup check started with a downloaded update'}
     Click 'UpdateCheckButton';WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved
+    if(@(Texts) -notcontains $interrupted -or -not(ById 'UpdateBannerInstall')){throw 'The downloaded update replaced the interrupted setup banner'}
+    Shot 'interrupted-setup-download'
     $cache=Register-HarnessCache $NextVersion;if(-not$cache){throw 'Ready priming did not create a verified cache.'}
     Save 'ready-cache-prime.json' @{app=$script:owned.Identity;cache=$cache.identity;status=StatusText}
     $cachedInstaller=Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe')
     $cachedHash=Get-HarnessFileSha256 $cachedInstaller;$cachedLength=(Get-HarnessItem $cachedInstaller).Length
     StopApp
-    $previous=Join-Path $install 'previous';$previousEntry=New-HarnessDirectory $previous 'interrupted-setup' 'invocation'
-    $markEntry=New-HarnessText (Join-Path $previous 'ready') '' 'interrupted-setup' 'invocation'
-    $interrupted="The last setup didn't finish, so the app may be incomplete. Run setup again."
     Launch;Activate (WaitFor {ByName 'Home'} 40 'Home navigation');WaitFor {@(Texts) -contains $interrupted} 60 'the interrupted setup banner without an update record'|Out-Null
     Shot 'interrupted-setup';Settings;WaitStatus $interrupted 60|Out-Null
     WaitFor {ById 'UpdateInstallButton'} 60 'the ready update after an interrupted setup'|Out-Null

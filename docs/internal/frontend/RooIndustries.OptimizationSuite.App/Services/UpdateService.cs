@@ -41,6 +41,7 @@ public sealed class UpdateService
     private bool _later;
     private bool _handoff;
     private bool _waiting;
+    private bool _incomplete;
     public event Action? Changed;
     public UpdateState State { get; private set; }
 #if ROO_INDUSTRIES_TEST_HOOKS
@@ -88,6 +89,7 @@ public sealed class UpdateService
     private void Notify() => _dispatcher?.TryEnqueue(() => Changed?.Invoke());
     private void Set(UpdateState state)
     {
+        if (_incomplete) state = state with { Banner = State.Banner, BannerKind = State.BannerKind };
         if (state.Status != State.Status) state = state with { Refused = false };
         State = _waiting && state.Ready && !state.Busy && RunningChanges.Any ? state with { Status = InstallGate.ChangeRunning, Refused = true } : state;
         Notify();
@@ -255,6 +257,7 @@ public sealed class UpdateService
                 Set(State with { Status = message, Banner = message, BannerKind = "failed" });
                 AppLog.Write("update", message);
             }
+            _incomplete = incomplete;
             if (!incomplete) _ = CleanInstalledCacheAsync(root);
             if (_feed is null) return;
             if (!SemanticVersion.TryParse(CurrentVersion, out var installedVersion)) return;
