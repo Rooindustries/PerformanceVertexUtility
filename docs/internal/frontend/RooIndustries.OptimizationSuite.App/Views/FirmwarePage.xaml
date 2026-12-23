@@ -32,9 +32,9 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Button Content="← Tools" Click="Back" VerticalAlignment="Top" AutomationProperties.AutomationId="FirmwareBack" />
+            <Button Content="Back to Hardware" Click="Back" VerticalAlignment="Top" AutomationProperties.AutomationId="FirmwareBack" />
             <StackPanel Grid.Column="1" Spacing="3">
-                <TextBlock Text="BIOS settings" Style="{StaticResource PageTitleTextBlockStyle}" />
+                <TextBlock Text="BIOS" Style="{StaticResource PageTitleTextBlockStyle}" />
                 <TextBlock Text="{x:Bind ViewModel.Board, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" />
                 <TextBlock Text="{x:Bind ViewModel.Bios, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
                 <InfoBar IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimental" Message="A wrong BIOS setting can stop your PC from starting. Before you apply changes, make sure you know how to reset the BIOS on your motherboard." Margin="0,8,0,0" AutomationProperties.AutomationId="FirmwareExperimental" />
@@ -64,8 +64,8 @@
                                 <Button Content="Cancel download" Click="CancelSetup" Visibility="{x:Bind ViewModel.CanCancelSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="CancelFirmwareSetup" />
                             </views:AdaptivePanel>
                             <TextBlock Text="Loading checks whether this BIOS supports SCEWIN. Restart is only needed after applying changes." FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
-                            <Expander Header="Use an existing SCEWIN package" HorizontalAlignment="Stretch">
-                                <Button Content="Choose package folder" Click="ChoosePackage" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="ChooseFirmwarePackage" />
+                            <Expander Header="Use your own SCEWIN folder" HorizontalAlignment="Stretch">
+                                <Button Content="Pick package folder" Click="ChoosePackage" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="ChooseFirmwarePackage" />
                             </Expander>
                         </StackPanel>
                     </Border>
@@ -159,12 +159,12 @@
                 <TextBlock Text="{x:Bind ViewModel.ResultHeadline, Mode=OneWay}" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                 <TextBlock Text="{x:Bind ViewModel.Message, Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="FirmwareResultMessage" />
                 <views:AdaptivePanel MinColumnWidth="170" MaxColumns="4" Compact="True">
-                    <Button Content="Verify current settings" Click="Verify" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" AutomationProperties.AutomationId="VerifyFirmware" />
+                    <Button Content="Check current settings" Click="Verify" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" AutomationProperties.AutomationId="VerifyFirmware" />
                     <Button Content="Restart now" Click="Restart" IsEnabled="{x:Bind ViewModel.CanRestart, Mode=OneWay}" Visibility="{x:Bind ViewModel.CanRestart, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="RestartAfterFirmware" />
                     <Button Content="Review undo" Click="Undo" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" />
-                    <Button Content="View settings" Click="OpenSettings" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" />
+                    <Button Content="Open settings" Click="OpenSettings" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" />
                 </views:AdaptivePanel>
-                <TextBlock Text="After restarting, reopen BIOS settings and select this saved session to verify the result." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                <TextBlock Text="After restarting, reopen BIOS and pick this saved session to check your changes." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
             </StackPanel>
         </Grid>
         <Border Grid.Row="3" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">

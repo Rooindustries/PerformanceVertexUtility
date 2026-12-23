@@ -86,14 +86,14 @@ public partial class DriversProfilesViewModel : PageViewModelBase
     public bool CanApplyNvidiaProfile => CanApproveNvidiaProfile && NvidiaExportReviewed && NvidiaProfileApproved && NvidiaBenchmarkReady;
     public bool CanRestoreNvidiaProfile => CanApproveNvidiaProfile && NvidiaProfileApproved && _nvidiaRecovery is not null;
     public string NvidiaGateSummary => !HasNvidiaProfiles
-        ? "No NVIDIA profile catalog found."
+        ? "No NVIDIA profiles found. Reinstall the app to fix it."
         : !HasNvidia
-            ? "An NVIDIA GPU is required to apply this profile."
+            ? "You need an NVIDIA graphics card to apply this profile."
             : NvidiaExportReviewed && NvidiaProfileApproved && NvidiaBenchmarkReady
                 ? "Ready to apply " + NvidiaProfileName + "."
-                : "Review export, exact profile approval, and benchmark evidence first.";
+                : "Check all three boxes below before applying.";
 
-    public const string ReadFailed = "Hit Retry to try again. Still stuck? Let us know in Report a bug.";
+    public const string ReadFailed = "Select Try again. If it keeps failing, send a report in Report a bug.";
     private const string AnyMakerHint = "Download it from your graphics card maker's website.";
     public const string NvidiaDriverTool = "NVIDIA App & Driver";
     public const string AmdDriverTool = "AMD Software: Adrenalin Edition";
@@ -162,8 +162,8 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             {
                 NvidiaActionTitle = HasNvidia ? NvidiaProfileName + " is ready to review" : NvidiaProfileName + " is locked on this GPU";
                 NvidiaActionDetail = HasNvidia
-                    ? "Preview the profile. Apply runs only after export, approval, and benchmark checks are selected."
-                    : "This PC is not on NVIDIA graphics. The app can inspect the path, but apply stays locked.";
+                    ? "Select Review changes first. Apply unlocks after you check the boxes below."
+                    : "This PC doesn't have an NVIDIA graphics card, so Apply stays locked.";
             }
             _nvidiaRecovery = await App.Live.ReadNvidiaProfileRecoveryAsync(NvidiaProfileId);
             OnPropertyChanged(nameof(CanRestoreNvidiaProfile));
@@ -177,7 +177,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         {
             GpuNote = PrimaryGpuName is null
                 ? "GPU profile tools apply to NVIDIA graphics only."
-                : "Your graphics is " + PrimaryGpuName + ". NVIDIA profile apply stays locked here.";
+                : "Your graphics card is " + PrimaryGpuName + ". NVIDIA profile apply stays locked here.";
         }
     }
 
@@ -191,18 +191,18 @@ public partial class DriversProfilesViewModel : PageViewModelBase
 
         NvidiaBusy = true; _nvidiaActionShown = true;
         NvidiaActionTitle = "Checking NVIDIA Profile Inspector";
-        NvidiaActionDetail = "Running the read-only tool check. It will not import a profile.";
+        NvidiaActionDetail = "Checking NVIDIA Profile Inspector. Nothing is changing.";
         try
         {
             var response = await App.Live.ProbeNvidiaProfileResultAsync(NvidiaProfileId);
             if (response.Value is null || response.Error is not null)
             {
-                NvidiaActionTitle = "Tool check not confirmed";
-                NvidiaActionDetail = response.Error ?? "The NVIDIA tool check returned no result.";
+                NvidiaActionTitle = "Couldn't check NVIDIA tool";
+                NvidiaActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
             NvidiaActionTitle = "Tool check finished";
-            NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Read-only NVIDIA tool check finished. No profile was imported.");
+            NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "NVIDIA tool check finished. Nothing changed.");
         }
         finally
         {
@@ -219,19 +219,19 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         }
 
         NvidiaBusy = true; _nvidiaActionShown = true;
-        NvidiaActionTitle = "Previewing " + NvidiaProfileName;
-        NvidiaActionDetail = "Building the export and import plan without launching NVIDIA Profile Inspector.";
+        NvidiaActionTitle = "Reviewing " + NvidiaProfileName;
+        NvidiaActionDetail = "Checking what will change. Nothing is changing yet.";
         try
         {
             var response = await App.Live.PreviewNvidiaProfileResultAsync(NvidiaProfileId);
             if (response.Value is null || response.Error is not null)
             {
-                NvidiaActionTitle = "Profile plan not confirmed";
-                NvidiaActionDetail = response.Error ?? "The NVIDIA profile preview returned no result.";
+                NvidiaActionTitle = "Couldn't review profile";
+                NvidiaActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
-            NvidiaActionTitle = "Profile plan ready";
-            NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Profile preview is ready. No profile was imported.");
+            NvidiaActionTitle = "Review ready";
+            NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Review is ready. Nothing changed yet.");
         }
         finally
         {
@@ -251,7 +251,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         var realApplyRequested = NvidiaExportReviewed && NvidiaProfileApproved && NvidiaBenchmarkReady;
         NvidiaActionTitle = realApplyRequested ? "Applying " + NvidiaProfileName : "Checking apply approvals";
         NvidiaActionDetail = realApplyRequested
-            ? "The app will run NVIDIA Profile Inspector only if this PC, the tool path, and the profile approvals pass."
+            ? "Checking that your graphics card, tool, and approvals are ready before applying."
             : NvidiaGateSummary;
         try
         {
@@ -266,14 +266,14 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             OnPropertyChanged(nameof(CanRestoreNvidiaProfile));
             if (response.Value is null || response.Error is not null)
             {
-                NvidiaActionTitle = "Apply not confirmed";
-                NvidiaActionDetail = response.Error ?? "The NVIDIA apply returned no result.";
+                NvidiaActionTitle = "Couldn't confirm apply";
+                NvidiaActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
             if (!NvidiaExecutorMatches(response.Value, "Apply", NvidiaProfileId, out var completed))
             {
-                NvidiaActionTitle = "Apply not confirmed";
-                NvidiaActionDetail = "The NVIDIA apply response did not match this profile or requested operation.";
+                NvidiaActionTitle = "Couldn't confirm apply";
+                NvidiaActionDetail = "Got an unexpected result. Check your profile and try again.";
                 return;
             }
             NvidiaActionTitle = completed ? "Profile applied" : _nvidiaRecovery is not null ? "Apply needs attention" : "Apply held";
@@ -281,7 +281,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         }
         catch (Exception error) when (error is IOException || error is InvalidOperationException && error.Message == RunningChanges.Installing)
         {
-            NvidiaActionTitle = "Apply not confirmed";
+            NvidiaActionTitle = "Couldn't confirm apply";
             NvidiaActionDetail = error.Message;
         }
         finally
@@ -301,16 +301,16 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         var recovery = _nvidiaRecovery;
         if (recovery is null)
         {
-            NvidiaActionTitle = "Restore unavailable";
-            NvidiaActionDetail = "Apply this profile with a verified rollback export before restoring it.";
+            NvidiaActionTitle = "Nothing to undo";
+            NvidiaActionDetail = "Apply this profile first. Undo unlocks once a backup is saved.";
             return;
         }
 
         NvidiaBusy = true; _nvidiaActionShown = true;
-        NvidiaActionTitle = NvidiaProfileApproved ? "Restoring " + NvidiaProfileName : "Checking restore approvals";
+        NvidiaActionTitle = NvidiaProfileApproved ? "Undoing " + NvidiaProfileName : "Checking undo approvals";
         NvidiaActionDetail = NvidiaProfileApproved
-            ? "The app will restore through NVIDIA Profile Inspector only if the rollback path and hardware checks pass."
-            : "Approve the exact profile first. Restore stays locked until that approval is selected.";
+            ? "Putting your previous NVIDIA profile back."
+            : "Check the profile approval box first to unlock Undo.";
         try
         {
             using var running = RunningChanges.Begin();
@@ -319,22 +319,22 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             OnPropertyChanged(nameof(CanRestoreNvidiaProfile));
             if (response.Value is null || response.Error is not null)
             {
-                NvidiaActionTitle = "Restore not confirmed";
-                NvidiaActionDetail = response.Error ?? "The NVIDIA restore returned no result.";
+                NvidiaActionTitle = "Couldn't confirm undo";
+                NvidiaActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
             if (!NvidiaExecutorMatches(response.Value, "Restore", NvidiaProfileId, out var completed) || !completed || _nvidiaRecovery is not null)
             {
-                NvidiaActionTitle = "Restore not confirmed";
-                NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "The NVIDIA restore did not complete.");
+                NvidiaActionTitle = "Couldn't confirm undo";
+                NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Couldn't put your previous NVIDIA profile back. Try Undo again.");
                 return;
             }
-            NvidiaActionTitle = "Profile restored";
-            NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Restore finished. No profile was imported.");
+            NvidiaActionTitle = "Profile undone";
+            NvidiaActionDetail = SummarizeNvidiaAction(response.Value, "Undo finished. Nothing was imported.");
         }
         catch (Exception error) when (error is IOException || error is InvalidOperationException && error.Message == RunningChanges.Installing)
         {
-            NvidiaActionTitle = "Restore not confirmed";
+            NvidiaActionTitle = "Couldn't confirm undo";
             NvidiaActionDetail = error.Message;
         }
         finally
@@ -467,8 +467,8 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             var statusText = status switch
             {
                 "success" => "Ready",
-                "blocked" => "Held",
-                "preview" => "Preview",
+                "blocked" => "Waiting",
+                "preview" => "Review",
                 "requires-elevation" => "Helper check needed",
                 "cli-unsupported" => "Tool adapter needs work",
                 "approval-or-input-required" => "Needs tool input",
@@ -478,24 +478,24 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             if (importCompleted && realNvpiInvoked)
             {
                 return string.Equals(operation, "Restore", StringComparison.OrdinalIgnoreCase)
-                    ? "Restored: NVIDIA Profile Inspector finished the restore import."
-                    : "Applied: NVIDIA Profile Inspector finished the profile import.";
+                    ? "Undone: your previous NVIDIA profile is back."
+                    : "Applied: NVIDIA profile updated.";
             }
 
             if (importAttempted && !importCompleted)
             {
-                return "Stopped: NVIDIA Profile Inspector did not complete the profile import.";
+                return "Stopped: NVIDIA profile wasn't applied. Try again.";
             }
 
             if (blocking > 0)
             {
                 return statusText + ": " + blocking.ToString(CultureInfo.InvariantCulture)
-                    + " approval step" + (blocking == 1 ? "" : "s") + " still closed. No NVIDIA profile was imported.";
+                    + " box" + (blocking == 1 ? "" : "s") + " still unchecked. Nothing changed.";
             }
 
             if (exportCreated)
             {
-                return statusText + ": read-only export check created a temp profile export. No profile was imported.";
+                return statusText + ": tool check passed. Nothing changed.";
             }
 
             if (!string.IsNullOrWhiteSpace(next))

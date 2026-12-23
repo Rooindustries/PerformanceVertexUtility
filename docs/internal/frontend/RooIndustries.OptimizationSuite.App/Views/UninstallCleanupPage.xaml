@@ -76,7 +76,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="7">
                         <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                        <TextBlock Text="Remove apps" Style="{StaticResource PageTitleTextBlockStyle}" />
+                        <TextBlock Text="Apps" Style="{StaticResource PageTitleTextBlockStyle}" />
                         <TextBlock Text="Uninstall apps you don't need, then clean up what they leave behind." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <TextBlock FontSize="12" LineHeight="17" Foreground="{StaticResource RooIndustriesTextMutedBrush}">
                             <Run Text="{x:Bind BulkRemoval.ViewModel.InstalledAppCount, Mode=OneWay}" /><Run Text=" apps installed" />
@@ -88,10 +88,10 @@
             </Border>
 
             <TabView x:Name="CleanupTabs" Grid.Row="1" IsAddTabButtonVisible="False" TabWidthMode="SizeToContent" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" AutomationProperties.AutomationId="CleanupTabs">
-                <TabViewItem Header="Remove apps" IsClosable="False" AutomationProperties.AutomationId="RemovalTab">
+                <TabViewItem Header="Clean up" IsClosable="False" AutomationProperties.AutomationId="RemovalTab">
                     <views:BulkRemovalPanel x:Name="BulkRemoval" />
                 </TabViewItem>
-                <TabViewItem x:Name="LeftoversTab" Header="Leftover cleanup" IsClosable="False" AutomationProperties.AutomationId="LeftoversTab">
+                <TabViewItem x:Name="LeftoversTab" Header="Leftovers" IsClosable="False" AutomationProperties.AutomationId="LeftoversTab">
             <Grid x:Name="MasterDetail" ColumnSpacing="18" RowSpacing="16" SizeChanged="MasterDetail_SizeChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="ListColumn" Width="1*" />
@@ -193,11 +193,11 @@
                                                 AutomationProperties.AutomationId="AppsCleanupScanLeftoversButton"
                                                 AutomationProperties.Name="Find leftovers"
                                                 IsEnabled="{x:Bind ViewModel.CanScanAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="0" Grid.Column="2" Content="Make list" Command="{x:Bind ViewModel.BuildCleanupListCommand}"
+                                        <Button Grid.Row="0" Grid.Column="2" Content="Build removal list" Command="{x:Bind ViewModel.BuildCleanupListCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupBuildListButton"
                                                 AutomationProperties.Name="Make the removal list"
                                                 IsEnabled="{x:Bind ViewModel.CanBuildCleanupListAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
-                                        <Button Grid.Row="1" Grid.Column="0" Content="Final check" Command="{x:Bind ViewModel.RunFinalCheckCommand}"
+                                        <Button Grid.Row="1" Grid.Column="0" Content="Run final check" Command="{x:Bind ViewModel.RunFinalCheckCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRunFinalCheckButton"
                                                 AutomationProperties.Name="Run the final check"
                                                 IsEnabled="{x:Bind ViewModel.CanRunFinalCheckAction, Mode=OneWay}"
@@ -209,7 +209,7 @@
                                                 Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,8" />
                                         <Button Grid.Row="1" Grid.Column="2" Content="Restore from backup" Command="{x:Bind ViewModel.RestoreCleanupCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRestoreFromBackupButton"
-                                                AutomationProperties.Name="Restore from backup"
+                                                AutomationProperties.Name="Undo cleanup"
                                                 IsEnabled="{x:Bind ViewModel.CanRestoreCleanupAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="10,8" />
                                     </Grid>
 

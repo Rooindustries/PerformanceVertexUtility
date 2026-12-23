@@ -67,7 +67,7 @@ public sealed class ToolLauncherService
         }
         var path = target.FromArchive ? await Task.Run(() => Extract(tool)) : target.Path!;
         using var process = Start(path);
-        return target.Action == "Install" ? "Opened the " + tool.Name + " installer. Finish setup, then click Refresh."
+        return target.Action == "Install" ? "Opened the " + tool.Name + " installer. Finish setup, then select Refresh."
             : "Opened " + tool.Name + ".";
     }
 
@@ -90,7 +90,7 @@ public sealed class ToolLauncherService
     public static string ExplainList(Exception error) => error switch
     {
         FileNotFoundException or DirectoryNotFoundException => MissingFiles,
-        IOException or UnauthorizedAccessException => "Couldn't read the tool list. Click Refresh to try again.",
+        IOException or UnauthorizedAccessException => "Couldn't read the tool list. Select Refresh to try again.",
         _ => "The tool list is damaged. Reinstall the app to fix it."
     };
 

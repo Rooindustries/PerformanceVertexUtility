@@ -25,7 +25,7 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
     [ObservableProperty]
     private string _topMemoryNote = "";
 
-    private const string ReadFailed = "Click Retry. If it keeps failing, use Report a bug to send us the details.";
+    private const string ReadFailed = "Select Try again. If it keeps failing, send a report in Report a bug.";
     private const string TopUnavailable = "Couldn't see which apps use the most RAM right now.";
 
     protected override async Task LoadCoreAsync()
@@ -62,7 +62,7 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
         if (percent is null)
         {
             MemoryHeadline = "Couldn't check your RAM use";
-            MemoryDetail = "Windows didn't say how much RAM you have free. Come back to this page in a moment to check again.";
+            MemoryDetail = "Windows didn't report free RAM. Select Try again in a moment.";
             MemoryUsedPercent = 0;
             PressureState = "neutral";
             return;
@@ -72,7 +72,7 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
         PressureState = percent >= 85 ? "high" : percent >= 65 ? "medium" : "safe";
         MemoryHeadline = percent + "% of your RAM in use";
         MemoryDetail = Format.Bytes(summary!.AvailableMemoryBytes!.Value) + " free of " + Format.Bytes(totalBytes!.Value) + " · "
-            + summary.ProcessCount + " tasks running · "
+            + summary.ProcessCount + " apps running · "
             + summary.BackgroundProcessCount + " in the background";
     }
 
@@ -107,9 +107,9 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
     private void BuildDiagnostics()
     {
         DiagnosticRows.Clear();
-        DiagnosticRows.Add(new("LatencyMon", "Find drivers that cause stutter and crackling audio.", "Go to Tools", "neutral"));
-        DiagnosticRows.Add(new("HWiNFO", "See temperatures, clock speeds and fan speeds.", "Go to Tools", "neutral"));
-        DiagnosticRows.Add(new("UnparkCPU", "See which CPU cores Windows puts to sleep, and wake them up.", "Go to Tools", "neutral"));
+        DiagnosticRows.Add(new("LatencyMon", "Find drivers that cause stutter and crackling audio.", "Open in Tools", "neutral"));
+        DiagnosticRows.Add(new("HWiNFO", "See temperatures, clock speeds and fan speeds.", "Open in Tools", "neutral"));
+        DiagnosticRows.Add(new("UnparkCPU", "See which CPU cores Windows puts to sleep, and wake them up.", "Open in Tools", "neutral"));
     }
 
 }
