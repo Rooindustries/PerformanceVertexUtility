@@ -295,7 +295,18 @@ public sealed partial class MainWindow : Window
     {
         SelectNav("windows");
         if (ContentFrame.Content is not WindowsTweaksPage page) return;
-        while (ReferenceEquals(ContentFrame.Content, page) && (!page.IsLoaded || page.ViewModel.Busy)) await Task.Delay(50);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (ReferenceEquals(ContentFrame.Content, page) && (!page.IsLoaded || page.ViewModel.Busy))
+        {
+            if (!ReferenceEquals(App.MainWindow, this)) return;
+            if (waited.Elapsed > TimeSpan.FromMinutes(2))
+            {
+                page.ViewModel.Status = "Couldn't open the preset's changes";
+                page.ViewModel.Detail = "Windows settings are still loading. Open the changes again from Home.";
+                return;
+            }
+            await Task.Delay(50);
+        }
         if (ReferenceEquals(ContentFrame.Content, page)) await page.ViewModel.ShowFpsPresetCommand.ExecuteAsync(null);
     }
     public void ShowProcesses()
