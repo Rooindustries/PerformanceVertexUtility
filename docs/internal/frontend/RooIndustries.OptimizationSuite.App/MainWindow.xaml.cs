@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Page> _stalePages = new();
     private bool _closeWhenIdle;
     private bool _askingToClose;
+    private readonly Microsoft.UI.System.ThemeSettings _systemTheme;
 
     public MainWindow() : this("dashboard")
     {
@@ -65,6 +66,8 @@ public sealed partial class MainWindow : Window
         ConfigureTitleBar();
         LogoImage.Source = BrandAssets.TryGetLogo();
         App.Theme.ThemeChanged += OnThemeChanged;
+        _systemTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
+        _systemTheme.Changed += OnSystemThemeChanged;
         App.Theme.EffectsChanged += ApplyEffects;
         App.Theme.SimpleModeChanged += ApplySimpleMode;
         DataGeneration.Settled += OnDataSettled;
@@ -138,6 +141,7 @@ public sealed partial class MainWindow : Window
         if (EarlierVersionConsent.Ask?.Target == (object)this) EarlierVersionConsent.Ask = null;
         MemoryRelief.Detach(this);
         App.Theme.ThemeChanged -= OnThemeChanged;
+        _systemTheme.Changed -= OnSystemThemeChanged;
         App.Theme.EffectsChanged -= ApplyEffects;
         App.Theme.SimpleModeChanged -= ApplySimpleMode;
         DataGeneration.Settled -= OnDataSettled;
@@ -343,6 +347,8 @@ public sealed partial class MainWindow : Window
             && PageMap.TryGetValue(tag, out var pageType) && ContentFrame.Content?.GetType() != pageType)
             ContentFrame.Navigate(pageType);
     }
+
+    private void OnSystemThemeChanged(Microsoft.UI.System.ThemeSettings sender, object args) => App.Theme.RefreshContrast();
 
     private void OnThemeChanged()
     {

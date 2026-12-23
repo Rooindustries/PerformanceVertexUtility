@@ -1,0 +1,56 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <SolidColorBrush x:Key="RooIndustriesCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesCanvasDeepBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesAppBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesAppRadialBrush" Color="Transparent" />
+    <SolidColorBrush x:Key="RooIndustriesContentVeilBrush" Color="Transparent" />
+    <SolidColorBrush x:Key="RooIndustriesSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesSurfaceElevatedBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesSurfaceInputBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesSurfaceCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesSurfaceHoverBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesSurfaceSelectedBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesGlassBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RooIndustriesBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesBorderStrongBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesBorderAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesBorderInputBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesFocusVisualBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesTextPrimaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesTextSecondaryBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesTextMutedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesTextDisplayBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesTextAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+    <SolidColorBrush x:Key="RooIndustriesAccentStrongBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+    <SolidColorBrush x:Key="RooIndustriesOnAccentBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesNavCtaBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+    <SolidColorBrush x:Key="RooIndustriesNavCtaHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+    <SolidColorBrush x:Key="RooIndustriesNavCtaBorderBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesOnCtaBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+    <SolidColorBrush x:Key="RooIndustriesSecondaryButtonBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+    <SolidColorBrush x:Key="RiskSafeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskSafeSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskSafeBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskLowBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskLowSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskLowBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskMediumBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskMediumSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskMediumBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskHighBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskHighSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskHighBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskProtectedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskProtectedSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskProtectedBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskBlockedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskBlockedSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskBlockedBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskNeutralBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="RiskNeutralSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+    <SolidColorBrush x:Key="RiskNeutralBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+</ResourceDictionary>
