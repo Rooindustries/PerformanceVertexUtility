@@ -66,7 +66,7 @@ MUTATIONS = {
     'an "Excluded" row state': (VIEW_MODEL, 'p.Protected ? "Never limited" : ""', 'p.Protected ? "Excluded" : "Normal"'),
     'a "Left alone" row state': (VIEW_MODEL, 'p.Protected ? "Never limited" : ""', 'p.Protected ? "Left alone" : ""'),
     'a hex mask in a guide': (GUIDES, 'Close what you don\'t need before you start a game.', 'Set affinity 0x3F before you start a game.'),
-    'a raw category value': (VIEW_MODEL, '"See temperatures, clock speeds and fan speeds."', '"foregroundGame"'),
+    'a raw category value': (VIEW_MODEL, '"UnparkCPU"', '"foregroundGame"'),
 }
 
 

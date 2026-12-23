@@ -183,9 +183,8 @@ function Test-Pages([int]$Width){
     $scroll=@(Find-Kind $script:window $CT::Pane|ForEach-Object {$pattern=$null;if($_.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$pattern) -and $pattern.Current.VerticallyScrollable){$pattern}})[0]
     if($scroll){$scroll.SetScrollPercent(-1,100);Start-Sleep -Seconds 1}
     $tools=@(Get-Boxes @((Find-Name 'LatencyMon'),(Find-Name 'HWiNFO'),(Find-Name 'UnparkCPU'))|ForEach-Object Left)
-    $details=@(Get-Boxes @((Find-Name 'Find drivers that cause stutter and crackling audio.'),(Find-Name 'See temperatures, clock speeds and fan speeds.'),(Find-Name 'See which CPU cores Windows puts to sleep, and wake them up.'))|ForEach-Object Left)
-    Assert-True "Memory at $Width says what each tool does" ($details.Count -eq 3)
-    Assert-Edge "Memory tool text at $Width" ($tools+$details) 6
+    Assert-True "Memory at $Width names all three tools" ($tools.Count -eq 3)
+    Assert-Edge "Memory tool names at $Width" $tools 3
     if($scroll){$scroll.SetScrollPercent(-1,0)}
     Open-Page 'Hardware/TimerTab';$left+=(Get-Box (Wait-For {Find-Name 'Timer test'} 'the timer page' 120)).Left
     $buttons=Get-Boxes @((Find 'TimerReview'),(Find 'ShaderReview'));Assert-Edge "Timer buttons at $Width left" @($buttons|ForEach-Object Left) 2;$right+=@($buttons|ForEach-Object Right)
