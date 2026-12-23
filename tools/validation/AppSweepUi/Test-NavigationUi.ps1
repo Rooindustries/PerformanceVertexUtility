@@ -21,6 +21,7 @@ public static class NavigationWindow {
     [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
     public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    public static int ClientWidth(IntPtr window) { Rect rect; GetClientRect(window, out rect); return rect.Right; }
     public static int ClientRight(IntPtr window) { Rect rect; GetClientRect(window, out rect); var point = new Point { X = rect.Right }; ClientToScreen(window, ref point); return point.X; }
 }
 '@
@@ -82,6 +83,10 @@ function Set-Size([int]$Width,[int]$Height){
     [void][NavigationWindow]::SetWindowPos($script:handle,[IntPtr]::Zero,0,0,[int]($Width*$script:scale),[int]($Height*$script:scale),4)
     Start-Sleep -Milliseconds 700
     $script:right=[NavigationWindow]::ClientRight($script:handle)/$script:scale
+}
+function Set-Inside([int]$Width,[int]$Height){
+    Set-Size $Width $Height
+    Set-Size ([int](2*$Width-[NavigationWindow]::ClientWidth($script:handle)/$script:scale)) $Height
 }
 function Start-Window([string]$Page){
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Page
@@ -166,11 +171,43 @@ function Check-MenuButton([string]$Name){
     Check "700 wide: the menu button is beside the title of $Name ($([Math]::Round($space)) px apart, $([Math]::Round($level)) px off)" ($space -ge 8 -and $space -le 40 -and $level -le 2)
 }
 function Check-ActionBar([string]$Heading,[string]$Button){foreach($width in 719,720,1366){
-    Set-Size $width 900
+    Set-Inside $width 900
+    Check "$width inside: the menu button is beside $Heading only under 720" ((Test-Shown 'MenuButton') -eq ($width -lt 720))
     $line=Get-Box (Find-Heading $Heading)
-    Check-Edge "$width wide: the bottom bar starts where the page does under $Heading" @($line.Left,(Get-Box (Find 'WindowsTweaksStatus')).Left)
-    Check-Edge "$width wide: the bottom bar ends where the page does under $Heading" @(($script:right-32),(Get-Box (Find $Button)).Right)
+    Check-Edge "$width inside: the bottom bar starts where the page does under $Heading" @($line.Left,(Get-Box (Find 'WindowsTweaksStatus')).Left)
+    Check-Edge "$width inside: the bottom bar ends where the page does under $Heading" @(($script:right-32),(Get-Box (Find $Button)).Right)
 }}
+function Get-EdgeColor($Element,[switch]$Right){
+    [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+    $box=$Element.Current.BoundingRectangle;$bitmap=[Drawing.Bitmap]::new(1,1);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+    try{$canvas.CopyFromScreen([int]$(if($Right){$box.Right-1}else{$box.Left}),[int]($box.Top+20*$script:scale),0,0,$bitmap.Size);$bitmap.GetPixel(0,0)}finally{$canvas.Dispose();$bitmap.Dispose()}
+}
+function Test-SameColor($First,$Second){[Math]::Abs($First.R-$Second.R)+[Math]::Abs($First.G-$Second.G)+[Math]::Abs($First.B-$Second.B) -le 6}
+function Set-Scroll($Element,[double]$Percent){
+    $walker=[Windows.Automation.TreeWalker]::ControlViewWalker;$scroll=$null
+    while(($Element=$walker.GetParent($Element)) -and -not ($Element.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$scroll) -and $scroll.Current.VerticallyScrollable)){}
+    if($Element){$scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,$Percent);Start-Sleep -Milliseconds 200}
+}
+function Get-Focused{$A::FocusedElement.Current.AutomationId}
+function Get-CoreChoice([string]$Read){
+    $script=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\backend\scripts\BackgroundPlacement.Common.ps1'));$original=[IO.File]::ReadAllBytes($script)
+    try{
+        [IO.File]::AppendAllText($script,"`r`nfunction Read-RooIndustriesBackgroundPlacement { $Read }`r`n")
+        Start-Window 'profiles';Set-Size 1366 768
+        [void](Test-Soon {Find 'BackgroundTab'} 60);Select-Element (Find 'BackgroundTab');[void](Test-Soon {($found=Find 'BackgroundPriorityPreset') -and $found.Current.IsEnabled} 90)
+        $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();Start-Sleep -Milliseconds 700
+        $choice=@(Find-Kind $preset $CT::ListItem)[-1].Current;$name=$choice.Name;$usable=$choice.IsEnabled;$open.Collapse();Start-Sleep -Milliseconds 700
+        [pscustomobject]@{Lacks=$name -like '*Not available here';Usable=$usable;Reason=(Find-Text "Couldn't read*",'*CPU topology*','This CPU has*') -join ' | '}
+    }finally{Stop-Window;[IO.File]::WriteAllBytes($script,$original)}
+}
+function Test-CoreReads{
+    $seen=Get-CoreChoice "throw 'Access is denied (test).'"
+    Check "A failed CPU read shows its reason ($($seen.Reason))" ($seen.Reason -like '*Access is denied (test).' -and -not $seen.Lacks -and -not $seen.Usable)
+    $seen=Get-CoreChoice 'Get-RooIndustriesBackgroundPlacement -Topology @()'
+    Check "An incomplete CPU read shows its reason ($($seen.Reason))" ($seen.Reason -and -not $seen.Lacks -and -not $seen.Usable)
+    $seen=Get-CoreChoice 'Get-RooIndustriesBackgroundPlacement -Topology @([pscustomobject]@{group=0;logicalProcessorIndex=0;efficiencyClass=0;lastLevelCacheIndex=0})'
+    Check "A CPU without the feature says so at the choice only ($($seen.Reason))" ($seen.Lacks -and -not $seen.Reason -and -not $seen.Usable)
+}
 function Test-Layout{
     $text=if($textScale){$textScale/100}else{1}
     Set-Size 1366 768
@@ -178,6 +215,14 @@ function Test-Layout{
     [void](Test-Soon {($picker=Find 'ProcessPicker') -and $picker.Current.IsEnabled} 60)
     $cores=Find 'ProcessCoresExpander'
     Check 'CPU cores is closed and greyed out until an app is picked' ($cores -and -not $cores.Current.IsEnabled -and $cores.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq 'Collapsed')
+    $edges=@($cores,(Find 'ProcessSavedRules')|ForEach-Object {Get-EdgeColor $_})
+    Check "The greyed-out CPU cores card keeps its outline ($($edges -join ', '))" (Test-SameColor $edges[0] $edges[1])
+    $picker=Find 'ProcessPicker';$picker.SetFocus();[Windows.Forms.SendKeys]::SendWait('{DOWN}')
+    $picked=Test-Soon {(Find-Text 'Settings for*',"Couldn't read settings*") -and $picker.Current.IsEnabled} 60;Start-Sleep -Milliseconds 500
+    Check "Picking a running app keeps the focus on the picker ($(Get-Focused))" ($picked -and (Get-Focused) -eq 'ProcessPicker')
+    (Find 'ProcessRefresh').SetFocus();[Windows.Forms.SendKeys]::SendWait(' ')
+    [void](Test-Soon {-not $picker.Current.IsEnabled} 5);[void](Test-Soon {$picker.Current.IsEnabled} 60);Start-Sleep -Milliseconds 500
+    Check "Refresh with no app picked names no app and keeps the focus ($(Get-Focused))" (-not (Find-Text 'Settings for*') -and (Get-Focused) -eq 'ProcessRefresh')
     Select-Element (Find 'BackgroundTab');[void](Test-Soon {($found=Find 'BackgroundPriorityPreset') -and $found.Current.IsEnabled} 90)
     $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();Start-Sleep -Milliseconds 700
     $choice=@(Find-Kind $preset $CT::ListItem)[-1];$usable=$choice.Current.IsEnabled;$name=$choice.Current.Name;$open.Collapse()
@@ -186,6 +231,15 @@ function Test-Layout{
     [void](Test-Soon {(Find 'LoadFirmwareSettings') -and (Test-Loaded)} 60)
     $load=(Find 'LoadFirmwareSettings').Current.Name
     Check "The BIOS button names the download size ($load)" ($load -cin 'Download tool (560 MB) and load BIOS','Load BIOS' -and -not (Find-Text 'First time*'))
+    $line=Get-Box (Find 'LoadFirmwareSettings');$steps=(Find 'FirmwareStep').Current.BoundingRectangle
+    Set-Size 520 900
+    $box=(Find 'FirmwareStep').Current.BoundingRectangle
+    if($text -ge 2){Check "520 wide: the BIOS steps wrap onto a second line ($($steps.Height) to $($box.Height) px tall)" ($box.Height -ge 1.8*$steps.Height)}
+    $load=Find 'LoadFirmwareSettings';$tall=0;$have=0
+    foreach($percent in 0..10){Set-Scroll $load (10*$percent);$box=$load.Current.BoundingRectangle;if($box.Height -gt $tall){$tall=$box.Height;$have=[Math]::Round($box.Width)}}
+    $need=[Math]::Round($line.Right-$line.Left);$taller=[Math]::Round($tall-$line.Bottom+$line.Top)
+    Check "520 wide: the BIOS button shows its whole text ($have of $need px wide, $taller px taller)" ($have -ge $need -or $taller -ge 14*$text)
+    Set-Size 1366 768
     Open-Page 'Clean up';[void](Test-Soon {Find 'ShowAdvancedTabs'} 60);Set-Advanced $true
     [void](Test-Soon {Test-Shown 'LeftoversTab'} 5);Select-Element (Find 'LeftoversTab')
     [void](Test-Soon {(Find 'AppsCleanupInstalledAppsList') -and @(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem).Count} 120)
@@ -193,6 +247,8 @@ function Test-Layout{
     Check "None of the $($rows.Count) apps on Leftovers shows a dash for its size" ($rows.Count -and -not @($rows|ForEach-Object {Find-Kind $_ $CT::Text}|Where-Object {$_.Current.Name -eq '-'}).Count)
     Select-Element $rows[0];$picked=Test-Soon {Find 'AppsCleanupCommandDetails'} 30
     Check 'The picked app on Leftovers has no explanation under its heading' ($picked -and -not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -like "Runs the app's own uninstaller*" -or $_.Current.Name -like "This app didn't come with*"}).Count)
+    $hints=@(Find-Kind $script:window $CT::Text|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '^(Find leftovers|Ready to check|Make the list|Remove is locked|Check the app, find|This app has no uninstaller\. Find)'})
+    Check "The picked app on Leftovers shows no instructions ($($hints -join ' | '))" ($picked -and -not $hints.Count)
     foreach($width in 1366,760){
         Set-Size $width 900
         Select-Element (Find 'RemovalTab');[void](Test-Soon {($found=Find 'RemovalRefresh') -and $found.Current.IsEnabled} 120)
@@ -212,6 +268,13 @@ function Test-Layout{
         Check-MenuButton $name
     }
     Set-Size 1366 768;Open-Page 'Windows';[void](Test-Soon {($found=Find 'WindowsTweaksRefresh') -and $found.Current.IsEnabled} 60)
+    Set-Size 1366 768
+    foreach($width in 700,520){
+        Set-Size $width 900
+        $box=Find 'WindowsTweaksSearch';$search=Get-Box $box;$refresh=Get-Box (Find 'WindowsTweaksRefresh');$status=Get-Box (Find 'WindowsTweaksStatus')
+        Check "$width wide: the Windows search box is whole ($([Math]::Round($search.Left)) to $([Math]::Round($search.Right)), Refresh from $([Math]::Round($refresh.Left)))" ((Test-SameColor (Get-EdgeColor $box) (Get-EdgeColor $box -Right)) -and ($search.Right -le $refresh.Left-11 -or $search.Top -ge $refresh.Bottom))
+        Check "$width wide: the bottom bar has room for whole words ($([Math]::Round($status.Right-$status.Left)))" ($status.Right-$status.Left -ge 60*$text)
+    }
     Check-ActionBar 'Windows' 'WindowsTweaksPreview'
     Set-Size 1366 768;Open-Page 'Home'
     if(Wait-Preset){$script:preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
@@ -221,8 +284,13 @@ function Test-Layout{
     Set-Size 700 900
     Close-Review
     $menu=Find-Menu
-    if($menu){$menu.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    if($menu){$menu.SetFocus()}
+    Set-Size 1000 900;$wide=Get-Focused;Set-Size 700 900
+    Check "Widening and narrowing the window brings the focus back to the menu button ($wide, then $(Get-Focused))" (Test-Soon {(Get-Focused) -eq 'MenuButton'} 5)
+    if($menu=Find-Menu){$menu.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     Check '700 wide: the menu button opens the menu' (Test-Soon {-not (Get-Item 'Home').Current.IsOffscreen} 5)
+    Stop-Window
+    Test-CoreReads
 }
 $before=$env:ROO_INDUSTRIES_INITIAL_NAV
 $textScale=(Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor

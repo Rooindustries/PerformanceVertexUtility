@@ -105,6 +105,7 @@
             <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="RooIndustriesSurfaceHoverBrush" />
             <StaticResource x:Key="ExpanderHeaderBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <StaticResource x:Key="ExpanderHeaderBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
+            <StaticResource x:Key="ExpanderHeaderDisabledBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
             <StaticResource x:Key="ExpanderContentBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
             <StaticResource x:Key="CheckBoxCheckBackgroundFillUnchecked" ResourceKey="RooIndustriesSurfaceInputBrush" />
             <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUnchecked" ResourceKey="RooIndustriesBorderStrongBrush" />

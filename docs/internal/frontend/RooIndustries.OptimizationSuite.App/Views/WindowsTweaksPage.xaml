@@ -106,18 +106,27 @@
                 <Setter Target="SectionPane.Visibility" Value="Collapsed"/><Setter Target="SectionColumn.Width" Value="0"/><Setter Target="SectionLayout.ColumnSpacing" Value="0"/>
                 <Setter Target="CompactSections.Visibility" Value="Visible"/>
             </VisualState.Setters></VisualState>
+        </VisualStateGroup><VisualStateGroup>
+            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="640"/></VisualState.StateTriggers></VisualState>
+            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters>
+                <Setter Target="SearchHost.(Grid.Row)" Value="1"/><Setter Target="SearchHost.(Grid.Column)" Value="0"/><Setter Target="SearchHost.(Grid.ColumnSpan)" Value="4"/><Setter Target="SearchHost.Margin" Value="0,10,0,0"/>
+                <Setter Target="StatusText.(Grid.ColumnSpan)" Value="2"/>
+                <Setter Target="PickActions.(Grid.Row)" Value="1"/><Setter Target="PickActions.(Grid.Column)" Value="0"/><Setter Target="PickActions.(Grid.ColumnSpan)" Value="2"/><Setter Target="PickActions.Margin" Value="0,8,0,0"/>
+                <Setter Target="ReviewActions.(Grid.Row)" Value="1"/><Setter Target="ReviewActions.(Grid.Column)" Value="0"/><Setter Target="ReviewActions.(Grid.ColumnSpan)" Value="2"/><Setter Target="ReviewActions.Margin" Value="0,8,0,0"/>
+            </VisualState.Setters></VisualState>
         </VisualStateGroup></VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid x:Name="PageLayout" Padding="32,24,32,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1000*" MaxWidth="340"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <TextBlock Text="Windows" Style="{StaticResource PageTitleTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"/>
-                <Grid Grid.Column="1" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBox x:Name="SearchBox" Width="340" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
+                <Grid x:Name="SearchHost" Grid.Column="2" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox" Loaded="TrimSearchHint" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
                     <Image Source="{x:Bind services:ThemeIcons.For('search', x:False)}" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                 </Grid>
-                <Button Grid.Column="2" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
+                <Button Grid.Column="3" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
             </Grid>
             <Border Grid.Row="1" Margin="0,14,0,0" Style="{StaticResource FocalPanelBorderStyle}" Visibility="{x:Bind ViewModel.ShowFpsPreset, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -196,20 +205,20 @@
         </ScrollViewer>
         <ProgressRing IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Visibility="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Width="32" Height="32"/>
         <Border x:Name="ActionBar" Grid.Row="1" Margin="32,0" Style="{StaticResource StickyBarBorderStyle}">
-            <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel Spacing="4" VerticalAlignment="Center">
+            <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <StackPanel x:Name="StatusText" Spacing="4" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WindowsTweaksStatus"/>
                     <ScrollViewer MaxHeight="120" IsTabStop="True" UseSystemFocusVisuals="True" Visibility="{x:Bind ViewModel.Detail, Mode=OneWay, Converter={StaticResource StringToVisibility}}"><TextBlock Text="{x:Bind ViewModel.Detail, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="WindowsTweaksDetail"/></ScrollViewer>
                     <TextBlock Text="{x:Bind ViewModel.StaleNotice, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.StaleNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="WindowsTweaksStaleNotice"/>
                     <CheckBox Content="These changes look right" IsChecked="{x:Bind ViewModel.Approved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveReview, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="WindowsTweaksApproval"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
+                <StackPanel x:Name="PickActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
                     <Button Content="Undo" Command="{x:Bind ViewModel.ReviewRestoreCommand}" Visibility="{x:Bind ViewModel.CanRestore, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="WindowsTweaksRestore"/>
                     <Button Content="Clear" Command="{x:Bind ViewModel.ClearSelectionCommand}" IsEnabled="{x:Bind ViewModel.CanClear, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksClear"/>
                     <Button x:Name="ReviewButton" Content="Review changes" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.ReviewCommand}" IsEnabled="{x:Bind ViewModel.CanPickReview, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasPendingRecovery, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" AutomationProperties.AutomationId="WindowsTweaksPreview"/>
                     <Button Content="Review recovery" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.ReviewRecoveryCommand}" IsEnabled="{x:Bind ViewModel.CanReviewRecovery, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasPendingRecovery, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel x:Name="ReviewActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <Button Content="Back" Command="{x:Bind ViewModel.CloseReviewCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksBack"/>
                     <Button Content="{x:Bind ViewModel.ApplyLabel, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind ViewModel.ApplyCommand}" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksApply"/>
                 </StackPanel>

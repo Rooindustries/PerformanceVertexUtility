@@ -17,7 +17,9 @@ and WinUI app. It does not launch the app or change system settings.
 
 With the app closed, these open a built app in the signed-in desktop. The first
 checks the menu, tabs, Home and page edges; the second checks the columns inside
-each page. Neither applies a change. Both need a disposable test machine:
+each page. Neither applies a change. The first also makes the CPU read fail by
+adding a line to `BackgroundPlacement.Common.ps1`, and puts the file back. Both
+need a disposable test machine:
 
 ```powershell
 ./tools/validation/AppSweepUi/Test-NavigationUi.ps1 -App <path to the built .exe>

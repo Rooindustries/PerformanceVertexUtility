@@ -396,7 +396,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         _snapshot = null;
         Invalidate();
-        if (value is not null) (Status, Detail) = ("Settings for " + value.Name, "");
+        (Status, Detail) = (value is null ? "" : "Settings for " + value.Name, "");
         _readTask = ReadProcessAsync(value, ++_selectionVersion);
     }
     partial void OnSelectedRuleChanged(SavedRuleChoice? value)

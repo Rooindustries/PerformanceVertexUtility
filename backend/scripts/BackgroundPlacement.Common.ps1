@@ -1,6 +1,6 @@
 function Get-RooIndustriesBackgroundPlacement {
     param([object[]]$Topology,[int]$ProcessorGroupCount=1,[object]$SystemAffinityMask=$null)
-    $result=[pscustomobject]@{available=$false;kind='';label='Background apps on E-cores or CCD1, normal priority';reason='This CPU has no E-cores or second CCD.';mask=[long]0}
+    $result=[pscustomobject]@{available=$false;kind='';label='Background apps on E-cores or CCD1, normal priority';reason='This CPU has no E-cores or second CCD.';mask=[long]0;failed=$false}
     if($ProcessorGroupCount -ne 1 -or @($Topology|Where-Object {$_.group -ne 0}).Count) {
         $result.reason='This preset needs a CPU with one processor group.'
         return $result
@@ -11,11 +11,12 @@ function Get-RooIndustriesBackgroundPlacement {
             [int]$cpu.logicalProcessorIndex -lt 0 -or [int]$cpu.logicalProcessorIndex -gt 63 -or
             [int]$cpu.efficiencyClass -lt 0 -or [int]$cpu.lastLevelCacheIndex -lt 0 -or
             -not$seen.Add([int]$cpu.logicalProcessorIndex)) {
-            $result.reason='Windows returned an incomplete CPU topology.'
+            $result.reason="Couldn't read your CPU cores. Windows returned an incomplete list."
+            $result.failed=$true
             return $result
         }
     }
-    if(-not$seen.Contains(0)){ $result.reason='Windows did not report logical CPU 0.'; return $result }
+    if(-not$seen.Contains(0)){ $result.reason="Couldn't read your CPU cores. Windows left out the first one."; $result.failed=$true; return $result }
     $classes=@($Topology|ForEach-Object {[int]$_.efficiencyClass}|Sort-Object -Unique)
     $caches=@($Topology|ForEach-Object {[int]$_.lastLevelCacheIndex}|Sort-Object -Unique)
     $selected=@()

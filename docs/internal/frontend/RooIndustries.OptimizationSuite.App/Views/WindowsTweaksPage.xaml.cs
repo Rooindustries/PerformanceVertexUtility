@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -45,6 +46,10 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     private void Section_PointerEntered(object sender, PointerRoutedEventArgs args) => SetPointerOver(sender, true);
     private void Section_PointerExited(object sender, PointerRoutedEventArgs args) => SetPointerOver(sender, false);
     private static void SetPointerOver(object row, bool over) { if (((FrameworkElement)row).DataContext is TweakSection section) section.IsPointerOver = over; }
+    private void TrimSearchHint(object sender, RoutedEventArgs args)
+    {
+        if (VisualTreeHelper.GetChildrenCount(SearchBox) > 0 && VisualTreeHelper.GetChild(SearchBox, 0) is Grid root && root.Children.OfType<TextBlock>().FirstOrDefault(part => part.Name == "PlaceholderTextContentPresenter") is { } hint) hint.TextTrimming = TextTrimming.CharacterEllipsis;
+    }
     private Style PresetButtonStyle(bool picked) => (Style)Application.Current.Resources[picked ? "DefaultButtonStyle" : "AccentButtonStyle"];
     private bool HasText(string text) => text.Length > 0;
     private string SettingCount(int count) => count == 1 ? "1 setting" : count + " settings";

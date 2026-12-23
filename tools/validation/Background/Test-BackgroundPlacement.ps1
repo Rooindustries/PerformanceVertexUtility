@@ -27,7 +27,8 @@ foreach($case in $cases) {
     $arguments=@{Topology=$case.topology;ProcessorGroupCount=$case.groups}
     if($case.ContainsKey('system')){$arguments.SystemAffinityMask=$case.system}
     $actual=Get-RooIndustriesBackgroundPlacement @arguments
-    $passed=($actual.available -eq $case.available -and [long]$actual.mask -eq $case.mask -and $actual.kind -ceq $case.kind)
+    $passed=($actual.available -eq $case.available -and [long]$actual.mask -eq $case.mask -and $actual.kind -ceq $case.kind -and
+        $actual.failed -eq ($case.name -in 'missing-cpu-zero','duplicate-logical-cpu','empty-topology'))
     $results+=@{case=$case.name;input=$case;observed=$actual;passed=$passed}
 }
 [IO.File]::WriteAllText($OutputPath,($results|ConvertTo-Json -Depth 15),[Text.UTF8Encoding]::new($false))
