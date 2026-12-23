@@ -153,16 +153,18 @@ function Start-App([int]$AppBuild){
     $document.context.windowsBuild=$AppBuild
     [IO.File]::WriteAllText($fixture,($document|ConvertTo-Json -Depth 30),$utf8)
     $script:app=Start-Process -FilePath (Join-Path $appOut 'RooIndustries.OptimizationSuite.App.exe') -PassThru
+    [void]$script:app.Handle
     Wait-Until {Find-Id 'WindowsTweaksList'} 'the Windows tweaks page' 240|Out-Null
     Wait-Ready
     Set-TweakSectionLayout (Get-Window)
 }
 function Stop-App{
-    if(-not $script:app -or $script:app.HasExited){return}
-    $script:app.CloseMainWindow()|Out-Null
-    if($script:app.WaitForExit(20000)){return}
-    $problem=Stop-RooIndustriesTestProcess $script:app
-    if($problem){throw $problem}
+    if(-not $script:app){return}
+    if(-not $script:app.HasExited){
+        $script:app.CloseMainWindow()|Out-Null
+        if(-not $script:app.WaitForExit(20000) -and ($problem=Stop-RooIndustriesTestProcess $script:app)){throw $problem}
+    }
+    Wait-RooIndustriesChildren $script:app
 }
 function Get-MarkerName([string]$Root){
     $existing=[IO.Path]::GetFullPath($Root).TrimEnd('\')
@@ -359,7 +361,7 @@ try {
             Remove-FixtureMarkers
             [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
         } finally {
-            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+            if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
         }
     }
 }

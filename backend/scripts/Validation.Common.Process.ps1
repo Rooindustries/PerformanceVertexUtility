@@ -202,6 +202,17 @@ function Stop-RooIndustriesTestProcess($Process) {
     }
 }
 
+function Wait-RooIndustriesChildren($Process, [double]$Seconds = 60) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $started = $Process.StartTime.ToUniversalTime()
+    foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($Process.Id)" | Where-Object { $_.CreationDate.ToUniversalTime() -ge $started })) {
+        try { $running = [Diagnostics.Process]::GetProcessById([int]$child.ProcessId) } catch [ArgumentException] { continue }
+        if (-not $running.WaitForExit([int][Math]::Max(0, $Seconds * 1000 - $clock.ElapsedMilliseconds))) {
+            throw "process $($child.ProcessId), started by process $($Process.Id), was still running $Seconds s after it ended: $($child.CommandLine)"
+        }
+    }
+}
+
 function Stop-RooIndustriesLimited($Launch) { Stop-RooIndustriesTestProcess $Launch.target }
 
 function Close-RooIndustriesLimited($Launches, [double]$Seconds) {

@@ -43,6 +43,11 @@ public sealed class ProcessJob : IDisposable
         }
         catch { handle.Dispose(); throw; }
     }
+    public static IDisposable? OwnRead(System.Diagnostics.Process process)
+    {
+        try { return OwnRead(process.SafeHandle); }
+        catch (Win32Exception) when (process.HasExited) { return null; }
+    }
     public static ProcessJob? Open(string operationId)
     {
         var handle = OpenJobObject(0x6, false, Name(operationId));
