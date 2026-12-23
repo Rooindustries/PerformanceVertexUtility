@@ -164,7 +164,7 @@ try
             await shippedModel.ShowFpsPresetCommand.ExecuteAsync(null);
             Check(shippedModel.HasReview && !shippedModel.CanApply && shipped.Applies == 0 && shippedModel.Changes.Count > 1 && offered == "See the " + shippedModel.Changes.Count + " changes",
                 "The FPS preset button opens the review it counts and applies nothing: " + offered + " | " + shippedModel.Changes.Count);
-            var protections = fpsPreset.Name[(fpsPreset.Name.IndexOf("turns off", StringComparison.Ordinal) + 1)..].TrimEnd(')');
+            var protections = fpsPreset.Name[(fpsPreset.Name.IndexOf("turns off", StringComparison.Ordinal) + 1)..^1];
             Check(shippedModel.SecurityWarning.StartsWith("T" + protections + ". Windows is less protected", StringComparison.Ordinal), "The preset's review names every protection it turns off: " + shippedModel.SecurityWarning);
             shippedModel.CloseReviewCommand.Execute(null);
             Check(!shippedModel.HasReview && shippedModel.SecurityWarning.Length == 0 && shippedModel.CanPickReview && shippedModel.CanClear && shippedModel.Rows.Count(row => row.Selected.Id.Length > 0) == expected.Length, "Back leaves the review and keeps the picks");

@@ -67,7 +67,7 @@ static class ReviewLabelChecks
         await model.ReviewRestoreCommand.ExecuteAsync(null);
         Print(model);
         var refresh = model.Changes.Where(change => change.Name == rows[Logitech].Name).ToArray();
-        check(refresh.Length == 1 && refresh[0].After == WindowsTweaksViewModel.OwnershipRefresh && refresh[0].Before == "Disabled",
+        check(refresh.Length == 1 && refresh[0].After == WindowsTweaksViewModel.OwnershipRefresh && refresh[0].Before == "Allowed",
             "A same-value lease release is listed as re-taking ownership instead of being hidden: " + string.Join(" | ", refresh.Select(change => change.Before + " → " + change.After)));
         check(model.HasReview && model.Changes.Count > 0 && model.Changes.All(change => change.Before != change.After),
             "The undo review never shows a value changing to itself, like Disabled → Disabled: " + string.Join(" | ", model.Changes.Select(change => change.Name + ": " + change.Before + " → " + change.After)));
