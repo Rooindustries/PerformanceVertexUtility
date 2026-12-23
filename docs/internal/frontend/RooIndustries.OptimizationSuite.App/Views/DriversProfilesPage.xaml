@@ -162,7 +162,7 @@
                                                     <TextBlock Text="{x:Bind Name}" FontSize="15" LineHeight="21" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                                     <TextBlock Text="{x:Bind Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                                 </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="{x:Bind StatusText}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Top" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind StatusText}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Top" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>

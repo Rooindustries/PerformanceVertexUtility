@@ -187,7 +187,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="1" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="1" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.OfficialPreviewState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
@@ -196,7 +196,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="2" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="2" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.LeftoverState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
@@ -205,7 +205,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="3" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="3" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.RemovalPlanState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
@@ -214,7 +214,7 @@
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="4" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Grid.Column="0" Text="4" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                             <StackPanel Grid.Column="1" Spacing="3">
                                                 <TextBlock Text="{x:Bind ViewModel.CleanupExecutionState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                            TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
@@ -257,7 +257,7 @@
                                            Foreground="{StaticResource RooIndustriesTextMutedBrush}"
                                            Visibility="{x:Bind ViewModel.LeftoverState, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <TextBlock Text="{x:Bind ViewModel.LeftoverSummary, Mode=OneWay}" FontSize="13" LineHeight="19" FontWeight="SemiBold"
-                                           Foreground="{StaticResource RooIndustriesTextDisplayBrush}"
+                                           Foreground="{StaticResource RooIndustriesTextSecondaryBrush}"
                                            Visibility="{x:Bind ViewModel.LeftoverSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.Leftovers}" ItemTemplate="{StaticResource LeftoverTemplate}" />
                             </StackPanel>

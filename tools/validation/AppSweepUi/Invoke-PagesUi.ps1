@@ -87,16 +87,17 @@ function Test-Settings{
     }
 }
 function Get-Boxes($Elements){@($Elements|ForEach-Object {Get-Box $_}|Where-Object {$_})}
-function Test-Columns([string]$What,$List){
-    $rows=@(Find-Kind $List $CT::ListItem);$columns=@{}
-    foreach($row in $rows){$index=0;foreach($text in Find-Kind $row $CT::Text){$box=Get-Box $text;if($box){if(-not $columns[$index]){$columns[$index]=@()};$columns[$index]+=$box;$index++}}}
-    $first=@($columns[0])
+function Test-Columns([string]$What,$List,[switch]$LastRight){
+    $rows=@(Find-Kind $List $CT::ListItem|ForEach-Object {,@(Get-Boxes (Find-Kind $_ $CT::Text))}|Where-Object {$_.Count})
+    $most=($rows|ForEach-Object Count|Measure-Object -Maximum).Maximum;$full=@($rows|Where-Object {$_.Count -eq $most})
+    $first=@($rows|ForEach-Object {$_[0]})
     Assert-Edge "$What titles" @($first|ForEach-Object Left) 2
     Assert-True "$What rows have titles of different length" (@($first|ForEach-Object {$_.Name.Length}|Sort-Object -Unique).Count -gt 1)
-    foreach($index in $columns.Keys|Where-Object {$_ -gt 0 -and $columns[$_].Count -eq $rows.Count}|Sort-Object){
-        Assert-Edge "$What column $($index+1) left" @($columns[$index]|ForEach-Object Left) 2
-        Assert-Edge "$What column $($index+1) right" @($columns[$index]|ForEach-Object Right) 2
+    for($index=1;$index -lt $most;$index++){
+        Assert-Edge "$What column $($index+1) left" @($full|ForEach-Object {$_[$index].Left}) 2
+        Assert-Edge "$What column $($index+1) right" @($full|ForEach-Object {$_[$index].Right}) 2
     }
+    if($LastRight){Assert-Edge "$What last column right" @($rows|ForEach-Object {$_[-1].Right}) 2}
 }
 function Test-Pages([int]$Width){
     $left=@();$right=@()
@@ -111,13 +112,13 @@ function Test-Pages([int]$Width){
     $row.RemoveFromSelection()
     Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
     $search=Get-Box (Find 'AppsCleanupSearchBox');$left+=$search.Left;$right+=$search.Right
-    Test-Columns "Leftovers at $Width" (Find 'AppsCleanupInstalledAppsList')
+    Test-Columns "Leftovers at $Width" (Find 'AppsCleanupInstalledAppsList') -LastRight
     Assert-True "Leftovers at $Width use the full width until one is picked" ([Math]::Abs((Get-Box (Find 'AppsCleanupInstalledAppsList')).Right-$search.Right) -le 8)
     Assert-True "Leftovers at $Width shows at least four apps" ((Find 'AppsCleanupInstalledAppsList').Current.BoundingRectangle.Height/$script:scale -ge 200)
     Select-Element (Find 'RemovalTab')
     Open-Page 'Startup & services';$left+=(Get-Box (Wait-For {Find-Name 'Running background apps'} 'the background apps' 120)).Left
     $rows=Wait-For {$found=Find 'StartupApps';if($found -and @(Find-Kind $found $CT::ListItem).Count -gt 1){$found}} 'the background app rows'
-    $left+=(Get-Box $rows).Left;Test-Columns "Startup at $Width" $rows
+    $left+=(Get-Box $rows).Left;Test-Columns "Startup at $Width" $rows -LastRight
     Open-Page 'Graphics drivers';Wait-For {(Find 'DriversRefresh') -and (Find 'DriversRefresh').Current.IsEnabled} 'the hardware details' 120|Out-Null
     $left+=(Get-Box (Find-Name 'This PC')).Left;$left+=(Get-Box (Find-Name 'Network')).Left;$right+=(Get-Box (Find 'DriversRefresh')).Right
     Assert-Edge "Hardware labels at $Width" @(Get-Boxes @((Find-Name 'System'),(Find-Name 'Processor'),(Find-Name 'Graphics'))|ForEach-Object Left) 3
