@@ -395,6 +395,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private Task ShowFpsPresetAsync()
     {
         if (!CanShowFpsPreset) return Task.CompletedTask;
+        if (!ShowProfileName) ProfileId = "my-settings";
         SelectFpsPreset();
         return Review(false);
     }

@@ -57,6 +57,12 @@ static class PickReviewChecks
         check(!model.CanShowFpsPreset && !model.HasReview && model.Rows.All(row => row.Selected.Id.Length == 0), "After a failed load the preset's changes cannot be opened or picked");
         fixture.FailRead = false; await model.RefreshCommand.ExecuteAsync(null);
         check(model.CanShowFpsPreset, "The preset's changes can be reviewed again after the next clean load");
+        var byHand = Row("explorer.file-extensions"); byHand.Selected = byHand.Choices[^1]; var picked = byHand.Selected;
+        model.ProfileId = "file-permissions-0123456789abcdef"; await model.ShowFpsPresetCommand.ExecuteAsync(null);
+        check(model.HasReview && model.ProfileId == "my-settings" && fixture.LastPreviewSelections!.Length > 1, "The preset is saved under my-settings after a file ownership review: " + model.ProfileId);
+        model.CloseReviewCommand.Execute(null);
+        check(!model.HasReview && byHand.Selected == picked, "A setting picked by hand before the preset stays picked after Back: " + byHand.Name);
+        model.ClearSelectionCommand.Execute(null); model.ProfileId = profile;
 
         model.SelectedSection = model.Sections.Single(section => section.Id == "devices"); model.Source = model.Rows[0].Definition.Sources[0].Product;
         model.ShowAdvanced = false;
