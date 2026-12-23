@@ -459,13 +459,14 @@ function Get-TimerWorkers {
 
 function Get-TimerRecord {
     $root=if($script:SetupCommonLoaded){Get-RooIndustriesLocalDataRoot}else{Join-Path $localAppData 'RooIndustriesOptimizationSuite'}
-    $marker=if($script:SetupCommonLoaded){Get-RooIndustriesDataRootMarkerName $root}else{(Get-Item -LiteralPath $root -Force).FullName.ToUpperInvariant()}
+    $marker=if($script:SetupCommonLoaded){Get-RooIndustriesDataRootMarkerName $root}else{$root.ToUpperInvariant()}
     $text=(Get-ItemProperty -LiteralPath $suspendKey -ErrorAction SilentlyContinue).$marker
     return @{root=$root;marker=$marker;saved=$(if($text){$text|ConvertFrom-Json}else{$null})}
 }
 
 function Save-TimerRecord($Workers){
     try {
+        if(@($Workers|Where-Object {$_.ownerSid -ne $me}).Count -gt 0){Write-Log 'Stopped the timer of another Windows user; it starts again at their next sign-in if they chose that, otherwise when they turn it on'}
         $ended=@($Workers|Where-Object {$_.ownerSid -eq $me -and -not (Get-Process -Id $_.processId -ErrorAction SilentlyContinue)})
         if($ended.Count -eq 0){return}
         $record=Get-TimerRecord
