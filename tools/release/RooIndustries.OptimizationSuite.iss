@@ -77,7 +77,7 @@ Source: "{#SourceDir}\backend\native\ProcessOutput\RooIndustriesProcessStop.cs";
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\app\{#AppExe}"; WorkingDir: "{app}\app"
+Name: "{group}\{#AppName}"; Filename: "{app}\app\{#AppExe}"; WorkingDir: "{app}\app"; BeforeInstall: MarkFilesInstalled
 Name: "{group}\Beta tester guide"; Filename: "{app}\README-BETA.txt"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\app\{#AppExe}"; WorkingDir: "{app}\app"; Tasks: desktopicon
@@ -88,6 +88,7 @@ Filename: "{app}\app\{#AppExe}"; Description: "Open {#AppName}"; Flags: postinst
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\setup"
+Type: filesandordirs; Name: "{app}\previous"
 Type: files; Name: "{app}\backend\bin\RooIndustriesProcessGovernor.exe"
 Type: dirifempty; Name: "{app}\backend\bin"
 Type: dirifempty; Name: "{app}\backend"
@@ -107,8 +108,19 @@ var
   SavedSettingsCopyClosed: Boolean;
   AppFolderPassed: Boolean;
   AppFolderChecked: Boolean;
+  ReplacingFiles: Boolean;
+  SetupHold: DWORD;
 
 function GetCurrentProcessId: Cardinal; external 'GetCurrentProcessId@kernel32.dll stdcall';
+function RmStartSession(var Session: DWORD; Flags: DWORD; Key: String): DWORD; external 'RmStartSession@rstrtmgr.dll stdcall';
+function RmRegisterResources(Session, FileCount: DWORD; Files: TArrayOfString; AppCount, Apps, ServiceCount, Services: DWORD): DWORD; external 'RmRegisterResources@rstrtmgr.dll stdcall';
+function RmGetList(Session: DWORD; var Needed, Count: DWORD; Apps: String; var Reasons: DWORD): DWORD; external 'RmGetList@rstrtmgr.dll stdcall';
+function RmEndSession(Session: DWORD): DWORD; external 'RmEndSession@rstrtmgr.dll stdcall';
+function CreateBoundary(Name: String; Flags: DWORD): DWORD; external 'CreateBoundaryDescriptorW@kernel32.dll stdcall';
+function AddBoundarySid(var Boundary: DWORD; Sid: DWORD): BOOL; external 'AddSIDToBoundaryDescriptor@kernel32.dll stdcall';
+procedure DeleteBoundary(Boundary: DWORD); external 'DeleteBoundaryDescriptor@kernel32.dll stdcall';
+function CreateNamespace(Security, Boundary: DWORD; Prefix: String): DWORD; external 'CreatePrivateNamespaceW@kernel32.dll stdcall';
+function SidFromText(Text: String; var Sid: DWORD): BOOL; external 'ConvertStringSidToSidW@advapi32.dll stdcall';
 
 function CompareVersionParts(var Left, Right: String): Integer;
 var
@@ -273,14 +285,44 @@ begin
   if Result then Log('Closed the app running without a window for saved launch settings.');
 end;
 
+function OnlySetup: Boolean;
+var
+  Boundary, Sid, Problem: DWORD;
+begin
+  Result := SetupHold <> 0;
+  if Result then
+    exit;
+  if not SidFromText('S-1-5-32-544', Sid) then
+    RaiseException('Windows could not read the Administrators group.');
+  Boundary := CreateBoundary('RooIndustriesOptimizationSuiteSetup', 0);
+  try
+    if not AddBoundarySid(Boundary, Sid) then
+      RaiseException('Windows could not limit the setup check to administrators.');
+    SetupHold := CreateNamespace(0, Boundary, 'RooIndustriesOptimizationSuiteSetup');
+    Problem := DLLGetLastError;
+  finally
+    DeleteBoundary(Boundary);
+    EntryFree(Sid);
+  end;
+  Result := SetupHold <> 0;
+  if not Result and (Problem <> 183) then
+    RaiseException('Windows could not check for another setup: error ' + IntToStr(Problem) + '.');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  AppFolderChecked := True;
+  AppFolderChecked := False;
   AppFolderPassed := False;
   SetupFolder := '';
   SavedSettingsCopyClosed := False;
   GovernorSuspended := False;
   GovernorResumed := False;
+  if not OnlySetup then
+  begin
+    Result := 'Another setup of this app is still open, so nothing was changed. Finish or close it, then try again.';
+    exit;
+  end;
+  AppFolderChecked := True;
   Result := AppFolderRefusal;
   if Result <> '' then
   begin
@@ -309,8 +351,220 @@ begin
     GovernorSuspended := True;
 end;
 
+procedure ListFiles(const Root, Folder: String; const Files: TStringList);
+var
+  Entry: TFindRec;
+begin
+  if not FindFirst(Root + Folder + '*', Entry) then
+    exit;
+  try
+    repeat
+      if (Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        Files.Add(Folder + Entry.Name)
+      else if (Entry.Name <> '.') and (Entry.Name <> '..') and
+        ((Folder <> '') or ((CompareText(Entry.Name, 'setup') <> 0) and (CompareText(Entry.Name, 'previous') <> 0))) then
+        ListFiles(Root, Folder + Entry.Name + '\', Files);
+    until not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+function SetupCanClose(const Files: TArrayOfString): Boolean;
+var
+  Session, Needed, Count, Reasons: DWORD;
+  Key, Apps: String;
+begin
+  Result := False;
+  SetLength(Key, 33);
+  if RmStartSession(Session, 0, Key) <> 0 then
+    exit;
+  try
+    if RmRegisterResources(Session, GetArrayLength(Files), Files, 0, 0, 0, 0) <> 0 then
+      exit;
+    Count := 100;
+    SetLength(Apps, Count * 334);
+    Result := not WizardForm.PreparingNoRadio.Checked and (RmGetList(Session, Needed, Count, Apps, Reasons) = 0) and (Count > 0) and (Reasons = 0);
+  finally
+    RmEndSession(Session);
+  end;
+end;
+
+function OpenFiles(const Root: String; const Files: TStringList): TArrayOfString;
+var
+  Index: Integer;
+  Handle: Longint;
+begin
+  SetArrayLength(Result, 0);
+  for Index := 0 to Files.Count - 1 do
+  begin
+    Handle := CloseOpenFile(Root + Files[Index], $10002, 7, 0, 3, 0, 0);
+    if Handle <> -1 then
+      CloseHandle(Handle)
+    else if DLLGetLastError = 32 then
+    begin
+      SetArrayLength(Result, GetArrayLength(Result) + 1);
+      Result[GetArrayLength(Result) - 1] := Root + Files[Index];
+    end;
+  end;
+end;
+
+function FileInUse(const Root: String; const Files: TStringList): String;
+var
+  Attempt, Index: Integer;
+  Locked, One: TArrayOfString;
+begin
+  for Attempt := 1 to 20 do
+  begin
+    Result := '';
+    Locked := OpenFiles(Root, Files);
+    if (GetArrayLength(Locked) = 0) or SetupCanClose(Locked) then
+      exit;
+    SetArrayLength(One, 1);
+    for Index := 0 to GetArrayLength(Locked) - 1 do
+    begin
+      One[0] := Locked[Index];
+      Result := One[0];
+      if not SetupCanClose(One) then
+        break;
+    end;
+    Sleep(250);
+  end;
+end;
+
+procedure RefuseOpenFiles(const Root: String; const Files: TStringList; const Outcome: String);
+var
+  Blocked: String;
+begin
+  repeat
+    Blocked := FileInUse(Root, Files);
+    if (Blocked <> '') and (SuppressibleMsgBox(Blocked + ' is open in another program, ' + Outcome + '; close that program and press Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY) then
+      Abort;
+  until Blocked = '';
+end;
+
+function SameContent(const First, Second: String): Boolean;
+begin
+  Result := False;
+  try
+    Result := FileExists(Second) and (CompareText(GetSHA256OfFile(First), GetSHA256OfFile(Second)) = 0);
+  except
+    Log('Could not compare ' + Second + ': ' + GetExceptionMessage);
+  end;
+end;
+
+function CopyBack(const Source, Target: String): Boolean;
+var
+  Attempt: Integer;
+begin
+  ForceDirectories(ExtractFileDir(Target));
+  for Attempt := 1 to 10 do
+  begin
+    Result := FileCopy(Source, Target, False) or SameContent(Source, Target);
+    if Result then
+      exit;
+    Sleep(250);
+  end;
+  Log('Could not put back ' + Target);
+end;
+
+procedure MarkFilesInstalled;
+begin
+  DeleteFile(ExpandConstant('{app}\previous\ready'));
+end;
+
+function AppIncomplete: Boolean;
+begin
+  Result := AppFolderPassed and FileExists(ExpandConstant('{app}\previous\ready'));
+end;
+
+procedure DropPreviousVersion;
+begin
+  MarkFilesInstalled;
+  DelTree(ExpandConstant('{app}\previous'), True, True, True);
+end;
+
+procedure RestorePreviousVersion;
+var
+  Files: TStringList;
+  Index: Integer;
+  Complete: Boolean;
+begin
+  Complete := True;
+  SaveStringToFile(ExpandConstant('{app}\previous\ready'), '', False);
+  Files := TStringList.Create;
+  try
+    ListFiles(ExpandConstant('{app}\previous\files\'), '', Files);
+    for Index := 0 to Files.Count - 1 do
+      if not CopyBack(ExpandConstant('{app}\previous\files\') + Files[Index], ExpandConstant('{app}\') + Files[Index]) then
+        Complete := False;
+    Log('Put back ' + IntToStr(Files.Count) + ' files of the installed version.');
+  finally
+    Files.Free;
+  end;
+  if Complete then
+    DropPreviousVersion;
+end;
+
+procedure SavePreviousVersion;
+var
+  Files: TStringList;
+  Index: Integer;
+  Root, Saved, Outcome: String;
+begin
+  Root := ExpandConstant('{app}\');
+  Outcome := 'so nothing was changed';
+  Files := TStringList.Create;
+  try
+    if FileExists(Root + 'previous\ready') then
+    begin
+      ListFiles(Root + 'previous\files\', '', Files);
+      for Index := Files.Count - 1 downto 0 do
+        if SameContent(Root + 'previous\files\' + Files[Index], Root + Files[Index]) then
+          Files.Delete(Index);
+      RefuseOpenFiles(Root, Files, Outcome);
+      if GetArrayLength(OpenFiles(Root, Files)) = 0 then
+      begin
+        Outcome := 'so nothing new was installed';
+        RestorePreviousVersion;
+      end;
+    end
+    else
+      DropPreviousVersion;
+    Files.Clear;
+    ListFiles(Root, '', Files);
+    if Files.Count = 0 then
+      exit;
+    RefuseOpenFiles(Root, Files, Outcome);
+    for Index := 0 to Files.Count - 1 do
+    begin
+      Saved := Root + 'previous\files\' + Files[Index];
+      if not (FileExists(Root + 'previous\ready') and FileExists(Saved)) and
+        not (ForceDirectories(ExtractFileDir(Saved)) and FileCopy(Root + Files[Index], Saved, False)) then
+      begin
+        if not FileExists(Root + 'previous\ready') then
+          DropPreviousVersion;
+        SuppressibleMsgBox('Setup could not keep a copy of ' + Root + Files[Index] + ', ' + Outcome + '; close programs that use it or free some disk space, then run setup again.', mbError, MB_OK, IDOK);
+        Abort;
+      end;
+    end;
+    if not SaveStringToFile(Root + 'previous\ready', '', False) then
+      RaiseException('Setup could not keep a copy of the installed version, ' + Outcome + '.');
+    ReplacingFiles := True;
+  finally
+    Files.Free;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    SavePreviousVersion;
+  if (CurStep = ssPostInstall) and ReplacingFiles then
+  begin
+    ReplacingFiles := False;
+    DropPreviousVersion;
+  end;
   if (CurStep = ssPostInstall) and GovernorSuspended then
   begin
     GovernorResumed := True;
@@ -324,11 +578,13 @@ var
   AppPath, Refusal: String;
   Code: Integer;
 begin
+  if ReplacingFiles then
+    RestorePreviousVersion;
   if GovernorSuspended and not GovernorResumed then
     RunGovernorSetup('Resume');
   if (SetupFolder <> '') and DirExists(SetupFolder) then
     DelTree(SetupFolder, True, True, True);
-  if AppFolderPassed and SavedSettingsCopyClosed and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
+  if AppFolderPassed and SavedSettingsCopyClosed and not AppIncomplete and not (WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1')) then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
     if FileExists(AppPath) and Exec(AppPath, '--saved-settings', ExpandConstant('{app}\app'), SW_HIDE, ewNoWait, Code) then
@@ -338,6 +594,11 @@ begin
   end;
   if WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') and not AppFolderChecked then
     try
+      while not OnlySetup do
+      begin
+        PumpMessages;
+        Sleep(500);
+      end;
       Refusal := AppFolderRefusal;
       if Refusal <> '' then
         MsgBox(Refusal, mbError, MB_OK);
@@ -345,10 +606,17 @@ begin
     except
       Log('APP_FOLDER_REFUSED ' + GetExceptionMessage);
     end;
+  if AppIncomplete then
+  begin
+    Refusal := 'Setup did not finish, so the app may be incomplete. Run setup again to fix it.';
+    Log(Refusal);
+    if not WizardSilent then
+      MsgBox(Refusal, mbError, MB_OK);
+  end;
   if AppFolderPassed and WizardSilent and (ExpandConstant('{param:ROORELAUNCH|0}') = '1') then
   begin
     AppPath := ExpandConstant('{app}\app\{#AppExe}');
-    if FileExists(AppPath) then
+    if FileExists(AppPath) and not AppIncomplete then
     begin
       if Exec(AppPath, '', ExpandConstant('{app}\app'), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Relaunched the app after update setup.')
@@ -357,8 +625,9 @@ begin
     end
     else
     begin
+      if not FileExists(AppPath) then
+        Log('The app executable is missing; opening update setup interactively for recovery.');
       AppPath := ExpandConstant('{srcexe}');
-      Log('The app executable is missing; opening update setup interactively for recovery.');
       if Exec(AppPath, '', ExtractFileDir(AppPath), SW_SHOWNORMAL, ewNoWait, Code) then
         Log('Opened interactive setup after failed update.')
       else

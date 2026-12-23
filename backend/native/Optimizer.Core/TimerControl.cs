@@ -132,7 +132,8 @@ public static class TimerControl
         using var process = state is null ? null : Running(state);
         var active = process is not null && state!.Acquired && !state.Released;
         return new(address, "timer:" + roots.Control.ToUpperInvariant(), "native-timer:" + finest + ":" + coarsest, ControlValues.From(active),
-            active ? "0.5 ms timer request is active" : state?.Error is not null ? "Timer stopped: " + state.Error : "0.5 ms timer request is stopped", LostLease: state is { Acquired: true, Released: false } && process is null);
+            active ? "0.5 ms timer request is active" : state?.Error is not null ? "Timer stopped: " + state.Error : "0.5 ms timer request is stopped", LostLease: state is { Acquired: true, Released: false } && process is null ||
+                !active && address.Target == "system" && DataFolder.TimerWaiting(Path.GetDirectoryName(Path.GetDirectoryName(roots.Control))!));
     }
     public static void Write(TweakControlRead before, JsonElement desired)
     {
@@ -141,6 +142,8 @@ public static class TimerControl
         {
             var roots = RootsFor(before.Address);
             var system = before.Address.Target == "system";
+            var on = desired.GetBoolean();
+            if (system && !on && Read(before.Address).Same(before)) DataFolder.ForgetTimer(Path.GetDirectoryName(Path.GetDirectoryName(roots.Control))!);
             if (system) OperationsFolder.Ensure(Path.GetDirectoryName(roots.Control)!);
 #if GOVERNOR_TEST_HOOKS
             TestStorage.Data(roots.Control);
@@ -149,11 +152,9 @@ public static class TimerControl
             if (system) OperationsFolder.RequireControlFolder(roots.Control);
             using var guard = OperationFiles.Lock(Path.Combine(roots.Control, "control"));
             var now = Read(before.Address);
-            if (!now.Unchanged(before)) throw new InvalidDataException("Timer ownership changed after review.");
+            if (on ? !now.Unchanged(before) : !now.Same(before)) throw new InvalidDataException("Timer ownership changed after review.");
             unwritten = false;
-            if (desired.GetBoolean()) { Start(roots); return; }
-            Stop(roots);
-            if (system) DataFolder.ForgetTimer(Path.GetDirectoryName(Path.GetDirectoryName(roots.Control))!);
+            if (on) Start(roots); else Stop(roots);
         }
         catch (Exception error) when (unwritten) { error.Data[ControlExecution.Unwritten] = true; throw; }
     }
