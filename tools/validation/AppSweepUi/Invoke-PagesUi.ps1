@@ -102,17 +102,21 @@ function Test-Columns([string]$What,$List,[switch]$LastRight){
     if($LastRight){Assert-Edge "$What last column right" @($rows|ForEach-Object {$_[-1].Right}) 2}
 }
 function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Get-AppScripts{@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:process.Id) AND Name='powershell.exe'"|ForEach-Object ProcessId)}
 function Start-HeldReview([string]$Id){
     Open-Page 'Timer & cache';Wait-For {(Find $Id) -and (Find $Id).Current.IsEnabled} $Id 120|Out-Null
+    $before=Get-AppScripts
     Invoke-Element (Find $Id)
-    $script=Wait-For {Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:process.Id) AND Name='powershell.exe'"|Where-Object CommandLine -Like '*Preview-StutterOptimization.ps1*'|Select-Object -First 1} "the $Id script" 20
-    $held=Get-Process -Id $script.ProcessId
-    if([RooIndustriesPagesUi]::NtSuspendProcess($held.Handle) -ne 0){throw "The $Id script could not be held."}
-    $held
+    $started=Wait-For {Get-AppScripts|Where-Object {$_ -notin $before}} "the $Id script" 20
+    foreach($number in $started){
+        $held=Get-Process -Id $number
+        if([RooIndustriesPagesUi]::NtSuspendProcess($held.Handle) -ne 0){throw "The $Id script could not be held."}
+        $held
+    }
 }
 function Complete-HeldReview($Held){
-    if([RooIndustriesPagesUi]::NtResumeProcess($Held.Handle) -ne 0){throw 'The held review could not be resumed.'}
-    if(-not $Held.WaitForExit(40000)){throw 'The held review did not finish.'}
+    foreach($review in $Held){if([RooIndustriesPagesUi]::NtResumeProcess($review.Handle) -ne 0){throw 'The held review could not be resumed.'}}
+    foreach($review in $Held){if(-not $review.WaitForExit(40000)){throw 'The held review did not finish.'}}
     Start-Sleep -Seconds 3
 }
 function Test-LeaveReview{
