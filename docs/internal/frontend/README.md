@@ -15,9 +15,13 @@ This runs the physical-memory display regressions and builds the backend helper
 and WinUI app. It does not launch the app or change system settings.
 `tools/scripts/Build-Frontend.ps1` remains available for builds alone.
 
-With the app closed, these open a built app in the signed-in desktop. The first
-checks the menu, tabs, Home and page edges; the second checks the columns inside
-each page. Neither applies a change. Both need a disposable test machine:
+With the app closed, these open a built app in the signed-in desktop. Both need
+a disposable test machine and refuse to start on any other. The first checks the
+menu, tabs, Home and page edges. It also changes real settings: it applies and
+undoes two graphics settings in the Windows review, and sets one memory integrity
+value in the registry, then puts the old values back. Run it elevated. With
+`-Part moves` or `-Part edges` it changes no settings. The second checks the
+columns inside each page and applies nothing:
 
 ```powershell
 ./tools/validation/AppSweepUi/Test-NavigationUi.ps1 -App <path to the built .exe>

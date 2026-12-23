@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges','review')][string]$Part='all')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 Assert-RooIndustriesDisposableMachine
+. (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'WindowsReviewSteps.ps1')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms

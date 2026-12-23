@@ -78,6 +78,7 @@ static class SharedValueChecks
                         for (var index = 0; index < ids.Length; index++) Pick(model, ids[index], choices[index]);
                         await model.ReviewCommand.ExecuteAsync(null);
                         if (model.Status == "Couldn't review Windows changes") continue;
+                        if (!model.HasReview) { wrong.Add(build + " " + string.Join("+", choices) + " has no review: " + model.Status + " " + model.Detail); continue; }
                         reviewed++;
                         void Compare(string step, string lines, IEnumerable<string> changed)
                         {
@@ -87,6 +88,7 @@ static class SharedValueChecks
                         var review = Lines(model);
                         if (unmatched.Length == 0) { Compare("review", review, []); continue; }
                         model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                        if (model.Status != "Windows settings saved") { wrong.Add(build + " " + string.Join("+", choices) + " was not applied: " + model.Status + " " + model.Detail); continue; }
                         var several = unmatched.Any(id => catalog.Settings.Single(setting => setting.Id == id).Options.Single(option => option.Id == choices[Array.IndexOf(ids, id)]).Changes.Length > 1);
                         var applied = Choices(); var changed = group.Where(id => before[id] != applied[id] && (ids.Contains(id) ? unmatched.Contains(id) : several)).ToArray();
                         Compare("review", review, changed);

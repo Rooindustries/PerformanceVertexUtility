@@ -1,4 +1,5 @@
-﻿function Get-Value([string]$Path,[string]$Name){$key=Microsoft.PowerShell.Management\Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue;if($key){$key.GetValue($Name,$null,'DoNotExpandEnvironmentNames')}}
+﻿$applySeconds=600
+function Get-Value([string]$Path,[string]$Name){$key=Microsoft.PowerShell.Management\Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue;if($key){$key.GetValue($Name,$null,'DoNotExpandEnvironmentNames')}}
 function Set-Value([string]$Path,[string]$Name,$Value,[string]$Type){
     if($null -eq $Value){Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue;return}
     if(-not (Test-Path -LiteralPath $Path)){[void](New-Item -Path $Path -Force)}
@@ -10,7 +11,7 @@ function Test-Ready{$found=Find 'WindowsTweaksRefresh';$found -and $found.Curren
 function Set-Search([string]$Text){(Find 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)}
 function Get-Switch([string]$Id){[void](Test-Soon {Find "$Id.select"});Find "$Id.select"}
 function Get-StatusReads{
-    foreach($line in Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\logs\app.log') -ErrorAction SilentlyContinue){
+    foreach($line in Get-Content -LiteralPath (Join-Path (Get-RooIndustriesLocalDataRoot) 'logs\app.log') -ErrorAction SilentlyContinue){
         if($line -match '^(\S+ \S+) \[timing\] tweak-status (\d+) ms'){
             $ended=[datetime]::ParseExact($Matches[1],'yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             [pscustomobject]@{Started=$ended.AddMilliseconds(-[int]$Matches[2]);Ended=$ended}
@@ -21,10 +22,11 @@ function Get-ReviewNames{
     $list=@($script:window.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ListItem))|Where-Object {-not $_.Current.IsOffscreen})
     @($list|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '→|WindowsChangeRow'})
 }
+function Get-Writer{Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%Optimizer.Host%tweak-apply%' OR CommandLine LIKE '%Optimizer.Host%tweak-restore%'"}
 function Confirm-Review{
     (Find 'WindowsTweaksApproval').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     [void](Test-Soon {(Find 'WindowsTweaksApply').Current.IsEnabled});Invoke-Id 'WindowsTweaksApply'
-    [void](Test-Soon {-not (Find-Back) -and (Test-Ready) -and (Get-Status) -match '^(Windows settings|Profile saved|Saved choices|Couldn)'} 120)
+    if(-not (Test-Soon {-not (Find-Back) -and (Test-Ready) -and (Get-Status) -match '^(Windows settings|Profile saved|Saved choices|Choices saved|Changes applied|Couldn)'} ($applySeconds+60))){throw "Apply did not finish: $(Get-Status)"}
     Get-Status
 }
 function Test-WindowsReview{
@@ -74,8 +76,9 @@ function Test-WindowsReview{
         Check "The undo review lists both ($status; $($lines -join ' | '))" ($status -eq '2 changes ready to review' -and @($lines -match ': On → Off$').Count -eq 2)
         $done=Confirm-Review;$undone=Get-Value $graphics $field
         Check "Undo puts the value back and says so ($done; $undone)" ($done -eq 'Windows settings undone' -and $undone -eq $off)
-        Stop-Window
     }finally{
+        Stop-Window
+        if(-not (Test-Soon {-not (Get-Writer)} $applySeconds)){throw 'The helper that writes the settings is still running, so the old values were not put back.'}
         Set-Value $graphics $field $kept 'String';Set-Value $guard 'WasEnabledBy' $keptGuard 'DWord'
         if(-not $hadGuard -and (Test-Path -LiteralPath $guard)){Remove-Item -LiteralPath $guard}
     }
