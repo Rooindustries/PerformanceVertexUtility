@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Controls;
+using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
 
 namespace RooIndustries.OptimizationSuite.Views;
@@ -40,6 +41,11 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
     {
         await ViewModel.CheckStutterPlanCommand.ExecuteAsync(null);
         if (!ViewModel.StutterPlanReviewed) return false;
+        if (!IsLoaded)
+        {
+            ViewModel.ClearStutterStatus();
+            return false;
+        }
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -49,7 +55,11 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary) return true;
+        try
+        {
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary) return true;
+        }
+        catch (Exception error) { AppLog.Write("timer-cache", "The approval could not be shown: " + error.Message); }
         ViewModel.ClearStutterStatus();
         return false;
     }
