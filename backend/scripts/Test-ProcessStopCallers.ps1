@@ -254,21 +254,50 @@ try{
             default {Expect ($null -eq $thrown -and $governor.HasExited) $label}
         }
     }
-    . (Read-Function 'Invoke-GovernorSetup.ps1' 'Get-TimerRecord','Save-TimerRecord','Resume-Timer')
+    . (Read-Function 'Invoke-GovernorSetup.ps1' 'Get-TimerProcess','Stop-Timers','Get-TimerRecord','Set-TimerRecord','Test-TimerTurnedOff','Save-TimerRecord','Complete-TimerStop','Remove-ResumeRecords','Resume-Timer','Read-SetupJson','Read-SetupCopy')
     $localAppData=$base;$me='S-1-5-21-1-1-1-1001';$dataRoot=Join-Path $base 'RooIndustriesOptimizationSuite'
     $suspendKey='HKCU:\Software\RooIndustriesSetupTimer-'+[Guid]::NewGuid().ToString('N')
     [void][IO.Directory]::CreateDirectory($dataRoot)
-    $script:started=@()
+    $script:started=@();$script:marked=@()
     function Update-TimerStartup([string]$HostAction){$script:started+=$HostAction;Remove-ItemProperty -LiteralPath $suspendKey -Name (Get-TimerRecord).marker}
+    function Get-RawRegistryValue([string]$Key,[string]$Name){@{present=$script:marked -contains $Name}}
+    function New-TimerRow($Process,[string]$Owner){$created=$Process.StartTime.ToUniversalTime().ToFileTimeUtc();@{processId=$Process.Id;created=$created-$created%10;ownerSid=$Owner}}
     try {
-        Save-TimerRecord @(@{processId=$PID;ownerSid=$me},@{processId=0x7FFFFFFC;ownerSid='S-1-5-21-1-1-1-1002'})
+        $timer=Start-Held $hostExe @('wait');$row=New-TimerRow $timer $me
+        $other=New-TimerRow $timer 'S-1-5-21-1-1-1-1002';$other.created-=10
+        Save-TimerRecord @($other);Complete-TimerStop @($other)
         Resume-Timer
-        Expect (-not (Test-Path -LiteralPath $suspendKey) -and $script:started.Count -eq 0) 'Setup starts no timer when its own is still running or another user''s was stopped'
-        Save-TimerRecord @(@{processId=0x7FFFFFFC;ownerSid=$me})
+        Expect (-not (Test-Path -LiteralPath $suspendKey) -and $script:started.Count -eq 0) 'Setup starts no timer when another user''s was stopped'
+        $reused=New-TimerRow $timer $me;$reused.created-=10
+        Save-TimerRecord @($reused);$early=(Get-TimerRecord).saved.timer
+        Stop-Timers @($reused)
+        Complete-TimerStop @($reused)
+        Expect ($early -and -not $timer.HasExited -and (Get-TimerRecord).saved.timer) 'Setup leaves a program that got the timer''s process id running and still starts the timer again'
+        Set-TimerRecord (Get-TimerRecord) $false
+        Save-TimerRecord @($row);$early=(Get-TimerRecord).saved.timer
+        Complete-TimerStop @($row)
+        Expect ($early -and -not (Get-TimerRecord).saved) 'Setup removes its record when the timer was not stopped'
+        Save-TimerRecord @($row);Stop-Timers @($row);Complete-TimerStop @($row)
         $saved=(Get-TimerRecord).saved
         Resume-Timer
-        Expect ($saved.timer -and @($saved.tasks).Count -eq 0 -and $saved.operations -eq (Join-Path $dataRoot 'operations') -and ($script:started -join ',') -eq 'data-secure' -and -not (Get-TimerRecord).saved) 'Setup records the timer it stopped and starts it once'
-    } finally {Remove-Item -LiteralPath $suspendKey -Recurse -Force -ErrorAction SilentlyContinue}
+        Expect ($timer.HasExited -and $saved.timer -and @($saved.tasks).Count -eq 0 -and $saved.operations -eq (Join-Path $dataRoot 'operations') -and ($script:started -join ',') -eq 'data-secure' -and -not (Get-TimerRecord).saved) 'Setup records the timer it stopped and starts it once'
+        $sessionFile=Join-Path $base 'RooIndustriesOptimizationSuite.Timer\session.json';[void][IO.Directory]::CreateDirectory((Split-Path $sessionFile))
+        foreach($released in $false,$true){
+            Set-TimerRecord (Get-TimerRecord) $true
+            Set-Content -LiteralPath $sessionFile -Value (@{acquired=$true;released=$released}|ConvertTo-Json) -Encoding UTF8
+            Save-TimerRecord @()
+            Expect ([bool](Get-TimerRecord).saved.timer -ne $released) ('A record from an interrupted setup when the timer was turned off since: '+$released)
+        }
+        $earlierRoot=Join-Path $base ('RooIndustriesOptimizationSuite' -replace 'Industries','');[void][IO.Directory]::CreateDirectory($earlierRoot)
+        $unmarked=(Get-TimerRecord).root;$script:marked=@($dataRoot.ToUpperInvariant());$moved=(Get-TimerRecord).root
+        $script:marked+=$earlierRoot.ToUpperInvariant();$both=(Get-TimerRecord).root
+        Expect ($unmarked -eq $earlierRoot -and $moved -eq $dataRoot -and $both -eq $earlierRoot) 'Restricted PowerShell saves the timer record for the same data folder as the helper'
+        Set-TimerRecord (Get-TimerRecord) $true;Remove-ResumeRecords
+        Expect (-not (Test-Path -LiteralPath $suspendKey)) 'Uninstall removes a leftover timer record'
+    } finally {
+        Remove-Item -LiteralPath $suspendKey -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath Function:\Get-RawRegistryValue
+    }
     $stopType='RooIndustries.Optimization.ProcessOutput.ProcessStop' -as [type]
     $timed=$stopType -and $stopType.GetField('SlowExitForTests') -and $stopType::SlowExitForTests -is [Collections.IDictionary]
     foreach($exits in @(@(3000,3000),@(25000,3000))){
