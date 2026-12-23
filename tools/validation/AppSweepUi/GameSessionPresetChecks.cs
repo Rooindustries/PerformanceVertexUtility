@@ -383,6 +383,39 @@ static class GameSessionPresetChecks
             await idle.TurnOffProfileAsync(idle.Profiles[0]);
             check(idle.Detail == idleTitle + Off, "Turning off saved settings that weren't on doesn't claim a restore\n    got: " + idle.Detail);
 
+            App.Operations.LaunchProfiles = [kept];
+            var mixed = await Opened(earlier);
+            App.Operations.ProfileTurnOff = _ =>
+            {
+                var other = Ended(Game(4300, reviewed));
+                other.Games[0].Fields[0].Status = "restartRequired";
+                App.Operations.LaunchProfiles = [];
+                App.Operations.GameSessions = [new(@"C:\Fixture\game-session-other", new ProtectedSessionStatus(other, false, null), "profile-other"), earlier];
+                return Task.FromResult<string?>(null);
+            };
+            await mixed.TurnOffProfileAsync(mixed.Profiles[0]);
+            check(mixed.Detail == idleTitle + Off, "Turning off saved settings doesn't show the restart note of another launcher's session of the same game\n    got: " + mixed.Detail);
+
+            App.Operations.LaunchProfiles = [kept];
+            var twice = await Opened(earlier);
+            var presses = 0;
+            var profilesRead = new TaskCompletionSource();
+            App.Operations.ProfileTurnOff = _ =>
+            {
+                App.Operations.LaunchProfiles = [];
+                return ++presses == 1 ? Task.FromResult<string?>(null) : throw new InvalidOperationException("fixture already off");
+            };
+            App.Operations.LaunchProfilesGate = () => profilesRead.Task;
+            try
+            {
+                var row = twice.Profiles[0];
+                var both = Task.WhenAll(twice.TurnOffProfileAsync(row), twice.TurnOffProfileAsync(row));
+                profilesRead.SetResult();
+                await both;
+            }
+            finally { App.Operations.LaunchProfilesGate = null; }
+            check(presses == 1 && twice.Status == "Saved settings turned off" && twice.Profiles.Count == 0, "A second press on turn off does nothing once the first one worked\n    got: " + presses + " / " + twice.Status);
+
             foreach (var hosted in new[] { false, true })
             {
                 App.Operations.LaunchProfiles = [kept];
@@ -468,15 +501,16 @@ static class GameSessionPresetChecks
             foreach (var restoredNow in new[] { true, false })
             {
                 var stoppedView = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-errors", new ProtectedSessionStatus(Session(Game(4300, reviewed)), true, null)));
-                App.Operations.GameStop = _ =>
+                App.Operations.GameStop = target =>
                 {
                     var stopped = Ended(Game(4300, reviewed));
                     stopped.Status = restoredNow ? "stoppedWithErrors" : "recoveryRequired"; stopped.Errors.Add("fixture earlier error");
-                    return new ProtectedSessionStatus(stopped, false, null);
+                    App.Operations.GameSessions = [new(target, new ProtectedSessionStatus(stopped, false, null))];
+                    return App.Operations.GameSessions[0].Worker;
                 };
                 await stoppedView.StopCommand.ExecuteAsync(null);
-                check(restoredNow ? stoppedView.Status == GameSessionDisplay.Stopped && stoppedView.Detail == "" : stoppedView.Status == "Some settings weren't put back" && stoppedView.Detail == "" && stoppedView.CanStop,
-                    (restoredNow ? "A session read back as restored doesn't show its earlier errors" : "A session with settings left to put back says so in plain words and keeps Stop and restore") + "\n    got: " + stoppedView.Status + " / " + stoppedView.Detail);
+                check(restoredNow ? stoppedView.Status == GameSessionDisplay.Stopped && stoppedView.Detail == "" && !stoppedView.ShowHistory : stoppedView.Status == "Some settings weren't put back" && stoppedView.Detail == "" && stoppedView.CanStop,
+                    (restoredNow ? "A session read back as restored doesn't show its earlier errors and leaves Previous sessions" : "A session with settings left to put back says so in plain words and keeps Stop and restore") + "\n    got: " + stoppedView.Status + " / " + stoppedView.Detail);
             }
             App.Operations.GameStop = null;
             foreach (var (worker, title) in new (ProtectedSessionStatus, string)[]
@@ -490,6 +524,11 @@ static class GameSessionPresetChecks
                 var broken = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-broken", worker));
                 check(broken.Status == title && broken.Detail == "" && broken.CanStop == (worker.State is not null), "A broken boost says \"" + title + "\" and nothing raw\n    got: " + broken.Status + " / " + broken.Detail);
             }
+            var healed = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-broken", new ProtectedSessionStatus(Session(Game(4300, reviewed)), false, "fixture worker gone")));
+            var stale = healed.Status;
+            App.Operations.GameSessions = [new(@"C:\Fixture\game-session-broken", new ProtectedSessionStatus(Ended(Game(4300, reviewed)), false, null))];
+            await healed.CatchUpAsync();
+            check(stale.Length != 0 && healed.Status == "" && !healed.Active, "A boost undone on the Undo page doesn't get its old status back in Games\n    got: " + stale + " / " + healed.Status);
             var refreshing = await Opened(earlier);
             var apps = App.Live.Inventory;
             App.Live.Inventory = null;

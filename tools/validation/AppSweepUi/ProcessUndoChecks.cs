@@ -51,11 +51,15 @@ static class ProcessUndoChecks
             check(probe.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && !page.CanEdit && page.Detail == "CPU priority: set to Below normal",
                 "Apply once lowers the fixture's CPU priority and the Processes page waits for Undo" + " | got: " + probe.PriorityClass + " | " + page.Status + " | " + page.Detail);
             probe.PriorityClass = ProcessPriorityClass.Idle;
+            var undo = App.Operations.Restores;
+            string? during = null;
+            App.Operations.Restores = journal => { during = page.Status; return undo(journal); };
             await page.RestoreCommand.ExecuteAsync(null);
             probe.Refresh();
             check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && App.Operations.ProcessPointer is null
                     && page.Status == ProcessControlEngine.LeftAsSet && page.Detail == "CPU priority: left as another program set it",
                 "Undo after another program changed the CPU priority keeps its value, says which setting it left and unlocks the page" + " | got: " + page.Status + " | " + page.Detail);
+            check(during == "Undoing the change", "Undo on the Processes page says so while it runs | got: " + during);
             var priority = page.Controls.Single(row => row.Name == "cpuPriority");
             priority.Selected = priority.Options.Single(option => option.Value?.GetString() == "AboveNormal");
             check(page.Status == "Settings for Undo fixture" && !page.Detail.Contains("left as another program set it", StringComparison.Ordinal),
@@ -71,6 +75,12 @@ static class ProcessUndoChecks
             try { await page.CatchUpUndoAsync(); }
             catch (InvalidDataException error) { unread = error; }
             check(unread is not null && page.CanRestore && !page.CanEdit, "A record that can't be read keeps the Processes page locked with Undo | got: " + page.CanRestore + " | " + page.Status);
+            File.WriteAllBytes(active, record);
+            var partly = ProcessControlEngine.ReadJournal(active);
+            partly.Status = "needsReconciliation";
+            OperationFiles.Write(active, partly);
+            await page.CatchUpUndoAsync();
+            check(page.CanRestore && !page.CanEdit && page.Status == "An earlier change can be undone.", "An undo on the Undo page that left a setting stops the Processes page calling the change done | got: " + page.Status + " | " + page.Detail);
             File.WriteAllBytes(active, record);
             var chosen = page.SelectedProcess;
             var restore = App.Operations.Restores!;

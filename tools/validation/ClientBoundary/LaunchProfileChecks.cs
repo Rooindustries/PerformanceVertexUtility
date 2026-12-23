@@ -691,7 +691,7 @@ static class LaunchProfileChecks
                 finally
                 {
                     File.Move(retained, journal);
-                    var recovered = await App().RecoverGameSessionAsync(native.SessionRoot);
+                    var recovered = await App().StopGameSessionAsync(native.SessionRoot);
                     game.Refresh();
                     retryRestored = GameSessionDisplay.Restored(recovered) && !TaskExists(native.SessionRoot) && game.PriorityBoostEnabled == originalBoost;
                     if (!retryRestored)
@@ -706,7 +706,7 @@ static class LaunchProfileChecks
                 Check(signInSafe, "Sign-in recovery keeps its task and fails while a native backup is missing");
                 Check(updateBlocked, "An older stoppedWithErrors session with an unresolved native field blocks an update");
                 Check(retryRestored,
-                    "Returning the backup restores the original native value and removes the recovery task");
+                    "Stop and restore on a dead worker, with the backup returned, restores the original native value and removes the recovery task");
                 EndGame(game);
 
                 var expiredLauncher = await OpenLauncher();
@@ -818,16 +818,16 @@ static class LaunchProfileChecks
                 var orphan = await Game(launcher);
                 await Until(async () => (await App().ReadGameSessionAsync(reboot.SessionRoot)).State?.Status == "active", "The game under the session was not verified.");
                 PowerLoss(reboot.SessionRoot); launcher.Kill(); if (!launcher.WaitForExit(10000)) throw new TimeoutException("The reboot launcher did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(launcher) + ")");
-                var refused = await App().RecoverGameSessionAsync(reboot.SessionRoot);
+                var refused = await App().StopGameSessionAsync(reboot.SessionRoot);
                 Check(!GameSessionDisplay.Restored(refused) && Affinity(orphan) == core && refused.State!.Errors.Any(error => error.Contains("job is unavailable", StringComparison.Ordinal)),
-                    "Recover still refuses while a game left from the crashed session keeps its core limit");
+                    "Stop and restore on a dead worker still refuses while a game left from the crashed session keeps its core limit");
                 Check(TaskExists(reboot.SessionRoot), "Blocked recovery keeps its sign-in recovery task");
                 var blocked = await RemoveAll();
                 Check(blocked.Exit != 0 && TaskExists(reboot.SessionRoot) && !await Restored(reboot.SessionRoot) && Affinity(orphan) == core,
                     "Uninstall cleanup reports blocked recovery and keeps its journal and task");
                 EndGame(orphan);
                 var fresh = await Game(null);
-                Check(Affinity(fresh) == original && GameSessionDisplay.Restored(await App().RecoverGameSessionAsync(reboot.SessionRoot)) && NoLaunchPolicy(), "Recover works while a new copy of the game runs, as after a restart");
+                Check(Affinity(fresh) == original && GameSessionDisplay.Restored(await App().StopGameSessionAsync(reboot.SessionRoot)) && NoLaunchPolicy() && !TaskExists(reboot.SessionRoot), "Stop and restore on a dead worker puts settings back while a new copy of the game runs, as after a restart");
                 EndGame(fresh);
 
                 var ended = await Arm(await OpenLauncher(), controls);

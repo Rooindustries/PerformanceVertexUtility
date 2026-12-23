@@ -242,6 +242,34 @@ static class UndoChangesChecks
                 await Game(" that is refused says why", _ => throw new InvalidOperationException("fixture refusal"), "Couldn't undo Game", "fixture refusal");
             }
 
+            Quiet();
+            operations.GameSessions = [Session("game", "active", "applied", "applied", "applied", true)];
+            operations.GameStop = target =>
+            {
+                operations.GameSessions = [new(target, Session("game", "stopped", "restored", "cleared", "restored", false).Worker)];
+                return operations.GameSessions[0].Worker;
+            };
+            var away = new RestoreLogsViewModel();
+            await away.InitializeAsync();
+            var bios = RestoreLogsViewModel.BiosChanged;
+            var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            RestoreLogsViewModel.BiosChanged = () => { reading.TrySetResult(); release.Wait(TimeSpan.FromSeconds(30)); return false; };
+            try
+            {
+                var undoing = away.UndoAsync(away.RestoreRows.Single(row => row.Kind == UndoKind.StopGame));
+                await reading.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                away.Closed(); away.Opened();
+                release.Set();
+                await undoing;
+            }
+            finally { release.Set(); RestoreLogsViewModel.BiosChanged = bios; }
+            await away.ReloadAsync();
+            var kept = away.UndoStatus;
+            away.Closed(); away.Opened();
+            await away.ReloadAsync();
+            check(kept == "Game is back to its old settings" && away.UndoStatus == "", "Leaving Undo during an undo and coming back while the list loads keeps the result until the next visit\n    got: " + kept + " / " + away.UndoStatus);
+
             foreach (var (kind, action, title) in new[] { (UndoKind.GamePriority, "performance.gameTune", "Game priority"), (UndoKind.BackgroundLimits, "performance.governor", "Background limits") })
             {
                 var session = Path.Combine(root, action + "-session.json");
