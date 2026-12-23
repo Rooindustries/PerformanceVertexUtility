@@ -33,7 +33,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="110" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{x:Bind TypeLabel}" FontSize="11" VerticalAlignment="Center"
+                <TextBlock Grid.Column="0" Text="{x:Bind TypeLabel}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"
                            Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                 <TextBlock Grid.Column="1" Text="{x:Bind Target}" FontSize="12" VerticalAlignment="Center"
                            FontFamily="Consolas, monospace" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
@@ -96,12 +96,19 @@
                             </Grid.RowDefinitions>
                             <TextBlock Text="Installed apps" Style="{StaticResource SectionHeaderTextBlockStyle}" Margin="0,0,0,8" />
                             <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.InventoryNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Padding="0,0,0,8" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.InventoryNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="AppsCleanupInventoryNotice" />
-                            <ListView Grid.Row="2" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
+                            <ListView Grid.Row="2" Margin="-12,0,0,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
                                       AutomationProperties.AutomationId="AppsCleanupInstalledAppsList"
                                       IsItemClickEnabled="True" ItemClick="AppsList_ItemClick"
                                       SelectedItem="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}"
                                       ItemTemplate="{StaticResource AppItemTemplate}"
-                                      Background="Transparent" Padding="0" />
+                                      Background="Transparent" Padding="0">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+                                        <Setter Property="Padding" Value="12,0,4,0" />
+                                        <Setter Property="Margin" Value="0,0,-4,0" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                            </ListView>
                         </Grid>
                 </Border>
 
