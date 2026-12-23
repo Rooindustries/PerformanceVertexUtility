@@ -39,8 +39,10 @@ try {
     Check ((Get-HarnessItem $gui).VersionInfo.ProductVersion -ne $oldVersion) ('The version changed from '+$oldVersion)
     $after=@(Get-Timer)
     Check ($after.Count -eq 1 -and $after[0].ProcessId -ne $before[0].ProcessId) 'The timer runs again after the update'
+    $record=Get-Item -LiteralPath 'HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove' -ErrorAction SilentlyContinue
+    Check (-not $record -or $record.ValueCount -eq 0) 'Setup left no record of a timer it still has to start'
 } finally {
-    Get-Process|Where-Object {$_.Path -ieq $gui}|Stop-Process -Force
+    Get-Process|Where-Object {$_.Path -ieq $gui}|Stop-Process -Force -ErrorAction SilentlyContinue
     Set-Timer @()
 }
 exit $failed
