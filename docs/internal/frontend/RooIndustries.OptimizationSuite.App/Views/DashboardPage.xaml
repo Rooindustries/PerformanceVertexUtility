@@ -49,7 +49,7 @@
                 <StackPanel Spacing="12">
                     <TextBlock Text="Start here" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                     <views:AdaptivePanel MinColumnWidth="240" MaxColumns="3">
-                        <Button Tag="windows" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Speed up Windows">
+                        <Button Tag="windows" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Speed up Windows">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -62,7 +62,7 @@
                                 </StackPanel>
                             </Grid>
                         </Button>
-                        <Button Tag="profiles" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Get ready to game">
+                        <Button Tag="profiles" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Get ready to game">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -75,7 +75,7 @@
                                 </StackPanel>
                             </Grid>
                         </Button>
-                        <Button Tag="uninstall" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Remove apps">
+                        <Button Tag="uninstall" Click="OnDashboardActionClick" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="18" MinHeight="84" AutomationProperties.Name="Remove apps">
                             <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />

@@ -71,7 +71,7 @@
             <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
             <StaticResource x:Key="ProgressBarForeground" ResourceKey="RooIndustriesAccentBrush" />
             <StaticResource x:Key="ProgressBarBackground" ResourceKey="RooIndustriesBorderBrush" />
-            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
+            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceElevatedBrush" />
             <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <StaticResource x:Key="NavigationViewContentBackground" ResourceKey="RooIndustriesContentVeilBrush" />
             <StaticResource x:Key="NavigationViewContentGridBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
@@ -92,6 +92,7 @@
             <StaticResource x:Key="SelectorBarItemForegroundSelected" ResourceKey="RooIndustriesTextPrimaryBrush" />
             <StaticResource x:Key="SelectorBarItemForegroundPressed" ResourceKey="RooIndustriesTextPrimaryBrush" />
             <StaticResource x:Key="SelectorBarItemPillFill" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
             <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
             <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
             <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
@@ -111,6 +112,7 @@
             <StaticResource x:Key="InfoBarInformationalSeverityBackgroundBrush" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <StaticResource x:Key="InfoBarBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
             <StaticResource x:Key="FocusStrokeColorOuterBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
+            <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="RooIndustriesFocusVisualBrush" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
             <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
             <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="Transparent" />

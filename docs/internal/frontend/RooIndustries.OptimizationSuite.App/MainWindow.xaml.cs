@@ -200,6 +200,8 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { NavStartup, NavTimer }) item.Visibility = advanced;
     }
 
+    private double MenuWidth { get; } = 224 * Math.Min(1.4, new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+
     private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
 
     private void ApplyEffects()
