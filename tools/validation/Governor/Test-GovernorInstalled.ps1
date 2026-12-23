@@ -111,7 +111,8 @@ function Start-Probe {
  $file=Open-OwnedProbeImage $state.probeFile;$file.Dispose();$receipt=$null
  try{$info=[Diagnostics.ProcessStartInfo]::new($probeExe,'7200');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$p=[Diagnostics.Process]::Start($info);$receipt=New-OwnedProcess $p
  $row=[pscustomobject]@{identity=$receipt.Identity;file=$state.probeFile;original=$null;stopped=$false;bootUtc=$bootUtc};Set-StateValue 'probes' @(@($state.probes)+@($row));Save-State
- $row.original=Read-Controls $p;Save-State;return $p
+ if($null -eq (Wait-Until {$row.original=Read-Controls $p;$true} 15)){$row.original=Read-Controls $p}
+ Save-State;return $p
  }catch{if($receipt){Stop-OwnedProcess $receipt};throw}
 }
 function Stop-GiProbes {
@@ -257,7 +258,6 @@ switch($Phase){
         Add-Type -TypeDefinition 'public static class RooIndustriesGovernorProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly $compiled -OutputType ConsoleApplication
         $file=Copy-OwnedProbe $compiled $probeExe;try{Set-StateValue 'probeFile' $file.Identity;Save-State}finally{$file.Dispose()}
         $probe=Start-Probe
-        Wait-Until {$null -ne (Read-Controls $probe)} 15|Out-Null
         $original=Read-Controls $probe
         $snapshot=Host-Call 'process-status' @{processId=$probe.Id}
         $topology=@($snapshot.topology|Sort-Object group,index)

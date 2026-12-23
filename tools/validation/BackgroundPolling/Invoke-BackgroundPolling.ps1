@@ -11,6 +11,7 @@ Assert-RooIndustriesDisposableMachine
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $Source 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
+. (Join-Path $Source 'tools\validation\UiAutomation\AppWindow.Common.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
 Add-Type -Path (Join-Path $Source 'tools\validation\BackgroundPolling\BackgroundPollingWatch.cs') -ReferencedAssemblies System.Management
 [BackgroundPollingUi]::SetProcessDPIAware() | Out-Null
@@ -127,7 +128,7 @@ try {
     $receipt = New-OwnedProcess $app
     Save 'owned-app.json' $receipt.Identity
     $watch = [BackgroundPollingWatch]::new([uint32]$app.Id)
-    $window = WaitFor { $A::RootElement.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $app.Id)) } 120 'app window'
+    $window = WaitFor { Find-AppWindow $app.Id } 120 'app window'
     $appWindow = [IntPtr]::new($window.Current.NativeWindowHandle)
     Focus $appWindow 'app' | Out-Null
     if (ById 'UpdateLaterButton') { InvokeId 'UpdateLaterButton' }

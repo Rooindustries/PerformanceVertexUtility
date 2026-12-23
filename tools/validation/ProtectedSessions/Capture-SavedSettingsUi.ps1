@@ -36,6 +36,7 @@ $evidence=[ordered]@{label=$Label;steps=@();chooseWays=@();unexpected=@()};$stat
 $link=$null;$app=$null;$limited=$null;$window=$null;$recorder=$null;$owned=[Collections.Generic.List[object]]::new();$roots=[Collections.Generic.List[string]]::new();$copies=[Collections.Generic.List[object]]::new()
 # The app's data folder: an older folder name stays in use where it already exists.
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $Source 'tools\validation\UiAutomation\AppWindow.Common.ps1')
 $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
 $before=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)})
 $ifeo='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesSavedGame.exe'
@@ -192,7 +193,7 @@ try{
 
  $env:ROO_INDUSTRIES_INITIAL_NAV='profiles';$env:ROO_INDUSTRIES_BACKEND_ROOT=$Source;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- $window=WaitFor {AppWindow ([int]$app.Identity.pid)} 180 'the app window'
+ $window=WaitFor {Find-AppWindow $app.Identity.pid} 180 'the app window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  [RooIndustriesSavedSettingsUi]::SetWindowPos($hwnd,[IntPtr]::new(-1),20,20,1400,1000,0x40)|Out-Null;[RooIndustriesSavedSettingsUi]::SetForegroundWindow($hwnd)|Out-Null
  Open-GamesTab
@@ -318,7 +319,7 @@ try{
  Expect 'sign-in' (-not $started.HasExited -and (Get-ScheduledTask -TaskName $signIn[0].TaskName).State -eq 'Running') 'keeping the sign-in start on again leaves the copy it started running'
  # Opening the app hands over to that copy, which shows its window.
  $second=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-second-open' -Lifetime invocation
- $window=WaitFor {AppWindow $started.Id} 120 'the running copy to show its window'
+ $window=WaitFor {Find-AppWindow $started.Id} 120 'the running copy to show its window'
  Expect 'reopened' ($second.process.WaitForExit(30000)) 'opening the app again hands over to the running copy'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  [RooIndustriesSavedSettingsUi]::SetWindowPos($hwnd,[IntPtr]::new(-1),20,20,1400,1000,0x40)|Out-Null;[RooIndustriesSavedSettingsUi]::SetForegroundWindow($hwnd)|Out-Null
@@ -356,11 +357,11 @@ try{
  WaitFor {Text 'GameSessionReview'} 120 'the second review'|Out-Null
  $clock=[Diagnostics.Stopwatch]::StartNew()
  Invoke (WaitFor {Enabled 'GameSessionStart'} 60 'Start for the refused start')
- WaitFor {(Text 'GameSessionStatus') -like '*attention*' -or (Text 'GameSessionStatus') -like 'Ready*'} 90 'the refused start to finish'|Out-Null
+ WaitFor {(Text 'GameSessionStatus') -ceq "Couldn't start the boost" -or (Text 'GameSessionStatus') -like 'Ready*'} 90 'the refused start to finish'|Out-Null
  $seconds=[Math]::Round($clock.Elapsed.TotalSeconds,1)
  Start-Sleep -Milliseconds 600
  $refused=Step 'start-refused' @{seconds=$seconds;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail');leftovers=(Leftovers)}
- Expect 'start-refused' ($refused.status -like '*attention*' -and "$($refused.detail)".Contains("Another session owns this game's launch settings.")) 'the Games tab shows the refusal and its reason'
+ Expect 'start-refused' ($refused.status -ceq "Couldn't start the boost" -and "$($refused.detail)".Contains("Another session owns this game's launch settings.")) 'the Games tab shows the refusal and its reason'
  Expect 'start-refused' ($seconds -lt 30) ('it took '+$seconds+' seconds to fail; a refused start should fail right away')
  Expect 'start-refused' ($refused.leftovers.Count -eq 0) ('it left '+($refused.leftovers -join ', '))
  $imageLock.ReleaseMutex();$imageLock.Dispose();$imageLock=$null
@@ -371,10 +372,10 @@ try{
  [IO.File]::WriteAllText((Join-Path $launcherRoot 'stop-launcher'),'')
  WaitFor {-not(Get-Process -Name 'RooIndustriesSavedLauncher' -ErrorAction SilentlyContinue)} 30 'the launcher to close'|Out-Null
  Invoke (WaitFor {Enabled 'GameSessionStart'} 60 'Start after the launcher closed')
- WaitFor {(Text 'GameSessionStatus') -like '*attention*' -or (Text 'GameSessionStatus') -like 'Ready*'} 90 'the start after the launcher closed to finish'|Out-Null
+ WaitFor {(Text 'GameSessionStatus') -ceq "Couldn't start the boost" -or (Text 'GameSessionStatus') -like 'Ready*'} 90 'the start after the launcher closed to finish'|Out-Null
  Start-Sleep -Milliseconds 600
  $closed=Step 'launcher-closed' @{status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail');leftovers=(Leftovers)}
- Expect 'launcher-closed' ($closed.status -like '*attention*' -and "$($closed.detail)".Contains('The launcher you picked has closed.')) 'the Games tab says the launcher closed'
+ Expect 'launcher-closed' ($closed.status -ceq "Couldn't start the boost" -and "$($closed.detail)".Contains('The launcher you picked has closed.')) 'the Games tab says the launcher closed'
  Expect 'launcher-closed' ($closed.leftovers.Count -eq 0) ('it left '+($closed.leftovers -join ', '))
  # A start whose request outlived its sign-in task, as Start leaves it if it stops before saving anything, or an older version left it.
  $endedOperation=Join-Path $operations ('game-session-'+[Guid]::NewGuid().ToString('N'));$endedRoot=Join-Path $endedOperation 'session'
