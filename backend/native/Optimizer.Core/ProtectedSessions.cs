@@ -227,7 +227,7 @@ public sealed class ProtectedSessions
         var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root));
         if (state is null) return StartStatus(root);
         VerifyReviewedState(root, state);
-        try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The worker exited; saved state requires recovery." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The worker heartbeat is stale." : null); }
+        try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The boost stopped unexpectedly." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The boost isn't responding." : null); }
         catch (Exception error) { return new(state, null, error.Message); }
     }
     public void Command(string root, string action, AffinityState? affinity = null)

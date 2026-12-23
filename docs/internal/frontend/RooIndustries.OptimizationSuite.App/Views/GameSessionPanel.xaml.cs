@@ -83,6 +83,7 @@ public sealed partial class GameSessionPanel : UserControl
         var changed = _watch.Changed;
         if ((!revisit && !changed) || ViewModel.Busy) return;
         if (ViewModel.SelectedSession is null && ViewModel.SelectedLauncher is null || revisit && ViewModel.HasSession && !ViewModel.Active) await ViewModel.CatchUpAsync();
+        else if (ViewModel.Active) await ViewModel.ObserveAsync();
         else if (changed && ViewModel.SelectedSession is null) { _watch.MarkSeen(); ViewModel.NoteChanged(); }
     }
 
@@ -94,7 +95,6 @@ public sealed partial class GameSessionPanel : UserControl
     }
 
     private async void Stop_Click(object sender, RoutedEventArgs e) => await RowFocus.RunAsync(null, null, StatusText, () => ViewModel.StopCommand.ExecuteAsync(null));
-    private async void Recover_Click(object sender, RoutedEventArgs e) => await RowFocus.RunAsync(null, null, StatusText, () => ViewModel.RecoverCommand.ExecuteAsync(null));
 
     private void CoreChoice_Click(object sender, RoutedEventArgs e)
     {

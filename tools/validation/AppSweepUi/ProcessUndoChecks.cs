@@ -62,13 +62,13 @@ static class ProcessUndoChecks
                 "Changing CPU priority after that Undo clears its result at once | got: " + page.Status + " | " + page.Detail);
             await Review("BelowNormal");
             await page.ApplyCommand.ExecuteAsync(null);
-            page.CatchUpUndo();
+            await page.CatchUpUndoAsync();
             check(page.CanRestore && !page.CanEdit && page.Detail == "CPU priority: set to Below normal", "A change that is still active keeps its result and Undo when the page catches up | got: " + page.Status + " | " + page.Detail);
             var active = App.Operations.ProcessPointer!;
             var record = File.ReadAllBytes(active);
             File.WriteAllText(active, """{"changes":[null]}""");
             Exception? unread = null;
-            try { page.CatchUpUndo(); }
+            try { await page.CatchUpUndoAsync(); }
             catch (InvalidDataException error) { unread = error; }
             check(unread is not null && page.CanRestore && !page.CanEdit, "A record that can't be read keeps the Processes page locked with Undo | got: " + page.CanRestore + " | " + page.Status);
             File.WriteAllBytes(active, record);
@@ -81,13 +81,13 @@ static class ProcessUndoChecks
             var held = entered.Wait(TimeSpan.FromSeconds(30));
             try
             {
-                page.CatchUpUndo();
+                await page.CatchUpUndoAsync();
                 check(held && page.CanRestore && !page.CanEdit, "An undo that is still running on the Undo page keeps the Processes page locked | got: " + held + " | " + page.CanRestore);
             }
             finally { release.Set(); }
             await elsewhere;
             App.Operations.Restores = restore;
-            page.CatchUpUndo();
+            await page.CatchUpUndoAsync();
             probe.Refresh();
             check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && page.Status == "Settings for Undo fixture",
                 "A change undone on the Undo page unlocks the Processes page | got: " + probe.PriorityClass + " | " + page.CanRestore + " | " + page.Status);

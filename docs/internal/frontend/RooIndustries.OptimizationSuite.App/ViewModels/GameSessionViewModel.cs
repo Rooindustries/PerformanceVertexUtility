@@ -129,8 +129,7 @@ public partial class GameSessionViewModel : ObservableObject
     public bool HasSession => _sessionRoot is not null;
     public bool Active => HasSession && (_current is null || !GameSessionDisplay.Restored(_current));
     public const string AutomaticSection = GameSessionDisplay.AutomaticSection;
-    public string StopName => "Stop and restore " + Heading;
-    public string RecoverName => "Recover settings " + Heading;
+    public string StopName => GameSessionDisplay.Stop + " " + Heading;
     public bool ShowList => !Active && Step == 0;
     public bool ShowProfiles => (Active || ShowList) && Profiles.Count > 0;
     public bool ShowGame => !Active && Step == 1;
@@ -154,7 +153,6 @@ public partial class GameSessionViewModel : ObservableObject
         !string.IsNullOrWhiteSpace(GamePath) && _coreMask != 0;
     public bool CanStart => CanEdit && _review is not null;
     public bool CanStop => !Busy && HasSession && _current?.HostRunning != null && !GameSessionDisplay.Restored(_current);
-    public bool CanRecover => !Busy && HasSession && _current?.HostRunning == false && _current.State is not null && !GameSessionDisplay.Restored(_current);
     private bool SessionTakesCores => !Busy && _pendingAffinity is null && _current is { HostRunning: true, Error: null, State: not null } current &&
         DateTime.UtcNow - current.State.UpdatedAtUtc <= TimeSpan.FromSeconds(15) && current.State.Preview.Controls.ContainsKey("affinity") && _launcher is not null;
     public bool CanSwitch => SessionTakesCores && _coreMask != 0;
@@ -262,6 +260,7 @@ public partial class GameSessionViewModel : ObservableObject
         _sessionRoot = value?.SessionRoot; _current = value?.Worker; KeepArmed = value?.ProfileId is not null;
         if (value is not null)
         {
+            Step = 0;
             if (value.Worker.State is { } state)
             {
                 GamePath = state.Preview.GamePath;
@@ -345,7 +344,16 @@ public partial class GameSessionViewModel : ObservableObject
     public async Task CatchUpAsync()
     {
         var shown = (Status, Detail);
-        if (await ReloadAsync() && !Active) (Status, Detail) = shown;
+        var result = shown != _shown;
+        if (await ReloadAsync() && !Active && result) (Status, Detail) = shown;
+    }
+
+    private const string RefreshFailed = "Couldn't refresh game sessions. Select Refresh to try again.";
+
+    private static string Reason(Exception error)
+    {
+        AppLog.Write("games", error.Message);
+        return GameSessionDisplay.Reason(error.Message);
     }
 
     public async Task<bool> TryRefreshAsync()
@@ -359,7 +367,8 @@ public partial class GameSessionViewModel : ObservableObject
             Sessions.Clear(); foreach (var entry in entries) Sessions.Add(entry);
             ShowGames(entries);
             if (selected is not null) SelectedSession = Sessions.FirstOrDefault(entry => entry.SessionRoot == selected);
-            if (_sessionRoot is null)
+            if (_sessionRoot is null && Step == 0) SelectedLauncher = null;
+            else if (_sessionRoot is null)
             {
                 var inventory = await App.Live.GetProcessInventoryAsync();
                 if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "Couldn't list running launchers. Select Refresh to try again.");
@@ -367,9 +376,10 @@ public partial class GameSessionViewModel : ObservableObject
                 foreach (var choice in LauncherChoices(inventory.Processes.Where(process => process.Pid > 0 && process.Pid != Environment.ProcessId && !process.Protected && !process.Blocked && process.Category != "windowsCore")))
                     Launchers.Add(choice);
             }
+            if (Status == RefreshFailed) Status = Detail = "";
             return true;
         }
-        catch (Exception error) { (Status, Detail) = _shown = ("Couldn't refresh game sessions. Select Refresh to try again.", error.Message); return false; }
+        catch (Exception error) { (Status, Detail) = _shown = (RefreshFailed, Reason(error)); return false; }
         finally { Busy = false; }
     }
 
@@ -485,7 +495,7 @@ public partial class GameSessionViewModel : ObservableObject
             _launcher = snapshot;
             if (outcome == _outcomes) { Status = ""; Detail = ""; }
         }
-        catch (Exception error) { if (version == _version && outcome == _outcomes) { Status = "Couldn't read this launcher."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : error.Message; } }
+        catch (Exception error) { if (version == _version && outcome == _outcomes) { Status = "Couldn't read this launcher."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : Reason(error); } }
         finally { if (version == _version) NotifyState(); }
     }
 
@@ -503,7 +513,7 @@ public partial class GameSessionViewModel : ObservableObject
             SetCores(Mask(state.DesiredAffinity.Mask));
             MatchPreset();
         }
-        catch (Exception error) { if (version == _version && outcome == _outcomes) Detail = error.Message; }
+        catch (Exception error) { if (version == _version && outcome == _outcomes) Detail = Reason(error); }
         finally { if (version == _version) NotifyState(); }
     }
 
@@ -570,7 +580,7 @@ public partial class GameSessionViewModel : ObservableObject
             ReviewSummary = string.Join("\n", rows.Select(row => row.Label + ": " + row.Value).Concat(lines));
             Status = "Once it says Ready, launch your game normally."; Detail = ""; Step = 3;
         }
-        catch (Exception error) { ClearReview(); Status = "Couldn't prepare this session."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : error.Message; }
+        catch (Exception error) { ClearReview(); Status = "Couldn't prepare this session."; Detail = Closed(error) ? ProtectedSessions.LauncherClosed : Reason(error); }
         finally { Busy = false; }
     }
 
@@ -598,7 +608,7 @@ public partial class GameSessionViewModel : ObservableObject
         }
         catch (Exception error)
         {
-            Status = "Session startup needs attention."; Detail = error.Message;
+            Status = "Couldn't start the boost"; Detail = Reason(error);
             try { _current = await App.Operations.ReadGameSessionAsync(review.SessionRoot); }
             catch (Exception readError) { _current = new(null, null, readError.Message); }
             if (_current is { State: null, HostRunning: false, Error: null }) { _sessionRoot = null; _current = null; Step = 1; } else Step = 0;
@@ -656,15 +666,16 @@ public partial class GameSessionViewModel : ObservableObject
             var problem = await App.Operations.DisableLaunchProfileAsync(row.Root);
             status = problem is null ? "Saved settings turned off" : "Saved settings turned off, but a game session needs attention";
             off = problem is null;
+            if (off) { Profiles.Remove(row); OnPropertyChanged(nameof(ShowProfiles)); }
             detail = problem ?? "";
         }
-        catch (Exception error) { status = "Couldn't turn off the saved settings."; detail = error.Message; }
+        catch (Exception error) { status = "Couldn't turn off the saved settings."; detail = Reason(error); }
         finally { Busy = false; _turningOff = null; }
         var read = await ReloadAsync();
         await RefreshProfilesAsync();
         if (off)
         {
-            var ended = read && before is not null ? Sessions.Where(entry => !before.Contains(entry.SessionRoot) && GameSessionDisplay.Restored(entry.Worker)).Select(entry => GameSessionDisplay.Title(entry.Worker)).ToArray() : [];
+            var ended = read && before is not null ? Sessions.Where(entry => entry.ProfileId is { } id && row.Root.EndsWith(id, StringComparison.OrdinalIgnoreCase) && !before.Contains(entry.SessionRoot) && GameSessionDisplay.Restored(entry.Worker)).Select(entry => GameSessionDisplay.Title(entry.Worker)).ToArray() : [];
             detail = row.Title + (ended.FirstOrDefault(title => title != GameSessionDisplay.Stopped) is { } unfinished ? " won't turn on automatically. " + unfinished + "."
                 : ended.Length > 0 ? " is back to its original settings and won't turn on automatically." : " won't turn on automatically.");
         }
@@ -679,21 +690,21 @@ public partial class GameSessionViewModel : ObservableObject
         if (Untouched && !Active) await CatchUpAsync();
     }
 
-    [RelayCommand] private Task StopAsync() => ManageAsync(false);
-    [RelayCommand] private Task RecoverAsync() => ManageAsync(true);
-    private async Task ManageAsync(bool recover)
+    [RelayCommand]
+    private async Task StopAsync()
     {
-        if (recover ? !CanRecover : !CanStop) return;
+        if (!CanStop) return;
         Busy = true;
         _pendingAffinity = null;
         Status = "Stopping " + Heading; Detail = "";
         try
         {
-            ShowStatus(recover ? await App.Operations.RecoverGameSessionAsync(_sessionRoot!) : await App.Operations.StopGameSessionAsync(_sessionRoot!));
+            ShowStatus(await App.Operations.StopGameSessionAsync(_sessionRoot!));
             if (Status.Length == 0) Status = GameSessionDisplay.Stopped;
         }
-        catch (Exception error) { Status = "Session needs attention."; Detail = error.Message; }
+        catch (Exception error) { Status = "Couldn't stop the boost"; Detail = Reason(error); }
         finally { Busy = false; }
+        if (!Active) await CatchUpAsync();
     }
 
     [RelayCommand]
@@ -709,7 +720,7 @@ public partial class GameSessionViewModel : ObservableObject
             ShowStatus(await App.Operations.SwitchGameCoresAsync(_sessionRoot!, requested));
             if (_pendingAffinity is not null && GameSessionDisplay.GameOpen(_current!)) Detail = (text == "all" ? "Switching to all cores" : "Switching to cores " + text) + ". Check Current below.";
         }
-        catch (Exception error) { _pendingAffinity = null; Status = "Couldn't switch cores."; Detail = error.Message; }
+        catch (Exception error) { _pendingAffinity = null; Status = "Couldn't switch cores."; Detail = Reason(error); }
         finally { Busy = false; }
     }
 
@@ -724,7 +735,7 @@ public partial class GameSessionViewModel : ObservableObject
         }
         catch (Exception error)
         {
-            if (outcome == _outcomes && version == _version) { _current = new(_current?.State, null, error.Message); (Status, Detail) = _shown = ("Session status unavailable.", error.Message); Fields.Clear(); NotifyState(); }
+            if (outcome == _outcomes && version == _version) { _current = new(_current?.State, null, error.Message); (Status, Detail) = _shown = (GameSessionDisplay.Title(_current), GameSessionDisplay.Reason(_current)); Fields.Clear(); NotifyState(); }
         }
         finally { _observing = false; }
         if (active && !Active) await CatchUpAsync();
@@ -736,7 +747,7 @@ public partial class GameSessionViewModel : ObservableObject
     {
         if (current.HostRunning == false || _pendingAffinity is not null && GameSessionDisplay.CoresMatch(current, _pendingAffinity)) _pendingAffinity = null;
         _current = current; var status = GameSessionDisplay.Title(current, _pendingAffinity) is var title && title != GameSessionDisplay.Stopped ? title : ""; Fields.Clear();
-        var detail = current.State is not null || current.HostRunning == true || GameSessionDisplay.Restored(current) ? GameSessionDisplay.Errors(current) : current.Error ?? "Couldn't read the session status. Select Refresh before trying again.";
+        var detail = GameSessionDisplay.Reason(current);
         if (!GameSessionDisplay.Restored(current) && current.State is { Refused: { Count: > 0 } refused } refusing)
             detail = string.Join("\n", new[] { detail }.Where(text => text.Length != 0).Concat(refused.Select(id =>
                 Path.GetFileName(refusing.Preview.GamePath) + " (PID " + id + ") didn't let the app check it, so only the CPU limit and launch priorities reach it.")));
@@ -762,7 +773,7 @@ public partial class GameSessionViewModel : ObservableObject
                     var result = field.Name == "affinity" && _pendingAffinity is not null ? "Switching cores" : FieldResult(field.Status);
                     if (current.HostRunning is null || current.Error is not null || current.HostRunning == true && DateTime.UtcNow - session.UpdatedAtUtc > TimeSpan.FromSeconds(15)) result = "Last recorded: " + result;
                     Fields.Add(new(ProcessControlsViewModel.Label(field.Name) + (games.Length > 1 ? " · PID " + game.Identity.ProcessId : ""), requested, observed,
-                        result + (field.Error is null ? "" : " · " + field.Error)));
+                        result + (field.Status != "conflict" && GameSessionDisplay.Reason(field.Error) is { Length: > 0 } reason ? " · " + reason : "")));
                 }
         }
         NotifyState();
@@ -790,6 +801,6 @@ public partial class GameSessionViewModel : ObservableObject
     private void Invalidate() { ClearReview(); NotifyState(); }
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(NoGames), nameof(Active), nameof(ShowList), nameof(ShowProfiles), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading), nameof(StopName), nameof(RecoverName) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(NoGames), nameof(Active), nameof(ShowList), nameof(ShowProfiles), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading), nameof(StopName) }) OnPropertyChanged(name);
     }
 }

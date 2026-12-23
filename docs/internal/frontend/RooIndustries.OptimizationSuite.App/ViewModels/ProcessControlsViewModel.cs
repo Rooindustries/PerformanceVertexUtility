@@ -329,6 +329,8 @@ public partial class ProcessControlsViewModel : ObservableObject
     private Task _readTask = Task.CompletedTask;
     private bool _observing;
     private bool _finishing;
+    private string? _journalStatus;
+    private const string NeedsRefresh = "App settings need refreshing.";
     private bool _checkingCpu;
     private bool _resultShown;
     private bool _signInAtRisk;
@@ -388,7 +390,13 @@ public partial class ProcessControlsViewModel : ObservableObject
         if (SetHardAffinity && SyncCpus) CpusFromAffinity();
         Invalidate();
     }
-    partial void OnSelectedProcessChanged(CpuProcessChoice? value) { Invalidate(); _readTask = ReadProcessAsync(value, ++_selectionVersion); }
+    partial void OnSelectedProcessChanged(CpuProcessChoice? value)
+    {
+        _snapshot = null;
+        Invalidate();
+        if (value is not null) (Status, Detail) = ("Settings for " + value.Name, "");
+        _readTask = ReadProcessAsync(value, ++_selectionVersion);
+    }
     partial void OnSelectedRuleChanged(SavedRuleChoice? value)
     {
         RuleDetail = value is null ? "" : value.Rule.ExecutablePath + "\n" + string.Join(", ", value.Rule.Controls.Keys.Select(Label))
@@ -398,66 +406,59 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     public Task InitializeAsync() => RefreshThrough(() => TryRefreshAsync(true));
 
-    private void ReadLegacyCpu()
+    private async Task ReadLegacyCpuAsync()
     {
         _checkingCpu = false;
-        try { HasLegacyCpuRecovery = App.Operations.FindLastJournal("cpu") is not null; }
+        try { HasLegacyCpuRecovery = await Task.Run(() => App.Operations.FindLastJournal("cpu")) is not null; }
         catch (OperationStillFinishingException) { _checkingCpu = true; }
         catch (Exception error) { Status = "Couldn't read saved CPU controls."; Detail = error.Message; }
     }
 
     private async Task ReadSavedAsync()
     {
-        ReadLegacyCpu();
+        await ReadLegacyCpuAsync();
         try
         {
-            ReadSavedChange();
+            await ReadSavedChangeAsync();
             await RefreshRulesAsync();
         }
         catch (Exception error) { Status = "Saved controls need attention."; Detail = error.Message; }
     }
 
-    private void ReadSavedChange()
+    private async Task ReadSavedChangeAsync()
     {
-        ProcessControlJournal state;
-        try
+        var outcome = _outcomes;
+        string? journal = null;
+        ProcessControlJournal? state = null;
+        Exception? problem = null;
+        await Task.Run(() =>
         {
-            _journal = App.Operations.FindLastJournal("process");
-            OnPropertyChanged(nameof(CanRestore));
-            if (_journal is null)
-            {
-                _finishing = RestoreAvailable = false;
-                return;
-            }
-            state = ProcessControlEngine.ReadJournal(_journal);
-        }
-        catch (System.IO.InvalidDataException error)
-        {
-            _finishing = false;
-            RestoreAvailable = true;
-            Status = "Saved controls need attention.";
-            Detail = error.Message;
-            return;
-        }
-        catch (OperationStillFinishingException)
-        {
-            _finishing = RestoreAvailable = true;
-            Status = "An earlier change can be undone.";
-            Detail = OperationFiles.Finishing;
-            return;
-        }
-        _finishing = false;
-        RestoreAvailable = state.Status is not ("restored" or "expired");
-        if (RestoreAvailable) { Status = "An earlier change can be undone."; Detail = "Select Undo before making another one-time change. Saved rules work separately."; }
+            try { if ((journal = App.Operations.FindLastJournal("process")) is not null) state = ProcessControlEngine.ReadJournal(journal); }
+            catch (Exception error) when (error is System.IO.InvalidDataException or OperationStillFinishingException) { problem = error; }
+        });
+        if (outcome != _outcomes) return;
+        if (journal is not null || problem is null) _journal = journal;
+        OnPropertyChanged(nameof(CanRestore));
+        _journalStatus = state?.Status;
+        _finishing = problem is OperationStillFinishingException;
+        RestoreAvailable = problem is not null || state is { Status: not ("restored" or "expired") };
+        if (!RestoreAvailable) return;
+        (Status, Detail) = problem is null ? ("An earlier change can be undone.", "Select Undo before making another one-time change. Saved rules work separately.")
+            : _finishing ? ("An earlier change can be undone.", OperationFiles.Finishing) : ("Saved controls need attention.", problem.Message);
     }
 
-    public void CatchUpUndo()
+    public async Task CatchUpUndoAsync()
     {
-        if (Busy || !RestoreAvailable || _journal is null || ProcessControlEngine.ReadJournal(_journal).Status is not ("restored" or "expired")) return;
-        ReadSavedChange();
+        if (Busy || !RestoreAvailable || _journal is not { } journal) return;
+        var outcome = _outcomes;
+        var status = (await Task.Run(() => ProcessControlEngine.ReadJournal(journal))).Status;
+        if (outcome != _outcomes || status == _journalStatus || status is not ("restored" or "expired" or "needsReconciliation")) return;
+        await ReadSavedChangeAsync();
         if (RestoreAvailable) return;
         Invalidate();
-        (Status, Detail) = _snapshot is not null && SelectedProcess is not null ? ("Settings for " + SelectedProcess.Name, ReadDetail(_snapshot)) : ("", "");
+        _outcomes++;
+        (Status, Detail) = (SelectedProcess is not { } process ? "" : _snapshot is null ? NeedsRefresh : "Settings for " + process.Name, "");
+        await ObserveAsync();
     }
 
     public Func<Func<Task<bool>>, Task<bool>> RefreshThrough { get; set; } = refresh => refresh();
@@ -637,7 +638,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         if (!CanApply || _review is null) return;
         Busy = true;
-        try { using var running = RunningChanges.Begin(); _journal = _review.JournalPath; var result = await App.Operations.ApplyControlsAsync(_review); Invalidate(); ShowResult(result, restoring: false); }
+        try { using var running = RunningChanges.Begin(); (_journal, _journalStatus) = (_review.JournalPath, null); var result = await App.Operations.ApplyControlsAsync(_review); Invalidate(); ShowResult(result, restoring: false); }
         catch (Exception error) { Status = "Couldn't confirm the change."; Detail = error.Message; RestoreAvailable = _journal is not null && OperationFiles.WriteStarted<ProcessControlJournal>(_journal); }
         finally { Busy = false; }
     }
@@ -647,6 +648,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         if (!CanRestore || _journal is null) return;
         Busy = true;
+        (Status, Detail) = ("Undoing the change", "");
         try { using var running = RunningChanges.Begin(); var result = await App.Operations.RestoreControlsAsync(_journal); Invalidate(); ShowResult(result, restoring: true); }
         catch (Exception error) { Status = "Undo needs attention."; Detail = error.Message; }
         finally { Busy = false; }
@@ -655,6 +657,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     private void ShowResult(ProcessControlJournal result, bool restoring)
     {
         _resultShown = true;
+        _journalStatus = result.Status;
         RestoreAvailable = result.Status is not ("restored" or "expired");
         if (restoring || result.Status is "restored" or "expired") { (Status, Detail) = UndoResult(result); return; }
         Status = result.Status switch
@@ -801,8 +804,8 @@ public partial class ProcessControlsViewModel : ObservableObject
         var outcome = _outcomes;
         try
         {
-            if (_checkingCpu) ReadLegacyCpu();
-            if (_finishing) ReadSavedChange();
+            if (_checkingCpu) await ReadLegacyCpuAsync();
+            if (_finishing) await ReadSavedChangeAsync();
             GovernorSnapshot? governor = null;
             Exception? unreadable = null;
             try { governor = await App.Operations.ReadGovernorAsync(); }
@@ -833,7 +836,7 @@ public partial class ProcessControlsViewModel : ObservableObject
             if (outcome != _outcomes || version != _selectionVersion) return;
             _snapshot = null;
             Invalidate();
-            Status = "App settings need refreshing.";
+            Status = NeedsRefresh;
             Detail = error.Message;
         }
         finally { _observing = false; }

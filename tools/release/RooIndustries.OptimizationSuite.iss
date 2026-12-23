@@ -387,7 +387,7 @@ begin
     end;
     Log('Game session cleanup finished with exit code ' + IntToStr(Code));
     if Code <> 0 then
-      SuppressibleMsgBox('Some game launch settings could not be put back. Install the app again, choose Recover settings under Games, then uninstall it.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('Some game launch settings could not be put back. Install the app again, choose Stop and restore under Games, then uninstall it.', mbError, MB_OK, IDOK);
     Folder := ExpandConstant('{app}\setup');
     ForceDirectories(Folder);
     LogPath := Folder + '\governor-uninstall.log';
