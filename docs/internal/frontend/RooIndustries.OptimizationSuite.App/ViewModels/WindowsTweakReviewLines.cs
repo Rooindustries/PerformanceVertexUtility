@@ -7,8 +7,10 @@ using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
-public sealed record WindowsChangeRow(string? SettingId, string Name, string Before, string After, string Target)
+public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target)
 {
+    public string Before => string.Join(", ", Old.Distinct());
+    public string After => string.Join(", ", New.Distinct());
     public override string ToString() => Name + ": " + Before + " → " + After;
 }
 
@@ -18,10 +20,8 @@ public partial class WindowsTweaksViewModel
     {
         if (!ShowAdvanced) { before = WindowsTweakPresentation.PlainChoice(before); after = WindowsTweakPresentation.PlainChoice(after); }
         var index = settingId is null ? -1 : Changes.Select(change => change.SettingId).ToList().IndexOf(settingId);
-        if (index < 0) { Changes.Add(new(settingId, name, before, after, target)); return; }
-        static bool Bare(string text) => text.Split(", ").All(part => part == "Not set" || part.All(char.IsDigit));
-        static string Both(string first, string second) => Bare(first) && !Bare(second) ? second : (Bare(second) && !Bare(first)) || (", " + first + ", ").Contains(", " + second + ", ") ? first : first + ", " + second;
-        Changes[index] = Changes[index] with { Before = Both(Changes[index].Before, before), After = Both(Changes[index].After, after) };
+        if (index < 0) { Changes.Add(new(settingId, name, [before], [after], target)); return; }
+        Changes[index] = Changes[index] with { Old = [.. Changes[index].Old, before], New = [.. Changes[index].New, after] };
     }
 
     private void AddValueChange(TweakMutation change, IEnumerable<TweakProfile> profiles)
@@ -72,11 +72,11 @@ public partial class WindowsTweaksViewModel
             if (part is not null) return part;
         }
         catch (InvalidDataException) { return "Custom value"; }
-        return field.Bits is not null ? "Custom value" : WindowsTweakPresentation.For(definition).Section == "network" ? "Custom preference" : Describe(value);
+        return field.Bits is not null ? "Custom value" : Describe(value);
     }
 
     private static IEnumerable<string> Parts(RegistryValueData? value) => Describe(value).Split(';', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal);
 
     private static string Describe(RegistryValueData? value) => value is null ? "Not set" : value.Type == 4 ? BitConverter.ToUInt32(value.Bytes).ToString()
-        : value.Type is 1 or 2 ? System.Text.Encoding.Unicode.GetString(value.Bytes).TrimEnd('\0') : "Type " + value.Type + " · " + value.Bytes.Length + " bytes";
+        : value.Type is 1 or 2 ? System.Text.Encoding.Unicode.GetString(value.Bytes).TrimEnd('\0') : "Bytes " + BitConverter.ToString(value.Bytes).Replace('-', ' ');
 }

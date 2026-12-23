@@ -5,23 +5,29 @@ using RooIndustries.Optimizer;
 
 static class SharedValueChecks
 {
-    const string RefreshRate = "windows.670228df8894e32e", WindowedGames = "windows.2d6f1c41f1387e03", FastStartup = "windows.2c7c4b59387c9e69", Hibernation = "windows.83a710923cb5a9bb";
+    const string RefreshRate = "windows.670228df8894e32e", WindowedGames = "windows.2d6f1c41f1387e03", FastStartup = "windows.2c7c4b59387c9e69", Hibernation = "windows.83a710923cb5a9bb", Microphone = "windows.09f86440438b2b8e";
 
     public static async Task Run(string root, TweakCatalog catalog, Action<bool, string> check)
     {
         var folder = 0;
-        async Task<(Fixture Fixture, WindowsTweaksViewModel Model)> Open(string[] ids, int build = 26200, string? graphics = null)
+        async Task<(Fixture Fixture, WindowsTweaksViewModel Model)> Open(string[] ids, int build = 26200, string? graphics = null, (string Path, string Name, RegistryValueData? Value)[]? held = null)
         {
             var directory = Path.Combine(root, "shared-values-" + folder++);
             var fixture = new Fixture(directory, catalog with { Settings = ids.Select(id => catalog.Settings.Single(setting => setting.Id == id)).ToArray(), Presets = [], Incompatible = null }, build) { Missing = false };
-            var path = Path.Combine(directory, "windows.json"); var state = OperationFiles.Read<TweakFixture>(path);
+            var path = Path.Combine(directory, "windows.json"); var state = OperationFiles.Read<TweakFixture>(path) with { PrimaryInterfaces = Enumerable.Range(0, 40).Select(index => "FIXTURE-" + index).ToArray() };
+            void Hold(RegistryAddress address, RegistryValueData? value)
+            {
+                var native = fixture.Windows.Read(address).NativeKey;
+                for (var end = native.IndexOf('\\', 1); end > 0; end = native.IndexOf('\\', end + 1)) state.Keys.TryAdd(native[..end].ToUpperInvariant(), new(native[..end], "fixture", []));
+                state.Keys.TryAdd(native.ToUpperInvariant(), new(native, "fixture", []));
+                if (value is not null) state.Keys[native.ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = value;
+            }
             if (graphics is not null)
             {
                 var address = catalog.Settings.Single(setting => setting.Id == RefreshRate).Options[0].Changes[0].Address;
-                var native = fixture.Windows.Read(address).NativeKey;
-                for (var end = native.IndexOf('\\', 1); end > 0; end = native.IndexOf('\\', end + 1)) state.Keys.TryAdd(native[..end].ToUpperInvariant(), new(native[..end], "fixture", []));
-                state.Keys[native.ToUpperInvariant()] = new(native, "fixture", new() { [address.ValueName!.ToUpperInvariant()] = new(address.ValueName, 1, System.Text.Encoding.Unicode.GetBytes(graphics + '\0')) });
+                Hold(address, new(address.ValueName!, 1, System.Text.Encoding.Unicode.GetBytes(graphics + '\0')));
             }
+            foreach (var (place, name, value) in held ?? []) Hold(new("LocalMachine", "Registry64", place, "value", name), value);
             var power = new ControlAddress("hibernation", "system", "configuration");
             state.Controls[power.Key] = new(power, power.Key, "power-capabilities:s4=True", ControlValues.From(new { mode = "Reduced", enabled = 1, configuredType = 1, defaultEnabled = 1, sizePercent = 0, fastStartup = 1 }));
             OperationFiles.Write(path, state);
@@ -76,6 +82,54 @@ static class SharedValueChecks
                 }
             }
         check(raw.Count == 0 && reordered > 0, "A value that only gets its parts in another order has no review line: " + reordered + " reordered; " + string.Join("; ", raw.Distinct()));
+
+        static byte[] Letters(string text) => System.Text.Encoding.Unicode.GetBytes(text + '\0');
+        async Task<(Fixture Fixture, WindowsTweaksViewModel Model)> Devices(TweakDefinition setting, RegistryValueData?[] values)
+        {
+            var (address, selector) = (setting.Options[0].Changes[0].Address, setting.Options[0].Changes[0].Selector!); var held = new List<(string, string, RegistryValueData?)>();
+            for (var index = 0; index < values.Length; index++)
+            {
+                var name = selector.Filter == "primary-interfaces" ? "{FIXTURE-" + index + "}" : index.ToString("D4");
+                var device = address.KeyPath + string.Concat(Enumerable.Repeat("\\Device", selector.Depth - 1)) + "\\" + name;
+                held.Add((device, "DriverDesc", new("DriverDesc", 1, Letters("Fixture adapter")))); held.Add((device, "NetCfgInstanceId", new("NetCfgInstanceId", 1, Letters("{FIXTURE-" + index + "}"))));
+                held.Add(((selector.TargetRoot is null ? device : selector.TargetRoot + "\\" + name) + (selector.Suffix.Length == 0 ? "" : "\\" + selector.Suffix), address.ValueName!, values[index]));
+            }
+            return await Open([setting.Id], held: held.ToArray());
+        }
+        var microphone = catalog.Settings.Single(setting => setting.Id == Microphone);
+        foreach (var (advanced, numbers) in new[] { (true, new uint[] { 1, 2 }), (true, [2, 1]), (false, [1, 2]) })
+        {
+            var (_, sound) = await Devices(microphone, numbers.Select(number => new RegistryValueData(microphone.Options[0].Changes[0].Address.ValueName!, 4, BitConverter.GetBytes(number))).ToArray());
+            sound.ShowAdvanced = true; Pick(sound, Microphone, microphone.Options.Single(option => option.Changes[0].Dword is null).Id); sound.ShowAdvanced = advanced;
+            await sound.ReviewCommand.ExecuteAsync(null); var texts = numbers.Select(number => number == 2 ? "2" : advanced ? "Off (1)" : "Off");
+            check(sound.Changes is [var line] && line.Before == string.Join(", ", texts) && line.After == "Not set", "Two devices with 1 and 2 both show in the review of microphone enhancements: " + string.Join(" | ", sound.Changes));
+        }
+        var hidden = new List<string>(); var (mixed, perDevice) = (0, catalog.Settings.Where(setting => setting.Options.Any(option => option.Changes.Any(change => change.Selector is not null))).ToArray());
+        foreach (var setting in perDevice)
+        {
+            static string Key(RegistryValueData? value) => value is null ? "none" : Convert.ToHexString(value.Bytes);
+            var desired = setting.Options.ToDictionary(option => option.Id, option => TweakEngine.Desired(option.Changes.Single())); var kind = desired.Values.First(value => value is not null)!;
+            var values = desired.Values.Concat(new[] { 2, 5 }.Select(number => kind with { Bytes = kind.Type == 4 ? BitConverter.GetBytes(number) : kind.Type == 1 ? Letters(number.ToString()) : [(byte)number, .. kind.Bytes[1..]] }))
+                .Append(null).DistinctBy(Key).Where(value => value is not null || !setting.Options[0].Changes[0].Selector!.ExistingValuesOnly).ToArray();
+            var (_, any) = await Devices(setting, [values[0]]); var usable = setting.Options.Where(option => Row(any, setting.Id).CanApplyChoice(option.Id)).ToArray();
+            foreach (var option in usable.Take(1).Concat(usable.Skip(1).TakeLast(1)))
+            {
+                async Task<WindowsTweaksViewModel> Review(RegistryValueData?[] held) { var (_, model) = await Devices(setting, held); Pick(model, setting.Id, option.Id); await model.ReviewCommand.ExecuteAsync(null); return model; }
+                var alone = new List<string>();
+                foreach (var value in values.Where(value => Key(value) != Key(desired[option.Id])))
+                {
+                    var single = await Review([value]);
+                    if (single.Changes is [var line]) alone.Add(line.Before); else hidden.Add(setting.Id + " " + option.Name + " from " + Key(value) + " has " + single.Changes.Count + " lines: " + single.Status + " " + single.Detail);
+                }
+                var together = await Review(values); var review = string.Join(" | ", together.Changes);
+                bool Shown(Func<WindowsChangeRow, string> side) => together.Changes is [var row] && side(row).Split(", ").Order().SequenceEqual(alone.Distinct().SelectMany(text => text.Split(", ")).Order());
+                var before = Shown(row => row.Before); together.Approved = true; await together.ApplyCommand.ExecuteAsync(null); await together.ReviewRestoreCommand.ExecuteAsync(null); var undo = string.Join(" | ", together.Changes);
+                if (!before || !Shown(row => row.After)) hidden.Add(setting.Id + " shows " + review + ", undo " + undo + ", expected " + string.Join(", ", alone));
+                if (alone.Count > 1) mixed++;
+                if (alone.Distinct().Count() < alone.Count) hidden.Add(setting.Id + " " + option.Name + " names different values the same: " + string.Join(", ", alone));
+            }
+        }
+        check(perDevice.Length > 50 && mixed > 50 && hidden.Count == 0, "Every setting that writes a value per device shows each different value in its review and undo: " + perDevice.Length + " settings, " + mixed + " mixed reviews, " + hidden.Count + " wrong: " + string.Join("; ", hidden.Take(12)));
 
         var (_, power) = await Open([FastStartup, Hibernation]);
         Pick(power, FastStartup, catalog.Settings.Single(setting => setting.Id == FastStartup).Options.Single(option => option.Name == "Disabled").Id); Pick(power, Hibernation, Option(power, Hibernation, "Full"));
