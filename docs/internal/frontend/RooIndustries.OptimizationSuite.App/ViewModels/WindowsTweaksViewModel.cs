@@ -430,7 +430,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     partial void OnShowAdvancedChanged(bool value)
     {
         foreach (var row in _all) row.ShowDetails = value;
-        if (!value && !Busy && !HasReview) ShowLoadedProfile();
+        if (!value && !Busy && !HasReview) LeaveUndoOnlyProfile();
         if (!value) { Source = "All sources"; Category = "All groups"; }
         Filter(); Notify();
     }
@@ -495,6 +495,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private bool _userPicked;
     private readonly HashSet<string> _userRows = new(StringComparer.Ordinal);
     private bool HasUserWork => _userPicked || HasReview;
+    private bool KeepsRows => HasReview || HasPicks || !ShowProfileName;
     public async Task RevalidateAsync()
     {
         while (_refresh is { IsCompleted: false }) await _refresh;
@@ -514,7 +515,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (HasUserWork) NoteChanged();
             else await LoadAsync(fresh: true);
         }
-        else if (Environment.TickCount64 - _loadedTicks > 60000 && !HasUserWork && !HasPicks && _refresh is not { IsCompleted: false }) await (_refresh = RefreshStatusAsync());
+        else if (Environment.TickCount64 - _loadedTicks > 60000 && !KeepsRows && _refresh is not { IsCompleted: false }) await (_refresh = RefreshStatusAsync());
     }
     private async Task RefreshStatusAsync()
     {
@@ -530,7 +531,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             inspection = await inspectionRead;
         }
         catch (Exception error) { AppLog.Write("windows-settings", "Background status refresh failed: " + error.Message); _loadedTicks = Environment.TickCount64; return; }
-        if (version != _loadVersion || generation != DataGeneration.Current || DataGeneration.Changing || Busy || HasUserWork || HasPicks || _catalog is null) return;
+        if (version != _loadVersion || generation != DataGeneration.Current || DataGeneration.Changing || Busy || KeepsRows || _catalog is null) return;
         var statuses = new Dictionary<string, TweakSettingStatus>(StringComparer.Ordinal);
         foreach (var item in inspection.Settings) if (!statuses.TryAdd(item.Id, item)) return;
         _loading = true;
@@ -676,7 +677,11 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private void LeaveUndoOnlyProfile()
     {
-        if (!ShowProfileName) ShowLoadedProfile();
+        if (!ShowProfileName || string.IsNullOrWhiteSpace(ProfileId)) ShowLoadedProfile();
+    }
+    private void LeaveUnchosenProfile()
+    {
+        if (!ShowAdvanced || SelectedProfile?.Id != ProfileId) LeaveUndoOnlyProfile();
     }
     private void LoadProfile()
     {
@@ -727,7 +732,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (Busy || !HasReview) return;
         Invalidate();
-        if (!ShowAdvanced || SelectedProfile?.Id != ProfileId) LeaveUndoOnlyProfile();
+        LeaveUnchosenProfile();
         if (_inspection is { } inspection) SetLoadedStatus(inspection);
     }
     [RelayCommand] private Task ReviewAsync() => Review(false);
@@ -808,7 +813,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             }
             Detail = Detail.TrimStart('\n');
         }
-        catch (Exception error) { Invalidate(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = error.Message; }
+        catch (Exception error) { Invalidate(); LeaveUnchosenProfile(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = error.Message; }
         finally { Busy = false; }
     }
     private static string FinishNote(WindowsTweakRow[] changed) => changed.Any(row => row.NeedsRestart) ? "Restart Windows to finish."

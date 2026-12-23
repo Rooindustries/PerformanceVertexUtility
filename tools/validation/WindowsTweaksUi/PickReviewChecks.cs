@@ -141,6 +141,8 @@ static class PickReviewChecks
                 await Undoes(file, "After that read of " + id);
                 check(model.ProfileId == id && model.SelectedProfile?.Id == id, "Back keeps the chosen profile: " + model.ProfileId);
                 await Undoes(file, "After Back from " + id);
+                Age(); reads = fixture.StatusReads; await model.ShowAsync();
+                check(fixture.StatusReads == reads && model.ProfileId == id, "A profile chosen before a visit stays chosen: " + model.ProfileId);
                 model.ShowAdvanced = false;
                 check(model.ProfileId == own, "Hiding the profiles leaves the chosen one: " + model.ProfileId);
                 await Undoes(mine, "With the profiles hidden");
@@ -164,6 +166,39 @@ static class PickReviewChecks
                 await Undoes(file, "After a file ownership change and " + step);
                 check(model.ProfileId == own, "Back shows my-settings again after " + step + ": " + model.ProfileId);
                 await Undoes(file, "After Back and " + step);
+            }
+
+            foreach (var (step, name, act) in new (string, string, Func<Task>)[]
+            {
+                ("a setting turned on and off again", own, () => { var row = model.Rows.Single(item => item.Id == "waiting"); row.ToggleOn = true; row.ToggleOn = false; return Task.CompletedTask; }),
+                ("a chosen saved profile", own, () => { model.SelectedProfile = model.Profiles.Single(profile => profile.Id == own); return Task.CompletedTask; }),
+                ("a chosen saved profile and a typed name", "gaming", () => { model.SelectedProfile = model.Profiles.Single(profile => profile.Id == own); model.ProfileId = "gaming"; return Task.CompletedTask; }),
+            })
+            {
+                await Open("old-" + step.Replace(" ", "")); await act(); Age(); var reads = fixture.StatusReads;
+                fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id == "waiting" ? status with { ConfiguredChoices = ["on"] } : status)] };
+                await model.ShowAsync();
+                check(fixture.StatusReads == reads + 1 && model.Rows.Single(row => row.Id == "waiting").IsApplied && model.ProfileId == name, "After " + step + " the next visit shows what Windows has now, under " + name + ": " + (fixture.StatusReads - reads) + " reads, " + model.ProfileId);
+            }
+
+            await Open("named"); model.ProfileId = "gaming"; var typed = model.Rows.Single(row => row.Id == "waiting"); typed.Selected = typed.Choices.Single(choice => choice.Id == "on");
+            model.ShowAdvanced = false;
+            check(model.ProfileId == "gaming" && typed.HasPendingChange, "Turning Show advanced off keeps the typed name and the picks: " + model.ProfileId);
+            await model.ReviewCommand.ExecuteAsync(null); await Apply();
+            var named = fixture.Choices.Read().Profiles;
+            check(named.Single(profile => profile.Id == own).Selections is [{ SettingId: mine }] && named.SingleOrDefault(profile => profile.Id == "gaming")?.Selections.Any(item => item.SettingId == "waiting") == true, "The picks are saved under the typed name only: " + string.Join("; ", named.Select(profile => profile.Id + " " + string.Join(",", profile.Selections.Select(item => item.SettingId)))));
+
+            await Open("empty-name"); model.ProfileId = " "; model.ShowAdvanced = false;
+            check(model.ProfileId == own, "Turning Show advanced off with an empty name goes back to my-settings: " + model.ProfileId);
+
+            foreach (var chosen in new[] { false, true })
+            {
+                var when = chosen ? " for a chosen file" : " right after a file change";
+                await Open("failed-undo-" + chosen); await Own();
+                if (chosen) model.SelectedProfile = model.Profiles.Single(profile => profile.Id == fixture.OwnershipId);
+                fixture.BeforePreview = () => Task.FromException(new IOException("Controlled preview failure")); await model.ReviewRestoreCommand.ExecuteAsync(null); fixture.BeforePreview = null;
+                check(!model.HasReview && model.Status.StartsWith("Couldn't prepare", StringComparison.Ordinal) && model.ProfileId == (chosen ? fixture.OwnershipId : own), "A failed undo review" + when + " leaves the page where it was: " + model.ProfileId);
+                await Undoes(file, "After a failed undo review" + when);
             }
 
             await Open("undone"); await Own(); await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply();
