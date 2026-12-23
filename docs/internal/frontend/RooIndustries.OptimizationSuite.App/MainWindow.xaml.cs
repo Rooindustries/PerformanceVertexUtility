@@ -391,7 +391,6 @@ public sealed partial class MainWindow : Window
     private void OnNavigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)
     {
         MemoryRelief.PageShown();
-        if (args.SourcePageType != PageMap[_currentTag]) SelectNav(PageMap.First(page => page.Value == args.SourcePageType).Key);
         if (args.Content is not Page page) return;
         if (page.NavigationCacheMode != Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled) _pages.Add(page);
         if (!_stalePages.Remove(page)) return;
