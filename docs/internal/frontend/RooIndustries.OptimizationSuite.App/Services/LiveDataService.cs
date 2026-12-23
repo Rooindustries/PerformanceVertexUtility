@@ -1342,6 +1342,11 @@ public sealed partial class LiveDataService
         psi.WorkingDirectory = _locator.RepoRoot ?? Environment.CurrentDirectory;
 
         using var process = new Process { StartInfo = psi };
+        if (ct.IsCancellationRequested)
+        {
+            AppLog.Write("backend", "Timed out running " + Path.GetFileName(scriptPath));
+            return new(null, AppLog.TimedOut);
+        }
         if (!process.Start())
         {
             AppLog.Write("backend", "Could not start " + Path.GetFileName(scriptPath));

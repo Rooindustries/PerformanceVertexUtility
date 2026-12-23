@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.OptimizationSuite.Models;
@@ -27,12 +28,32 @@ static class ChildEnvironmentChecks
                 Check(result.Status == "success" && result.Errors.Count == 0, "The app accepted the script's JSON answer through OptimizerService.RunScriptAsync");
                 var journal = Path.Combine(backend.RepoRoot!, "removal journal.json");
                 await Arrives(backend, ["Scan", journal, Injection], () => service.ScanRemovedAppAsync(journal, Injection), "OptimizerService.RunScriptAsync");
+                var away = backend.RepoRoot + ".away";
+                Directory.Move(backend.RepoRoot!, away);
+                try
+                {
+                    async Task<Exception?> Failure(CancellationToken cancel)
+                    {
+                        try { await service.ReadCpuSetsAsync(Environment.ProcessId, cancel); return null; }
+                        catch (Exception error) { return error; }
+                    }
+                    Check(await Failure(default) is System.ComponentModel.Win32Exception, "Without its folder no script can start through OptimizerService.RunScriptAsync");
+                    Check(await Failure(new CancellationToken(true)) is TimeoutException { Message: AppLog.TimedOut }, "A call cancelled before the start starts no process and reports the same timeout through OptimizerService.RunScriptAsync");
+                }
+                finally { Directory.Move(away, backend.RepoRoot!); }
             }); break;
             case "app-live-script": await Script(mode, "Show-ChildEnvironment.ps1", "The app's live-data script runner", async (backend, service) =>
             {
                 var result = await new LiveDataService(backend).RunBackendScriptResultAsync("Show-ChildEnvironment.ps1");
                 Check(result.Error is null && result.Value?.Trim() == "child-environment-ok", "The app accepted the script's text answer through LiveDataService.RunScriptCoreAsync: " + result.Value + result.Error);
                 await Arrives(backend, [Injection], async () => Check((await new LiveDataService(backend).GetLeftoverScanResultAsync(Injection)).Error is null, "The live-data runner finishes the leftover scan"), "LiveDataService.RunScriptCoreAsync");
+                var started = new BackgroundPriority();
+                ((AsyncLocal<BackgroundPriority?>)typeof(LiveDataService).GetField("Background", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!).Value = started;
+                var roots = (System.Collections.ICollection)typeof(BackgroundPriority).GetField("_roots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(started)!;
+                var cancelled = await new LiveDataService(backend).RunBackendScriptResultAsync("Show-ChildEnvironment.ps1", new CancellationToken(true));
+                Check(cancelled.Error == AppLog.TimedOut && roots.Count == 0, "A call cancelled before the start starts no process and reports the same timeout through LiveDataService.RunScriptCoreAsync");
+                var ran = await new LiveDataService(backend).RunBackendScriptResultAsync("Show-ChildEnvironment.ps1");
+                Check(ran.Error is null && roots.Count == 1, "The same call without the cancel starts one process through LiveDataService.RunScriptCoreAsync");
             }); break;
             case "app-live-script-failure": await Script(mode, "Fail-WithIssue.ps1", "The app's live-data script runner on a failing script", async (backend, service) =>
             {
