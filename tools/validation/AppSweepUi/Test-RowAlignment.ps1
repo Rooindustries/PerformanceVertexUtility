@@ -34,7 +34,7 @@ function Choose([string]$Id,[string]$Like){
   if($item){
    try{$item.GetCurrentPattern([Windows.Automation.VirtualizedItemPattern]::Pattern).Realize()}catch{};Start-Sleep -Milliseconds 150
    $shown=@($box.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {$_.Current.Name -like $Like})[0];if($shown){$item=$shown}
-   try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{try{$item.SetFocus();Start-Sleep -Milliseconds 200;[Windows.Forms.SendKeys]::SendWait('{ENTER}')}catch{}}
+   try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{try{$item.SetFocus();Start-Sleep -Milliseconds 200;if($item.Current.HasKeyboardFocus){[Windows.Forms.SendKeys]::SendWait('{ENTER}')}}catch{}}
    Start-Sleep -Milliseconds 200;try{$expand.Collapse()}catch{}
    if(@($box.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()|Where-Object {$_.Current.Name -like $Like}).Count){return}
   }
