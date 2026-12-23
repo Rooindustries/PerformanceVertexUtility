@@ -31,10 +31,10 @@ public partial class CpuSetsViewModel : ObservableObject
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private bool _hasReview;
     [ObservableProperty] private bool _restoreAvailable;
-    [ObservableProperty] private string _status = "Choose an application to inspect its CPU selection.";
-    [ObservableProperty] private string _detail = "CPU preferences use Windows scheduling controls. Some applications may deny changes.";
+    [ObservableProperty] private string _status = "Pick an app to view its CPU cores.";
+    [ObservableProperty] private string _detail = "";
     [ObservableProperty] private string _reviewSummary = "";
-    [ObservableProperty] private string _restoreLabel = "Restore";
+    [ObservableProperty] private string _restoreLabel = "Undo";
     private CpuSetReview? _review;
     private string? _journal;
     private bool _loadingSelection;
@@ -52,7 +52,7 @@ public partial class CpuSetsViewModel : ObservableObject
     public void NoteChanged()
     {
         Status = "Settings changed elsewhere";
-        Detail = "Choose the application again, or clear it, to read its current CPU selection.";
+        Detail = "Pick the app again to check its current CPU cores.";
     }
     partial void OnSelectedProcessChanged(CpuProcessChoice? value)
     {
@@ -83,9 +83,9 @@ public partial class CpuSetsViewModel : ObservableObject
                 if (await App.Operations.ReleaseEndedCpuSessionAsync(_journal)) ShowEndedSession();
                 else
                 {
-                    RestoreLabel = "Restore " + saved!.Preview.Identity.DisplayName;
+                    RestoreLabel = "Undo " + saved!.Preview.Identity.DisplayName;
                     Status = "A previous CPU selection can be restored.";
-                    Detail = "Restore the saved selection before applying another one.";
+                    Detail = "Undo the saved change before applying another one.";
                 }
             }
         }
@@ -105,12 +105,12 @@ public partial class CpuSetsViewModel : ObservableObject
         try
         {
             var inventory = await App.Live.GetProcessInventoryAsync();
-            if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "The process list is unavailable.");
+            if (inventory?.Processes is null) throw new InvalidOperationException(App.Live.LastError ?? "Couldn't list running apps. Select Refresh to try again.");
             Processes.Clear();
             foreach (var process in inventory.Processes.Where(p => p.Pid > 0 && p.Pid != Environment.ProcessId && p.Category != "windowsCore" && !p.Protected && !p.Blocked).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
                 Processes.Add(new CpuProcessChoice(process.Pid, process.Name ?? "Process"));
         }
-        catch (Exception error) { Status = "Couldn't refresh processes."; Detail = error.Message; refreshed = false; }
+        catch (Exception error) { Status = "Couldn't refresh running apps."; Detail = error.Message; refreshed = false; }
         try { await ReadSavedSelectionAsync(); }
         finally { Busy = false; }
         return refreshed;
@@ -135,7 +135,7 @@ public partial class CpuSetsViewModel : ObservableObject
                 Cpus.Add(choice);
             }
             Status = "CPU selection for " + process.Name;
-            Detail = snapshot.Compatibility.Protected ? "This process is protected. Choose another application." : "Choose Windows default or select CPUs, then preview the change.";
+            Detail = snapshot.Compatibility.Protected ? "Windows protects this app from changes. Pick another app." : "Pick Windows default or choose cores, then select Review changes.";
             if (snapshot.Compatibility.Protected) SelectedProcess = null;
         }
         catch (Exception error) { if (version == _selectionVersion) { Status = "CPU selection is unavailable."; Detail = error.Message; SelectedProcess = null; } }
@@ -157,9 +157,9 @@ public partial class CpuSetsViewModel : ObservableObject
             var ids = UseWindowsDefault ? Array.Empty<uint>() : Cpus.Where(cpu => cpu.Selected && cpu.Cpu.Available).Select(cpu => cpu.Cpu.Id).ToArray();
             _review = await App.Operations.PreviewCpuSetsAsync(SelectedProcess!.Id, ids, UseWindowsDefault);
             ReviewSummary = _review.Plan.Identity.DisplayName + "\nCurrent: " + _review.Plan.Describe(_review.Plan.OriginalCpuSetIds) + "\nRequested: " + _review.Plan.Describe(_review.Plan.DesiredCpuSetIds);
-            HasReview = true; Status = "Review the CPU selection."; Detail = "Apply changes only this running process. Restore returns its saved selection.";
+            HasReview = true; Status = "Review the CPU selection."; Detail = "Apply changes only while this app runs. Undo puts it back.";
         }
-        catch (Exception error) { Status = "Couldn't preview this selection."; Detail = error.Message; InvalidateReview(); }
+        catch (Exception error) { Status = "Couldn't review these changes."; Detail = error.Message; InvalidateReview(); }
         finally { Busy = false; }
     }
 
@@ -174,12 +174,12 @@ public partial class CpuSetsViewModel : ObservableObject
             _journal = _review.JournalPath;
             var result = await App.Operations.ApplyCpuSetsAsync(_review);
             RestoreAvailable = result.RestoreAvailable;
-            RestoreLabel = "Restore " + _review.Plan.Identity.DisplayName;
+            RestoreLabel = "Undo " + _review.Plan.Identity.DisplayName;
             Status = result.Changed ? "CPU selection applied." : "The process already has this CPU selection.";
-            Detail = "Windows reported the requested assignment. Thread-specific choices and hard affinity can still take precedence.";
+            Detail = "Applied. Locked cores or the app's own thread settings can still override this.";
             HasReview = false;
         }
-        catch (Exception error) { Status = "CPU selection was not confirmed."; Detail = error.Message; RestoreAvailable = _journal is not null && RooIndustries.Optimizer.OperationFiles.WriteStarted<System.Text.Json.JsonElement>(_journal); }
+        catch (Exception error) { Status = "Couldn't confirm CPU changes."; Detail = error.Message; RestoreAvailable = _journal is not null && RooIndustries.Optimizer.OperationFiles.WriteStarted<System.Text.Json.JsonElement>(_journal); }
         finally { Busy = false; }
     }
 
@@ -202,10 +202,10 @@ public partial class CpuSetsViewModel : ObservableObject
                 foreach (var cpu in Cpus) cpu.Selected = cpu.Cpu.Available && (UseWindowsDefault || original.Contains(cpu.Cpu.Id));
                 _loadingSelection = false;
             }
-            Status = "Original CPU selection restored."; Detail = "The saved assignment was verified in Windows.";
+            Status = "Original CPU selection restored."; Detail = "CPU cores are back to their original settings.";
             InvalidateReview();
         }
-        catch (Exception error) { Status = "Couldn't restore this selection."; Detail = error.Message; }
+        catch (Exception error) { Status = "Couldn't undo CPU changes."; Detail = error.Message; }
         finally { Busy = false; }
     }
 
@@ -215,8 +215,8 @@ public partial class CpuSetsViewModel : ObservableObject
         _journal = null;
         SelectedProcess = null;
         InvalidateReview();
-        Status = "The saved application has exited.";
-        Detail = "Its CPU selection ended with that process. Choose another running application.";
+        Status = "That app has closed.";
+        Detail = "Its temporary CPU settings ended when it closed. Pick another running app.";
     }
 
     private void InvalidateReview() { _review = null; HasReview = false; ReviewSummary = ""; }

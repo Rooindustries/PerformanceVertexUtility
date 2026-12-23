@@ -42,7 +42,7 @@ static class FirmwareProviderChecks
                 && calls.All(c => !c.Contains("|/d") && !c.Contains("|/reboot") && !c.Contains("|/shutdown")), "The adapter keeps CRC verification enabled and never embeds bypass or reboot switches");
             var replay = flow.Apply(session, hash);
             check(replay.Status == "restartRequired" && File.ReadAllLines(Path.Combine(directory, "calls.log")).Length == calls.Length, "Adapter-level duplicate apply launches no second helper process");
-            var inverse = flow.ReviewUndo(session);
+            var inverse = flow.ReviewUndo(session)!;
             check(flow.Apply(inverse, OperationFiles.HashFile(Path.Combine(inverse, "review.json"))).Status == "restartRequired"
                 && File.ReadAllText(Path.Combine(directory, "fixture-state.txt")) == "00|5", "The same real CLI adapter restores the disposable setting through a fresh undo review");
             File.AppendAllText(Path.Combine(directory, "SCEWIN64.exe"), "tamper");

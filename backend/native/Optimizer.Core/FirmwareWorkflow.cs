@@ -42,7 +42,10 @@ public sealed record FirmwareReview(
 public sealed record FirmwareJournal(
     [property: JsonRequired] string ReviewHash, [property: JsonRequired] string Status,
     [property: JsonRequired] string Message, [property: JsonRequired] FirmwareCommandResult? Result,
-    [property: JsonRequired] DateTimeOffset UpdatedAt);
+    [property: JsonRequired] DateTimeOffset UpdatedAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ImportedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FirmwareReturned? Returned = null);
+public sealed record FirmwareReturned([property: JsonRequired] string[] Settings, [property: JsonRequired] DateTimeOffset At);
 
 public sealed class FirmwareWorkflow
 {
@@ -116,6 +119,7 @@ public sealed class FirmwareWorkflow
         // Keep the imported file open without write/delete sharing for the entire helper invocation.
         using var scriptLease = new FileStream(Path.Combine(directory, "changes.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
         if (OperationFiles.Hash(ReadAll(scriptLease)) != review.ScriptHash) throw new InvalidDataException("The import file changed before launch.");
+        var importedAt = DateTimeOffset.UtcNow;
         Save("importing", "Import started. If the app was interrupted, verify current settings before doing anything else.", null);
         FirmwareCommandResult? result = null;
         try
@@ -133,7 +137,7 @@ public sealed class FirmwareWorkflow
         catch (Exception ex) { return Save("needsAttention", "Import could not be verified: " + ex.Message, result); }
         FirmwareJournal Save(string status, string message, FirmwareCommandResult? command)
         {
-            var journal = new FirmwareJournal(reviewedHash, status, message, command, DateTimeOffset.UtcNow);
+            var journal = new FirmwareJournal(reviewedHash, status, message, command, DateTimeOffset.UtcNow, importedAt);
             OperationFiles.Write(path, journal);
             return journal;
         }
@@ -162,21 +166,29 @@ public sealed class FirmwareWorkflow
                 : !match ? "Current BIOS values differ from the reviewed changes. Open the saved export and import log."
                 : !cleanImport ? "The reviewed values are present, but the import did not finish cleanly. Inspect the import log before making another change."
                 : status == "applied" ? "The reviewed settings are still present after restart." : "The reviewed settings are present. Restart is still pending.",
-            UpdatedAt = DateTimeOffset.UtcNow
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Returned = sameLayout && Returned(original, review, verification) is { Length: > 0 } back ? new(back, DateTimeOffset.UtcNow) : null
         };
         OperationFiles.Write(journalPath, updated);
         return updated;
     }
 
-    public string ReviewUndo(string directory)
+    public string? ReviewUndo(string directory)
     {
-        var journal = OperationFiles.Read<FirmwareJournal>(Path.Combine(directory, "journal.json"));
+        var journalPath = Path.Combine(directory, "journal.json");
+        var journal = OperationFiles.Read<FirmwareJournal>(journalPath);
         var (session, original, review) = ReadReview(directory, journal.ReviewHash);
         VerifyIdentity(session, requireSameBoot: false);
         var next = Load();
         try
         {
-            var script = Read(next);
+            var (export, script) = ReadSession(next);
+            var back = Returned(original, review, script);
+            if (back.Length > 0 || journal.Returned is not null)
+            {
+                using var operation = Lock();
+                OperationFiles.Write(journalPath, OperationFiles.Read<FirmwareJournal>(journalPath) with { Returned = back.Length > 0 ? new(back, export.CreatedAt) : null });
+            }
             var selections = new Dictionary<string, string>();
             foreach (var change in review.Changes)
             {
@@ -186,10 +198,38 @@ public sealed class FirmwareWorkflow
                 if (value != change.After) throw new InvalidDataException(change.Name + " was changed again. Review it manually instead of overwriting it.");
                 selections.Add(current.Id, change.Before);
             }
-            Review(next, selections);
-            return next;
+            if (selections.Count > 0) { Review(next, selections); return next; }
+            Directory.Delete(next, recursive: true);
+            return null;
         }
         catch { Directory.Delete(next, recursive: true); throw; }
+    }
+
+    private static string[] Returned(FirmwareScript original, FirmwareReview review, FirmwareScript current) => review.Changes
+        .Where(change => original.Counterpart(original.Questions.Single(q => q.Id == change.Id), current) is { } question && current.Validate(question, question.Current) == change.Before)
+        .Select(change => change.Id).ToArray();
+
+    public static bool HasChanges(string root, Func<FirmwareIdentity> current)
+    {
+        if (!Directory.Exists(root)) return false;
+        var identity = new Lazy<FirmwareIdentity>(current);
+        var steps = new List<(DateTimeOffset At, FirmwareChange Change, string? After)>();
+        var imports = Directory.GetDirectories(root).Select(directory => (Directory: directory, Session: OperationFiles.ReadIfPresent<FirmwareSession>(Path.Combine(directory, "session.json")),
+            Journal: OperationFiles.ReadIfPresent<FirmwareJournal>(Path.Combine(directory, "journal.json"))));
+        foreach (var import in imports.Where(import => import is { Session: not null, Journal: not null }))
+        {
+            if (!import.Session!.Identity.SameFirmware(identity.Value)) continue;
+            var journal = import.Journal!;
+            foreach (var change in OperationFiles.Read<FirmwareReview>(Path.Combine(import.Directory, "review.json"), journal.ReviewHash).Changes)
+            {
+                steps.Add((journal.ImportedAt ?? import.Session.CreatedAt, change, journal.Status is "restartRequired" or "applied" ? change.After : null));
+                if (journal.Returned is { } returned && returned.Settings.Contains(change.Id)) steps.Add((returned.At, change, change.Before));
+            }
+        }
+        var net = new Dictionary<string, (string Before, string? After)>();
+        foreach (var (_, change, after) in steps.OrderBy(step => step.At))
+            net[change.Id] = (net.TryGetValue(change.Id, out var first) ? first.Before : change.Before, after);
+        return net.Values.Any(change => change.Before != change.After);
     }
 
     private FileStream Lock()

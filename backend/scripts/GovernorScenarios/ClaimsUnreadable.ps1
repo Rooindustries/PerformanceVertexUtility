@@ -189,10 +189,10 @@ function Test-ScenarioClaimsDamagedJournals {
     Save-ClaimsAndRemove (New-Rule $path @{memoryPriority=3}) $repo 'After the damaged Apply once journal is deleted the rule saves'
     $cpu=New-ClaimsJournalPath 'cpu-'
     Write-ClaimsRecord $cpu '{"schemaVersion":1,"kind":"cpu-set-journal","status":'
-    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred CPUs') 'A damaged CPU selection journal refuses a Preferred CPUs rule'
-    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A damaged CPU selection journal can only hold Preferred CPUs, so a CPU priority rule saves'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred cores') 'A damaged CPU selection journal refuses a Preferred cores rule'
+    Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A damaged CPU selection journal can only hold Preferred cores, so a CPU priority rule saves'
     Remove-Item -LiteralPath (Split-Path $cpu -Parent) -Recurse -Force
-    Save-ClaimsAndRemove (New-Rule $path @{} -CpuSelection $choice.selection) $repo 'After the damaged CPU selection journal is deleted the Preferred CPUs rule saves'
+    Save-ClaimsAndRemove (New-Rule $path @{} -CpuSelection $choice.selection) $repo 'After the damaged CPU selection journal is deleted the Preferred cores rule saves'
     $pointer=Join-Path $script:policyParent 'settings\process-profile-recovery.json'
     [IO.Directory]::CreateDirectory((Split-Path $pointer -Parent))|Out-Null
     Write-ClaimsRecord $pointer '{"path":'
@@ -223,10 +223,10 @@ function Test-ScenarioClaimsJournalWithoutProcess {
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'Once the process is restored the same rule saves'
     $cpu=New-ClaimsJournalPath 'cpu-'
     Write-ClaimsRecord $cpu ([ordered]@{schemaVersion=1;kind='cpu-set-journal';status='applied';preview=[ordered]@{identity=[ordered]@{executablePath=$path}}})
-    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred CPUs') 'A CPU selection journal without a process ID blocks Preferred CPUs and names the file'
+    Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection) $script:policyRoot $repo} @($cpu,'delete it','CPU selection','Preferred cores') 'A CPU selection journal without a process ID blocks Preferred cores and names the file'
     Save-ClaimsAndRemove (New-Rule $path @{cpuPriority='High'}) $repo 'A CPU priority rule is not blocked by that CPU selection journal'
     Remove-Item -LiteralPath (Split-Path $cpu -Parent) -Recurse -Force
-    Save-ClaimsAndRemove (New-Rule $path @{} -CpuSelection $choice.selection) $repo 'After the journal is deleted the Preferred CPUs rule saves'
+    Save-ClaimsAndRemove (New-Rule $path @{} -CpuSelection $choice.selection) $repo 'After the journal is deleted the Preferred cores rule saves'
 }
 
 function Test-ScenarioClaimsGameBackupFirst {

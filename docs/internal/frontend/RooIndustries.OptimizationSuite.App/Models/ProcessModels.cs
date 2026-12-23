@@ -56,12 +56,12 @@ public sealed class ProcessItem
 
     public string ClassificationLabel => Classification switch
     {
-        "gameTarget" => "GAME",
+        "gameTarget" => "Game",
         "protectedCompanion" => "Excluded",
         "demotionCandidate" => "Lower priority",
-        "safeCandidate" => "REVIEW",
+        "safeCandidate" => "Review",
         "protected" => "Excluded",
-        _ => "REVIEW",
+        _ => "Review",
     };
 
     public string PlayerActionLabel
