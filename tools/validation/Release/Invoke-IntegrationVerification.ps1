@@ -1478,7 +1478,7 @@ switch($Phase){
             $rows=@(if(Test-Path -LiteralPath (Join-Path $dir 'loadtimes.csv')){Import-Csv -LiteralPath (Join-Path $dir 'loadtimes.csv')})
             $bad=@($rows|Where-Object {$_.note -match 'timeout|error' -or -not $_.complete_ms -or -not $_.usable_ms})
             $aborted=@($lines|Where-Object {$_ -cmatch '^\S+ (FATAL|ERROR) '})
-            $pageNames='Games','Games/Processes','Games/Background','Remove apps','Graphics drivers','Windows tweaks','Tools','Tools/BIOS settings','Undo changes','Report a bug','Settings','Home','Remove apps/Leftovers','Startup & services','Memory','Timer & cache'
+            $pageNames='Games','Games/Processes','Games/Background','Remove apps','Graphics drivers','Windows tweaks','Tools','BIOS settings','Undo changes','Report a bug','Settings','Home','Remove apps/Leftovers','Startup & services','Memory','Timer & cache'
             foreach($tour in 'tour1','tour2'){foreach($page in $pageNames){$visits=if($page -in 'Remove apps/Leftovers','Startup & services','Memory','Timer & cache'){@('first','revisit')}else{@('first','revisit','third visit')};foreach($visit in $visits){Check (@($rows|Where-Object {$_.tour -eq $tour -and $_.page -eq $page -and $_.visit -eq $visit}).Count -eq 1) ('loadtimes measured '+$tour+' '+$page+' '+$visit) ''}}}
             foreach($page in 'Start: window','Start: Home'){Check (@($rows|Where-Object {$_.page -eq $page -and $_.tour -like 'cold*'}).Count -eq 3) ('loadtimes measured three cold runs of '+$page) ''}
             Check (@($rows|Where-Object {$_.page -eq 'Start: Windows tweaks right after launch'}).Count -eq 2) 'loadtimes measured both cold Windows tweaks runs' ''

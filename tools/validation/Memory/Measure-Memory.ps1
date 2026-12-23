@@ -91,7 +91,7 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
   $cursor=Get-ShippedLogCursor $logPath;$launchUtc=[DateTime]::UtcNow;$logCaptured=$false
   Assert-HarnessHostLease;Assert-NoForeignInstance $exe;$script:receipt=Start-OwnedProcess -FilePath (Get-HarnessToolPath $exe) -WindowStyle Normal -Purpose measured-app;$script:app=$script:receipt.process
   $script:window=WaitFor { $condition=[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$script:app.Id);@($A::RootElement.FindAll($TS::Children,$condition)|Where-Object {($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') -and $_.Current.NativeWindowHandle -ne 0})|Select-Object -First 1 } 120 'app main window'
-  Register-HarnessWindow $script:window|Out-Null;WaitFor {(@(Texts) -contains 'Start here')} 120 'Home rendered'|Out-Null
+  Register-HarnessWindow $script:window|Out-Null;WaitFor {(@(Texts) -contains 'Do next')} 120 'Home rendered'|Out-Null
   if($run -eq 1){Save 'app-runtimeconfig.json' ([IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $install 'app\RooIndustries.OptimizationSuite.App.runtimeconfig.json')))|ConvertFrom-Json);try{Save 'diagnostic-pipes.json' @{pid=$script:app.Id;matching=@([IO.Directory]::GetFiles('\\.\pipe\')|Where-Object {$_ -like ('*dotnet-diagnostic-'+$script:app.Id+'*')})}}catch{Save 'diagnostic-pipes.json' @{pid=$script:app.Id;error=$_.Exception.Message}}}
   Start-Sleep 60;Sample $run 'initial-Home-60s' 60
   $journey=@(
@@ -99,11 +99,11 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
    @{point='Games-Games';nav='Games';tab='GamesTab'},
    @{point='Games-Processes';tab='ProcessesTab'},
    @{point='Games-Background-apps';tab='BackgroundTab'},
-   @{point='Remove-apps';nav='Remove apps'},
-   @{point='Graphics-drivers';nav='Graphics drivers'},
-   @{point='Windows-tweaks';nav='Windows tweaks'},
+   @{point='Remove-apps';nav='Clean up';tab='RemovalTab'},
+   @{point='Graphics-drivers';nav='Hardware';tab='GraphicsTab'},
+   @{point='Windows-tweaks';nav='Windows'},
    @{point='Tools';nav='Tools'},
-   @{point='Undo-changes';nav='Undo changes'},
+   @{point='Undo-changes';nav='Undo'},
    @{point='Report-a-bug';nav='Report a bug'},
    @{point='Settings';nav='Settings'},
    @{point='Home-return';nav='Home'}
@@ -118,23 +118,23 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
    Save 'heap-placement.json' @{run=$run;point='final-Home-60s';pid=$script:app.Id;beforeUtc=$heapStart.ToString('o');afterUtc=[DateTime]::UtcNow.ToString('o');stdout=$analysis}
    Log 'HEAP END'
   }
-  foreach($page in @('Windows tweaks','Tools','Remove apps')){
+  foreach($page in @('Windows','Tools','Clean up')){
    for($repeat=1;$repeat -le 3;$repeat++){
-    Nav 'Home';WaitFor {@(Texts) -contains 'Start here'} 30 'Home before reopen'|Out-Null
+    Nav 'Home';WaitFor {@(Texts) -contains 'Do next'} 30 'Home before reopen'|Out-Null
     $nav=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$page),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30 ('reopen navigation '+$page)
     $selection=$nav.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
     $startUtc=[DateTime]::UtcNow;$watch=[Diagnostics.Stopwatch]::StartNew();$selection.Select();$selectReturned=$watch.Elapsed.TotalMilliseconds
     $marker=$null
     while($watch.Elapsed.TotalSeconds -lt 120){
      if($page -eq 'Tools'){$marker=ById 'OpenFirmware';if($marker -and ($marker.Current.IsOffscreen -or -not$marker.Current.IsEnabled)){$marker=$null}}
-     else{$id=if($page -eq 'Windows tweaks'){'WindowsTweaksList'}else{'RemovalApps'};$list=ById $id;if($list){$marker=@($list.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {-not$_.Current.IsOffscreen})|Select-Object -First 1}}
+     else{$id=if($page -eq 'Windows'){'WindowsTweaksList'}else{'RemovalApps'};$list=ById $id;if($list){$marker=@($list.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {-not$_.Current.IsOffscreen})|Select-Object -First 1}}
      if($marker){break};Start-Sleep -Milliseconds 20
     }
     $watch.Stop();if(-not$marker){throw ('Reopen content timeout '+$page)}
     $script:reopenRows.Add([pscustomobject]@{nonce=$nonce;run=$run;page=$page;repeat=$repeat;pid=$script:app.Id;startUtc=$startUtc.ToString('o');contentUtc=[DateTime]::UtcNow.ToString('o');milliseconds=$watch.Elapsed.TotalMilliseconds;markerId=$marker.Current.AutomationId;markerName=$marker.Current.Name;markerType=$marker.Current.ControlType.ProgrammaticName;pollMilliseconds=20;selectionReturnedMilliseconds=$selectReturned;navigationOperation='SelectionItemPattern.Select';heapProbeBeforeSeries=($run -eq $Runs -and [bool]$Analyzer)})
     Shot ('run'+$run+'-reopen-'+($page -replace '\W','-')+'-'+$repeat)
     Log ('REOPEN run='+$run+' page='+$page+' repeat='+$repeat+' ms='+$watch.Elapsed.TotalMilliseconds)
-    Nav 'Home';WaitFor {@(Texts) -contains 'Start here'} 30 'Home after reopen'|Out-Null
+    Nav 'Home';WaitFor {@(Texts) -contains 'Do next'} 30 'Home after reopen'|Out-Null
    }
   }
   Start-Sleep 15

@@ -106,9 +106,15 @@ function Find-Nav([string]$Name){
     @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name))|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::ListItem})[0]
 }
 function Select-Nav([string]$Name){
+    $Name,$tab=$Name -split '/'
     $item=Find-Nav $Name
     if(-not $item){return $false}
     try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{$item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    if($tab){
+        $item=try{Wait-Until {Find-Id $tab} ('the '+$tab) 5}catch{$null}
+        if(-not $item){return $false}
+        $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    }
     $true
 }
 function Find-Name([string]$Name){
@@ -206,21 +212,21 @@ try {
     $left=(Select-Nav 'Home') -and -not $read.HasExited
     if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
     Start-Sleep -Seconds 2
-    $back=Select-Nav 'Windows tweaks'
+    $back=Select-Nav 'Windows'
     $settled=try{Wait-Settled;$true}catch{$false}
     Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
-    $pages=@('Games','Remove apps','Startup & services','Graphics drivers','Memory','Timer & cache','Tools','Undo changes','Report a bug','Settings','Home','Windows tweaks')
+    $pages=@('Games','Clean up/RemovalTab','Clean up/StartupTab','Hardware/GraphicsTab','Hardware/MemoryTab','Hardware/TimerTab','Tools','Undo','Report a bug','Settings','Home','Windows')
     foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
     $stuck=@(foreach($name in $pages){
         $null=Select-Nav $name
         $loaded=try{Wait-Until {$window=Get-RequiredWindow $name;-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
         if(-not $loaded){$name}
     })
-    $null=Select-Nav 'Tools'
-    $open=Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60
+    $null=Select-Nav 'Hardware/GraphicsTab'
+    Start-Sleep -Seconds 2
     $shim="ParentProcessId=$($app.Id) AND CommandLine LIKE '%Invoke-RooIndustriesScript%'"
     $earlier=@(Get-CimInstance Win32_Process -Filter $shim|ForEach-Object ProcessId)
-    $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null=Select-Nav 'Hardware/BiosTab'
     $found=Wait-Until {Get-CimInstance Win32_Process -Filter $shim|Where-Object {$_.ProcessId -notin $earlier}|Select-Object -First 1} 'the BIOS settings read to start' 60
     $helpers.Add($found)
     $facts=Get-Process -Id $found.ProcessId
@@ -228,11 +234,10 @@ try {
     $firmwareLeft=-not (Find-Id 'FirmwareBusy').Current.IsOffscreen -and (Select-Nav 'Home') -and -not $facts.HasExited
     if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
     Start-Sleep -Seconds 2
-    $null=Select-Nav 'Tools'
-    (Wait-Until {Find-Id 'OpenFirmware'} 'the Open BIOS settings button' 60).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null=Select-Nav 'Hardware/BiosTab'
     $firmwareLoaded=try{Wait-Until {(Find-Id 'LoadFirmwareSettings').Current.IsEnabled} 'BIOS settings to finish loading' 120;$true}catch{$false}
     $failed=@(Get-LogLine '* Page load failed: *'|Select-Object -Skip $failedBefore|ForEach-Object {[regex]::Match($_,'\[(\w+)\] Page load failed').Groups[1].Value}|Select-Object -Unique)
-    Check (-not $stuck.Count -and -not $failed.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, BIOS settings opened through Tools included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')})+$(if($failed.Count){': load ended in its error state on '+($failed -join ', ')}))
+    Check (-not $stuck.Count -and -not $failed.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, the BIOS tab included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')})+$(if($failed.Count){': load ended in its error state on '+($failed -join ', ')}))
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}
     try{Stop-OwnedValidationApp $app $receipt;$closed=''}catch{$closed=': '+$_.Exception.Message}
     Stop-Helpers
@@ -260,8 +265,8 @@ try {
     try{
         $receipt=Start-App
         $handle=(Get-RequiredWindow 'saved preferences').Current.NativeWindowHandle
-        foreach($name in 'Startup & services','Timer & cache'){
-            $item=Find-Nav $name
+        foreach($name in 'Clean up/StartupTab','Hardware/TimerTab'){
+            $item=if(Select-Nav $name){Find-Id ($name -split '/')[1]}
             Check ($item -and -not $item.Current.IsOffscreen) "$name stays visible while startup preferences are locked"
         }
         $null=Wait-Until {Select-Nav 'Settings'} 'Settings while saved preferences are locked'

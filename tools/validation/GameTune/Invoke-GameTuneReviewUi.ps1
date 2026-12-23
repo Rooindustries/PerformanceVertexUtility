@@ -53,7 +53,7 @@ try {
  [RooIndustriesGameTuneUi]::SetWindowPos($handle,[IntPtr]::new(-1),40,40,1360,900,0x40)|Out-Null
  [RooIndustriesGameTuneUi]::SetForegroundWindow($handle)|Out-Null
  $later=$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'UpdateLaterButton'));if($later){Activate $later}
- WaitFor {@(Texts) -contains 'Start here'} 120 'Home'|Out-Null
+ WaitFor {@(Texts) -contains 'Do next'} 120 'Home'|Out-Null
  Nav 'Games';Activate (WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'BackgroundTab'))} 60 'Background apps tab')
  $review=WaitFor {$e=Button 'Review game priority';if($e -and $e.Current.IsEnabled){$e}} 120 'Review enabled'
  try{$review.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{}

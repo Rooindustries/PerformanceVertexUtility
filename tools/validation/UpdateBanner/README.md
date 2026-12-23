@@ -20,8 +20,8 @@ The script builds the helper and the app with `RooIndustriesTestHooks=true` insi
 
 Cases, each read back through UI Automation:
 
-- Low disk space: Install now leaves the banner naming the space to free, and Settings shows the same text.
-- A change running: Install now never opens the confirmation; the banner and Settings both say a change is still running and both install buttons wait, disabled.
+- Low disk space: Install update leaves the banner naming the space to free, and Settings shows the same text.
+- A change running: Install update never opens the confirmation; the banner and Settings both say a change is still running and both install buttons wait, disabled.
 - Checking for updates while it waits: the banner and Settings keep saying a change is still running and both install buttons stay disabled.
 - The change finishing: both buttons come back and the banner returns to the release notes.
 - Nothing running: Install opens the confirmation (Not now is pressed), or the banner and Settings name another blocker on that PC.

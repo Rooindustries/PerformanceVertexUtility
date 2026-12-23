@@ -131,7 +131,7 @@ try {
     $appWindow = [IntPtr]::new($window.Current.NativeWindowHandle)
     Focus $appWindow 'app' | Out-Null
     if (ById 'UpdateLaterButton') { InvokeId 'UpdateLaterButton' }
-    WaitFor { @(Texts) -contains 'Start here' } 90 'Home' | Out-Null
+    WaitFor { @(Texts) -contains 'Do next' } 90 'Home' | Out-Null
     Nav 'Games'
 
     if ($Scenario -ne 'processes') {

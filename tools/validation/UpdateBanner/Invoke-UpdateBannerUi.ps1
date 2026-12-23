@@ -116,7 +116,7 @@ function Launch([hashtable]$extra){
   if($w -and $w.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'UpdateBannerInstall'))){$w}
  } 120
  if(-not$script:window){throw 'The app window with the update banner did not appear.'}
- if(-not(Poll {Enabled 'UpdateBannerInstall'} 30)){throw 'Install now never became available.'}
+ if(-not(Poll {Enabled 'UpdateBannerInstall'} 30)){throw 'Install update never became available.'}
  Start-Sleep -Seconds 2
 }
 function CloseApp{
@@ -157,7 +157,7 @@ try{
  if((AfterClick) -eq 'dialog'){Shot 'low-space-dialog';Press 'name' 'Not now'}
  Start-Sleep -Seconds 1
  $banner=@(BannerTexts)
- Check 'Low disk space: the banner says why Install now did nothing' ((@($banner -like 'Free at least 1 GB on drive *')).Count -eq 1) $banner
+ Check 'Low disk space: the banner says why Install update did nothing' ((@($banner -like 'Free at least 1 GB on drive *')).Count -eq 1) $banner
  Shot 'low-space-banner'
  OpenSettings
  $status=SettingsStatus
@@ -176,14 +176,14 @@ try{
  $outcome=AfterClick
  Start-Sleep -Seconds 2
  if($outcome -eq 'dialog'){
-  Check 'Running change: Install now refuses before the confirmation' $false 'The install confirmation opened while a change was running.'
+  Check 'Running change: Install update refuses before the confirmation' $false 'The install confirmation opened while a change was running.'
   Shot 'change-running-dialog'
   Press 'name' 'Not now'
   Start-Sleep -Seconds 1
- }else{Check 'Running change: Install now refuses before the confirmation' $true $outcome}
+ }else{Check 'Running change: Install update refuses before the confirmation' $true $outcome}
  $banner=@(BannerTexts)
  Check 'Running change: the banner says why' ($banner -contains $changeRunning) $banner
- Check 'Running change: Install now waits, disabled' (-not(Enabled 'UpdateBannerInstall')) @{enabled=(Enabled 'UpdateBannerInstall')}
+ Check 'Running change: Install update waits, disabled' (-not(Enabled 'UpdateBannerInstall')) @{enabled=(Enabled 'UpdateBannerInstall')}
  Shot 'change-running-banner'
  OpenSettings
  Start-Sleep -Seconds 1

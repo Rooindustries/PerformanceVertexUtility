@@ -18,25 +18,25 @@ public sealed partial class MainWindow : Window
         ["dashboard"] = typeof(DashboardPage),
         ["profiles"] = typeof(PerformanceProfilesPage),
         ["uninstall"] = typeof(UninstallCleanupPage),
+        ["leftovers"] = typeof(UninstallCleanupPage),
         ["startup"] = typeof(StartupServicesPage),
         ["drivers"] = typeof(DriversProfilesPage),
         ["memory"] = typeof(MemoryLatencyPage),
         ["windows"] = typeof(WindowsTweaksPage),
+        ["bios"] = typeof(FirmwarePage),
         ["monitoring"] = typeof(MonitoringPage),
         ["tools"] = typeof(ToolsDiagnosticsPage),
         ["restore"] = typeof(RestoreLogsPage),
         ["bug"] = typeof(BugReportPage),
+        ["settings"] = typeof(SettingsPage),
     };
     private static readonly Dictionary<string, string> NavIcons = new()
     {
         ["dashboard"] = "home",
-        ["profiles"] = "game",
-        ["uninstall"] = "apps",
-        ["startup"] = "startup",
-        ["drivers"] = "gpu",
-        ["memory"] = "memory",
         ["windows"] = "windows",
-        ["monitoring"] = "timer",
+        ["profiles"] = "game",
+        ["cleanup"] = "clean",
+        ["hardware"] = "cpu",
         ["tools"] = "tools",
         ["restore"] = "undo",
         ["bug"] = "bug",
@@ -45,7 +45,7 @@ public sealed partial class MainWindow : Window
     private string _pendingTag;
     private string? _ownershipPath;
     private string _currentTag;
-    private bool _onSettings;
+    private bool _syncing;
     private readonly HashSet<Page> _pages = new();
     private readonly HashSet<Page> _stalePages = new();
     private bool _closeWhenIdle;
@@ -59,8 +59,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "Performance Vertex Utility Beta";
-        _pendingTag = navTag;
-        _currentTag = navTag;
+        _pendingTag = _currentTag = PageMap.ContainsKey(navTag) ? navTag : "dashboard";
         _ownershipPath = ownershipPath;
         ConfigureTitleBar();
         LogoImage.Source = BrandAssets.TryGetLogo();
@@ -89,7 +88,7 @@ public sealed partial class MainWindow : Window
         UpdateBanner.Message = state.BannerMessage;
         UpdateBanner.IsOpen = App.Updates.ShowBanner;
         UpdateBanner.Severity = state.Refused || state.BannerKind == "failed" ? InfoBarSeverity.Warning : state.BannerKind == "updated" ? InfoBarSeverity.Success : InfoBarSeverity.Informational;
-        UpdateBannerInstall.Content = state.BannerKind == "failed" ? "Try again" : "Install now";
+        UpdateBannerInstall.Content = state.BannerKind == "failed" ? "Try again" : "Install update";
         UpdateBannerInstall.Visibility = state.Ready ? Visibility.Visible : Visibility.Collapsed;
         UpdateBannerInstall.IsEnabled = state.CanInstall;
         ContentFrame.IsEnabled = !state.Installing;
@@ -107,7 +106,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var dialog = new ContentDialog { XamlRoot = Content.XamlRoot, Title = "A change is still running",
-                Content = "Closing now could cut it off. Keep the app open until it finishes, or have it close by itself once it's done.",
+                Content = "Closing now could stop it partway. Keep the app open until it finishes, or let it close when done.",
                 PrimaryButtonText = "Close when done", CloseButtonText = "Keep open", DefaultButton = ContentDialogButton.Close };
             _closeWhenIdle = await dialog.ShowAsync() == ContentDialogResult.Primary;
             if (_closeWhenIdle && !RunningChanges.Any) Close();
@@ -194,10 +193,16 @@ public sealed partial class MainWindow : Window
         return fallback;
     }
 
-    private void ApplySimpleMode()
+    private void ApplySimpleMode() => ShowAdvanced(!App.Theme.SimpleMode);
+
+    private void ShowAdvancedTabs_Click(object sender, RoutedEventArgs args) => ShowAdvanced(ShowAdvancedTabs.IsChecked == true);
+
+    private void ShowAdvanced(bool show)
     {
-        var advanced = App.Theme.SimpleMode ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var item in new[] { NavStartup, NavTimer }) item.Visibility = advanced;
+        ShowAdvancedTabs.IsChecked = show;
+        foreach (var tab in new[] { LeftoversTab, StartupTab, TimerTab }) tab.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var tabs in new[] { CleanUpTabs, HardwareTabs })
+            if (tabs.SelectedItem is not { Visibility: Visibility.Visible }) tabs.SelectedItem = tabs.Items[0];
     }
 
     private double MenuWidth { get; } = 224 * Math.Min(1.4, new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
@@ -211,14 +216,45 @@ public sealed partial class MainWindow : Window
 
     public void SelectNav(string tag)
     {
-        foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems))
+        if (!PageMap.ContainsKey(tag)) return;
+        var bar = new[] { CleanUpTabs, HardwareTabs }.FirstOrDefault(tabs => TabFor(tabs, tag) is not null);
+        _syncing = true;
+        try
         {
-            if (item is NavigationViewItem { Tag: string itemTag } navItem && itemTag == tag)
+            if (bar is not null)
             {
-                Nav.SelectedItem = navItem;
-                return;
+                var tab = TabFor(bar, tag)!;
+                if (tab.Visibility != Visibility.Visible) ShowAdvanced(true);
+                bar.SelectedItem = tab;
             }
+            Nav.SelectedItem = tag == "settings" ? Nav.SettingsItem : NavItem((string?)bar?.Tag ?? tag);
         }
+        finally { _syncing = false; }
+        Show(tag);
+    }
+
+    private static SelectorBarItem? TabFor(SelectorBar tabs, string tag) => tabs.Items.FirstOrDefault(tab => (string)tab.Tag == tag);
+
+    private NavigationViewItem? NavItem(string tag) => Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(item => (string)item.Tag == tag);
+
+    private SelectorBar? OpenTabs => Nav.SelectedItem is NavigationViewItem { Tag: string tag } ? new[] { CleanUpTabs, HardwareTabs }.FirstOrDefault(tabs => (string)tabs.Tag == tag) : null;
+
+    private void Show(string tag)
+    {
+        _currentTag = tag;
+        if (ContentFrame.Content?.GetType() != PageMap[tag]) ContentFrame.Navigate(PageMap[tag]);
+        if (ContentFrame.Content is UninstallCleanupPage page) page.ShowTab(tag == "leftovers" ? "leftovers" : "apps");
+        ShowTabs();
+    }
+
+    private void ShowTabs()
+    {
+        var open = OpenTabs;
+        TabsHeader.Visibility = open is null ? Visibility.Collapsed : Visibility.Visible;
+        if (open is null) return;
+        TabsTitle.Text = open == CleanUpTabs ? "Clean up" : "Hardware";
+        CleanUpTabs.Visibility = open == CleanUpTabs ? Visibility.Visible : Visibility.Collapsed;
+        HardwareTabs.Visibility = open == HardwareTabs ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void OpenOwnershipReview(string path)
@@ -243,8 +279,18 @@ public sealed partial class MainWindow : Window
         SelectNav("windows");
         if (ContentFrame.Content is WindowsTweaksPage page) page.ViewModel.FindSetting(query);
     }
+    public async Task ShowFpsPresetAsync()
+    {
+        SelectNav("windows");
+        if (ContentFrame.Content is not WindowsTweaksPage page) return;
+        while (ReferenceEquals(ContentFrame.Content, page) && (!page.IsLoaded || page.ViewModel.Busy)) await Task.Delay(50);
+        if (!ReferenceEquals(ContentFrame.Content, page) || !page.ViewModel.HasFpsPreset) return;
+        page.ViewModel.SelectFpsPresetCommand.Execute(null);
+        await page.ViewModel.ReviewCommand.ExecuteAsync(null);
+    }
     public void ShowProcesses()
     {
+        SelectNav("profiles");
         if (ContentFrame.Content is PerformanceProfilesPage page) page.ShowProcesses();
     }
 
@@ -278,14 +324,7 @@ public sealed partial class MainWindow : Window
         ApplyNavFocusBrushes();
         ShowNavIcons();
 
-        _onSettings = false;
-        _currentTag = _pendingTag;
         SelectNav(_pendingTag);
-        if (PageMap.TryGetValue(_pendingTag, out var pageType) &&
-            (ContentFrame.Content is null || ContentFrame.Content.GetType() != pageType))
-        {
-            ContentFrame.Navigate(pageType);
-        }
         if (_ownershipPath is not null && ContentFrame.Content is WindowsTweaksPage ownershipPage) _ = ownershipPage.ShowOwnershipAsync(_ownershipPath);
     }
 
@@ -302,24 +341,21 @@ public sealed partial class MainWindow : Window
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         ShowNavIcons();
-        if (args.IsSettingsSelected)
-        {
-            _onSettings = true;
-            ContentFrame.Navigate(typeof(SettingsPage));
-            return;
-        }
+        if (_syncing) return;
+        if (args.IsSettingsSelected) Show("settings");
+        else if (OpenTabs is { } tabs) Show((string)tabs.SelectedItem.Tag);
+        else if (args.SelectedItem is NavigationViewItem { Tag: string tag }) Show(tag);
+    }
 
-        if (args.SelectedItem is NavigationViewItem { Tag: string tag } && PageMap.TryGetValue(tag, out var pageType))
-        {
-            _onSettings = false;
-            _currentTag = tag;
-            ContentFrame.Navigate(pageType);
-        }
+    private void Tabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (!_syncing && sender == OpenTabs && sender.SelectedItem is { Tag: string tag }) Show(tag);
     }
 
     private void OnNavigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)
     {
         MemoryRelief.PageShown();
+        if (args.SourcePageType != PageMap[_currentTag]) SelectNav(PageMap.First(page => page.Value == args.SourcePageType).Key);
         if (args.Content is not Page page) return;
         if (page.NavigationCacheMode != Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Disabled) _pages.Add(page);
         if (!_stalePages.Remove(page)) return;
@@ -335,13 +371,6 @@ public sealed partial class MainWindow : Window
             Retheme(page);
         }
         page.Loaded += Shown;
-    }
-
-    private void Nav_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
-    {
-        if (!args.IsSettingsInvoked && !_onSettings && args.InvokedItemContainer is NavigationViewItem { Tag: string tag } && tag == _currentTag
-            && PageMap.TryGetValue(tag, out var pageType) && ContentFrame.Content?.GetType() != pageType)
-            ContentFrame.Navigate(pageType);
     }
 
     private void OnThemeChanged()

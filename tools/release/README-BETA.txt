@@ -142,7 +142,7 @@ person who gave you the beta.
 From this version on, the app updates itself. It checks for a new beta when
 it opens and every few hours after that, downloads it in the background and
 checks that it really comes from the developers. When it's ready, you see
-"Version ... is ready to install". Press Install now: the app closes, updates
+"Version ... is ready to install". Press Install update: the app closes, updates
 and opens again by itself, usually within a minute. You don't need to
 download or run a setup file again. You can also check by hand, or turn off
 automatic downloads, in Settings > Updates. The app never installs an update

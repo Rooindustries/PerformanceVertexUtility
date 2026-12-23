@@ -202,7 +202,8 @@ function Set-Expanded($e, [bool]$open) {
 function Select-Item($e) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() } }
 function Set-Text($e, [string]$text) { Use-Control $e { $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text) } }
 function Nav([string]$name) {
-    $item = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $name), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))) } 30 "nav $name"
+    $names = @($name) + @(@{ Windows = 'Windows tweaks'; Undo = 'Undo changes' }[$name] | Where-Object { $_ })
+    $item = WaitFor { foreach ($each in $names) { $found = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, $each), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem))); if ($found) { return $found } } } 30 "nav $name"
     Invoke-Element $item -Page $name
     $script:ClickPage = $name
     Log "nav $name"
@@ -255,7 +256,7 @@ function Read-MigrationTweakState {
 }
 function Has-SavedChoices([string]$id) { $choices = Join-Path (Data-Root) 'settings\windows-choices.json'; (Test-Path -LiteralPath $choices) -and @((Get-Content -LiteralPath $choices -Raw | ConvertFrom-Json).profiles | Where-Object id -CEQ $id).Count -gt 0 }
 function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $Profile -and $texts[$i + 1] -match 'settings? · undo (it|them) in Windows tweaks$') { return $true } }; return $false }
-function Undo-Texts { Nav 'Undo changes'; $seen = @{ last = $null }; WaitFor { $t = @(Texts); $prev = $seen.last; $seen.last = if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t -join "`n" } else { $null }; if ($null -ne $seen.last -and $seen.last -ceq $prev) { $t } } 60 'Undo page' }
+function Undo-Texts { Nav 'Undo'; $seen = @{ last = $null }; WaitFor { $t = @(Texts); $prev = $seen.last; $seen.last = if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t -join "`n" } else { $null }; if ($null -ne $seen.last -and $seen.last -ceq $prev) { $t } } 60 'Undo page' }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
 function Find-PickItem($combo, [string]$like) {
     $item = @($combo.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) | Where-Object { $_.Current.Name -like $like })[0]
@@ -305,7 +306,7 @@ function Set-Profile([string]$profileName = $Profile) {
     Set-Text $name $profileName; Start-Sleep 1
 }
 function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid, [switch]$MayBeEmpty) {
-    Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+    Nav 'Windows'; Tweaks-Idle | Out-Null
     Set-Profile $profileName
     $restore = WaitEnabled 'WindowsTweaksRestore' 60 'Windows tweaks'
     Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null
@@ -351,7 +352,7 @@ function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     } else {
         Log ("$search offers a single change, so its switch alone selects it")
     }
-    Invoke-Element (WaitFor { ById 'WindowsTweaksPreview' } 30 'WindowsTweaksPreview') -Page 'Windows tweaks' -Seconds 30; Start-Sleep 2; Tweaks-Idle | Out-Null
+    Invoke-Element (WaitFor { ById 'WindowsTweaksPreview' } 30 'WindowsTweaksPreview') -Page 'Windows' -Seconds 30; Start-Sleep 2; Tweaks-Idle | Out-Null
 }
 function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string]$forbid = 'timer|Hypervisor|SEHOP|IPv6|Firewall|Defender', [switch]$MayBeEmpty) {
     $script:Reviewed = @()
@@ -362,7 +363,7 @@ function Apply-Reviewed([string]$what, [string]$expect = 'Transparency', [string
         if ((($texts -join ' ') -notmatch $expect) -or @($texts | Where-Object { $_ -match $forbid }).Count) { throw "$what review is not exactly the $expect change; refusing to apply" }
     }
     Set-Toggle (ById 'WindowsTweaksApproval') $true
-    Invoke-Element (WaitFor { ById 'WindowsTweaksApply' } 30 'WindowsTweaksApply') -Page 'Windows tweaks' -Seconds 30
+    Invoke-Element (WaitFor { ById 'WindowsTweaksApply' } 30 'WindowsTweaksApply') -Page 'Windows' -Seconds 30
     Start-Sleep 2
     Tweaks-Idle | Out-Null
 }
@@ -401,7 +402,7 @@ function Open-App {
                 $script:SawPreparing = $true; Shot 'preparing'; Log 'the Preparing your saved settings window is showing'
             }
         }
-        $script:Win = @($windows | Where-Object { ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') -and $_.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) })[0]
+        $script:Win = @($windows | Where-Object { ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') -and $_.FindFirst($TS::Descendants, [Windows.Automation.OrCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here'), [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Do next'))) })[0]
         if (-not $script:Win) { Start-Sleep -Milliseconds 200 }
     }
     if (-not $script:Win) { throw 'Timed out waiting for the main window and Home' }
@@ -438,7 +439,7 @@ try {
         $undo = @(Undo-Texts)
         if (Has-Profile $undo) { throw "A $Profile profile already exists on this PC; refusing to change it." }
         $registryBefore = Transparency
-        Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+        Nav 'Windows'; Tweaks-Idle | Out-Null
         Set-Profile
         Clear-Picks
         $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
@@ -450,7 +451,7 @@ try {
         Set-Expanded $combo $true; Start-Sleep -Milliseconds 800
         $choice = WaitFor { $combo.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $target)) } 10 "choice $target"
         Select-Item $choice; Start-Sleep -Milliseconds 500
-        Invoke-Element (WaitFor { ById 'WindowsTweaksPreview' } 30 'WindowsTweaksPreview') -Page 'Windows tweaks' -Seconds 30; Start-Sleep 2; Tweaks-Idle | Out-Null
+        Invoke-Element (WaitFor { ById 'WindowsTweaksPreview' } 30 'WindowsTweaksPreview') -Page 'Windows' -Seconds 30; Start-Sleep 2; Tweaks-Idle | Out-Null
         Apply-Reviewed 'apply'
         WaitFor { if ((Transparency) -ne $registryBefore) { $true } } 60 'registry change' | Out-Null
         $registryApplied = Transparency
@@ -480,7 +481,7 @@ try {
         $enforced = $null; try { $enforced = WaitFor { if ((Probe-Priority $probeId) -eq 'BelowNormal') { $true } } 240 'rule enforced' } catch {}
         Check ([bool]$enforced) 'the earlier version enforces the rule on the probe' ('priority=' + (Probe-Priority $probeId))
         Shot 'saved'
-        Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+        Nav 'Windows'; Tweaks-Idle | Out-Null
         Set-Profile $TimerProfile
         Clear-Picks
         Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
@@ -493,7 +494,7 @@ try {
         $timerOutput = Timer-Ownership $timerTask $timerControl (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'RooIndustriesOptimizationSuite.Timer\session.json') $timerApplyStarted -Earlier
         Check ($null -ne $timerOutput.process) 'the earlier timer worker has an exact native identity and matching launch receipt' ('pid=' + $timerOutput.process.pid + ' session=' + $timerOutput.sessionPath + ' sha256=' + $timerOutput.sessionSha256)
         Shot 'timer'
-        Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+        Nav 'Windows'; Tweaks-Idle | Out-Null
         Set-Profile $BlockerProfile
         Clear-Picks
         Choose-Setting $BlockerSetting 'Logitech download folder writes' 'Enabled'
@@ -536,7 +537,7 @@ try {
         $earlierPins = @(Timer-Pins $earlierTask); $installedHashes = @(Installed-Helper-Hashes)
         Log ('NOTE the sign-in timer registered by the earlier version pins ' + $earlierPins.Count + ' helper file hashes and ' + @($earlierPins | Where-Object { $installedHashes -contains $_ }).Count + ' of them match the installed files')
         Open-App
-        Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+        Nav 'Windows'; Tweaks-Idle | Out-Null
         Set-Profile $TimerProfile
         Clear-Picks
         Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
@@ -587,7 +588,7 @@ try {
         foreach ($name in $TimerProfile, $SharedTimerProfile) { if (($undo -ccontains $name) -or (Has-SavedChoices $name)) { throw "A $name profile already exists on this PC; refusing to change it." } }
         $applied = $false; $sharedApplied = $false
         try {
-            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Nav 'Windows'; Tweaks-Idle | Out-Null
             Set-Profile $TimerProfile
             Clear-Picks
             Choose-Setting $TimerSetting 'Start timer at Windows sign-in' 'Enabled'
@@ -609,7 +610,7 @@ try {
             Open-App
             $refresh = $null; try { $refresh = WaitFor { $text = Log-Since $appLog $logFrom; if ($text -match '\[timer\] Sign-in start') { $text } } 90 'the startup refresh in the app log' } catch {}
             Check (([string]$refresh).Contains('[timer] Sign-in start: timer startup needs repair: ' + $repair) -and -not ([string]$refresh).Contains('Sign-in start refresh failed')) 'with the shipped script missing, the app log records the startup refresh as needing repair, not as failed' (@(([string]$refresh) -split "`r?`n" | Where-Object { $_ -match 'Sign-in start' }) -join ' | ')
-            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Nav 'Windows'; Tweaks-Idle | Out-Null
             $simple = Simple-TimerRow $repair
             Check $simple.ok 'with the shipped script missing, the default simple view reads Needs repair with the repair message, not On' $simple.shown
             Shot 'timer-repair-simple'
@@ -626,7 +627,7 @@ try {
             $outcome = (ById 'WindowsTweaksStatus').Current.Name + ' | ' + (ById 'WindowsTweaksDetail').Current.Name
             $undo = @(Undo-Texts)
             $kept = $true; try { Assert-OwnedTaskUnchanged $taskReceipt } catch { $kept = $false }
-            Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+            Nav 'Windows'; Tweaks-Idle | Out-Null
             Set-Profile $TimerProfile
             $read = $null; try { $read = Timer-Row 'Needs repair' $repair } catch {}
             Check ($listed -and ($undo -ccontains $TimerProfile) -and -not ($undo -ccontains $SharedTimerProfile) -and $kept -and (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash -and $null -ne $read) 'with the script missing and two profiles holding sign-in start on, undoing one leaves the other profile, the task and its receipt, and the row still reads Needs repair' ('listed=' + $listed + ' outcome=' + $outcome + ' undo=' + ($undo -join ' | ') + ' taskKept=' + $kept + ' row=' + $read)
@@ -741,7 +742,7 @@ try {
         $operations = Join-Path (Data-Root) 'operations'
         $olderBackups = @(@(Join-Path $operations 'ultimate-plan.json') + @(Get-ChildItem -LiteralPath (Join-Path $operations 'download-blockers') -Filter '*.json' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Where-Object { Saved-BeforeProtection $_ })
         Log ('backups saved before the data folder was protected: ' + ($olderBackups -join ','))
-        Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+        Nav 'Windows'; Tweaks-Idle | Out-Null
         Set-Profile
         $restore = WaitEnabled 'WindowsTweaksRestore' 60 'Windows tweaks'
         Invoke-Element $restore; Start-Sleep 2; Tweaks-Idle | Out-Null

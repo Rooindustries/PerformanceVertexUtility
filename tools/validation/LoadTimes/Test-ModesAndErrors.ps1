@@ -67,7 +67,7 @@ function Start-RooIndustriesApp {
     $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [ModeCheckU32]::ShowWindow($h, 9) | Out-Null; [ModeCheckU32]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 1000, 0x0040) | Out-Null; [ModeCheckU32]::SetForegroundWindow($h) | Out-Null
-    WaitFor { Named 'Start here' } 60 'Home' | Out-Null
+    WaitFor { Named 'Do next' } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
     try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
@@ -85,15 +85,22 @@ function Set-Simple([bool]$simple) {
     Log "simple mode $was -> $simple"
     return $was
 }
-function Timer-Tile { @(Named 'Timer & cache' $CT::Button).Count -gt 0 }
+function Open-Tab([string]$menu, [string]$id) {
+    Nav $menu
+    Invoke-Element (WaitFor { $tab = ById $id; if (Visible $tab) { $tab } } 20 "tab $id") -Page $menu
+    Start-Sleep -Milliseconds 800
+}
 function Tweaks-Advanced { @(Named 'Profiles & tools').Count -gt 0 }
 function Check-Mode([bool]$simple, [string]$when) {
     Nav 'Home'
-    WaitFor { Named 'Start here' } 30 'Home' | Out-Null
+    WaitFor { Named 'Do next' } 30 'Home' | Out-Null
     $expected = -not $simple
-    Check (Eventually { (Timer-Tile) -eq $expected } 5) "Home Timer tile is $(if ($expected) { 'shown' } else { 'hidden' }) $when" ''
     Shot ("home-" + ($when -replace '\W', '-'))
-    Nav 'Windows tweaks'
+    foreach ($hidden in @(@('Clean up', 'LeftoversTab'), @('Clean up', 'StartupTab'), @('Hardware', 'TimerTab'))) {
+        Nav $hidden[0]
+        Check (Eventually { [bool](Visible (ById $hidden[1])) -eq $expected } 5) "$($hidden[0]) $($hidden[1]) is $(if ($expected) { 'shown' } else { 'hidden' }) $when" ''
+    }
+    Nav 'Windows'
     WaitFor { ById 'WindowsTweaksList' } 60 'Windows tweaks list' | Out-Null
     Check (Eventually { (Tweaks-Advanced) -eq $expected } 5) "Windows tweaks advanced view is $(if ($expected) { 'shown' } else { 'hidden' }) $when" ''
     Shot ("tweaks-" + ($when -replace '\W', '-'))
@@ -149,7 +156,7 @@ try {
     $classification = Script-Path 'Get-ProcessClassification.ps1'
     Disable-Script $inventory; Disable-Script $classification
     Start-RooIndustriesApp
-    Nav 'Memory'
+    Open-Tab 'Hardware' 'MemoryTab'
     Check (Eventually { Memory-Error } 60) 'Memory page shows the error panel when both memory reads fail' ''
     $retry = WaitFor { $b = ById 'MemoryRetry'; if (Visible $b) { $b } } 10 'Retry button'
     Check ($null -ne $retry) 'the error panel offers Retry' ''
@@ -161,12 +168,12 @@ try {
     Shot 'memory-partial'
 
     Restore-Script $classification
-    Nav 'Home'; Nav 'Memory'
+    Nav 'Home'; Open-Tab 'Hardware' 'MemoryTab'
     Check (Eventually { (Memory-Loaded) -and -not (Memory-Note) } 60) 'after both scripts are restored, revisiting Memory loads the full page' ''
     Shot 'memory-loaded'
 
     Disable-Script $inventory; Disable-Script $classification
-    Nav 'Home'; Start-Sleep 4; Nav 'Memory'
+    Nav 'Home'; Start-Sleep 4; Open-Tab 'Hardware' 'MemoryTab'
     Check (Eventually { (Memory-Loaded) -and (Visible (ById 'PageRefreshNotice')) -and (Visible (ById 'PageRefreshRetry')) } 60) 'a failed quiet refresh keeps the Memory page visible with an out-of-date notice and Refresh' ''
     Shot 'memory-out-of-date'
     Restore-Script $inventory; Restore-Script $classification
@@ -188,7 +195,7 @@ try {
     }
     else {
         Set-Simple $false | Out-Null
-        Nav 'Windows tweaks'
+        Nav 'Windows'
         WaitFor { ById 'WindowsTweaksList' } 60 'Windows tweaks list' | Out-Null
         $checking = Eventually { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match 'checking Windows features' } 30
         $partialRead = if ($checking) { Row-Current $otherRow } else { '' }

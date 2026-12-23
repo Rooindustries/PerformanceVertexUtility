@@ -7,7 +7,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\WindowsTweaksUi\SectionLayout.ps1')
 . (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
-$script:ClickPage='Windows tweaks'
+$script:ClickPage='Windows'
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}

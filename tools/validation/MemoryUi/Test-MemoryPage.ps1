@@ -192,7 +192,7 @@ try{
  Mend $classification
  if(Visible $again){$again.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
  else{
-  foreach($name in @('Home','Memory')){$item=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30;$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep 2}
+  foreach($name in @('Home','Hardware','Memory')){$item=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30;$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep 2}
  }
  $full=WaitFor {if((Loaded) -and -not @(Shown|Where-Object {$_ -like "Couldn't see which apps*" -or $_ -like 'Memory by process is unavailable*'}).Count -and -not (Visible (ById 'MemoryTopRetry'))){$true}} 120
  Check ([bool]$full) 'after the reads work again the full page loads'

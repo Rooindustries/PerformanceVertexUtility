@@ -1,0 +1,188 @@
+param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges')][string]$Part='all')
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class NavigationWindow {
+    public struct Point { public int X, Y; }
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point point);
+    public static int ClientRight(IntPtr window) { Rect rect; GetClientRect(window, out rect); var point = new Point { X = rect.Right }; ClientToScreen(window, ref point); return point.X; }
+}
+'@
+[void][NavigationWindow]::SetProcessDPIAware()
+$A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT=[Windows.Automation.ControlType]
+$selection=[Windows.Automation.SelectionItemPattern]::Pattern
+$plain='Home','Windows','Games','Tools','Undo','Report a bug','Settings'
+$markers=@{Home='DashboardRefresh';Windows='WindowsTweaksRefresh';Games='GamesTab';Tools='ToolSearch';Settings='SimpleModeToggle'}
+$groups=[ordered]@{'Clean up'=@('RemovalTab','LeftoversTab','StartupTab');'Hardware'=@('GraphicsTab','MemoryTab','BiosTab','TimerTab')}
+$hidden='LeftoversTab','StartupTab','TimerTab'
+$bars=@{'Clean up'='CleanupTabs';'Hardware'='HardwareTabs'}
+$script:failures=[Collections.Generic.List[string]]::new();$script:checked=0;$clock=[Diagnostics.Stopwatch]::StartNew()
+function Check([string]$What,[bool]$Passed){$script:checked++;if($Passed){Write-Output ("ok   {0,4:n0}s $What" -f $clock.Elapsed.TotalSeconds)}else{$script:failures.Add($What);Write-Output ("FAIL {0,4:n0}s $What" -f $clock.Elapsed.TotalSeconds)}}
+function Test-Soon([scriptblock]$Probe,[double]$Seconds=20){
+    $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
+    do{try{if(& $Probe){return $true}}catch [Windows.Automation.ElementNotAvailableException]{Write-Verbose 'The page changed while it was read.'};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
+    $false
+}
+function New-Is($Property,$Value){[Windows.Automation.PropertyCondition]::new($Property,$Value)}
+function Find([string]$Id){$script:window.FindFirst($TS::Descendants,(New-Is $A::AutomationIdProperty $Id))}
+function Find-Kind($Root,$Kind){@($Root.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $Kind)))}
+function Test-Shown([string]$Id){$found=Find $Id;[bool]($found -and -not $found.Current.IsOffscreen)}
+function Get-Item([string]$Name){(Find 'Nav').FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((New-Is $A::NameProperty $Name),(New-Is $A::ControlTypeProperty $CT::ListItem)))}
+function Select-Element($Element){$Element.GetCurrentPattern($selection).Select()}
+function Test-Selected($Element){[bool]($Element -and $Element.GetCurrentPattern($selection).Current.IsSelected)}
+function Open-Page([string]$Name){Select-Element (Get-Item $Name)}
+function Test-Loaded{-not (@($script:window.FindAll($TS::Descendants,(New-Is $A::ClassNameProperty 'ProgressRing')))|Where-Object {-not $_.Current.IsOffscreen})}
+function Test-NoTabs{-not (Find 'TabsTitle') -and -not (Find 'CleanupTabs') -and -not (Find 'HardwareTabs') -and -not (Find 'ShowAdvancedTabs')}
+function Test-Plain([string]$Name){(Test-Selected (Get-Item $Name)) -and (Test-NoTabs) -and (-not $markers[$Name] -or (Find $markers[$Name]))}
+function Test-Tab([string]$Group,[string]$Tab){(Test-Selected (Get-Item $Group)) -and (Find 'TabsTitle').Current.Name -eq $Group -and (Test-Shown $bars[$Group]) -and (Test-Selected (Find $Tab)) -and -not (Find $bars[$(if($Group -eq 'Hardware'){'Clean up'}else{'Hardware'})])}
+function Set-Advanced([bool]$On){
+    $pattern=(Find 'ShowAdvancedTabs').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if(($pattern.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $On){$pattern.Toggle()}
+}
+function Get-Box($Element){
+    $box=$Element.Current.BoundingRectangle
+    if(-not $box.IsEmpty){[pscustomobject]@{Left=$box.Left/$script:scale;Right=$box.Right/$script:scale;Top=$box.Top/$script:scale;Bottom=$box.Bottom/$script:scale}}
+}
+function Check-Edge([string]$What,[double[]]$Edges){
+    $range=$Edges|Measure-Object -Minimum -Maximum
+    $seen=($Edges|ForEach-Object {[Math]::Round($_,1)}|Sort-Object -Unique) -join ', '
+    Check "$What ($seen)" ($Edges.Count -gt 1 -and $range.Maximum-$range.Minimum -le 1)
+}
+function Get-PageLeft([double]$Below,[double]$From){
+    $lefts=@(foreach($kind in $CT::Text,$CT::Button,$CT::Edit,$CT::ComboBox){foreach($element in Find-Kind $script:window $kind){
+        if($element.Current.IsOffscreen){continue}
+        $box=Get-Box $element
+        if($box -and $box.Top -ge $Below -and $box.Left -ge $From){$box.Left}
+    }})
+    if($lefts){($lefts|Measure-Object -Minimum).Minimum}
+}
+function Set-Size([int]$Width,[int]$Height){
+    [void][NavigationWindow]::ShowWindow($script:handle,9)
+    [void][NavigationWindow]::SetWindowPos($script:handle,[IntPtr]::Zero,0,0,[int]($Width*$script:scale),[int]($Height*$script:scale),4)
+    Start-Sleep -Milliseconds 700
+    $script:right=[NavigationWindow]::ClientRight($script:handle)/$script:scale
+}
+function Start-Window([string]$Page){
+    $env:ROO_INDUSTRIES_INITIAL_NAV=$Page
+    $script:process=Start-Process -FilePath $App -PassThru
+    if(-not (Test-Soon {$script:window=$A::RootElement.FindFirst($TS::Children,(New-Is $A::ProcessIdProperty $script:process.Id));$script:window -and (Get-Item 'Home')} 60)){throw 'The app window did not open.'}
+    $script:handle=[IntPtr]$script:window.Current.NativeWindowHandle
+    $script:scale=[NavigationWindow]::GetDpiForWindow($script:handle)/96
+}
+function Stop-Window{
+    if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
+    $script:process=$null
+}
+$before=$env:ROO_INDUSTRIES_INITIAL_NAV
+$textScale=(Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor
+Write-Output "Text size $(if($textScale){$textScale}else{100})%"
+try{
+    if($Part -ne 'edges'){foreach($link in @(@('startup','Clean up','StartupTab'),@('monitoring','Hardware','TimerTab'))){
+        Start-Window $link[0]
+        Check "Opening the app at $($link[0]) shows $($link[1]) with its $($link[2])" (Test-Soon {Test-Tab $link[1] $link[2]})
+        Stop-Window
+    }}
+    Start-Window 'dashboard'
+    Set-Size 1366 768
+    if($Part -ne 'edges'){
+    Check 'Home opens without tabs' (Test-Soon {Test-Plain 'Home'})
+    $menu=@(Find-Kind (Find 'MenuItemsHost') $CT::ListItem|ForEach-Object {$_.Current.Name}) -join ', '
+    Check "The menu lists $menu" ($menu -ceq 'Home, Windows, Games, Clean up, Hardware, Tools, Undo')
+    foreach($group in $groups.Keys){
+        Open-Page $group
+        Check "$group opens on its first tab" (Test-Soon {Test-Tab $group $groups[$group][0]})
+        Set-Advanced $false
+        Check "$group keeps its advanced tabs hidden until Show advanced is ticked" (Test-Soon {-not @($groups[$group]|Where-Object {(Test-Shown $_) -eq ($_ -in $hidden)})} 5)
+        Set-Advanced $true
+        Check "Show advanced shows every $group tab" (Test-Soon {-not @($groups[$group]|Where-Object {-not (Test-Shown $_)})} 5)
+        Check "$group is a level 1 heading" ((Find 'TabsTitle').GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1)
+        $spoken=@($groups[$group]|ForEach-Object {(Find $_).Current.LocalizedControlType}|Sort-Object -Unique) -join ', '
+        Check "Narrator calls each $group tab a tab ($spoken)" ($spoken -ceq 'tab')
+        $last=$groups[$group][-1]
+        Select-Element (Find $last)
+        $opened=Test-Soon {Test-Tab $group $last}
+        Open-Page 'Home'
+        $left=Test-Soon {Test-Plain 'Home'}
+        Open-Page $group
+        Check "$group comes back on the tab you left" ($opened -and $left -and (Test-Soon {Test-Tab $group $last}))
+        Set-Advanced $false
+        Check "$group moves to its first tab when the open tab is hidden" (Test-Soon {Test-Tab $group $groups[$group][0]} 5)
+    }
+    Open-Page 'Undo'
+    $link=$null
+    if(Test-Soon {$script:link=Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -like '*BIOS*'}|Select-Object -First 1;$script:link} 60){$link=$script:link}
+    if($link){$link.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    Check 'The BIOS link on Undo opens Hardware on its BIOS tab' ($link -and (Test-Soon {Test-Tab 'Hardware' 'BiosTab'}))
+    foreach($name in $plain){
+        Open-Page $name
+        Check "$name has no tabs from another page" (Test-Soon {Test-Plain $name})
+    }
+    foreach($group in $groups.Keys){foreach($name in $plain){
+        Open-Page $group;Select-Element (Find $groups[$group][0]);Open-Page $name
+        Start-Sleep -Milliseconds 400
+        Check "Leaving $group at once for $name leaves no tabs behind" (Test-Plain $name)
+    }}
+    [void][NavigationWindow]::SetForegroundWindow($script:handle)
+    Open-Page 'Hardware'
+    [void](Test-Soon {Test-Tab 'Hardware' 'GraphicsTab'})
+    [void](Test-Soon {(Test-Loaded)} 60)
+    $pane=(Get-Box (Find 'TabsTitle')).Left-32
+    $bar=Get-Box (Find 'HardwareTabs')
+    (Get-Item 'Hardware').SetFocus()
+    $order=@(foreach($step in 1..12){
+        $focus=$A::FocusedElement;$box=Get-Box $focus
+        if($focus.Current.AutomationId -eq 'ShowAdvancedTabs'){2}elseif($box.Left -lt $pane){0}elseif([Math]::Abs($box.Top-$bar.Top) -lt 20){1}else{3}
+        if($step -gt 1 -and $focus.Current.AutomationId -and $box.Left -ge $pane -and $box.Top -gt $bar.Bottom){break}
+        [Windows.Forms.SendKeys]::SendWait('{TAB}');Start-Sleep -Milliseconds 120
+    })
+    Check "Tab moves from the menu to the tabs, Show advanced, then the page ($($order -join ' '))" (((@($order)|Select-Object -Unique) -join ' ') -eq '0 1 2 3')
+    }
+    if($Part -ne 'moves'){
+    foreach($size in @(1366,768),@(1920,1040),@(760,900)){
+        Set-Size $size[0] $size[1];$at="$($size[0]) wide:"
+        Open-Page 'Home'
+        [void](Test-Soon {(Test-Plain 'Home') -and (Find 'HomePreset')})
+        $title=Get-Box ($script:window.FindFirst($TS::Descendants,(New-Is $A::NameProperty 'Make Windows faster for games')))
+        $next=Get-Box ($script:window.FindFirst($TS::Descendants,(New-Is $A::NameProperty 'Do next')))
+        $processor=Get-Box ($script:window.FindFirst($TS::Descendants,(New-Is $A::NameProperty 'Processor')))
+        $rows=@('HomeGames','HomeApps','HomeBackground','HomeDriver'|ForEach-Object {Find $_})
+        $boxes=@($rows|ForEach-Object {Get-Box $_})
+        Check-Edge "$at Home's title, button, facts and rows share the left edge" (@($title.Left,(Get-Box (Find 'HomePreset')).Left,$processor.Left,$next.Left)+$boxes.Left)
+        Check-Edge "$at Home's Refresh and rows end 32 px from the window edge" (@((Get-Box (Find 'DashboardRefresh')).Right,($script:right-32))+$boxes.Right)
+        $texts=@($rows|ForEach-Object {,@(Find-Kind $_ $CT::Text|ForEach-Object {Get-Box $_})})
+        Check-Edge "$at row titles line up" @($texts|ForEach-Object {$_[0].Left})
+        Check-Edge "$at row states line up" @($texts|ForEach-Object {$_[1].Left})
+        foreach($group in $groups.Keys){
+            Open-Page $group
+            [void](Test-Soon {Find 'ShowAdvancedTabs'});Set-Advanced $true
+            foreach($tab in $groups[$group]){
+                [void](Test-Soon {Test-Shown $tab} 5)
+                Select-Element (Find $tab)
+                [void](Test-Soon {(Test-Tab $group $tab) -and (Test-Loaded)} 60)
+                $title=(Get-Box (Find 'TabsTitle')).Left;$bar=Get-Box (Find $bars[$group])
+                $page=$null
+                [void](Test-Soon {$script:page=Get-PageLeft ($bar.Bottom-1) ($title-32);$null -ne $script:page -and [Math]::Abs($script:page-$title) -le 1} 25)
+                $page=$script:page
+                Check-Edge "$at $group title, tabs and $tab page share the left edge" (@($title,$bar.Left,(Get-Box (Find $groups[$group][0])).Left)+$(if($null -ne $page){$page}else{-1}))
+            }
+            Check-Edge "$at Show advanced ends 32 px from the window edge" @((Get-Box (Find 'ShowAdvancedTabs')).Right,($script:right-32))
+        }
+    }
+    }
+}finally{
+    Stop-Window
+    $env:ROO_INDUSTRIES_INITIAL_NAV=$before
+}
+Write-Output "$($script:checked) checks, $($script:failures.Count) failed"
+if($script:failures.Count){$script:failures;exit 1}

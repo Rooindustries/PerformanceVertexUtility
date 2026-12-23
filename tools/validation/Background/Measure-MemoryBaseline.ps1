@@ -80,7 +80,7 @@ try{
   [Roo20MemoryNative]::SetWindowPos([IntPtr]::new($script:window.Current.NativeWindowHandle),[IntPtr]::new(-1),0,0,0,0,0x43)|Out-Null
   [Roo20MemoryNative]::SetForegroundWindow([IntPtr]::new($script:window.Current.NativeWindowHandle))|Out-Null
   try{$script:window.SetFocus()}catch{}
-  WaitFor {(@(Texts) -contains 'Start here')} 120 'Home rendered'|Out-Null
+  WaitFor {(@(Texts) -contains 'Do next')} 120 'Home rendered'|Out-Null
   if($run -eq 1){Save 'app-runtimeconfig.json' (Get-Content -Raw (Join-Path $install 'app\RooIndustries.OptimizationSuite.App.runtimeconfig.json')|ConvertFrom-Json);try{Save 'diagnostic-pipes.json' @{pid=$script:app.Id;matching=@([IO.Directory]::GetFiles('\\.\pipe\')|Where-Object {$_ -like ('*dotnet-diagnostic-'+$script:app.Id+'*')})}}catch{Save 'diagnostic-pipes.json' @{pid=$script:app.Id;error=$_.Exception.Message}}}
   Start-Sleep 60;Sample $run 'initial-Home-60s' 60
   $journey=@(
@@ -88,11 +88,11 @@ try{
    @{point='Games-Games';nav='Games';tab='GamesTab'},
    @{point='Games-Processes';tab='ProcessesTab'},
    @{point='Games-Background-apps';tab='BackgroundTab'},
-   @{point='Remove-apps';nav='Remove apps'},
-   @{point='Graphics-drivers';nav='Graphics drivers'},
-   @{point='Windows-tweaks';nav='Windows tweaks'},
+   @{point='Remove-apps';nav='Clean up';tab='RemovalTab'},
+   @{point='Graphics-drivers';nav='Hardware';tab='GraphicsTab'},
+   @{point='Windows-tweaks';nav='Windows'},
    @{point='Tools';nav='Tools'},
-   @{point='Undo-changes';nav='Undo changes'},
+   @{point='Undo-changes';nav='Undo'},
    @{point='Report-a-bug';nav='Report a bug'},
    @{point='Settings';nav='Settings'},
    @{point='Home-return';nav='Home'}

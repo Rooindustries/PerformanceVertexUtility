@@ -313,10 +313,10 @@ function Switch-Constrained{
     $script:shown=@()
     $script:step=0
     Wait-Until {
-        if($script:step -eq 0 -and (Select-Page 'Undo changes')){$script:step=1}
+        if($script:step -eq 0 -and (Select-Page 'Undo')){$script:step=1}
         $script:shown=@(Get-Texts)
         $script:step -eq 1 -and $script:shown -ccontains $sentence
-    } {'The switch to Constrained Language was not seen. Undo changes shows: '+($script:shown -join ' | ')}
+    } {'The switch to Constrained Language was not seen. Undo shows: '+($script:shown -join ' | ')}
     $script:step=0
     Wait-Until {
         if($script:step -eq 0 -and (Select-Page $script:page)){$script:step=1}
@@ -478,20 +478,14 @@ try {
         } {'Pressed: '+$script:pressed+' || banner: '+($script:banner -join ' | ')}
     }
     Test-Arm 'The BIOS page reads the motherboard, is refused first and says why' {
-        Open-App 'tools'
-        $script:opened=$false
+        Open-App 'bios'
         $script:message=''
         $script:shown=@()
         Wait-Until {
-            if(-not $script:opened){
-                $open=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'OpenFirmware'))
-                $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                $script:opened=$true
-            }
             $script:message=Get-Name 'FirmwareMessage'
             $script:shown=Get-Texts
             $script:message -ceq $sentence
-        } {'Opened: '+$script:opened+' || message: '+$script:message+' || shown: '+($script:shown -join ' | ')}
+        } {'Message: '+$script:message+' || shown: '+($script:shown -join ' | ')}
         $raw=@($script:shown|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*' -or $_ -like '*Firmware inspection exited*'})
         if($raw.Count){throw ('Shown: '+($script:shown -join ' | '))}
     }
@@ -531,7 +525,7 @@ try {
             $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
             Set-LanguageMode 'FullLanguage'
             Select-Setting
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $preview=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
                 $preview -and $preview.Current.IsEnabled
             }
@@ -726,7 +720,7 @@ try {
                 $restore -and $restore.Current.IsEnabled
             }
             Wait-Until $ready {'The saved cleanup was not offered. || shown: '+((Get-Texts) -join ' | ')}
-            Switch-Constrained 'Remove apps' $ready
+            Switch-Constrained 'Clean up' $ready
             $before=Get-Contents @($folder,$removal)
             $script:clicked=$false
             $script:status=''
@@ -791,12 +785,11 @@ try {
         $firmware=Join-Path $data 'firmware'
         $start=Get-Tree $firmware
         try{
-            Open-App 'tools'
-            $script:step=0
+            Open-App 'bios'
+            $script:step=1
             $script:seen=0
             $script:message=''
             $waited=Wait-Result {
-                if($script:step -eq 0 -and (Invoke-ById 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
                 if($script:step -eq 1 -and $script:message -ceq $sentence){
                     $script:seen=(Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count
@@ -826,7 +819,7 @@ try {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:clicked -and $approval -and $approval.Current.IsEnabled
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
@@ -878,7 +871,7 @@ try {
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='my-settings';selections=@(@{settingId='windows.2c463a1ebb8644e1';optionId='choice-696e67767182f287'});outputPath=$scripted}
             Invoke-Host 'tweak-apply' @{fixturePath=$fixture;previewPath=$scripted;reviewHash=(Get-Sha $scripted)}
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
@@ -925,7 +918,7 @@ try {
             $reviewed=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'windows-settings-*'|Where-Object {$start -notcontains ($_.FullName+'=')}|ForEach-Object {Join-Path $_.FullName 'preview.json'}|Where-Object {Test-Path -LiteralPath $_})
             if($reviewed.Count -ne 1){throw ('The review file was not found once: '+($reviewed -join ' | '))}
             [IO.File]::AppendAllText($reviewed[0],' ')
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
@@ -1104,7 +1097,7 @@ try {
                 if(-not $simple){return $false}
                 $toggle=$simple.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
                 if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
-                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off -and (Select-Page 'Remove apps')
+                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off -and (Select-Page 'Clean up')
             } {'Simple mode did not turn off. || shown: '+((Get-Texts) -join ' | ')}
             $ready={
                 $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
@@ -1124,7 +1117,7 @@ try {
                 }
                 $script:step -eq 3 -and (& $ready)
             } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
-            Switch-Constrained 'Remove apps' $ready
+            Switch-Constrained 'Clean up' $ready
             $before=Get-Tree $run
             $states=@('Restore failed.','Couldn''t confirm the restore.')
             $script:clicked=$false

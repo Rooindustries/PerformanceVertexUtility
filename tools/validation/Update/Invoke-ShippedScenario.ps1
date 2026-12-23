@@ -245,7 +245,7 @@ function GovernorRead{
  @{status=$status;path=$process.ExecutablePath;arguments=$process.CommandLine;productVersion=if($process){(Get-HarnessItem $process.ExecutablePath).VersionInfo.ProductVersion.Trim()}else{$null};sha256=if($process){(Get-HarnessFileSha256 $process.ExecutablePath)}else{$null};pid=$process.ProcessId;creationTimeUtc=if($process){$process.CreationDate.ToUniversalTime().ToString('o')}else{$null};tasks=@(Get-ScheduledTask|Where-Object {$_.TaskName -match '^(RooIndustriesOptimizationSuite|RooOptimizationSuite)\.ProcessRules\.'}|Select-Object TaskName,State,@{n='enabled';e={$_.Settings.Enabled}})}
 }
 function SeedTester{
- Launch;WaitFor {@(Texts) -contains 'Start here'} 90 'baseline Home'|Out-Null
+ Launch;WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 90 'baseline Home'|Out-Null
  Check 'baseline app running before seed' @{version=Version;pid=$script:app.Id} ((Version) -eq $OldVersion)
  StopApp
  $fixture=Join-Path $data ('shipped-fixture\'+$nonce);New-HarnessDirectory $fixture 'tester-data' 'retained'|Out-Null
@@ -278,7 +278,7 @@ function SeedTester{
  $files=@([pscustomobject]@{FullName=$settingsPath;LongPath=(Get-HarnessLongPath $settingsPath);Length=[IO.FileInfo]::new((Get-HarnessLongPath $settingsPath)).Length};Get-HarnessTree (Join-Path $ruleRoot 'rules') -FilesOnly|Where-Object {(Test-HarnessVisiblePath $_ (Join-Path $ruleRoot 'rules')) -and [IO.Path]::GetDirectoryName($_.FullName) -ieq (Join-Path $ruleRoot 'rules')};Get-HarnessTree (Join-Path $data 'operations') -FilesOnly|Where-Object {(Test-HarnessVisiblePath $_ (Join-Path $data 'operations')) -and [IO.Path]::GetFileName($_.FullName) -notlike '*.lock'})
  $baseline=@{files=@($files|ForEach-Object {@{path=$_.FullName;bytes=$_.Length;sha256=(Get-HarnessFileSha256 $_.LongPath)}});themeId='roo-industries-blue';simpleMode='1';automaticDownloads='1';ruleId=$savedRule.ruleId;fixturePath=$target;controls=$rule.controls;governor=(GovernorRead)}
  Save 'tester-preservation.json' $baseline
- Launch;WaitFor {@(Texts) -contains 'Start here'} 90 'seeded 0.10 Home'|Out-Null;Shot 'seeded-0.10-home'
+ Launch;WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 90 'seeded 0.10 Home'|Out-Null;Shot 'seeded-0.10-home'
  Save 'tester-before-upgrade.json' @{appPid=$script:app.Id;governor=(GovernorRead);preservation=$baseline}
  Check 'tester undo data exists' @{operationFiles=@($baseline.files|Where-Object {$_.path -like '*\operations\*'}).Count;tweakResult=$applied.status} (@($baseline.files|Where-Object {$_.path -like '*\operations\*'}).Count -gt 0)
  Check 'old app and governor running at upgrade' @{appPid=$script:app.Id;governor=$baseline.governor} ($baseline.governor.status.hostRunning -eq $true -and -not$script:app.HasExited)
@@ -401,7 +401,7 @@ function HangingNetwork{
  foreach($page in 'Home','Games','Settings'){
   if($page -eq 'Home' -and (StatusText) -ne 'Checking for updates...'){throw 'Hanging check ended before the navigation control.'}
   $started=$clock.Elapsed.TotalSeconds;Activate (ByName $page)
-  if($page -eq 'Home'){WaitFor {@(Texts) -contains 'Start here'} 5 'hanging Home'|Out-Null}
+  if($page -eq 'Home'){WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 5 'hanging Home'|Out-Null}
   elseif($page -eq 'Games'){WaitFor {ById 'GamesTab'} 5 'hanging Games'|Out-Null}
   else{WaitFor {ById 'UpdateStatusText'} 5 'hanging Settings'|Out-Null}
   $pages+=@{page=$page;startedSeconds=$started;renderedSeconds=$clock.Elapsed.TotalSeconds;pid=$script:app.Id}
@@ -544,7 +544,7 @@ try{
    WaitFor {(Core 'policy-status' @{policyRoot=$ruleRoot}).hostRunning} 60 'governor running before OTA'|Out-Null
    Launch;Set-HarnessOldReleaseEnd $script:defenderOld $script:owned
    $launched=[DateTime]::UtcNow
-   WaitFor {@(Texts) -contains 'Start here'} 90 'alpha Home'|Out-Null
+   WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 90 'alpha Home'|Out-Null
    $until=[DateTime]::UtcNow.AddSeconds(80);$download=$null
    while([DateTime]::UtcNow -lt $until){
     CollectStarts
@@ -590,7 +590,7 @@ try{
    Launch;Settings
    $clock=[Diagnostics.Stopwatch]::StartNew();Click 'UpdateCheckButton';$status=WaitStatus "Couldn't check for updates.*" 60;$clock.Stop();Shot 'offline-settings'
    Check 'offline shipped check ends with visible failure' @{text=$status;seconds=$clock.Elapsed.TotalSeconds;pid=$script:app.Id;alive=(-not$script:app.HasExited)} ($status -like "Couldn't check for updates.*" -and -not$script:app.HasExited)
-   Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 30 'offline Home'|Out-Null;Shot 'offline-home'
+   Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 30 'offline Home'|Out-Null;Shot 'offline-home'
    Activate (ByName 'Games');WaitFor {ById 'GamesTab'} 40 'offline Games'|Out-Null;Shot 'offline-games'
    Check 'navigation works while offline' @{pages=@('Home','Games');pid=$script:app.Id} (-not$script:app.HasExited)
    Remove-ShippedFirewall $firewallName $script:firewallNonce $script:firewallCreated
@@ -610,7 +610,8 @@ try{
    if(-not$before.installedVersion){Register-HarnessCreatedData (Get-RooIndustriesLocalDataRoot) $before|Out-Null}
    $data=Get-RooIndustriesLocalDataRoot;$updates=Join-Path $data 'updates';$ruleRoot=Join-Path $data 'process-rules';$logPath=Join-Path $data 'logs\app.log';$settingsPath=Join-Path $data 'settings.json'
    Versions;Current $false
-   Activate (ByName 'Memory')
+   $hardware=ByName 'Hardware'
+   if($hardware){Activate $hardware;Activate (WaitFor {ById 'MemoryTab'} 30 'Memory tab')}else{Activate (ByName 'Memory')}
    $guides=[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\Assets\Guides\memory-guides.json')))|ConvertFrom-Json
    WaitFor {ByName $guides.title} 60 'Memory guides'|Out-Null
    $found=@($guides.guides|Where-Object {ByName $_.title})

@@ -43,7 +43,7 @@ public sealed partial class OptimizerService
     private sealed record PartialTweaks(TweakInspection Inspection, long Generation);
     private PartialTweaks? _pendingTweaks;
     public (TweakInspection Inspection, long Generation)? PendingWindowsTweaks => Volatile.Read(ref _pendingTweaks) is { } pending && DataGeneration.IsCurrent(pending.Generation) ? (pending.Inspection, pending.Generation) : null;
-    public void PrefetchWindowsTweaks() => _ = Task.Run(async () =>
+    public Task PrefetchWindowsTweaks() => Task.Run(async () =>
     {
         await RefreshSignInStartAsync().ConfigureAwait(false);
         foreach (var read in new Task[] { ReadWindowsTweakCatalogAsync(background: true), ReadWindowsRecoveryAsync(background: true), ReadWindowsTweaksAsync(background: true) })

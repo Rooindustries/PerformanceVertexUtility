@@ -15,13 +15,13 @@ public static class DataFolderGate
         try { RooIndustries.Optimizer.RuntimeEnvironment.PinProfile(); }
         catch (InvalidOperationException error)
         {
-            MessageBox(IntPtr.Zero, "The app could not open its data folder, so it closed without reading it.\n\n" + error.Message, "Performance Vertex Utility", 0x10);
+            MessageBox(IntPtr.Zero, "Couldn't open the app's data folder, so it closed to stay safe.\n\n" + error.Message, "Performance Vertex Utility", 0x10);
             Environment.Exit(1);
         }
         if (!PolicyRootSecurity.Elevated()) return AppLog.Enable();
         var problem = Attempt(() => Protected(locator), out var enabled);
         if (problem is null) return enabled;
-        MessageBox(IntPtr.Zero, "The app could not open its data folder, so it closed without reading it.\n\n" + problem, "Performance Vertex Utility", 0x10);
+        MessageBox(IntPtr.Zero, "Couldn't open the app's data folder, so it closed to stay safe.\n\n" + problem, "Performance Vertex Utility", 0x10);
         Environment.Exit(1);
         return false;
     }

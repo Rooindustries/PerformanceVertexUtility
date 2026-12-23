@@ -68,7 +68,7 @@ function Open-TransparencyRegistry {
     $writable
 }
 function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $CheckProfile -and $texts[$i + 1] -match 'settings? · undo (it|them) in Windows tweaks$') { return $true } }; return $false }
-function Undo-Profiles { Nav 'Undo changes'; WaitFor { $t = @(Texts); if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t } } 60 'Undo page' }
+function Undo-Profiles { Nav 'Undo'; WaitFor { $t = @(Texts); if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t } } 60 'Undo page' }
 function Find-Row {
     $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
     $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Transparency Effects'); Start-Sleep 1
@@ -111,7 +111,7 @@ function New-CacheGameSession {
     throw "Games launcher picker stayed disabled after New: $((ById 'GameSessionStatus').Current.Name)"
 }
 function Governor-Row {
-    Nav 'Undo changes'
+    Nav 'Undo'
     WaitFor { $t = @(Texts); $i = [Array]::IndexOf($t, 'Automatic app rules'); if (($t -notcontains 'Checking what you can undo') -and $i -ge 0 -and $i -lt $t.Count - 1) { $t[$i + 1] } } 60 'Governor row on the Undo page'
 }
 function Find-PickItem($combo, [string]$like) {
@@ -179,7 +179,7 @@ function Start-RooIndustriesApp {
     $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = WaitFor { @($A::RootElement.FindAll($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $script:App.Id)) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0] } 60 'main window'
     $h = [IntPtr]::new($script:Win.Current.NativeWindowHandle); [CacheCheckU32]::ShowWindow($h, 9) | Out-Null; [CacheCheckU32]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, 1600, 1000, 0x0040) | Out-Null; [CacheCheckU32]::SetForegroundWindow($h) | Out-Null
-    WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Start here')) } 60 'Home' | Out-Null
+    WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Do next')) } 60 'Home' | Out-Null
 }
 function Stop-RooIndustriesApp {
     try { Stop-OwnedValidationApp $script:App $script:AppReceipt } finally { if ($script:App -and $script:App.HasExited) { $script:App = $null; $script:AppReceipt = $null } }
@@ -237,7 +237,7 @@ try {
     $registryKey = Open-TransparencyRegistry
     $script:RegistryBefore = New-OwnedRegistryFieldIntent $registryKey 'EnableTransparency' $targetValue 'DWord'
     $transparencyBefore = if ($script:RegistryBefore.before -ceq 'absent') { '<absent>' } else { [string]$script:RegistryBefore.original }
-    Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+    Nav 'Windows'; Tweaks-Idle | Out-Null
     $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options'
     Set-Toggle $advanced $true; Start-Sleep 1
     $expander = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profiles & tools')) } 20 'Profiles & tools'
@@ -256,7 +256,7 @@ try {
     $script:Cleanup = "restore the $CheckProfile profile in Windows tweaks; EnableTransparency was $transparencyBefore"
     Apply-Reviewed 'apply' -NoWait
     $registryAtNav = Transparency
-    Nav 'Undo changes'
+    Nav 'Undo'
     $sw = [Diagnostics.Stopwatch]::StartNew()
     WaitFor { $t = @(Texts); if (Has-Profile $t) { $t } } 120 'the new profile on the Undo page left open during the apply' | Out-Null
     Check $true 'Undo page opened while the apply was running shows the new profile once the apply finishes, without navigating again' ("registry when the Undo page opened=" + $registryAtNav + " (before=" + $transparencyBefore + "), ms after opening=" + $sw.ElapsedMilliseconds)
@@ -265,7 +265,7 @@ try {
     $registryApplied = Transparency
     Check ((Get-OwnedRegistryField $script:RegistryBefore.key $script:RegistryBefore.name) -ceq $script:RegistryBefore.after) 'apply changed the registry value' "before=$transparencyBefore after=$registryApplied"
     Shot '2-applied'
-    Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+    Nav 'Windows'; Tweaks-Idle | Out-Null
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $after = @(Undo-Profiles)
     Check (Has-Profile $after) 'cached Undo page still lists the new profile on revisit' ("ms=" + $sw.ElapsedMilliseconds)
@@ -307,7 +307,7 @@ try {
     $statusBefore = (WaitFor { ById 'GameSessionStatus' } 20 'Games tab status').Current.Name
     Log ("Games tab status with the probe selected as launcher: " + $statusBefore)
 
-    Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+    Nav 'Windows'; Tweaks-Idle | Out-Null
     $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
     Assert-OwnedRegistryFieldCurrent $script:RegistryBefore | Out-Null
     Invoke-Element $restore -Seconds 0; Start-Sleep 2; Tweaks-Idle | Out-Null
@@ -388,7 +388,7 @@ try {
         Invoke-Element $save; $script:RuleSaved = $true
         WaitFor { $s = ById 'ProcessStatus'; if ($s -and $s.Current.Name -match 'Rule saved and enabled|need attention') { $s.Current.Name } } 60 'rule save result' | Out-Null
         Log ('rule save status: ' + (ById 'ProcessStatus').Current.Name)
-        Select-Tab 'GamesTab'; Nav 'Undo changes'; Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
+        Select-Tab 'GamesTab'; Nav 'Undo'; Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         $listed = @(Combo-Items 'ProcessRulesList') -join ' | '
         Check ($listed -match 'RooIndustriesLoadTimesProbe') 'a saved process rule is listed on the Processes tab after leaving and returning' $listed
         $undoTexts = @(Undo-Profiles) -join ' | '
@@ -408,7 +408,7 @@ try {
     Start-RooIndustriesApp
     WaitFor { if (@(Host-Tree $script:App.Id).Count) { $true } } 20 'the Windows tweaks preload helper' | Out-Null
     Log ('preload helpers before opening Windows tweaks: ' + ((@(Host-Tree $script:App.Id) | ForEach-Object { $_.Name + ':' + (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).PriorityClass }) -join ', '))
-    Nav 'Windows tweaks'
+    Nav 'Windows'
     $seen = @{}; $low = @()
     $sample = [Diagnostics.Stopwatch]::StartNew()
     while ($sample.ElapsedMilliseconds -lt 4000) {
@@ -453,7 +453,7 @@ finally {
             if ($current -cne $script:RegistryBefore.before) {
                 try {
                     Restart-ExitedValidationApp
-                    Nav 'Windows tweaks'; Tweaks-Idle | Out-Null
+                    Nav 'Windows'; Tweaks-Idle | Out-Null
                     $restore = WaitFor { $b = ById 'WindowsTweaksRestore'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'restore button'
                     Assert-OwnedRegistryFieldCurrent $script:RegistryBefore | Out-Null
                     Invoke-Element $restore -Seconds 0; Start-Sleep 2; Tweaks-Idle | Out-Null

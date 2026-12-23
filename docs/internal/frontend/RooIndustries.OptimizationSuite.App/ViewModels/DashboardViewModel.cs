@@ -1,80 +1,154 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using RooIndustries.OptimizationSuite.Helpers;
 using RooIndustries.OptimizationSuite.Models;
+using RooIndustries.OptimizationSuite.Services;
+using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
+public sealed partial class NextRow(string id, string icon, string title, string tag) : ObservableObject
+{
+    public string Id { get; } = id;
+    public string Icon { get; } = icon;
+    public string Title { get; } = title;
+    public string Tag { get; } = tag;
+    [ObservableProperty] private string _state = DashboardViewModel.Checking;
+}
+
 public partial class DashboardViewModel : PageViewModelBase
 {
-    [ObservableProperty] private int _memoryUsedPercent;
-    [ObservableProperty] private string _memoryValue = "Unavailable";
-    [ObservableProperty] private bool _hasMemory;
-    [ObservableProperty] private string _memoryPressureLine = "";
-    [ObservableProperty] private int _processCount;
-    [ObservableProperty] private string _backgroundSummary = "";
-    [ObservableProperty] private string _gameName = "None detected";
+    public const string Checking = "Checking…";
+    private const string Unknown = "Couldn't check";
+    private static bool _prefetched;
+
+    [ObservableProperty] private string _processor = Checking;
+    [ObservableProperty] private string _graphics = Checking;
+    [ObservableProperty] private string _memoryValue = Checking;
+    [ObservableProperty] private string _gameName = Checking;
+    [ObservableProperty] private string _presetLabel = "See the changes";
+    [ObservableProperty] private bool _showPreset = true;
+    [ObservableProperty] private string _tweaksOn = "";
 
     public bool NotAdministrator { get; } = !App.IsAdministrator();
-    public ObservableCollection<UsageLine> TopMemoryUsers { get; } = new();
-    public ObservableCollection<StatusLine> DriverLines { get; } = new();
+    public bool ShowFacts => string.IsNullOrEmpty(ErrorMessage);
+    public NextRow[] NextRows { get; } =
+    [
+        new("HomeGames", "game", "Set up a game", "profiles"),
+        new("HomeApps", "apps", "Remove apps you don't use", "uninstall"),
+        new("HomeBackground", "activity", "Limit background apps", "processes"),
+        new("HomeDriver", "gpu", "Check your graphics driver", "drivers"),
+    ];
+    private NextRow Games => NextRows[0];
+    private NextRow Apps => NextRows[1];
+    private NextRow Background => NextRows[2];
+    private NextRow Driver => NextRows[3];
 
-    public bool ShowReading => IsLoading && !IsReady;
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.PropertyName is nameof(IsLoading) or nameof(IsReady)) base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShowReading)));
+        if (e.PropertyName == nameof(ErrorMessage)) base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShowFacts)));
     }
 
     protected override async Task LoadCoreAsync()
     {
+        var fresh = Fresh && !Quiet;
+        try { await ReadFactsAsync(fresh); }
+        finally { _ = ReadStatesAsync(fresh); }
+    }
+
+    private async Task ReadFactsAsync(bool fresh)
+    {
         var inventoryRead = App.Live.GetProcessInventoryResultAsync(fresh: Fresh);
-        var hardwareRead = App.Live.GetDriverHardwareResultAsync(fresh: Fresh && !Quiet);
+        var hardware = (await App.Live.GetDriverHardwareResultAsync(fresh: fresh)).Value;
+        var gpus = hardware?.Gpus ?? new List<GpuInfo>();
+        var gpu = gpus.FirstOrDefault(DriversProfilesViewModel.IsNvidia) ?? gpus.FirstOrDefault(DriversProfilesViewModel.IsAmd) ?? gpus.FirstOrDefault();
+        var driver = gpu is null ? null : DriversProfilesViewModel.IsNvidia(gpu) ? DriversProfilesViewModel.NvidiaDriverVersion(gpu.DriverVersion) : gpu.DriverVersion?.Trim();
+        Processor = CleanDevice(hardware?.Cpu?.Name);
+        Graphics = CleanDevice(gpu?.Name);
+        Driver.State = string.IsNullOrEmpty(driver) ? Unknown : driver;
+
         var inventoryResult = await inventoryRead;
-        var hardware = (await hardwareRead).Value;
-        var inventory = inventoryResult.Value;
-        if (inventory?.Summary is not { } summary)
+        if (inventoryResult.Value is not { Summary: { } summary } inventory)
         {
+            Background.State = Unknown;
             ErrorMessage = inventoryResult.Error ?? "Couldn't read running apps. Select Refresh to try again.";
             return;
         }
-
-        var processes = inventory.Processes ?? new List<ProcessItem>();
-        ProcessCount = summary.ProcessCount;
-        BackgroundSummary = summary.BackgroundProcessCount + " in the background";
-        var game = processes.FirstOrDefault(process => process.Category == "foregroundGame");
-        GameName = game is null ? "None detected" : Naming.FriendlyName(game.Name);
-
+        Background.State = summary.BackgroundProcessCount + " running";
+        var game = inventory.Processes?.FirstOrDefault(process => process.Category == "foregroundGame");
+        GameName = game is null ? "None" : Naming.FriendlyName(game.Name);
         var total = hardware?.Memory?.TotalPhysicalBytes ?? 0;
-        var percent = MemoryUsage.UsedPercent(total, summary.AvailableMemoryBytes);
-        HasMemory = percent is not null;
-        MemoryUsedPercent = percent ?? 0;
-        MemoryValue = HasMemory ? MemoryUsedPercent + "% in use" : "Unavailable";
-        MemoryPressureLine = HasMemory ? Format.Bytes(summary.AvailableMemoryBytes!.Value) + " free of " + Format.Bytes(total) : "Memory capacity could not be read.";
-
-        TopMemoryUsers.Clear();
-        foreach (var process in processes.Where(process => process.Category != "windowsCore" && !Naming.IsNonActionable(process.Name)
-            && !LocalDisplayFilter.Default.IsHidden(Naming.FriendlyName(process.Name), process.Name, null))
-            .OrderByDescending(process => process.WorkingSetBytes).Take(5))
-            TopMemoryUsers.Add(new(Naming.FriendlyName(process.Name), Naming.CategoryLabel(process.Category), Format.Bytes(process.WorkingSetBytes)));
-
-        DriverLines.Clear();
-        if (hardware?.Machine is { } machine)
-        {
-            var system = string.Join(" ", new[] { machine.Manufacturer, machine.Model }.Where(value => !string.IsNullOrWhiteSpace(value)));
-            DriverLines.Add(new("System", string.IsNullOrWhiteSpace(system) ? "Unavailable" : system, "neutral"));
-            DriverLines.Add(new("Windows", machine.OsCaption ?? "Unavailable", "neutral"));
-        }
-        DriverLines.Add(new("Processor", CleanDevice(hardware?.Cpu?.Name), "neutral"));
-        var gpu = hardware?.Gpus?.FirstOrDefault();
-        DriverLines.Add(new("Graphics", CleanDevice(gpu?.Name), "neutral"));
-        DriverLines.Add(new("GPU driver", gpu?.DriverVersion ?? "Unavailable", "neutral"));
+        MemoryValue = MemoryUsage.UsedPercent(total, summary.AvailableMemoryBytes) is null ? Unknown
+            : Format.Bytes(total - summary.AvailableMemoryBytes!.Value) + " of " + Format.Bytes(total);
     }
 
-    private static string CleanDevice(string? name) => string.IsNullOrWhiteSpace(name) ? "Unavailable"
+    private async Task ReadStatesAsync(bool fresh)
+    {
+        if (!_prefetched)
+        {
+            _prefetched = true;
+            await App.Operations.PrefetchWindowsTweaks();
+            _ = App.Live.GetProcessClassificationResultAsync(allowStale: true, background: true);
+        }
+        await Task.WhenAll(ReadGamesAsync(), ReadAppsAsync(), ReadTweaksOnAsync(fresh), ReadPresetAsync(fresh));
+    }
+
+    private async Task ReadGamesAsync()
+    {
+        var sessions = await TryAsync(() => App.Operations.ReadGameSessionsAsync());
+        var games = sessions?.Select(session => session.Worker.State?.Preview.GamePath).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        Games.State = games switch { null => Unknown, 0 => "No games yet", 1 => "1 game", _ => games + " games" };
+    }
+
+    private async Task ReadAppsAsync()
+    {
+        var installed = await TryAsync(() => App.Live.GetInstalledAppsAsync(background: true));
+        Apps.State = installed?.Apps is { } apps ? apps.Count(app => app.IsListable || app.SourceType == "appx" && !app.Protected) + " installed" : Unknown;
+    }
+
+    private async Task ReadTweaksOnAsync(bool fresh)
+    {
+        if (await TryAsync(() => App.Operations.ReadWindowsRecoveryAsync(fresh, background: true)) is not { } recovery) return;
+        var on = (recovery.State?.Profiles ?? []).SelectMany(profile => profile.Selections).Select(selection => selection.SettingId).Distinct(StringComparer.Ordinal).Count();
+        TweaksOn = recovery.Pending is not null ? "A Windows change didn't finish" : on switch { 0 => "", 1 => "1 setting is on", _ => on + " settings are on" };
+    }
+
+    private TweakInspection? _inspection;
+    private long _inspected;
+    private async Task ReadPresetAsync(bool fresh)
+    {
+        if ((await TryAsync(() => App.Operations.ReadWindowsTweakCatalogAsync(background: true)))?.Catalog.Presets.FirstOrDefault(preset => preset.Id == WindowsTweaksViewModel.FpsPresetId) is not { } preset)
+        {
+            ShowPreset = false;
+            return;
+        }
+        ShowChanges(preset);
+        if (!fresh && _inspection is not null && DataGeneration.IsCurrent(_inspected)) return;
+        var generation = DataGeneration.Snapshot();
+        if (await TryAsync(() => App.Operations.ReadWindowsTweaksAsync(fresh, background: true)) is not { } inspection) return;
+        (_inspection, _inspected) = (inspection, generation);
+        ShowChanges(preset);
+    }
+
+    private void ShowChanges(TweakPreset preset)
+    {
+        var statuses = _inspection?.Settings.ToLookup(status => status.Id, StringComparer.Ordinal);
+        var changes = preset.Selections.Count(selection => statuses is null || statuses[selection.SettingId].Any(status => status is { Supported: true, Error: null }
+            && status.AvailableChoices?.Contains(selection.OptionId) != false && !status.ConfiguredChoices.Contains(selection.OptionId)));
+        ShowPreset = changes > 0;
+        PresetLabel = changes == 1 ? "See 1 change" : "See the " + changes + " changes";
+    }
+
+    private static async Task<T?> TryAsync<T>(Func<Task<T>> read) where T : class?
+    {
+        try { return await Task.Run(read); }
+        catch (Exception error) { AppLog.Write("home", error.Message); return null; }
+    }
+
+    private static string CleanDevice(string? name) => string.IsNullOrWhiteSpace(name) ? Unknown
         : name.Replace("(R)", "").Replace("(TM)", "").Replace("(C)", "").Replace("  ", " ").Trim();
 }

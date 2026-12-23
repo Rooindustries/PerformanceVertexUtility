@@ -11,7 +11,7 @@ ORDER = ['initial-Home-60s', 'Home', 'Games-Games', 'Games-Processes',
          'Windows-tweaks', 'Tools', 'Undo-changes', 'Report-a-bug',
          'Settings', 'Home-return', 'final-Home-60s', 'minimized-60s',
          'unfocused-10s', 'unfocused-40s']
-PAGES = ['Windows tweaks', 'Tools', 'Remove apps']
+PAGES = ['Windows', 'Tools', 'Clean up']
 MIB = 1048576
 
 

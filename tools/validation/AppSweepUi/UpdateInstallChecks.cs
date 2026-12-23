@@ -32,9 +32,9 @@ static class UpdateInstallChecks
         sessions = [Session(true)];
         Shown(await gate.ReasonAsync(), InstallGate.Blocked, "A running game session");
         sessions = [Session(false, "The worker exited; saved state requires recovery.")];
-        Shown(await gate.ReasonAsync(), "Couldn't install the update. Couldn't confirm that all game sessions have stopped. Check Games and Undo changes first.", "An old game session that can't be read");
+        Shown(await gate.ReasonAsync(), "Couldn't install the update. Couldn't confirm that all game sessions have stopped. Check Games and Undo first.", "An old game session that can't be read");
         sessions = [Session(null)];
-        Shown(await gate.ReasonAsync(), "Couldn't install the update. Couldn't confirm that all game sessions have stopped. Check Games and Undo changes first.", "A game session with no worker state");
+        Shown(await gate.ReasonAsync(), "Couldn't install the update. Couldn't confirm that all game sessions have stopped. Check Games and Undo first.", "A game session with no worker state");
         sessions = [];
         gameTune = "{\"active\":true}";
         Shown(await gate.ReasonAsync(), InstallGate.Blocked, "A running game priority session");

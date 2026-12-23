@@ -140,27 +140,27 @@ $Pages = @(
     @{ Name = 'Games'; Nav = 'Games'; Tab = 'GamesTab'; Usable = { HasName '1. Choose a game' }; Complete = 'cycle:GameSessionRefresh'; Timeout = 60 },
     @{ Name = 'Games/Processes'; Tab = 'ProcessesTab'; Usable = { Visible (ById 'ProcessPicker') }; Complete = 'cycle:ProcessRefresh'; Timeout = 60 },
     @{ Name = 'Games/Background'; Tab = 'BackgroundTab'; Usable = { HasText ' running$' }; Complete = { HasText ' running$' }; Timeout = 60; After = 'GamesTab' },
-    @{ Name = 'Remove apps'; Nav = 'Remove apps'; Usable = { HasName 'Remove selected applications, then review leftover files and registry data.' }; Complete = { HasText '^[1-9]\d* apps installed' }; Timeout = 60 },
-    @{ Name = 'Graphics drivers'; Nav = 'Graphics drivers'; Usable = { HasName 'Driver downloads' }; Complete = { HasName 'Processor' }; Timeout = 60 },
-    @{ Name = 'Windows tweaks'; Nav = 'Windows tweaks'; Usable = { $l = ById 'WindowsTweaksList'; $l -and $l.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Complete = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^\d+ settings$|recovery|Restart' }; State = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^\d+ settings|recovery|Restart' }; Timeout = 120 },
+    @{ Name = 'Remove apps'; Nav = 'Clean up'; Tab = 'RemovalTab'; Usable = { HasName 'Remove selected applications, then review leftover files and registry data.' }; Complete = { HasText '^[1-9]\d* apps installed' }; Timeout = 60 },
+    @{ Name = 'Graphics drivers'; Nav = 'Hardware'; Tab = 'GraphicsTab'; Usable = { HasName 'Driver downloads' }; Complete = { HasName 'Processor' }; Timeout = 60 },
+    @{ Name = 'Windows tweaks'; Nav = 'Windows'; Usable = { $l = ById 'WindowsTweaksList'; $l -and $l.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Complete = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^\d+ settings$|recovery|Restart' }; State = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^\d+ settings|recovery|Restart' }; Timeout = 120 },
     @{ Name = 'Tools'; Nav = 'Tools'; Usable = { HasName 'HWiNFO' }; Complete = { HasName 'HWiNFO' }; Timeout = 45 },
-    @{ Name = 'Tools/BIOS settings'; Invoke = 'OpenFirmware'; Usable = { HasName 'Load your BIOS settings' }; Complete = 'settle'; Timeout = 45 },
-    @{ Name = 'Undo changes'; Nav = 'Undo changes'; Usable = { HasName 'What you can undo' }; Complete = { (HasName 'What you can undo') -and -not (HasName 'Checking what you can undo') }; Timeout = 60 },
+    @{ Name = 'BIOS settings'; Before = 'Hardware'; Tab = 'BiosTab'; Usable = { HasName 'Load your BIOS settings' }; Complete = 'settle'; Timeout = 45 },
+    @{ Name = 'Undo changes'; Nav = 'Undo'; Usable = { HasName 'What you can undo' }; Complete = { (HasName 'What you can undo') -and -not (HasName 'Checking what you can undo') }; Timeout = 60 },
     @{ Name = 'Report a bug'; Nav = 'Report a bug'; Usable = { HasName 'Your report' }; Complete = { HasName 'Processor' }; Timeout = 60 },
     @{ Name = 'Settings'; Nav = 'Settings'; Usable = { HasName 'Appearance' }; Complete = { HasName 'Appearance' }; Timeout = 30 },
-    @{ Name = 'Home'; Nav = 'Home'; Usable = { HasName 'Start here' }; Complete = { HasText ' in the background$' }; Timeout = 60 }
+    @{ Name = 'Home'; Nav = 'Home'; Usable = { HasName 'Do next' }; Complete = { HasText '^\d+ running$' }; Timeout = 60 }
 )
 $Advanced = @(
-    @{ Name = 'Remove apps/Leftovers'; Before = 'Remove apps'; Tab = 'LeftoversTab'; Usable = { HasName 'Pick an app to review' }; Complete = 'settle'; Timeout = 60; After = 'RemovalTab' },
-    @{ Name = 'Startup & services'; Nav = 'Startup & services'; Usable = { HasName 'Running background apps' }; Complete = { (HasName 'Running background apps') -and -not (HasName 'Reading startup and services') }; Timeout = 60 },
-    @{ Name = 'Memory'; Nav = 'Memory'; Usable = { HasName 'Apps using the most RAM' }; Complete = { (HasName 'Apps using the most RAM') -and -not (HasName 'Checking your RAM') }; Timeout = 60 },
-    @{ Name = 'Timer & cache'; Nav = 'Timer & cache'; Usable = { HasName 'Timer & shader cache' }; Complete = 'settle'; Timeout = 60 }
+    @{ Name = 'Remove apps/Leftovers'; Before = 'Clean up'; Tab = 'LeftoversTab'; Usable = { HasName 'Pick an app to review' }; Complete = 'settle'; Timeout = 60; After = 'RemovalTab' },
+    @{ Name = 'Startup & services'; Before = 'Clean up'; Tab = 'StartupTab'; Usable = { HasName 'Running background apps' }; Complete = { (HasName 'Running background apps') -and -not (HasName 'Reading startup and services') }; Timeout = 60 },
+    @{ Name = 'Memory'; Before = 'Hardware'; Tab = 'MemoryTab'; Usable = { HasName 'Apps using the most RAM' }; Complete = { (HasName 'Apps using the most RAM') -and -not (HasName 'Checking your RAM') }; Timeout = 60 },
+    @{ Name = 'Timer & cache'; Before = 'Hardware'; Tab = 'TimerTab'; Usable = { HasName 'Timer & shader cache' }; Complete = 'settle'; Timeout = 60 }
 )
 function Visit([hashtable]$page, [string]$tour, [string]$visit) {
     if ($page.Before) { Nav $page.Before | Out-Null; Start-Sleep -Milliseconds 1500 }
     if ($page.Nav) { $sw = Nav $page.Nav }
     else {
-        $target = WaitFor { ById ($(if ($page.Tab) { $page.Tab } else { $page.Invoke })) } 30 $page.Name
+        $target = WaitFor { ById $page.Tab } 30 $page.Name
         $sw = [Diagnostics.Stopwatch]::StartNew(); Activate $target
     }
     if ($page.Nav -and $page.Tab) {
@@ -199,7 +199,7 @@ try {
     for ($run = 1; $run -le $ColdRuns; $run++) {
         $s = Start-App
 
-        $r = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
+        $r = Measure-Until $s.Stopwatch { HasName 'Do next' } { HasText '^\d+ running$' } 90
         Add-Row "cold$run" 'Start: window' 'cold' $s.WindowMs $s.WindowMs
         Add-Row "cold$run" 'Start: Home' 'cold' $r[0] $r[1] $(if ($null -eq $r[1]) { 'timeout' } else { '' })
         if ($run -eq 1) {
@@ -218,7 +218,7 @@ try {
     if ($MemoryPasses -gt 0) {
         if ($GcDump -and -not $env:DOTNET_ROOT) { $env:DOTNET_ROOT = Join-Path $env:USERPROFILE '.dotnet' }
         $s = Start-App
-        $null = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
+        $null = Measure-Until $s.Stopwatch { HasName 'Do next' } { HasText '^\d+ running$' } 90
         Start-Sleep 8
         for ($pass = 1; $pass -le $MemoryPasses; $pass++) {
             foreach ($page in $Pages) { try { Visit $page 'memory' "pass $pass" } catch { Log ("ERROR memory pass $pass $($page.Name) :: " + $_.Exception.Message) } }
@@ -241,8 +241,8 @@ try {
     $tweaks = $Pages | Where-Object { $_.Name -eq 'Windows tweaks' }
     for ($run = 1; $run -le $ColdTweaksRuns; $run++) {
         $s = Start-App
-        $null = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasName 'Start here' } 90
-        $sw = Nav 'Windows tweaks'
+        $null = Measure-Until $s.Stopwatch { HasName 'Do next' } { HasName 'Do next' } 90
+        $sw = Nav 'Windows'
         $r = Measure-Until $sw $tweaks.Usable $tweaks.Complete $tweaks.Timeout 60 $tweaks.State
         Add-Row "coldtweaks$run" 'Start: Windows tweaks right after launch' 'cold' $r[0] $r[1] $(if ($null -eq $r[1]) { 'timeout' } else { '' }) $r[2]
         Shot "coldtweaks$run"
@@ -250,7 +250,7 @@ try {
     }
     for ($tour = 1; $tour -le $Tours; $tour++) {
         $s = Start-App
-        $r = Measure-Until $s.Stopwatch { HasName 'Start here' } { HasText ' in the background$' } 90
+        $r = Measure-Until $s.Stopwatch { HasName 'Do next' } { HasText '^\d+ running$' } 90
         Add-Row "tour$tour" 'Start: Home' 'cold' $r[0] $r[1]
         Start-Sleep 8
         $p = Get-Process -Id $script:App.Id; $p.Refresh()
