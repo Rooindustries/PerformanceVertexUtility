@@ -12,7 +12,7 @@ $errors=$null;$tokens=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($Script,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'The setup script does not parse'}
 . (Join-Path (Split-Path $Script -Parent) 'BrandCompatibility.Common.ps1')
-$functions=@('Get-GovernorArguments','Get-Workers','Stop-Leftovers','Test-Alive','Stop-Governor','Stop-GovernorIdentity','Get-TimerWorkers','Get-TimerProcess','Stop-Timers')
+$functions=@('Read-SetupCopy','Read-SetupJson','Get-GovernorArguments','Get-Workers','Stop-Leftovers','Test-Alive','Stop-Governor','Stop-GovernorIdentity','Get-TimerWorkers','Get-TimerProcess','Stop-Timers')
 foreach($function in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)|Where-Object {$_.Name -in $functions}){
  Invoke-Expression $function.Extent.Text
 }
