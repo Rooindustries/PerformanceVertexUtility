@@ -33,9 +33,14 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     private GovernorSnapshot? _shownRules;
     private string? _refusal, _sessionRefusal, _governorRefusal, _windowsRefusal, _rulesRefusal;
 
+    private bool _closed, _unseen;
+
+    public void Opened() => _closed = false;
+    public void Closed() { _closed = true; _unseen = false; }
+
     protected override async Task LoadCoreAsync()
     {
-        if (!Undoing) UndoStatus = UndoDetail = "";
+        if (!Undoing && !_unseen) UndoStatus = UndoDetail = "";
         _windowsRefusal = _rulesRefusal = null;
         var sessionRead = App.Live.GetGameTuneSessionStatusAsync();
         var governorRead = App.Live.GetProcessGovernorSessionStatusAsync();
@@ -174,7 +179,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             catch (Exception error) { UndoStatus = "Couldn't undo " + row.Label; UndoDetail = error.Message; }
             await ReloadQuietlyAsync();
         }
-        finally { Undoing = false; }
+        finally { _unseen = _closed; Undoing = false; }
     }
 
     private async Task<(string Status, string Detail)> RunAsync(UndoRow row)
@@ -184,7 +189,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             case UndoKind.StopGame or UndoKind.RecoverGame:
                 var session = row.Kind == UndoKind.StopGame ? await App.Operations.StopGameSessionAsync(row.Target!) : await App.Operations.RecoverGameSessionAsync(row.Target!);
                 var text = SessionText(session);
-                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, session.Error ?? string.Join("\n", session.State?.Errors ?? []));
+                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, GameSessionDisplay.Errors(session));
             case UndoKind.PauseRules:
                 await App.Operations.PolicyWorkerAsync("Pause");
                 var paused = await App.Operations.ReadGovernorAsync();
@@ -250,7 +255,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         {
             var state = game.Worker.State!;
             HistoryRows.Add(new AuditRow(state.UpdatedAtUtc.ToLocalTime().ToString("g"), "Game session", "neutral",
-                GameName(state), SessionText(game.Worker), GameSessionDisplay.Restored(game.Worker) ? "Done" : "Undo in Games", "neutral"));
+                GameName(state), string.Join("\n", new[] { SessionText(game.Worker) }.Concat(state.Errors)), GameSessionDisplay.Restored(game.Worker) ? "Done" : "Undo in Games", "neutral"));
         }
 
         foreach (var entry in (windows?.State?.History ?? []).AsEnumerable().Reverse())

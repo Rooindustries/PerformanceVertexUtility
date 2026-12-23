@@ -229,6 +229,15 @@ static class UndoChangesChecks
                 await Game(" whose value another program changed doesn't say it's back", _ => Session("game", "stopped", "restored", "cleared", "restored", false, error: ProcessControlEngine.LeftAsSet).Worker,
                     "Game: Some settings were left as another program set them");
                 await Game(" that keeps a setting says it didn't finish", _ => Session("game", "recoveryRequired", "restored", "cleared", "conflict", false).Worker, "Game: Didn't finish undoing");
+                foreach (var (state, status, detail) in new[] { ("stoppedWithErrors", "Game is back to its old settings", ""), ("recoveryRequired", "Game: Didn't finish undoing", "fixture earlier error") })
+                {
+                    var failed = Session("game", state, "restored", "cleared", "restored", false).Worker;
+                    failed.State!.Errors.Add("fixture earlier error");
+                    await Game(" that ends as " + state + " shows errors only while something still needs attention", _ => failed, status, detail);
+                    var past = new RestoreLogsViewModel();
+                    await past.InitializeAsync();
+                    check(past.HistoryRows.Any(item => item.Change.EndsWith("\nfixture earlier error", StringComparison.Ordinal)), name + " that ends as " + state + " keeps its errors in Past changes");
+                }
                 await Game(" that can't be checked says so", _ => Session("game", "stopped", "restored", "cleared", "restored", null).Worker, "Game: Couldn't check this session");
                 await Game(" that is refused says why", _ => throw new InvalidOperationException("fixture refusal"), "Couldn't undo Game", "fixture refusal");
             }
@@ -383,6 +392,37 @@ static class UndoChangesChecks
             using (DataGeneration.BeginChange()) { }
             await page.RevalidateAsync();
             check(page.UndoStatus == "" && page.UndoDetail == "", "A later reload clears the last undo's result\n    got: " + page.UndoStatus);
+
+            var stop = App.Operations.GameStop;
+            var sessions = App.Operations.GameSessions;
+            App.Operations.GameSessions = [Session("away", "active", "applied", "applied", "applied", true)];
+            App.Operations.GameStop = target =>
+            {
+                var after = Session("away", "stopped", "restored", "cleared", "restartRequired", false, journal: false).Worker;
+                App.Operations.GameSessions = [new(target, after)];
+                return after;
+            };
+            var away = new RestoreLogsViewModel();
+            async Task Reload() { using (DataGeneration.BeginChange()) { } await away.RevalidateAsync(); }
+            away.Opened();
+            await away.InitializeAsync();
+            var held = new TaskCompletionSource<GovernorSnapshot>();
+            App.Operations.GovernorRead = () => held.Task;
+            var leaving = away.UndoAsync(away.RestoreRows.Single());
+            away.Closed();
+            held.SetResult(App.Operations.Governor);
+            await leaving;
+            App.Operations.GovernorRead = null;
+            var arrived = away.UndoStatus;
+            away.Opened();
+            await Reload();
+            await Reload();
+            check(arrived.EndsWith("restart the game to clear its launch priorities", StringComparison.Ordinal) && away.UndoStatus == arrived, "An undo that ended while the page was closed shows its result on return\n    got: " + away.UndoStatus);
+            away.Closed();
+            away.Opened();
+            await Reload();
+            check(away.UndoStatus == "" && away.UndoDetail == "", "That result goes away after it has been shown once\n    got: " + away.UndoStatus);
+            App.Operations.GameStop = stop; App.Operations.GameSessions = sessions;
 
             var context = SynchronizationContext.Current;
             var lookups = new List<bool>();

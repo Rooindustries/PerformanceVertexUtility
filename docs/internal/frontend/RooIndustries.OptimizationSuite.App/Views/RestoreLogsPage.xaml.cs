@@ -15,7 +15,8 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
     {
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
-        Loaded += async (_, _) => await ViewModel.InitializeAsync();
+        Loaded += async (_, _) => { ViewModel.Opened(); await ViewModel.InitializeAsync(); };
+        Unloaded += (_, _) => ViewModel.Closed();
     }
     private async void Undo_Click(object sender, RoutedEventArgs e)
     {

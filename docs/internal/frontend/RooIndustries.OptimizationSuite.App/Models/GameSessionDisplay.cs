@@ -10,6 +10,12 @@ public static class GameSessionDisplay
 
     public const string BoostOn = "Boost is on";
 
+    public static string TurnOff(string status) => status == BoostOn ? "Turn off and stop boost" : "Turn off and restore";
+
+    public static string WayOut(ProtectedSessionStatus status) => status is { HostRunning: false, State: not null } ? "Recover settings" : "Stop and restore";
+
+    public static string Errors(ProtectedSessionStatus status) => status.Error ?? (Restored(status) ? "" : string.Join("\n", status.State?.Errors ?? []));
+
     public static bool Restored(ProtectedSessionStatus status) => status.Restored;
 
     public static bool GameOpen(ProtectedSessionStatus status) => status.HostRunning == true && status.State?.Games.Any(game => !game.Exited) == true;
