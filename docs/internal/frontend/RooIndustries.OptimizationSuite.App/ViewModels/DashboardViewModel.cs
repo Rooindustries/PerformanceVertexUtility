@@ -119,7 +119,7 @@ public partial class DashboardViewModel : PageViewModelBase
     {
         var recovery = await TryAsync(() => App.Operations.ReadWindowsRecoveryAsync(fresh, background: true));
         if (read != _reads) return;
-        if (recovery is null) { TweaksOn = Unknown; return; }
+        if (recovery is null) { TweaksOn = "Couldn't check what can be undone"; return; }
         var on = (recovery.State?.Profiles ?? []).SelectMany(profile => profile.Selections).Select(selection => selection.SettingId).Distinct(StringComparer.Ordinal).Count();
         TweaksOn = recovery.Pending is not null ? "A Windows change didn't finish" : on switch { 0 => "", 1 => "1 setting is on", _ => on + " settings are on" };
     }

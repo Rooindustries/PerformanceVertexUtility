@@ -7,7 +7,7 @@ using RooIndustries.Optimizer;
 static class HomeChecks
 {
     const string Plain = "See the changes";
-    const string Failed = "Couldn't check";
+    const string Failed = "Couldn't check what can be undone";
 
     public static async Task RunAsync(Action<bool, string> check)
     {
