@@ -160,7 +160,13 @@ try{
         $boxes=@($rows|ForEach-Object {Get-Box $_})
         Check-Edge "$at Home's title, button, facts and rows share the left edge" (@($title.Left,(Get-Box (Find 'HomePreset')).Left,$processor.Left,$next.Left)+$boxes.Left)
         Check-Edge "$at Home's Refresh and rows end 32 px from the window edge" (@((Get-Box (Find 'DashboardRefresh')).Right,($script:right-32))+$boxes.Right)
-        $texts=@($rows|ForEach-Object {$_.SetFocus();Start-Sleep -Milliseconds 200;,@(Find-Kind $_ $CT::Text|ForEach-Object {Get-Box $_})})
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);$rows[0].SetFocus()
+        $texts=[Collections.Generic.List[object]]::new()
+        foreach($row in $rows){
+            Check "$at Tab shows $($row.Current.Name)" (Test-Soon {$row.Current.HasKeyboardFocus -and @(Find-Kind $row $CT::Text|Where-Object {$_.Current.IsOffscreen}).Count -eq 0} 5)
+            $texts.Add(@(Find-Kind $row $CT::Text|ForEach-Object {Get-Box $_}))
+            [Windows.Forms.SendKeys]::SendWait('{TAB}')
+        }
         Check-Edge "$at row titles line up" @($texts|ForEach-Object {$_[0].Left})
         Check-Edge "$at row states line up" @($texts|ForEach-Object {$_[1].Left})
         foreach($group in $groups.Keys){
