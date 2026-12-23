@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     private bool _closeWhenIdle;
     private bool _askingToClose;
     private readonly Microsoft.UI.System.ThemeSettings _systemTheme;
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
     public MainWindow() : this("dashboard")
     {
@@ -69,6 +70,8 @@ public sealed partial class MainWindow : Window
         App.Theme.ThemeChanged += OnThemeChanged;
         _systemTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
         _systemTheme.Changed += OnSystemThemeChanged;
+        _uiSettings.TextScaleFactorChanged += OnTextScaleChanged;
+        FitMenuToText();
         App.Theme.EffectsChanged += ApplyEffects;
         App.Theme.SimpleModeChanged += ApplySimpleMode;
         DataGeneration.Settled += OnDataSettled;
@@ -143,6 +146,7 @@ public sealed partial class MainWindow : Window
         MemoryRelief.Detach(this);
         App.Theme.ThemeChanged -= OnThemeChanged;
         _systemTheme.Changed -= OnSystemThemeChanged;
+        _uiSettings.TextScaleFactorChanged -= OnTextScaleChanged;
         App.Theme.EffectsChanged -= ApplyEffects;
         App.Theme.SimpleModeChanged -= ApplySimpleMode;
         DataGeneration.Settled -= OnDataSettled;
@@ -205,7 +209,9 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { NavStartup, NavTimer }) item.Visibility = advanced;
     }
 
-    private double MenuWidth { get; } = 224 * Math.Min(1.4, new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+    private void OnTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) => DispatcherQueue.TryEnqueue(FitMenuToText);
+
+    private void FitMenuToText() => Nav.OpenPaneLength = 224 * Math.Min(1.4, _uiSettings.TextScaleFactor);
 
     private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
 
