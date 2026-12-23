@@ -56,6 +56,9 @@ static class ProcessIdentityChecks
         HeldClosing(check);
         FreeClosing(check);
         Refusing(check);
+#if GOVERNOR_TEST_HOOKS
+        Claimed(check);
+#endif
     }
 
     static string Attempt(Func<object> read)
@@ -147,6 +150,40 @@ static class ProcessIdentityChecks
             Directory.Delete(root, true);
         }
     }
+
+#if GOVERNOR_TEST_HOOKS
+    static void Claimed(Action<bool, string> check)
+    {
+        var listed = ProcessSnapshot.Take().Values.First(process => process.ImageName.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));
+        var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "roo-industries-claimed-id-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var path = Path.Combine(root, "RooIndustriesClaimed.exe");
+            var rule = new SavedProcessRule
+            {
+                SchemaVersion = 1, RuleId = Guid.NewGuid().ToString("N"), Owner = new(Environment.MachineName, "S-1-5-18"), Name = "claimed", Enabled = true, MatchMode = "path",
+                ExecutablePath = path, ExecutableHash = null, Controls = new() { ["cpuPriority"] = System.Text.Json.JsonSerializer.SerializeToElement("BelowNormal") }, CpuSelection = null,
+            };
+            string Saved(DateTime started)
+            {
+                var backup = Path.Combine(root, "settings", "process-profile-backup.json");
+                var snapshot = new { processId = listed.ProcessId, executablePath = path, originalPriorityClass = "Normal", capturedAtUtc = DateTime.UtcNow.ToString("o"), processStartTimeUtc = started.ToString("o") };
+                OperationFiles.Write(backup, new { actionId = "performance.applyProfile", backupId = "claimed", dryRun = false, snapshots = new[] { snapshot } });
+                OperationFiles.Write(Path.Combine(root, "settings", "process-profile-recovery.json"), new { path = backup, id = "claimed" });
+                var taken = 0;
+                ProcessSnapshot.Taken = found => { if (taken++ == 0) found[listed.ProcessId] = listed with { CreationTimeFileTimeUtc = started.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture) }; };
+                try { return Attempt(() => { GovernorClaims.RequireUnclaimed(rule, root, null); return "saved"; }); }
+                finally { ProcessSnapshot.Taken = null; }
+            }
+            var running = DateTime.FromFileTimeUtc(long.Parse(listed.CreationTimeFileTimeUtc, System.Globalization.CultureInfo.InvariantCulture));
+            var held = Saved(running);
+            check(held.StartsWith("Undo the Background priorities change", StringComparison.Ordinal), "A saved change on a running program that refuses access still blocks a rule (got " + held + ")");
+            var reused = Saved(running.AddDays(-1));
+            check(reused == "saved", "A saved change stops blocking a rule when its program ends and the process number goes to one that refuses access (got " + reused + ")");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+#endif
 
     [StructLayout(LayoutKind.Sequential)]
     struct StartupInfo

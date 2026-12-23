@@ -205,13 +205,7 @@ internal static class GovernorClaims
 
     private static bool Exited(Claim claim)
     {
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(claim.ProcessId);
-            return process.HasExited;
-        }
-        catch (ArgumentException) { return true; }
-        catch (System.ComponentModel.Win32Exception) { return !ProcessSnapshot.Take().TryGetValue(claim.ProcessId, out var listed) || !Started(claim, listed.CreationTimeFileTimeUtc); }
+        try { return claim.Created is { } created && ProcessPolicyStore.Exited(new(claim.ProcessId, created.ToString(CultureInfo.InvariantCulture), claim.ExecutablePath ?? "")); }
         catch (Exception) { return false; }
     }
 
