@@ -3,11 +3,14 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
+using Windows.UI.ViewManagement;
 
 namespace RooIndustries.OptimizationSuite.Views;
 
 public sealed class AdaptivePanel : Panel
 {
+    private static readonly UISettings Text = new();
+
     public static readonly DependencyProperty MinColumnWidthProperty = DependencyProperty.Register(
         nameof(MinColumnWidth), typeof(double), typeof(AdaptivePanel), new PropertyMetadata(280d, LayoutChanged));
     public static readonly DependencyProperty MaxColumnsProperty = DependencyProperty.Register(
@@ -30,10 +33,11 @@ public sealed class AdaptivePanel : Panel
     private Size Layout(double availableWidth, bool arrange)
     {
         const double gap = 12;
-        var width = double.IsInfinity(availableWidth) ? MinColumnWidth : Math.Max(0, availableWidth);
-        var columns = Math.Max(1, Math.Min(MaxColumns, (int)((width + gap) / (Math.Max(1, MinColumnWidth) + gap))));
+        var minimum = Compact ? MinColumnWidth * Text.TextScaleFactor : MinColumnWidth;
+        var width = double.IsInfinity(availableWidth) ? minimum : Math.Max(0, availableWidth);
+        var columns = Math.Max(1, Math.Min(MaxColumns, (int)((width + gap) / (Math.Max(1, minimum) + gap))));
         var cellWidth = Math.Max(0, (width - gap * (columns - 1)) / columns);
-        if (Compact) cellWidth = Math.Min(cellWidth, MinColumnWidth);
+        if (Compact) cellWidth = Math.Min(cellWidth, minimum);
         if (!arrange)
             foreach (var child in Children) child.Measure(new Size(cellWidth, double.PositiveInfinity));
         var children = Children.Where(child => child.Visibility == Visibility.Visible).ToArray();

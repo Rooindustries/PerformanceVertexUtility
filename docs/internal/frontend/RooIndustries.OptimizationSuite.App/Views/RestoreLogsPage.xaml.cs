@@ -45,7 +45,7 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
     private static async Task OpenReviewAsync(Frame frame, WindowsTweaksPage page, UndoRow row)
     {
         var windows = page.ViewModel;
-        for (var waited = 0; waited < 300 && frame.Content == page; waited++)
+        for (var waited = 0; waited < 300 && ReferenceEquals(frame.Content, page); waited++)
         {
             await Task.Delay(100);
             if (windows.Busy) continue;

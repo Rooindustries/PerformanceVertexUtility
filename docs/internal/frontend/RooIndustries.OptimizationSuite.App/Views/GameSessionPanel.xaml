@@ -130,7 +130,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:GameReviewRow">
                                 <Border Style="{StaticResource ListRowBorderStyle}">
-                                    <views:RowPanel WideAt="480">
+                                    <views:RowPanel WideAt="600">
                                         <TextBlock Text="{x:Bind Label}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AutomationId="GameReviewLabel" />
                                         <TextBlock Text="{x:Bind Value}" TextWrapping="Wrap" AutomationProperties.AutomationId="GameReviewValue" />
                                     </views:RowPanel>
