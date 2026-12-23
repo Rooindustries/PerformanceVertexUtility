@@ -219,7 +219,7 @@ try {
     foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
     $stuck=@(foreach($name in $pages){
         $null=Select-Nav $name
-        $loaded=try{Wait-Until {$window=Get-RequiredWindow $name;-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'ProgressRing'))|Where-Object {-not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
+        $loaded=try{Wait-Until {$window=Get-RequiredWindow $name;-not @($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'Microsoft.UI.Xaml.Controls.ProgressRing'))|Where-Object {$_.Current.Name -like 'Busy*' -and -not $_.Current.IsOffscreen}).Count} ($name+' to finish loading') 120;$true}catch{$false}
         if(-not $loaded){$name}
     })
     $null=Select-Nav 'Hardware/GraphicsTab'

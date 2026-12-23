@@ -42,7 +42,7 @@ function Get-Item([string]$Name){(Find 'Nav').FindFirst($TS::Descendants,[Window
 function Select-Element($Element){$Element.GetCurrentPattern($selection).Select()}
 function Test-Selected($Element){[bool]($Element -and $Element.GetCurrentPattern($selection).Current.IsSelected)}
 function Open-Page([string]$Name){Select-Element (Get-Item $Name)}
-function Test-Loaded{-not (@($script:window.FindAll($TS::Descendants,(New-Is $A::ClassNameProperty 'ProgressRing')))|Where-Object {-not $_.Current.IsOffscreen})}
+function Test-Loaded{-not (@($script:window.FindAll($TS::Descendants,(New-Is $A::ClassNameProperty 'Microsoft.UI.Xaml.Controls.ProgressRing')))|Where-Object {$_.Current.Name -like 'Busy*' -and -not $_.Current.IsOffscreen})}
 function Test-NoTabs{-not (Find 'TabsTitle') -and -not (Find 'CleanupTabs') -and -not (Find 'HardwareTabs') -and -not (Find 'ShowAdvancedTabs')}
 function Test-Plain([string]$Name){(Test-Selected (Get-Item $Name)) -and (Test-NoTabs) -and (-not $markers[$Name] -or (Find $markers[$Name]))}
 function Test-Tab([string]$Group,[string]$Tab){(Test-Selected (Get-Item $Group)) -and (Find 'TabsTitle').Current.Name -eq $Group -and (Test-Shown $bars[$Group]) -and (Test-Selected (Find $Tab)) -and -not (Find $bars[$(if($Group -eq 'Hardware'){'Clean up'}else{'Hardware'})])}
@@ -76,7 +76,7 @@ function Set-Size([int]$Width,[int]$Height){
 function Start-Window([string]$Page){
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Page
     $script:process=Start-Process -FilePath $App -PassThru
-    if(-not (Test-Soon {$script:window=$A::RootElement.FindFirst($TS::Children,(New-Is $A::ProcessIdProperty $script:process.Id));$script:window -and (Get-Item 'Home')} 60)){throw 'The app window did not open.'}
+    if(-not (Test-Soon {$script:window=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new((New-Is $A::ProcessIdProperty $script:process.Id),(New-Is $A::ClassNameProperty 'WinUIDesktopWin32WindowClass')));$script:window -and (Get-Item 'Home')} 60)){throw 'The app window did not open.'}
     $script:handle=[IntPtr]$script:window.Current.NativeWindowHandle
     $script:scale=[NavigationWindow]::GetDpiForWindow($script:handle)/96
 }

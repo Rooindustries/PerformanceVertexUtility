@@ -56,7 +56,7 @@ function Open-Page([string]$Page){
 function Start-App([string]$Page){
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Page
     $script:process=Start-Process -FilePath $App -PassThru
-    $script:window=Wait-For {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$script:process.Id))} 'the app window'
+    $script:window=Wait-For {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$script:process.Id),[Windows.Automation.PropertyCondition]::new($A::ClassNameProperty,'WinUIDesktopWin32WindowClass')))} 'the app window'
     $script:handle=[IntPtr]$script:window.Current.NativeWindowHandle
     $script:scale=[RooIndustriesPagesUi]::GetDpiForWindow($script:handle)/96
     $script:origin=$script:window.Current.BoundingRectangle.Left
