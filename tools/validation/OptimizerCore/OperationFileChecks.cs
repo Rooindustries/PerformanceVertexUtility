@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -8,7 +9,7 @@ static class OperationFileChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        var root = Path.Combine(Path.GetTempPath(), "roo-industries-operation-file-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(DataRootHarness.Local, "roo-industries-operation-file-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(root, "state.json");
         var original = new Snapshot(1, "original", Enumerable.Range(0, 128).ToArray());
         var replacement = new Snapshot(2, "replacement", Enumerable.Range(128, 128).ToArray());
@@ -76,9 +77,48 @@ static class OperationFileChecks
                 check(releasing is IOException { HResult: unchecked((int)0x80070020) },
                     "A lock taken while its holder is releasing it reads as busy, got " + releasing?.GetType().Name);
             }
+            using (OperationFiles.Lock(lockPath))
+            {
+                var clock = Stopwatch.StartNew();
+                var busy = LockFailure(lockPath);
+                check(busy is IOException { HResult: unchecked((int)0x80070020) } && clock.ElapsedMilliseconds < 1000, "A lock another operation holds still refuses at once");
+            }
+            var rules = Path.Combine(root, "data", "process-rules");
+            new ProcessPolicyStore(rules).Secure();
+            foreach (var (deleting, place) in new[] { (Path.Combine(root, "deleting"), "a plain folder"), (Path.Combine(rules, "deleting"), "the saved rules folder") })
+            {
+                var share = FileShare.ReadWrite | FileShare.Delete;
+                using var holder = new FileStream(deleting + ".lock", FileMode.Create, FileAccess.ReadWrite, share, 4096, FileOptions.DeleteOnClose);
+                using var watcher = new FileStream(deleting + ".lock", FileMode.Open, FileAccess.Read, share);
+                holder.Dispose();
+                var (_, seen) = DataRootHarness.Child(["--child-deleting-lock", "probe", deleting]);
+                using var child = DataRootHarness.Job(["--child-deleting-lock", "lock", deleting]);
+                DataRootHarness.Ready(child);
+                watcher.Dispose();
+                child.Finish(RooIndustriesJobChild.ChildDeadline, "The lock on a file being deleted");
+                var outcome = child.Output.Trim().Split('\n')[^1];
+                check(outcome == "acquired", "A lock in " + place + " whose file is still being deleted waits for the deletion, got " + outcome);
+                check(seen == nameof(NativeFiles.Presence.DeletePending), "The first look a program takes at a file being deleted in " + place + " sees that, got " + seen);
+            }
         }
-        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            DataRootHarness.Forget(Path.Combine(root, "data", "process-rules"), Path.Combine(root, "data"));
+        }
         check(!Directory.Exists(root), "The operation-file fixture removes its directory");
+    }
+    public static void Child(string what, string path)
+    {
+        if (what == "probe") { Console.WriteLine(NativeFiles.Probe(path + ".lock")); return; }
+        var refused = false;
+        AppDomain.CurrentDomain.FirstChanceException += (_, thrown) =>
+        {
+            if (refused || thrown.Exception.HResult != unchecked((int)0x80070005)) return;
+            refused = true;
+            Console.WriteLine("ready");
+        };
+        Console.WriteLine(LockFailure(path)?.Message ?? "acquired");
     }
     private static Exception? Failure(Action action)
     {
