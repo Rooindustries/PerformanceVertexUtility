@@ -31,6 +31,7 @@ $ProgressPreference='SilentlyContinue'
 $system=Split-Path (Split-Path $PSHOME -Parent) -Parent
 $watchdog='RooIndustriesOptimizationSuite.GovernorSetupWatchdog'
 $schtasks=Join-Path $system 'schtasks.exe'
+$suspendKey='HKLM:\SOFTWARE\RooIndustries\OptimizationSuite\SuspendedForMove'
 $powershell=Join-Path $PSHOME 'powershell.exe'
 $script:SchedulerOnly=$false
 $script:SetupCommonLoaded=$false
@@ -439,6 +440,110 @@ function Update-TimerStartup([string]$HostAction){
     }
 }
 
+$AppRoot=$AppRoot.TrimEnd('\')
+$hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
+
+function Get-Workers {
+    $script:WorkersKnown=$true
+    try {$all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction Stop)}
+    catch {$script:WorkersKnown=$false;Write-Log ('Windows could not list processes ('+$_.Exception.Message+')');return @()}
+    return @($all|Where-Object {
+        $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
+        $_.ExecutablePath -ieq $hostExe -and $parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -cin @('policy-run','--timer-worker')
+    })
+}
+
+function Get-TimerWorkers {
+    return @(Get-Workers|Where-Object {$_.CreationDate -and @(Get-GovernorArguments ([string]$_.CommandLine))[1] -ceq '--timer-worker'}|ForEach-Object {@{processId=$_.ProcessId;created=$_.CreationDate.ToUniversalTime().ToFileTimeUtc();ownerSid=(Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid}})
+}
+
+function Get-TimerProcess($Worker){
+    $process=Get-Process -Id $Worker.processId -ErrorAction SilentlyContinue
+    if(-not $process){return}
+    try {
+        $null=$process.Handle
+        $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
+        if(-not $process.HasExited -and ($created-$created%10) -eq $Worker.created){return $process}
+    } catch {}
+}
+
+function Stop-Timers($Workers){
+    foreach($worker in $Workers){
+        $process=Get-TimerProcess $worker
+        if(-not $process){continue}
+        Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+        Wait-Process -InputObject $process -Timeout 10 -ErrorAction SilentlyContinue
+        Write-Log ($(if(Get-TimerProcess $worker){'Could not end timer process '}else{'Ended timer process '})+$worker.processId)
+    }
+}
+
+function Get-TimerRecord {
+    if($script:SetupCommonLoaded){
+        $folder=Get-RooIndustriesLocalDataRoot
+        $marker=Get-RooIndustriesDataRootMarkerName $folder
+    } else {
+        $folder=Join-Path $localAppData 'RooIndustriesOptimizationSuite'
+        $earlier=Join-Path $localAppData ('RooIndustriesOptimizationSuite' -replace 'Industries','')
+        $markers='HKLM\SOFTWARE\RooIndustries\OptimizationSuite\GovernorRoots'
+        if((Test-Path -LiteralPath $earlier -PathType Container) -and ((Get-RawRegistryValue $markers $earlier.ToUpperInvariant()).present -or -not (Get-RawRegistryValue $markers $folder.ToUpperInvariant()).present)){$folder=$earlier}
+        $marker=$folder.ToUpperInvariant()
+    }
+    $text=(Get-ItemProperty -LiteralPath $suspendKey -ErrorAction SilentlyContinue).$marker
+    return @{root=$folder;marker=$marker;saved=$(if($text){$text|ConvertFrom-Json}else{$null})}
+}
+
+function Set-TimerRecord($Record,[bool]$Timer){
+    $tasks=@($Record.saved.tasks|Where-Object {$_})
+    if(-not $Timer -and $tasks.Count -eq 0){
+        if($Record.saved){Remove-ItemProperty -LiteralPath $suspendKey -Name $Record.marker}
+        return
+    }
+    $json=@{tasks=$tasks;timer=$Timer;operations=(Join-Path $Record.root 'operations')}|ConvertTo-Json -Compress
+    if(-not (Test-Path -LiteralPath $suspendKey)){$null=New-Item -Path $suspendKey -Force}
+    $null=New-ItemProperty -LiteralPath $suspendKey -Name $Record.marker -Value $json -PropertyType String -Force
+}
+
+function Test-TimerTurnedOff {
+    $session=Join-Path $localAppData 'RooIndustriesOptimizationSuite.Timer\session.json'
+    return (Test-Path -LiteralPath $session) -and @(Read-SetupJson $session|Where-Object {$_.released -eq $true -and -not $_.error}).Count -gt 0
+}
+
+function Save-TimerRecord($Workers){
+    try {
+        if(@($Workers|Where-Object {$_.ownerSid -eq $me}).Count -gt 0){Set-TimerRecord (Get-TimerRecord) $true;return}
+        if(-not (Test-Path -LiteralPath $suspendKey)){return}
+        $record=Get-TimerRecord
+        if($record.saved.timer -and (Test-TimerTurnedOff)){
+            Set-TimerRecord $record $false
+            Write-Log 'The timer was turned off after an earlier setup was interrupted, so it stays off'
+        }
+    } catch {Write-Log ('Setup could not update its record of the timer: '+$_.Exception.Message)}
+}
+
+function Complete-TimerStop($Workers){
+    try {
+        $ended=@($Workers|Where-Object {-not (Get-TimerProcess $_)})
+        if(@($ended|Where-Object {$_.ownerSid -ne $me}).Count -gt 0){Write-Log 'Stopped a timer that was not matched to this Windows user; that user has to open the app before it can run again, even if it starts at sign-in'}
+        if(@($Workers|Where-Object {$_.ownerSid -eq $me}).Count -eq 0){return}
+        $record=Get-TimerRecord
+        if(@($ended|Where-Object {$_.ownerSid -eq $me}).Count -eq 0){Set-TimerRecord $record $false;Write-Log 'The timer was not stopped';return}
+        Write-Log $(if($record.saved.timer){'Stopped the timer; it starts again after setup'}else{'Stopped the timer; turn it on again in the app after setup'})
+    } catch {Write-Log ('Setup could not check its record of the timer: '+$_.Exception.Message)}
+}
+
+function Remove-ResumeRecords {
+    try {if(Test-Path -LiteralPath $suspendKey){Remove-Item -LiteralPath $suspendKey -Recurse -Force;Write-Log 'Removed the record of what an interrupted setup still had to start'}}
+    catch {Write-Log ('The record of an interrupted setup could not be removed: '+$_.Exception.Message)}
+}
+
+function Resume-Timer {
+    try {
+        if(-not (Get-TimerRecord).saved.timer){return}
+        Update-TimerStartup 'data-secure'
+        Write-Log $(if((Get-TimerRecord).saved.timer){'The timer could not start yet; the app starts it when it next opens'}else{'Started the timer again'})
+    } catch {Write-Log ('The timer could not start again: '+$_.Exception.Message)}
+}
+
 $listed=@(Get-ListedGovernorNames)
 $visible=$null
 if($full){try {$visible=@(Get-ScheduledTask -TaskName '*OptimizationSuite.ProcessRules.*' -ErrorAction SilentlyContinue)} catch {$visible=$null}}
@@ -458,6 +563,10 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             Invoke-Schtasks /End /TN ($task.taskPath+$task.taskName)|Out-Null
             Write-Log ('Disabled and ended governor task '+$task.taskName+'; its apps keep the rule settings until they close or the governor starts again')
         }
+        $timers=@(Get-TimerWorkers)
+        Save-TimerRecord $timers
+        Stop-Timers $timers
+        Complete-TimerStop $timers
         Write-Log ('Suspended '+$tasks.Count+' governor tasks')
     } elseif($Action -eq 'Resume'){
         $saved=@()
@@ -471,12 +580,14 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /ENABLE|Out-Null
             if($script:SchtasksExit -eq 0){Write-Log ('Enabled governor task '+$task.taskName+' again')}else{$failures++;Write-Log ('Could not enable governor task '+$task.taskName)}
         }
+        Resume-Timer
         Update-TimerStartup 'timer-refresh-installed'
         Write-Log ('Resumed '+$resumed+' governor tasks with '+$failures+' failures')
         if($failures -gt 0){Write-Log 'Setup recovery stays registered to turn the governor tasks back on';exit 2}
         Remove-Watchdog
     } else {
         Remove-Watchdog
+        Remove-ResumeRecords
         Update-TimerStartup 'timer-remove-installed'
         foreach($task in $tasks){
             Invoke-Schtasks /Change /TN ($task.taskPath+$task.taskName) /DISABLE|Out-Null
@@ -484,14 +595,13 @@ if($script:SchedulerOnly -or -not $full -or $null -eq $visible -or $listed.Count
             Invoke-Schtasks /Delete /TN ($task.taskPath+$task.taskName) /F|Out-Null
             Write-Log ('Removed governor task '+$task.taskName)
         }
+        Stop-Timers @(Get-TimerWorkers)
         if(@(Get-GovernorTasks|Where-Object {$_.trusted}).Count -gt 0){exit 3}
     }
     exit 0
 }
 
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
-$AppRoot=$AppRoot.TrimEnd('\')
-$hostExe=Join-Path $AppRoot 'backend\bin\optimizer\Optimizer.Host.exe'
 $workerScript=Join-Path $AppRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'
 
 function Save-Records($Records){
@@ -561,16 +671,6 @@ function New-AdminOnlyDirectory([string]$Path){
     return $Path
 }
 
-function Get-Workers {
-    $script:WorkersKnown=$true
-    try {$all=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction Stop)}
-    catch {$script:WorkersKnown=$false;Write-Log ('Windows could not list processes ('+$_.Exception.Message+')');return @()}
-    return @($all|Where-Object {
-        $parts=@(Get-GovernorArguments ([string]$_.CommandLine))
-        $_.ExecutablePath -ieq $hostExe -and $parts.Count -eq 3 -and $parts[0] -ieq $hostExe -and $parts[1] -ceq 'policy-run'
-    })
-}
-
 function Stop-GovernorIdentity($Targets,[int]$TimeoutMilliseconds){
     foreach($outcome in @(Stop-RooIndustriesProcesses $Targets $TimeoutMilliseconds)){
         [pscustomobject]@{result=$outcome.result;failure=$(if($outcome.exception){$outcome.exception}elseif($outcome.result -eq 'Error'){[ComponentModel.Win32Exception]::new($outcome.code)})}
@@ -597,7 +697,7 @@ function Stop-Leftovers($Tasks){
                     $created=$process.StartTime.ToUniversalTime().ToFileTimeUtc()
                     if($worker.CreationDate -and $process.Path -ieq $hostExe -and ($created-($created%10)) -eq $worker.CreationDate.ToUniversalTime().ToFileTimeUtc()){
                         $process.Kill()
-                        Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)
+                        Write-Log ('Ended leftover helper process '+$worker.ProcessId+': '+$worker.CommandLine)
                     }
                 } finally {$process.Dispose()}
             } catch {}
@@ -606,7 +706,7 @@ function Stop-Leftovers($Tasks){
     else {
         for($index=0;$index -lt $workers.Count;$index++){
             $worker=$workers[$index];$attempt=$attempts[$index]
-            if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover governor process '+$worker.ProcessId+': '+$worker.CommandLine)}
+            if($attempt.result -eq 'Stopped'){Write-Log ('Ended leftover helper process '+$worker.ProcessId+': '+$worker.CommandLine)}
             elseif($attempt.result -ne 'Gone'){$failed+=$attempt}
         }
     }
@@ -723,7 +823,9 @@ switch($Action){
                 Stop-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath -ErrorAction SilentlyContinue
             }
         }
-        Stop-Leftovers $tasks
+        $timers=@(Get-TimerWorkers)
+        Save-TimerRecord $timers
+        try {Stop-Leftovers $tasks} finally {Complete-TimerStop $timers}
         Write-Log ('Suspended '+$records.Count+' governor tasks')
     }
     'Resume' {
@@ -778,6 +880,7 @@ switch($Action){
                 if($record.enabled -and $record.taskName -and (Get-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath -ErrorAction SilentlyContinue)){Enable-ScheduledTask -TaskName $record.taskName -TaskPath $record.taskPath|Out-Null}
             }
         }
+        Resume-Timer
         Update-TimerStartup 'timer-refresh-installed'
         $total=$failures+$repairs
         Write-Log ('Resumed '+$records.Count+' governor tasks with '+$total+' failures')
@@ -787,6 +890,7 @@ switch($Action){
     }
     'Remove' {
         Remove-Watchdog
+        Remove-ResumeRecords
         Update-TimerStartup 'timer-remove-installed'
         foreach($task in @(Get-GovernorTasks|Where-Object {$_.trusted})){
             Disable-ScheduledTask -TaskName $task.taskName -TaskPath $task.taskPath|Out-Null

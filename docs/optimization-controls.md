@@ -38,7 +38,7 @@ The app runs the compiled .NET 8 Windows x64 helper `Optimizer.Host` and passes 
 | Application cleanup | `cleanup-authority`, `cleanup-scan`, `cleanup-preview`, `cleanup-apply`, `cleanup-restore` | Queue journal/app ID; selected item IDs for preview; reviewed paths/hashes for execution |
 | Cleanup batches | `cleanup-batch-preview`, `cleanup-batch-apply`, `cleanup-batch-cancel`, `cleanup-batch-restore` | Application operation references or batch review/journal; cancellation ID when resuming a stopped batch |
 
-`Invoke-ProcessPolicyWorker.ps1` exposes Status, Sync, Pause, Resume and Remove for a policy folder; `Invoke-GovernorSetup.ps1` suspends, resumes and removes every governor task for the installer. It validates the task's owner/folder binding and observes the actual worker identity. A stale `running` journal is not evidence of a live worker.
+`Invoke-ProcessPolicyWorker.ps1` exposes Status, Sync, Pause, Resume and Remove for a policy folder; `Invoke-GovernorSetup.ps1` suspends, resumes and removes every governor task for the installer, and stops a running timer and starts it again. It validates the task's owner/folder binding and observes the actual worker identity. A stale `running` journal is not evidence of a live worker.
 
 ## Control and cleanup limits
 
