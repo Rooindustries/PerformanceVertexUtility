@@ -54,7 +54,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         });
     }
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
-    private Thickness SectionMargin(bool advanced) => new(-4, advanced ? 0 : 10, 0, 0);
+    private Thickness SectionMargin(bool advanced) => new(0, advanced ? 0 : 14, 0, 0);
     private void SimpleRowSizeChanged(object sender, SizeChangedEventArgs args) => PlaceState((Grid)sender, 150);
     private void PlaceState(Grid row, double width)
     {
@@ -94,7 +94,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     {
         if (sender is FrameworkElement { Tag: string group } && App.MainWindow is MainWindow window) window.OpenAppGroup(group);
     }
-    private void OpenWindowsTool(object sender, RoutedEventArgs args)
+    private async void OpenWindowsTool(object sender, RoutedEventArgs args)
     {
         try
         {
@@ -102,7 +102,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             if (action == "oosu") { if (App.MainWindow is MainWindow window) window.FindTool("ShutUp"); return; }
             if (action == "recall")
             {
-                RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer("ms-settings:privacy");
+                await Task.Run(() => RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer("ms-settings:privacy"));
                 ViewModel.Status = "Open Recall & snapshots in Windows Settings";
                 ViewModel.Detail = "Open Recall & snapshots, expand Delete snapshots, then choose Delete all. Windows asks for Windows Hello where required. Deleted snapshots cannot be restored.";
                 return;
@@ -120,7 +120,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
             if (action == "cleanup")
                 start.Environment["TEMP"] = start.Environment["TMP"] = RooIndustries.Optimizer.RuntimeEnvironment.ExpandUserVariables("%TEMP%");
-            using var process = Process.Start(start);
+            using var process = await Task.Run(() => Process.Start(start));
         }
         catch (Exception error) { ViewModel.Status = "Couldn't open this Windows tool."; ViewModel.Detail = error.Message; }
     }

@@ -24,12 +24,8 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="{ThemeResource ComboBoxItemThemePadding}"/>
         </Style>
-        <Style x:Key="SettingRowBorderStyle" TargetType="Border" BasedOn="{StaticResource ListRowBorderStyle}">
-            <Setter Property="Margin" Value="0,0,0,4"/>
-            <Setter Property="Padding" Value="0,8,0,12"/>
-        </Style>
         <DataTemplate x:Key="SimpleRowTemplate" x:DataType="vm:WindowsTweakRow">
-            <Border Style="{StaticResource SettingRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SimpleRowSizeChanged">
+            <Border Style="{StaticResource ListRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SimpleRowSizeChanged">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="28"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.HelpText="{x:Bind RestartNote}"/>
@@ -39,7 +35,7 @@
                 </StackPanel>
                 <TextBlock x:Name="RowState" Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind StateText, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
                 <Button Grid.Column="2" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
-                    <Image Source="ms-appx:///Assets/Icons/Idle/setting-details.svg" Width="16" Height="16"/>
+                    <Image Source="{x:Bind services:ThemeIcons.Idle('setting-details')}" Width="16" Height="16"/>
                     <Button.Flyout><Flyout><ScrollViewer MaxHeight="360"><ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SettingDetailsTemplate}"/></ScrollViewer></Flyout></Button.Flyout>
                 </Button>
                 <ToggleSwitch Grid.Column="3" IsOn="{x:Bind ToggleOn, Mode=TwoWay}" Width="40" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="{x:Bind SelectionAutomationId}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Select this change for review" Visibility="{x:Bind HasToggle, Converter={StaticResource BoolToVisibility}}">
@@ -48,7 +44,7 @@
             </Grid></Border>
         </DataTemplate>
         <DataTemplate x:Key="AdvancedRowTemplate" x:DataType="vm:WindowsTweakRow">
-            <Border Style="{StaticResource SettingRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SettingRowSizeChanged">
+            <Border Style="{StaticResource ListRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SettingRowSizeChanged">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="1.3*"/><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Grid x:Name="RowName" ColumnSpacing="8">
@@ -61,7 +57,7 @@
                 </StackPanel>
                 <TextBlock x:Name="RowState" Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind StateText, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
                 <Button Grid.Column="2" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
-                    <Image Source="ms-appx:///Assets/Icons/Idle/setting-details.svg" Width="16" Height="16"/>
+                    <Image Source="{x:Bind services:ThemeIcons.Idle('setting-details')}" Width="16" Height="16"/>
                     <Button.Flyout><Flyout><ScrollViewer MaxHeight="360"><ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SettingDetailsTemplate}"/></ScrollViewer></Flyout></Button.Flyout>
                 </Button>
                 </Grid>
@@ -95,7 +91,7 @@
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="ChangeTemplate" x:DataType="vm:WindowsChangeRow">
-            <Border Style="{StaticResource SettingRowBorderStyle}"><Grid ColumnSpacing="16">
+            <Border Style="{StaticResource ListRowBorderStyle}"><Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"><Run Text="{x:Bind Before}"/><Run Text=" → "/><Run Text="{x:Bind After}"/></TextBlock>
@@ -112,7 +108,7 @@
             </VisualState.Setters></VisualState>
         </VisualStateGroup><VisualStateGroup>
             <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="720"/></VisualState.StateTriggers></VisualState>
-            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters><Setter Target="PageLayout.Padding" Value="24,52,24,0"/><Setter Target="ReviewView.Padding" Value="24,52,24,0"/><Setter Target="ActionBar.Padding" Value="24,12"/></VisualState.Setters></VisualState>
+            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters><Setter Target="PageLayout.Padding" Value="24,52,24,0"/><Setter Target="ReviewView.Padding" Value="24,52,24,0"/><Setter Target="ActionBar.Margin" Value="24,0"/></VisualState.Setters></VisualState>
         </VisualStateGroup></VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid x:Name="PageLayout" Padding="22,18,22,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
@@ -122,7 +118,7 @@
                 <TextBlock Text="Windows" Style="{StaticResource PageTitleTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"/>
                 <Grid Grid.Column="1" MaxWidth="340" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBox Width="340" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
-                    <Image Source="ms-appx:///Assets/Icons/Idle/search.svg" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
+                    <Image Source="{x:Bind services:ThemeIcons.Idle('search')}" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                 </Grid>
                 <Button Grid.Column="2" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
             </Grid>
@@ -140,19 +136,19 @@
                 <AutoSuggestBox Header="Add a preset" ItemsSource="{x:Bind ViewModel.Presets}" DisplayMemberPath="Name" TextMemberPath="Name" PlaceholderText="Search presets" TextChanged="PresetTextChanged" SuggestionChosen="PresetChosen" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksPreset"/>
             </views:AdaptivePanel>
             <views:AdaptivePanel MinColumnWidth="185" MaxColumns="5" Compact="True" IsHitTestVisible="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
-                <DropDownButton AutomationProperties.AutomationId="WindowsAppsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="ms-appx:///Assets/Icons/Idle/apps.svg" Width="16" Height="16"/><TextBlock Text="Clean up apps"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
+                <DropDownButton AutomationProperties.AutomationId="WindowsAppsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('apps')}" Width="16" Height="16"/><TextBlock Text="Clean up apps"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
                     <MenuFlyoutItem Text="Windows Widgets…" Tag="widgets" Click="OpenAppGroup"/>
                     <MenuFlyoutItem Text="Copilot apps…" Tag="copilot" Click="OpenAppGroup"/>
                     <MenuFlyoutItem Text="Microsoft Edge…" Tag="edge" Click="OpenAppGroup"/>
                     <MenuFlyoutItem Text="OneDrive…" Tag="onedrive" Click="OpenAppGroup"/>
                 </MenuFlyout></DropDownButton.Flyout></DropDownButton>
-                <Button Click="ImportSettings" AutomationProperties.AutomationId="WindowsImportChoices" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="ms-appx:///Assets/Icons/Idle/settings.svg" Width="16" Height="16"/><TextBlock Text="Import settings file"/></StackPanel></Button>
-                <Button Click="ReviewFileOwnership" AutomationProperties.AutomationId="WindowsFileOwnership" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="ms-appx:///Assets/Icons/Idle/tools.svg" Width="16" Height="16"/><TextBlock Text="Review file ownership"/></StackPanel></Button>
-                <DropDownButton AutomationProperties.AutomationId="WindowsRestorePoints" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="ms-appx:///Assets/Icons/Idle/history.svg" Width="16" Height="16"/><TextBlock Text="Manage restore points"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
+                <Button Click="ImportSettings" AutomationProperties.AutomationId="WindowsImportChoices" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('settings')}" Width="16" Height="16"/><TextBlock Text="Import settings file"/></StackPanel></Button>
+                <Button Click="ReviewFileOwnership" AutomationProperties.AutomationId="WindowsFileOwnership" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('tools')}" Width="16" Height="16"/><TextBlock Text="Review file ownership"/></StackPanel></Button>
+                <DropDownButton AutomationProperties.AutomationId="WindowsRestorePoints" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('history')}" Width="16" Height="16"/><TextBlock Text="Manage restore points"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
                     <MenuFlyoutItem Text="Create restore point…" Click="CreateRestorePoint"/>
                     <MenuFlyoutItem Text="System Protection…" Tag="protection" Click="OpenWindowsTool"/>
                 </MenuFlyout></DropDownButton.Flyout></DropDownButton>
-                <DropDownButton AutomationProperties.AutomationId="WindowsToolsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="ms-appx:///Assets/Icons/Idle/windows.svg" Width="16" Height="16"/><TextBlock Text="Open Windows tools"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
+                <DropDownButton AutomationProperties.AutomationId="WindowsToolsActions" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"><DropDownButton.Content><StackPanel Orientation="Horizontal" Spacing="8"><Image Source="{x:Bind services:ThemeIcons.Idle('windows')}" Width="16" Height="16"/><TextBlock Text="Open Windows tools"/></StackPanel></DropDownButton.Content><DropDownButton.Flyout><MenuFlyout>
                     <MenuFlyoutItem Text="Delete Recall snapshots…" Tag="recall" Click="OpenWindowsTool"/>
                     <MenuFlyoutItem Text="Manage BitLocker…" Tag="bitlocker" Click="OpenWindowsTool"/>
                     <MenuFlyoutItem Text="Disk Cleanup…" Tag="cleanup" Click="OpenWindowsTool"/>
@@ -202,7 +198,7 @@
             </StackPanel>
         </ScrollViewer>
         <ProgressRing IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Visibility="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Width="32" Height="32"/>
-        <Border x:Name="ActionBar" Grid.Row="1" Padding="22,12" Style="{StaticResource StickyBarBorderStyle}">
+        <Border x:Name="ActionBar" Grid.Row="1" Margin="22,0" Style="{StaticResource StickyBarBorderStyle}">
             <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel Spacing="4" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WindowsTweaksStatus"/>

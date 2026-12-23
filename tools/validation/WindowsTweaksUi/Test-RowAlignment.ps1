@@ -99,7 +99,7 @@ try{
         if($width -ge 900){
             $first=Get-Box (Find-Kind (Find 'WindowsTweakSections') $CT::ListItem|Select-Object -First 1)
             $advanced=Find-Kind $window $CT::CheckBox|Where-Object {$_.Current.Name -eq 'Show advanced' -and -not $_.Current.IsOffscreen}|Select-Object -First 1
-            Assert-Edge "$width left edge" $heading,$status,($first.Left+4),(Get-Box $advanced).Left
+            Assert-Edge "$width left edge" $heading,$status,$first.Left,(Get-Box $advanced).Left
             Assert-Edge "$width first category and first setting" (($first.Top+$first.Bottom)/2),$rows.Middle
         }else{Assert-Edge "$width left edge" (@($heading,$status)+$rows.Titles)}
     }
