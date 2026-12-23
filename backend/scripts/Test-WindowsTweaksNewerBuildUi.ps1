@@ -210,7 +210,7 @@ function Invoke-Step([string]$Name,[scriptblock]$Body){
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
-$setNames+=@('ROO_INDUSTRIES_TEST_RESTORE_POINTS','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE')
+$setNames+=@('ROO_INDUSTRIES_TEST_RESTORE_POINTS','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','DOTNET_ROOT')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 $step='Prepare the newer build fixture'
 try {
@@ -248,6 +248,7 @@ try {
     $env:ROO_INDUSTRIES_TEST_RESTORE_POINTS=$points
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
     $step="Read groups on Windows build $checked"
     Start-App $checked
     $expected=Get-SectionRows

@@ -398,7 +398,7 @@ function Select-Setting([string]$Setting='windows.d0b3259eb0b79e83',[string]$Fin
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
-$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
+$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','DOTNET_ROOT')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -424,6 +424,7 @@ try {
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE='ConstrainedLanguage'
     $languageFile=Join-Path $work 'language-mode.txt'
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
