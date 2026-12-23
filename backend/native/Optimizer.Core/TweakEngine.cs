@@ -426,7 +426,7 @@ public sealed class TweakEngine
         return read.GetAwaiter().GetResult();
     }
     private TweakRead Read(RegistryAddress address) { var result = _store.Read(Local(address)); result.Validate(); return result; }
-    private static RegistryValueData? Desired(TweakAssignment change) => change.Dword is { } value ? new(change.Address.ValueName!, 4, BitConverter.GetBytes(value)) : change.Value;
+    public static RegistryValueData? Desired(TweakAssignment change) => change.Dword is { } value ? new(change.Address.ValueName!, 4, BitConverter.GetBytes(value)) : change.Value;
     private TweakState? State()
     {
         var state = _store.ReadState();

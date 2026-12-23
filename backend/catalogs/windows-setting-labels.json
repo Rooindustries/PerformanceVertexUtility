@@ -4867,7 +4867,7 @@
           "optionId": "choice-95a6ed84299d0109",
           "type": "DWord",
           "value": 0,
-          "label": "Participation required",
+          "label": "Blocked",
           "semanticStatus": "verified",
           "previousLabel": "Disabled",
           "notes": [],
@@ -4891,7 +4891,7 @@
         }
       ],
       "effectNotes": [
-        "WPD off writes 0, which requires participation under the Microsoft policy contract. Do not call this Disabled."
+        "0 turns on the Microsoft policy Prevent participation in the Customer Experience Improvement Program, so participation is blocked. 1 turns that policy off and requires participation."
       ],
       "refresh": "unknown",
       "constraints": [
@@ -9863,7 +9863,7 @@
           "optionId": "choice-95a6ed84299d0109",
           "type": "DWord",
           "value": 0,
-          "label": "Allowed",
+          "label": "Blocked",
           "semanticStatus": "verified",
           "previousLabel": "Disabled",
           "notes": [],
@@ -9887,7 +9887,7 @@
         }
       ],
       "effectNotes": [
-        "WPD off writes 0; this is the opposite of disabling support-provider communication."
+        "0 turns off the Microsoft policy that allows MSDT interactive communication, so MSDT cannot collect or send data. 1 allows it."
       ],
       "refresh": "unknown",
       "constraints": [

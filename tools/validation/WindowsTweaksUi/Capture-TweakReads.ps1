@@ -33,13 +33,13 @@ if(-not$dotnet){throw 'No .NET SDK was found for the test build.'}
 $dotnet=$dotnet[0]
 $refusals=@('Reparse, encrypted, compressed, sparse or offline files require a separate recovery contract.')
 $reasons=@(
- "This Windows edition or version doesn't use this setting. You can keep a saved choice for a matching installation."
- 'This Windows or app version does not use this setting. You can keep a saved choice for a matching installation.'
+ "Not available on this version of Windows. You can still save it for later."
+ 'Not available on this version of Windows or this app. You can still save it for later.'
  'Office was not detected. You can save this choice before installing it.'
  'This Windows service is not installed.'
  'This Windows task is not installed.'
  "Windows links this file to other copies, so its permissions can't be changed safely here."
- 'The current adapter does not expose this option. You can save a choice for a compatible adapter.'
+ "Your network adapter doesn't support this option. You can still save it for a compatible adapter."
  'No devices expose this setting.'
  'This legacy Edge setting is not available with Chromium Edge installed.'
  'Microsoft Defender Antivirus is not available with its service stopped. Windows stops it when another antivirus takes over.'
@@ -97,14 +97,14 @@ try{
  $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'WindowsTweaksSearch')){$w}} 180 'the Windows tweaks page'
  Set-TweakSectionLayout $window
  $list=WaitFor {ById $window 'WindowsTweaksList'} 120 'the Windows tweaks list'
- $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced options'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
+ $advanced=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Show advanced'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 60 'the advanced options switch'
  $toggle=$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
  if($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$toggle.Toggle()}
- function AllSection{OfType (ById $window 'WindowsTweakSections') $CT::ListItem|Where-Object {@(OfType $_ $CT::Text|ForEach-Object {$_.Current.Name}) -contains 'All tweaks'}|Select-Object -First 1}
- $all=WaitFor {AllSection} 60 'the All tweaks section'
+ function AllSection{OfType (ById $window 'WindowsTweakSections') $CT::ListItem|Where-Object {@(OfType $_ $CT::Text|ForEach-Object {$_.Current.Name}) -contains 'All settings'}|Select-Object -First 1}
+ $all=WaitFor {AllSection} 60 'the All settings section'
  $all.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
- WaitFor {(ById $window 'WindowsTweakSectionTitle').Current.Name -eq 'All tweaks'} 30 'the All tweaks list'|Out-Null
- $evidence.expected=WaitFor {if((ById $window 'WindowsTweaksStatus').Current.Name -notlike 'Loading*'){$count=[int](@(OfType (AllSection) $CT::Text|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '^\d+$'})[0]);if($count -gt 0){$count}}} $SettleSeconds 'the Windows settings to load'
+ WaitFor {(ById $window 'WindowsTweaksList').Current.Name -eq 'All settings'} 30 'the All settings list'|Out-Null
+ $evidence.expected=WaitFor {if((ById $window 'WindowsTweaksStatus').Current.Name -notlike 'Loading*'){if((ById $window 'WindowsTweaksSearch').Current.Name -match '^Search (\d+) settings?$' -and [int]$Matches[1] -gt 0){[int]$Matches[1]}}} $SettleSeconds 'the Windows settings to load'
  $scroll=$list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
  $deadline=$started.AddSeconds($SettleSeconds);$passes=0
  do{

@@ -20,7 +20,7 @@ var count = 0;
 void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); count++; Console.WriteLine("PASS " + message); }
 async Task<WindowsTweaksViewModel> Load(Fixture fixture)
 {
-    App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null); return model;
+    App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null); return model;
 }
 TweakRecovery Pending(Fixture fixture, string phase, bool committed)
 {
@@ -116,6 +116,12 @@ if (args is ["--offer-snapshot", var recordRepo, var recordPath])
     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     return;
 }
+if (args is ["--sections", var sectionsRepo])
+{
+    try { await SectionChecks.Run(root, Path.GetFullPath(sectionsRepo), Check); Console.WriteLine($"Completed {count} Windows settings UI checks."); }
+    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    return;
+}
 if (args is ["--freshness"])
 {
     try { await FreshnessChecks.Run(root, Check); Console.WriteLine($"Completed {count} Windows settings UI checks."); }
@@ -132,6 +138,8 @@ try
         await DeniedReleaseChecks.Run(root, catalog, Check, catalogRepo);
         await RetainedRequirementChecks.Run(root, catalog, Check);
         ActionChecks.Run(catalog, Check);
+        await SwitchRoundTripChecks.Run(root, catalog, Check);
+        await PickReviewChecks.Run(root, catalog, Check);
         await PolicyProfileChecks.Run(root, catalog, Check);
         await NoWayBackChecks.Run(root, catalog, Check);
         await NewerBuildChecks.Run(root, catalog, Check);
@@ -139,8 +147,8 @@ try
         IconChecks.Run(catalogRepo, catalog, Check);
         if (catalog.Presets.SingleOrDefault(preset => preset.Id == WindowsTweaksViewModel.FpsPresetId) is { } fpsPreset)
         {
-            var shipped = new Fixture(Path.Combine(root, "shipped-fps-preset"), catalog) { Missing = false };
-            var shippedModel = await Load(shipped);
+            var shipped = new Fixture(Path.Combine(root, "shipped-fps-preset"), catalog) { Missing = false }.WithProtectionControls();
+            var shippedModel = await Load(shipped); shippedModel.SelectedSection = shippedModel.AllSettings;
             Check(shippedModel.HasFpsPreset, "The shipped catalog's FPS preset shows the preset button");
             shippedModel.FilterPresets("Gaming toggles · Hyper-V"); var hyperV = shippedModel.Presets.Select(preset => preset.Id).ToArray();
             shippedModel.FilterPresets("Virtualization-Based Security"); var vbs = shippedModel.Presets.Select(preset => preset.Id).ToArray();
@@ -152,6 +160,16 @@ try
             var queued = shippedModel.Rows.Where(row => row.Selected.Id.Length > 0).Select(row => (row.Id, row.Selected.Id)).OrderBy(item => item.Item1).ToArray();
             var expected = fpsPreset.Selections.Select(item => (item.SettingId, item.OptionId)).OrderBy(item => item.Item1).ToArray();
             Check(queued.SequenceEqual(expected) && shipped.Applies == 0, "The shipped FPS preset queues exactly its measured tweaks and applies nothing");
+            shippedModel.ClearSelectionCommand.Execute(null); var offered = shippedModel.FpsPresetLabel;
+            await shippedModel.ShowFpsPresetCommand.ExecuteAsync(null);
+            Check(shippedModel.HasReview && !shippedModel.CanApply && shipped.Applies == 0 && shippedModel.Changes.Count > 1 && offered == "See the " + shippedModel.Changes.Count + " changes",
+                "The FPS preset button opens the review it counts and applies nothing: " + offered + " | " + shippedModel.Changes.Count);
+            var protections = fpsPreset.Name[(fpsPreset.Name.IndexOf("turns off", StringComparison.Ordinal) + 1)..^1];
+            Check(shippedModel.SecurityWarning.StartsWith("T" + protections + ". Windows is less protected", StringComparison.Ordinal), "The preset's review names every protection it turns off: " + shippedModel.SecurityWarning);
+            shippedModel.CloseReviewCommand.Execute(null);
+            Check(!shippedModel.HasReview && shippedModel.SecurityWarning.Length == 0 && shippedModel.CanPickReview && shippedModel.CanClear && shippedModel.Rows.Count(row => row.Selected.Id.Length > 0) == expected.Length, "Back leaves the review and keeps the picks");
+            shippedModel.ClearSelectionCommand.Execute(null); shippedModel.ShowAdvanced = false;
+            Check(!shippedModel.CanPickReview && !shippedModel.CanClear && shippedModel.SelectionText == "No changes picked", "With nothing picked there is nothing to clear or review");
         }
     }
     var fixture = new Fixture(Path.Combine(root, "missing")); var model = await Load(fixture);
@@ -188,7 +206,7 @@ try
             var after = Tree(folder);
             Check(refuseAt == "never"
                     ? !before.SequenceEqual(after) && order.Choices.Read().Profiles.Any(saved => saved.Id == profile) && order.Windows.ReadState()?.Profiles.Length == 1 && ordered.Status == "Windows settings saved"
-                    : before.SequenceEqual(after) && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed" && ordered.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
+                    : before.SequenceEqual(after) && order.Windows.ReadState() is null && ordered.Status == "Couldn't confirm these changes" && ordered.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
                 "With Constrained Language switched on " + (refuseAt == "never" ? "after the helper's check" : refuseAt == "check" ? "before the app's own check" : "after the app's check and before the helper's")
                 + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,") + (refuseAt == "never" ? " the Windows apply saves the choices" : " the Windows apply leaves the choices file and its folder as they were and shows the refusal"));
         }
@@ -200,7 +218,7 @@ try
     var theirs = otherWindow.Save(race.Catalog, "theirs", [new("setting", "on")], null);
     race.BeforeSave = () => otherWindow.Save(race.Catalog, "theirs", [], theirs.Revision);
     await raced.ApplyCommand.ExecuteAsync(null);
-    Check(!File.Exists(Path.Combine(raceFolder, "settings", "choices.json")) && race.Windows.ReadState() is null && raced.Status == "Settings were not confirmed"
+    Check(!File.Exists(Path.Combine(raceFolder, "settings", "choices.json")) && race.Windows.ReadState() is null && raced.Status == "Couldn't confirm these changes"
             && raced.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal),
         "When another window removes its last saved choices between the Windows apply starting and its save, a refused apply does not bring those removed choices back");
     foreach (var other in new[] { "a different profile", "the same profile with another value", "the same profile with the same value" })
@@ -229,7 +247,7 @@ try
             await ordered.ApplyCommand.ExecuteAsync(null);
             var mine = order.Choices.Read().Profiles.SingleOrDefault(saved => saved.Id == profile)?.Selections.Single().OptionId;
             Check(applied.Length == 1 && (owner != profile || change.SequenceEqual(applied) == same)
-                    && Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Settings were not confirmed"
+                    && Bytes() == left && order.Windows.ReadState() is null && ordered.Status == "Couldn't confirm these changes"
                     && ordered.Detail == AppLog.FullLanguageRequired + "\nThe choices this Apply saved were not put back, because another window changed the saved choices in the meantime."
                     && ordered.Rows[0].Selected.Id == (mine ?? ordered.Rows[0].Choices[0].Id),
                 "When another window saves " + other + " between a Windows apply's save and the helper's language refusal" + (earlier ? ", with earlier saved choices," : ", with no saved choices yet,")
@@ -249,14 +267,14 @@ try
     try { await folderModel.ApplyCommand.ExecuteAsync(null); }
     finally { Environment.CurrentDirectory = home; }
     Check(folderKept.FolderLeft is IOException && !File.Exists(Path.Combine(leftFolder, "settings", "choices.json")) && folderKept.Windows.ReadState() is null
-            && folderModel.Status == "Settings were not confirmed" && folderModel.Detail == AppLog.FullLanguageRequired,
+            && folderModel.Status == "Couldn't confirm these changes" && folderModel.Detail == AppLog.FullLanguageRequired,
         "When the choices are put back after the helper's language refusal but their empty folder is in use and cannot be removed, the page shows only the refusal and does not say the choices could not be put back");
     var stuckFolder = Path.Combine(root, "language-put-back-failed");
     var stuck = new Fixture(stuckFolder) { Missing = false, RefuseAt = "helper", FailPutBack = true };
     var stuckModel = await Load(stuck);
     stuckModel.Rows[0].ToggleOn = true; await stuckModel.ReviewCommand.ExecuteAsync(null); stuckModel.Approved = true;
     await stuckModel.ApplyCommand.ExecuteAsync(null);
-    Check(stuck.Windows.ReadState() is null && stuckModel.Status == "Settings were not confirmed" && stuckModel.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal)
+    Check(stuck.Windows.ReadState() is null && stuckModel.Status == "Couldn't confirm these changes" && stuckModel.Detail.StartsWith(AppLog.FullLanguageRequired, StringComparison.Ordinal)
             && stuckModel.Detail.Contains("could not be put back: Controlled put-back failure", StringComparison.Ordinal),
         "When putting the choices back fails after the helper's language refusal, the refusal is still the message shown and the detail says the choices could not be put back");
     fixture = new Fixture(Path.Combine(root, "apply-failure")) { Missing = false, FailApply = true }; model = await Load(fixture);
@@ -306,7 +324,7 @@ try
     Check(!model.HasReview && !model.CanApply && fixture.Applies == 0, "Changing selection while a review is loading invalidates the old response");
 
     fixture = new Fixture(Path.Combine(root, "partial-status")) { Missing = false };
-    App.Operations = fixture; model = new WindowsTweaksViewModel();
+    App.Operations = fixture; model = Fixture.OpenPage();
     var statusHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); fixture.BeforeStatus = () => statusHold.Task;
     var partialLoad = model.RefreshCommand.ExecuteAsync(null);
     var fullStatus = fixture.Engine.Detect();
@@ -333,19 +351,19 @@ try
     actionRow.ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true;
     Check(model.HasReview && model.CanApply, "A selected action reaches a confirmed review before the stale-action check");
     actionRow.Action = actionRow.ActionChoices.Single(choice => choice.Id == "off");
-    Check(actionRow.Selected.Id == "off" && !model.HasReview && !model.CanApply && model.Status == "Selection changed" && fixture.Applies == 0,
+    Check(actionRow.Selected.Id == "off" && !model.HasReview && !model.CanApply && model.Status == "1 change picked" && fixture.Applies == 0,
         "Changing the queued action invalidates the prior review without applying either choice");
     await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; actionRow.ToggleOn = false;
-    Check(actionRow.Selected.Id.Length == 0 && !model.HasReview && !model.Approved && !model.CanApply && model.Status == "Selection changed" && fixture.Applies == 0,
+    Check(actionRow.Selected.Id.Length == 0 && !model.HasReview && !model.Approved && !model.CanApply && model.Status == "No changes picked" && fixture.Applies == 0,
         "Switching a reviewed action off clears intent and approval without applying or restoring Windows");
     actionRow.ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; model.ClearSelectionCommand.Execute(null);
-    Check(!model.HasReview && !model.Approved && !model.CanApply && model.Status == "Nothing selected" && fixture.Applies == 0,
+    Check(!model.HasReview && !model.Approved && !model.CanApply && model.Status == "No changes picked" && fixture.Applies == 0,
         "Clear selection removes a prior review, approval and ready status without applying settings");
     actionRow.ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; model.ProfileId = "renamed-profile";
     Check(!model.HasReview && !model.Approved && !model.CanApply && model.Status == "Profile name changed" && fixture.Applies == 0,
         "Changing the profile name removes a prior review, approval and ready status without applying settings");
     actionRow.ToggleOn = true; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; model.SelectedPreset = model.Presets.Single();
-    Check(actionRow.Selected.Id == "off" && !model.HasReview && !model.Approved && !model.CanApply && model.Status == "1 preset choice added" && fixture.Applies == 0,
+    Check(actionRow.Selected.Id == "off" && !model.HasReview && !model.Approved && !model.CanApply && model.Status == "1 change picked" && fixture.Applies == 0,
         "Adding a preset replaces a prior review, approval and ready status without applying settings");
 
     fixture.Choices.Save(fixture.Catalog, "my-settings", [new("setting", "off")], null); model = await Load(fixture);
@@ -403,7 +421,7 @@ try
     fixture.Recovery = Pending(fixture, "applying", false);
     model = await Load(fixture);
     Check(model.HasPendingRecovery && !model.CanEdit && model.CanRefresh && model.CanReviewRecovery && !model.CanReview
-            && model.Status == "Windows settings recovery needs review",
+            && model.Status == "An earlier Windows change didn't finish",
         "An applying recovery is the page status and blocks new settings while refresh and recovery review stay available");
     var selectedBefore = model.Rows.Single().Selected.Id;
     model.ClearSelectionCommand.Execute(null);
@@ -411,14 +429,14 @@ try
     model.SelectedProfile = model.Profiles.Single(profile => profile.Id == "alternate");
     await model.ReviewOwnershipAsync(@"C:\Fixture");
     Check(model.Rows.Single().Selected.Id == selectedBefore && model.ProfileId == "my-settings" && fixture.OwnershipPreviews == 0
-            && model.Status == "Windows settings recovery needs review",
+            && model.Status == "An earlier Windows change didn't finish",
         "Clear, preset, profile, and ownership entry points cannot replace pending recovery state");
     var reads = fixture.RecoveryReads;
     await model.RefreshCommand.ExecuteAsync(null);
-    Check(fixture.RecoveryReads == reads + 1 && model.Status == "Windows settings recovery needs review",
+    Check(fixture.RecoveryReads == reads + 1 && model.Status == "An earlier Windows change didn't finish",
         "Refresh remains reachable and preserves the authoritative pending recovery status");
     model.ReviewRecoveryCommand.Execute(null);
-    Check(model.HasReview && model.CanApproveReview && !model.CanEdit && model.Status == "Review recovery of the interrupted operation",
+    Check(model.HasReview && model.CanApproveReview && !model.CanEdit && model.Status == "Review the interrupted change",
         "Explicit recovery review remains reachable while ordinary edits stay blocked");
     model.Approved = true;
     Check(model.CanApply, "A reviewed pending recovery can reach its explicit confirmed apply gate");
@@ -427,12 +445,12 @@ try
     fixture.Recovery = Pending(fixture, "awaiting-restart", true);
     model = await Load(fixture);
     Check(model.HasPendingRecovery && model.CheckingRestart && !model.CanEdit && model.CanRefresh && model.CanReviewRecovery
-            && model.Status == "Restart required to finish Windows settings recovery",
+            && model.Status == "Restart needed to finish undoing Windows changes",
         "Awaiting-restart recovery stays visible and keeps refresh and recovery review available");
 
     fixture = new Fixture(Path.Combine(root, "no-pending")) { Missing = false };
     model = await Load(fixture);
-    Check(!model.HasPendingRecovery && model.CanEdit && model.CanRefresh && !model.CanReviewRecovery && model.Status == "1 settings",
+    Check(!model.HasPendingRecovery && model.CanEdit && model.CanRefresh && !model.CanReviewRecovery && model.Status == "No changes picked",
         "A healthy no-pending state restores ordinary editing without exposing recovery review");
     await HostOutputChecks.Run(Check);
     await FreshnessChecks.Run(root, Check);

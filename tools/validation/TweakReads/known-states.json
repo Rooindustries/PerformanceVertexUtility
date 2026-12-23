@@ -270,6 +270,234 @@
           "data": "00"
         }
       ]
+    },
+    {
+      "settingId": "windows.a37f2d7904b12d56",
+      "state": "windows-default",
+      "source": "Enabled is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.ebcb7d7c938e041a",
+      "state": "windows-default",
+      "source": "EnableVirtualizationBasedSecurity is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.1a312f189b5815d5",
+      "state": "windows-default",
+      "source": "HyperVVirtualizationBasedSecurityOptout is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.22bf56124768d4a0",
+      "state": "windows-default",
+      "source": "RequirePlatformSecurityFeatures is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.ebdd8782dfaaa8f9",
+      "state": "windows-default",
+      "source": "LsaCfgFlags is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.f6deda9293f22576",
+      "state": "windows-default",
+      "source": "LsaCfgFlags is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.d47c42ef436fb54a",
+      "state": "windows-default",
+      "source": "ConfigureSystemGuardLaunch is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.0c2df5b4c9887da8",
+      "state": "windows-default",
+      "source": "FeatureSettingsOverride is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.dadbb9f2b31a9392",
+      "state": "windows-default",
+      "source": "IOMMUFlags is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.209394b3339a463a",
+      "state": "windows-default",
+      "source": "VulnerableDriverBlocklistEnable is 1 on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": [
+        {
+          "address": {
+            "hive": "LocalMachine",
+            "view": "Registry64",
+            "keyPath": "SYSTEM\\CurrentControlSet\\Control\\CI\\Config",
+            "kind": "value",
+            "valueName": "VulnerableDriverBlocklistEnable"
+          },
+          "type": 4,
+          "data": 1
+        }
+      ]
+    },
+    {
+      "settingId": "windows.2bed5dfcc012b1f5",
+      "state": "windows-default",
+      "source": "EnableSmartScreen is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.8770c13a482bd972",
+      "state": "windows-default",
+      "source": "SmartScreenEnabled is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.3c421799a5643233",
+      "state": "windows-default",
+      "source": "SmartScreenEnabled is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.3c49771ddf437bdd",
+      "state": "windows-default",
+      "source": "SmartScreenEnabled is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.c64a4368b6d3a0f4",
+      "state": "windows-default",
+      "source": "TyposquattingCheckerEnabled is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.53f9e4a99f6dcaac",
+      "state": "windows-default",
+      "source": "EnableLUA is 1 on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": [
+        {
+          "address": {
+            "hive": "LocalMachine",
+            "view": "Registry64",
+            "keyPath": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+            "kind": "value",
+            "valueName": "EnableLUA"
+          },
+          "type": 4,
+          "data": 1
+        }
+      ]
+    },
+    {
+      "settingId": "windows.03ccdfd10dd6bbc6",
+      "state": "windows-default",
+      "source": "ConsentPromptBehaviorAdmin is 5 on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": [
+        {
+          "address": {
+            "hive": "LocalMachine",
+            "view": "Registry64",
+            "keyPath": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+            "kind": "value",
+            "valueName": "ConsentPromptBehaviorAdmin"
+          },
+          "type": 4,
+          "data": 5
+        }
+      ]
+    },
+    {
+      "settingId": "windows.bcf993da8ddf0da3",
+      "state": "windows-default",
+      "source": "PromptOnSecureDesktop is 1 on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": [
+        {
+          "address": {
+            "hive": "LocalMachine",
+            "view": "Registry64",
+            "keyPath": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+            "kind": "value",
+            "valueName": "PromptOnSecureDesktop"
+          },
+          "type": 4,
+          "data": 1
+        }
+      ]
+    },
+    {
+      "settingId": "windows.6b9cebfef5eca2fa",
+      "state": "windows-default",
+      "source": "DisableAntiSpyware is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.f310d2c0307c90b8",
+      "state": "windows-default",
+      "source": "PauseQualityUpdatesEndTime is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.b30781766994f66e",
+      "state": "windows-default",
+      "source": "PauseUpdatesExpiryTime is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.ca21070803421d26",
+      "state": "windows-default",
+      "source": "fDenyTSConnections is 1 on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": [
+        {
+          "address": {
+            "hive": "LocalMachine",
+            "view": "Registry64",
+            "keyPath": "SYSTEM\\CurrentControlSet\\Control\\Terminal Server",
+            "kind": "value",
+            "valueName": "fDenyTSConnections"
+          },
+          "type": 4,
+          "data": 1
+        }
+      ]
+    },
+    {
+      "settingId": "windows.5d7add5cbb495d27",
+      "state": "windows-default",
+      "source": "EnableWebContentEvaluation is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.e9102b9b50352aad",
+      "state": "windows-default",
+      "source": "RdpLaunchConsentAccepted is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.f69bc8602fbe13ca",
+      "state": "windows-default",
+      "source": "RedirectionWarningDialogVersion is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.9ab8a7d6d516ec18",
+      "state": "windows-default",
+      "source": "PauseFeatureUpdatesEndTime is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.c54200c456d6fc40",
+      "state": "windows-default",
+      "source": "DnsOverHttpsMode is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
+    },
+    {
+      "settingId": "windows.75800f3d9de3671e",
+      "state": "windows-default",
+      "source": "MaintenanceDisabled is not set on Windows 11 Enterprise Evaluation 24H2 (build 26100), read on a clean test VM, 2026-12-23",
+      "values": []
     }
   ],
   "controls": [
