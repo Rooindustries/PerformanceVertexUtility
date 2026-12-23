@@ -302,7 +302,7 @@ try {
         $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
         Wait-Until {
             $restore=Find-Id 'CpuRestore'
-            $restore.Current.IsEnabled -and $restore.Current.Name -eq ('Restore '+$process.MainModule.ModuleName)
+            $restore.Current.IsEnabled -and $restore.Current.Name -eq ('Undo '+$process.MainModule.ModuleName)
         } 'Restore for the saved CPU selection' 60
     }catch{Write-Host $_.Exception.Message;$false}
     Check ($offered -and [IO.File]::ReadAllText($pointer) -ceq $journal) 'An interrupted CPU pointer save offers Restore for the original process'
