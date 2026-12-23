@@ -1,5 +1,10 @@
 if($env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE){$ExecutionContext.SessionState.LanguageMode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE}
-. (Join-Path $PSScriptRoot 'FullLanguage.Common.ps1')
+$rooIndustriesGuard=Join-Path $PSScriptRoot 'FullLanguage.Common.ps1'
+try{. $rooIndustriesGuard}catch{
+    $ErrorActionPreference='Stop'
+    if($_.FullyQualifiedErrorId -notmatch '^(CommandNotFoundException|DotSourceNotSupported)' -or -not (Test-Path -LiteralPath $rooIndustriesGuard)){throw}
+    throw 'FULL_LANGUAGE_REQUIRED: Windows locks down PowerShell on this PC (Constrained Language mode), so this action can''t run. Nothing was changed.'
+}
 $env:PSModulePath=(Join-Path $PSHOME 'Modules')+';'+(Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsPowerShell\Modules')
 $ProgressPreference='SilentlyContinue'
 $global:WarningPreference='SilentlyContinue'
