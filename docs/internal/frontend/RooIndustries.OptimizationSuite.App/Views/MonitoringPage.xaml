@@ -31,11 +31,11 @@
     <Grid Padding="{StaticResource RooIndustriesPageMargin}">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <ProgressRing IsActive="True" Width="40" Height="40" />
-            <TextBlock Text="Reading this PC" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+            <TextBlock Text="Checking your PC" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
         </StackPanel>
         <Border MaxWidth="520" VerticalAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.ErrorMessage, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
             <StackPanel Spacing="8">
-                <TextBlock Text="Can't read this PC yet" Style="{StaticResource SectionHeaderTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                <TextBlock Text="Couldn't check your PC" Style="{StaticResource SectionHeaderTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                 <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
             </StackPanel>
         </Border>
@@ -68,7 +68,7 @@
                             <ProgressRing Grid.Column="1" Width="20" Height="20" IsActive="{x:Bind ViewModel.StutterBusy, Mode=OneWay}" VerticalAlignment="Center" />
                         </Grid>
                         <StackPanel Spacing="4">
-                            <CheckBox Content="Allow a temporary timer change" IsChecked="{x:Bind ViewModel.LatencySessionApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                            <CheckBox Content="Allow temporary timer test" IsChecked="{x:Bind ViewModel.LatencySessionApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                             <CheckBox Content="Allow shader cache review" IsChecked="{x:Bind ViewModel.ShaderCacheApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                             <TextBlock Text="{x:Bind ViewModel.StutterGateSummary, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                             <TextBlock Text="{x:Bind ViewModel.ShaderRestoreHint, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
@@ -80,12 +80,12 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Content="Check" Command="{x:Bind ViewModel.CheckStutterPlanCommand}" AutomationProperties.Name="Review timer and cache settings" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Padding="12,7" />
-                            <Button Grid.Column="1" Content="Test timer" Command="{x:Bind ViewModel.RunTimerSessionCommand}" AutomationProperties.Name="Run timer session" IsEnabled="{x:Bind ViewModel.CanRunTimerSession, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Padding="12,7" />
-                            <Button Grid.Column="2" Content="Check cache" Command="{x:Bind ViewModel.PrepareShaderCacheCommand}" AutomationProperties.Name="Check shader cache cleanup" IsEnabled="{x:Bind ViewModel.CanPrepareShaderCache, Mode=OneWay}" Padding="12,7" />
-                            <Button Grid.Column="3" Content="Restore" Command="{x:Bind ViewModel.RestoreShaderCacheCommand}" AutomationProperties.Name="Restore shader cache" IsEnabled="{x:Bind ViewModel.CanRestoreShaderCache, Mode=OneWay}" Padding="12,7" />
+                            <Button Grid.Column="0" Content="Review changes" Command="{x:Bind ViewModel.CheckStutterPlanCommand}" AutomationProperties.Name="Review timer and cache settings" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Padding="12,7" />
+                            <Button Grid.Column="1" Content="Run timer test" Command="{x:Bind ViewModel.RunTimerSessionCommand}" AutomationProperties.Name="Run timer session" IsEnabled="{x:Bind ViewModel.CanRunTimerSession, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Padding="12,7" />
+                            <Button Grid.Column="2" Content="Review shader cache" Command="{x:Bind ViewModel.PrepareShaderCacheCommand}" AutomationProperties.Name="Check shader cache cleanup" IsEnabled="{x:Bind ViewModel.CanPrepareShaderCache, Mode=OneWay}" Padding="12,7" />
+                            <Button Grid.Column="3" Content="Undo" Command="{x:Bind ViewModel.RestoreShaderCacheCommand}" AutomationProperties.Name="Restore shader cache" IsEnabled="{x:Bind ViewModel.CanRestoreShaderCache, Mode=OneWay}" Padding="12,7" />
                         </Grid>
-                        <HyperlinkButton Content="Keep the timer active or start it at sign-in" Click="OpenTimerSettings" HorizontalAlignment="Left" AutomationProperties.AutomationId="PersistentTimerSettings"/>
+                        <HyperlinkButton Content="Open persistent timer settings in Windows" Click="OpenTimerSettings" HorizontalAlignment="Left" AutomationProperties.AutomationId="PersistentTimerSettings"/>
                     </StackPanel>
                 </Border>
                 <Expander Header="Performance readings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="PerformanceReadings">

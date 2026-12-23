@@ -22,7 +22,7 @@
                         <ToggleSwitch x:Name="AutomaticUpdatesToggle" Header="Download updates automatically" Toggled="AutomaticUpdates_Toggled" AutomationProperties.AutomationId="AutomaticUpdatesToggle" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="UpdateCheckButton" Content="Check for updates" Click="UpdateCheck_Click" AutomationProperties.AutomationId="UpdateCheckButton" />
-                            <Button x:Name="UpdateDownloadButton" Content="Download" Click="UpdateDownload_Click" AutomationProperties.AutomationId="UpdateDownloadButton" />
+                            <Button x:Name="UpdateDownloadButton" Content="Download update" Click="UpdateDownload_Click" AutomationProperties.AutomationId="UpdateDownloadButton" />
                             <Button x:Name="UpdateInstallButton" Content="Install update" Click="UpdateInstall_Click" AutomationProperties.AutomationId="UpdateInstallButton" />
                         </StackPanel>
                     </StackPanel>
@@ -32,10 +32,10 @@
                         <TextBlock Text="Appearance" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">
                             <StackPanel Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="Simple mode" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                                <TextBlock Text="Advanced options" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                 <TextBlock Text="Show only the essentials. Turn off to see every tool and detail." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ToggleSwitch AutomationProperties.AutomationId="SimpleModeToggle" AutomationProperties.Name="Simple mode" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.SimpleMode, Mode=TwoWay}" />
+                            <ToggleSwitch AutomationProperties.AutomationId="SimpleModeToggle" AutomationProperties.Name="Advanced options" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.SimpleMode, Mode=TwoWay}" />
                         </views:AdaptivePanel>
                         <views:AdaptivePanel MinColumnWidth="260" MaxColumns="2">
                             <StackPanel Spacing="5" VerticalAlignment="Center">
@@ -49,7 +49,7 @@
                                 <TextBlock Text="Reduced effects" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                 <TextBlock Text="Hide the background accent." Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                             </StackPanel>
-                            <ToggleSwitch AutomationProperties.AutomationId="EffectsToggle" AutomationProperties.Name="Reduce visual effects" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.ReducedEffects, Mode=TwoWay}" />
+                            <ToggleSwitch AutomationProperties.AutomationId="EffectsToggle" AutomationProperties.Name="Reduced effects" VerticalAlignment="Center" IsOn="{x:Bind ViewModel.ReducedEffects, Mode=TwoWay}" />
                         </views:AdaptivePanel>
                     </StackPanel>
                 </Border>

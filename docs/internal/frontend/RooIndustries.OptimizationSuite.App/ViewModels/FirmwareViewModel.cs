@@ -33,7 +33,7 @@ public partial class FirmwareViewModel : ObservableObject
     private readonly Dictionary<string, FirmwareVerificationMatch> _verificationMatches = new();
     [ObservableProperty] private string _board = "Reading motherboard details…";
     [ObservableProperty] private string _bios = "";
-    [ObservableProperty] private string _packageText = "First use downloads about 560 MB. Later visits use the saved SCEWIN package.";
+    [ObservableProperty] private string _packageText = "First time downloads about 560 MB. After that, it uses the saved tool.";
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private bool _busy;
@@ -52,7 +52,7 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsResult => Stage == "result";
     public bool CanLoad => !Busy;
     public bool CanCancelSetup => _setupCancellation is not null;
-    public string LoadLabel => _packageDirectory is null ? "Set up and load settings" : "Load settings";
+    public string LoadLabel => _packageDirectory is null ? "Download tool and load BIOS" : "Load BIOS settings";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
     public bool CanApply => !Busy && IsReview && _reviewHash is not null;
     public bool CanRestart => !Busy && ResultStatus == "restartRequired";
@@ -64,14 +64,14 @@ public partial class FirmwareViewModel : ObservableObject
     public string ResultHeadline => Busy ? "Checking BIOS settings…" : ResultStatus switch
     {
         "restartRequired" => "Changes saved. Restart when ready.",
-        "applied" => "Settings verified after restart.",
-        "needsAttention" => "The import needs attention.",
-        "importing" => "The previous import was interrupted.",
-        _ => "Verification could not finish."
+        "applied" => "Settings confirmed after restart.",
+        "needsAttention" => "BIOS update needs attention.",
+        "importing" => "The last BIOS update was interrupted.",
+        _ => "Couldn't finish checking your BIOS settings."
     };
     public string ChangesSummary => ChangedCount + (ChangedCount == 1 ? " change" : " changes");
-    public string StepText => Stage switch { "setup" => "1  Set up  ·  2  Edit  ·  3  Review  ·  4  Restart", "edit" => "2  Edit settings", "review" => "3  Review changes", _ => "4  Verify and restart" };
-    public string HistoryHelp => History.Count == 0 ? "No saved sessions yet. Load settings to create the first export." : "Reopen a session to verify after restart or review an undo.";
+    public string StepText => Stage switch { "setup" => "1  Set up  ·  2  Edit  ·  3  Review  ·  4  Restart", "edit" => "2  Edit settings", "review" => "3  Review changes", _ => "4  Restart and check" };
+    public string HistoryHelp => History.Count == 0 ? "No saved sessions yet. Load BIOS settings to create your first backup." : "Reopen a session to verify after restart or review an undo.";
     public string ApplyLabel => "Apply " + Changes.Count + (Changes.Count == 1 ? " change" : " changes");
     public bool HasExperimentalSettings => ExperimentalSettings.Count > 0;
     public string ExperimentalSummary => "Experimental (" + ExperimentalSettings.Count + (ExperimentalSettings.Count == 1 ? " setting)" : " settings)");
@@ -100,7 +100,7 @@ public partial class FirmwareViewModel : ObservableObject
     {
         foreach (var name in new[] { nameof(CanLoad), nameof(CanCancelSetup), nameof(LoadLabel), nameof(CanReview), nameof(CanApply), nameof(CanRestart), nameof(CanVerify), nameof(CanOpenFiles), nameof(CanStartOver), nameof(HasUnsavedPicks), nameof(ApplyLabel) }) OnPropertyChanged(name);
     }
-    private FirmwareWorkflow Workflow() => new(new ScewinProvider(_packageDirectory ?? throw new InvalidOperationException("Load settings to set up SCEWIN first.")), Path.Combine(Root, "sessions"));
+    private FirmwareWorkflow Workflow() => new(new ScewinProvider(_packageDirectory ?? throw new InvalidOperationException("Load BIOS settings first to set up the tool.")), Path.Combine(Root, "sessions"));
 
     public async Task InitializeAsync() => await RunAsync(async () =>
     {
@@ -134,7 +134,7 @@ public partial class FirmwareViewModel : ObservableObject
         OperationFiles.Write(Path.Combine(Root, "workspace.json"), new FirmwareWorkspace(_packageDirectory));
         PackageText = PackageStatus(reviewed);
         Stage = "setup"; _sessionDirectory = null; _reviewHash = null;
-        Message = "Package saved. Load settings to check compatibility and save the original export.";
+        Message = "Package saved. Select Load BIOS settings to check your motherboard and save a backup.";
         RefreshActions();
     });
 
@@ -163,16 +163,16 @@ public partial class FirmwareViewModel : ObservableObject
                 RefreshActions();
             }
         }
-        Message = "Reading BIOS settings and saving the original export…";
+        Message = "Reading your BIOS and saving a backup…";
         var workflow = Workflow();
         _sessionDirectory = await Task.Run(workflow.Load);
         var session = _sessionDirectory;
         await LoadEditorAsync(await Task.Run(() => workflow.Read(session)));
-        Message = "Choose only the settings you want to change. The original export is saved.";
+        Message = "Pick only the settings you want to change. Your original BIOS is backed up.";
         await LoadHistoryAsync();
     });
     public void CancelSetup() => _setupCancellation?.Cancel();
-    private static string PackageStatus(FirmwarePackage package) => (package.Version == "Not specified" ? "SCEWIN" : "SCEWIN " + package.Version) + " · Ready to load settings";
+    private static string PackageStatus(FirmwarePackage package) => (package.Version == "Not specified" ? "SCEWIN" : "SCEWIN " + package.Version) + " · Ready";
     private async Task LoadEditorAsync(FirmwareScript script)
     {
         _reviewHash = null;
@@ -281,10 +281,10 @@ public partial class FirmwareViewModel : ObservableObject
         var review = OperationFiles.Read<FirmwareReview>(Path.Combine(_sessionDirectory!, "review.json"), _reviewHash);
         Changes.Clear(); foreach (var change in review.Changes) Changes.Add(change);
         Stage = "review";
-        Message = "These settings will be written to this motherboard. Firmware settings can prevent startup; the saved export can be restored only while the PC can boot and SCEWIN still works.";
+        Message = "These settings will be written to your motherboard. A wrong BIOS setting can stop your PC from starting; your backup can only be restored while your PC can start and the BIOS tool still works.";
         RefreshActions();
     }
-    public void EditAgain() { if (Busy) return; Stage = "edit"; _reviewHash = null; Message = "Adjust your selections, then review them again."; RefreshActions(); }
+    public void EditAgain() { if (Busy) return; Stage = "edit"; _reviewHash = null; Message = "Edit your picks, then select Review changes again."; RefreshActions(); }
     public async Task StartOverAsync() => await RunAsync(async () =>
     {
         foreach (var row in _all) row.PropertyChanged -= SettingChanged;
@@ -336,12 +336,12 @@ public partial class FirmwareViewModel : ObservableObject
         var script = await Task.Run(() => workflow.Read(row.Directory));
         var journal = Path.Combine(_sessionDirectory, "journal.json");
         if (OperationFiles.ReadIfPresent<FirmwareJournal>(journal) is { } saved) ShowResult(saved);
-        else { await LoadEditorAsync(script); Message = "Loaded the saved export. Current settings will be checked again before import."; }
+        else { await LoadEditorAsync(script); Message = "Loaded your saved backup. Current BIOS settings will be checked before applying."; }
     });
     private void ShowResult(FirmwareJournal journal)
     {
         ResultStatus = journal.Status;
-        Message = journal.Status == "importing" ? "The previous import was interrupted. Verify current settings and inspect its log before making another change." : journal.Message;
+        Message = journal.Status == "importing" ? "The last BIOS update was interrupted. Select Check current settings before making another change." : journal.Message;
         Stage = "result";
     }
     public async Task OpenSettingsAsync() => await RunAsync(async () =>
@@ -349,7 +349,7 @@ public partial class FirmwareViewModel : ObservableObject
         if (_sessionDirectory is null) return;
         var workflow = Workflow(); var directory = _sessionDirectory;
         await LoadEditorAsync(await Task.Run(() => workflow.Read(directory)));
-        Message = "Choose only the settings you want to change. Tested settings that did not change are retained in the collapsed menu.";
+        Message = "Pick only the settings you want to change. Settings that couldn't be changed are in the Experimental section below.";
     });
     private async Task LoadVerificationAsync(FirmwareScript script, string? sessionDirectory)
     {
@@ -422,9 +422,9 @@ public partial class FirmwareViewModel : ObservableObject
         FirmwareVerificationMatchStatuses.DifferentBoard => "This test belongs to a different motherboard.",
         FirmwareVerificationMatchStatuses.DifferentBios => "This test belongs to a different BIOS.",
         FirmwareVerificationMatchStatuses.DifferentPackage => "This test belongs to a different SCEWIN package.",
-        FirmwareVerificationMatchStatuses.DifferentProfile => "The current BIOS settings profile differs from the tested baseline.",
-        FirmwareVerificationMatchStatuses.Unavailable => "This test's saved BIOS export is missing or unreadable, so it can't be matched.",
-        _ => "The current BIOS context could not be matched to this test."
+        FirmwareVerificationMatchStatuses.DifferentProfile => "Your current BIOS settings don't match the tested setup.",
+        FirmwareVerificationMatchStatuses.Unavailable => "The saved BIOS backup for this test is missing or can't be read.",
+        _ => "Couldn't match your current BIOS to this test."
     };
     private async Task LoadHistoryAsync()
     {
@@ -441,7 +441,7 @@ public partial class FirmwareViewModel : ObservableObject
                 if (session is null) continue;
                 var journalFile = Path.Combine(directory, "journal.json");
                 var journal = OperationFiles.ReadIfPresent<FirmwareJournal>(journalFile);
-                var state = journal?.Status switch { "restartRequired" => "Restart pending", "applied" => "Verified after restart", "importing" => "Import interrupted", "needsAttention" => "Needs verification", _ => "Original export" };
+                var state = journal?.Status switch { "restartRequired" => "Restart pending", "applied" => "Confirmed after restart", "importing" => "Update interrupted", "needsAttention" => "Needs checking", _ => "Original backup" };
                 found.Add(new(directory, session.CreatedAt.ToLocalTime().ToString("g") + " · " + state));
             }
             return found;
@@ -454,7 +454,7 @@ public partial class FirmwareViewModel : ObservableObject
         if (Busy) return;
         Busy = true;
         try { await operation(); }
-        catch (OperationCanceledException) { Message = "Setup cancelled. Load settings when you are ready to try again."; }
+        catch (OperationCanceledException) { Message = "Download canceled. Select Load BIOS settings when you're ready to try again."; }
         catch (Exception ex) { Message = ex.Message; }
         finally { Busy = false; }
     }

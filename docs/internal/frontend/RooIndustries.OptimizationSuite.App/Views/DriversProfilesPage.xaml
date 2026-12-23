@@ -8,7 +8,7 @@
             <StackPanel Spacing="8">
                 <TextBlock Text="Couldn't read your hardware" Style="{StaticResource SectionHeaderTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                 <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                <Button Content="Retry" Command="{x:Bind ViewModel.RetryCommand}" HorizontalAlignment="Left" AutomationProperties.AutomationId="DriversRetry" />
+                <Button Content="Try again" Command="{x:Bind ViewModel.RetryCommand}" HorizontalAlignment="Left" AutomationProperties.AutomationId="DriversRetry" />
             </StackPanel>
         </Border>
         <ScrollViewer x:Name="DriversScroller" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
@@ -22,7 +22,7 @@
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="1" Content="Refresh" Click="Refresh_Click" IsEnabled="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource InverseBool}}" VerticalAlignment="Top" AutomationProperties.AutomationId="DriversRefresh" />
                         <StackPanel Spacing="7">
-                            <TextBlock Text="Graphics drivers" Style="{StaticResource PageTitleTextBlockStyle}" />
+                            <TextBlock Text="Graphics" Style="{StaticResource PageTitleTextBlockStyle}" />
                             <TextBlock Text="What's in your PC and where to get the newest graphics driver." FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         </StackPanel>
                     </Grid>
@@ -156,10 +156,10 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Button Grid.Column="0" Content="Check tool" Command="{x:Bind ViewModel.CheckNvidiaToolCommand}" AutomationProperties.Name="Check NVIDIA tool" IsEnabled="{x:Bind ViewModel.CanCheckNvidiaAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
+                                        <Button Grid.Column="0" Content="Check NVIDIA tool" Command="{x:Bind ViewModel.CheckNvidiaToolCommand}" AutomationProperties.Name="Check NVIDIA tool" IsEnabled="{x:Bind ViewModel.CanCheckNvidiaAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
                                         <Button Grid.Column="1" Content="Review changes" Command="{x:Bind ViewModel.PreviewNvidiaProfileCommand}" AutomationProperties.Name="Preview NVIDIA profile" IsEnabled="{x:Bind ViewModel.CanCheckNvidiaAction, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
-                                        <Button Grid.Column="2" Content="Apply" Command="{x:Bind ViewModel.ApplyNvidiaProfileCommand}" AutomationProperties.Name="Apply NVIDIA profile" IsEnabled="{x:Bind ViewModel.CanApplyNvidiaProfile, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
-                                        <Button Grid.Column="3" Content="Restore" Command="{x:Bind ViewModel.RestoreNvidiaProfileCommand}" AutomationProperties.Name="Restore NVIDIA profile" IsEnabled="{x:Bind ViewModel.CanRestoreNvidiaProfile, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
+                                        <Button Grid.Column="2" Content="Apply profile" Command="{x:Bind ViewModel.ApplyNvidiaProfileCommand}" AutomationProperties.Name="Apply NVIDIA profile" IsEnabled="{x:Bind ViewModel.CanApplyNvidiaProfile, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
+                                        <Button Grid.Column="3" Content="Undo" Command="{x:Bind ViewModel.RestoreNvidiaProfileCommand}" AutomationProperties.Name="Restore NVIDIA profile" IsEnabled="{x:Bind ViewModel.CanRestoreNvidiaProfile, Mode=OneWay}" HorizontalAlignment="Stretch" Padding="12,7" />
                                     </Grid>
                                     <Grid ColumnSpacing="14" RowSpacing="4">
                                         <Grid.ColumnDefinitions>
@@ -167,9 +167,9 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <CheckBox Grid.Column="0" Content="Export reviewed" IsChecked="{x:Bind ViewModel.NvidiaExportReviewed, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveNvidiaProfile, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                                        <CheckBox Grid.Column="1" Content="Exact profile approved" IsChecked="{x:Bind ViewModel.NvidiaProfileApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveNvidiaProfile, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                                        <CheckBox Grid.Column="2" Content="Benchmark proof ready" IsChecked="{x:Bind ViewModel.NvidiaBenchmarkReady, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveNvidiaProfile, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                                        <CheckBox Grid.Column="0" Content="Backup export reviewed" IsChecked="{x:Bind ViewModel.NvidiaExportReviewed, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveNvidiaProfile, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                                        <CheckBox Grid.Column="1" Content="I reviewed this profile" IsChecked="{x:Bind ViewModel.NvidiaProfileApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveNvidiaProfile, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                                        <CheckBox Grid.Column="2" Content="I have benchmark proof ready" IsChecked="{x:Bind ViewModel.NvidiaBenchmarkReady, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanApproveNvidiaProfile, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                     </Grid>
                                     <TextBlock Text="{x:Bind ViewModel.NvidiaGateSummary, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 </StackPanel>

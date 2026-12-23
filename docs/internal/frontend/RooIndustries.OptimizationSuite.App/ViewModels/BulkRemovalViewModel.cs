@@ -104,7 +104,7 @@ public partial class BulkRemovalViewModel : ObservableObject
     [ObservableProperty] private string _selectionSummary = "Pick the apps to remove.";
     [ObservableProperty] private string _status = "Nothing selected.";
     [ObservableProperty] private bool _includeAllAppxUsers;
-    [ObservableProperty] private string _detail = "Pick apps, then preview what gets removed.";
+    [ObservableProperty] private string _detail = "Pick apps, then select Review changes.";
     [ObservableProperty] private string _applyLabel = "Remove selected apps";
     public bool CanSelect => !Busy && _phase is not ("running" or "canceled" or "needs-reconciliation" or "reboot-required" or "ready");
     public bool NoMatches => !Busy && Apps.Count == 0;
@@ -157,7 +157,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             await RefreshCleanupHistoryAsync();
             _restoreReview = await App.Operations.ReadLastFileCleanupAsync();
             FileRestoreAvailable = _restoreReview is not null && System.IO.File.Exists(_restoreReview.Plan.RollbackPath);
-            if (FileRestoreAvailable && !HasCleanupHistory) { FileStatus = _restoreReview!.Plan.DisplayName + "'s earlier cleanup can be restored."; FileSummary = "Restore earlier cleanup puts its files back. It doesn't reinstall the app."; }
+            if (FileRestoreAvailable && !HasCleanupHistory) { FileStatus = _restoreReview!.Plan.DisplayName + "'s earlier cleanup can be restored."; FileSummary = "Undo earlier cleanup puts its files back. Removed apps must be installed again."; }
         }
         catch (Exception error) { Status = "Couldn't load your last removal."; Detail = Plain("Close and reopen the app to try again.", error); }
     }
@@ -199,7 +199,7 @@ public partial class BulkRemovalViewModel : ObservableObject
     {
         var inventory = await App.Live.GetInstalledAppsAsync(includeAllAppxUsers: IncludeAllAppxUsers, fresh: _appsLoaded);
         _appsLoaded = true; _appsLoadedTicks = Environment.TickCount64;
-        if (inventory?.Apps is null) throw new InvalidOperationException(App.Live.LastError ?? "Installed applications could not be read.");
+        if (inventory?.Apps is null) throw new InvalidOperationException(App.Live.LastError ?? "Couldn't list installed apps. Select Refresh to try again.");
         _all.Clear();
         _all.AddRange(inventory.Apps.Where(app => app.IsListable || app.SourceType == "appx" && !app.Protected).OrderBy(app => app.FriendlyName, StringComparer.OrdinalIgnoreCase));
         InstalledAppCount = _all.Count;
@@ -243,7 +243,7 @@ public partial class BulkRemovalViewModel : ObservableObject
         _selected.Clear(); _selected.AddRange(selected);
         _review = null; _phase = "selection"; ReviewRows.Clear(); DependenciesReviewed = false; RequiresDependencyReview = false; HasProtectedSelection = false;
         SelectionSummary = _selected.Count == 0 ? "Pick the apps to remove." : $"{_selected.Count} selected";
-        Status = _selected.Count == 0 ? "Nothing selected." : "Ready to preview removal.";
+        Status = _selected.Count == 0 ? "Nothing selected." : "Ready to review.";
         Detail = "Each app's own uninstaller runs. You can clean up what it leaves behind after.";
         RefreshCommands();
     }
@@ -260,7 +260,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             Status = HasProtectedSelection ? "One of these is part of Windows and can't be removed." : "Check the list, then remove.";
             Detail = HasProtectedSelection ? "Unpick it to continue." : "Removing an app can't be undone. To get it back, install it again.";
         }
-        catch (Exception error) { Status = "Couldn't get the removal ready."; Detail = Plain("Press Preview removal to try again.", error); _review = null; }
+        catch (Exception error) { Status = "Couldn't get the removal ready."; Detail = Plain("Select Review changes to try again.", error); _review = null; }
         finally { Busy = false; }
     }
 
@@ -306,7 +306,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             Status = "Stopping after this app.";
             Detail = "Its uninstaller gets to finish. No other app starts.";
         }
-        catch (Exception error) { if (_removalRunning) { Status = "Couldn't stop the list."; Detail = Plain("Press Stop to try again.", error); } }
+        catch (Exception error) { if (_removalRunning) { Status = "Couldn't stop the list."; Detail = Plain("Select Stop removal to try again.", error); } }
     }
 
     [RelayCommand]
@@ -469,7 +469,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             FileStatus = "Ready to delete " + targets + (targets == 1 ? " leftover" : " leftovers") + " from " + apps + (apps == 1 ? " app" : " apps") + ". Everything is backed up first.";
             FileReviewReady = true;
         }
-        catch (Exception error) { FileStatus = "Couldn't get the cleanup ready."; FileSummary = Plain("Pick the leftovers again, then press Preview cleanup.", error); }
+        catch (Exception error) { FileStatus = "Couldn't get the cleanup ready."; FileSummary = Plain("Pick the leftovers again, then select Review changes.", error); }
         finally { Busy = false; }
     }
 
@@ -486,7 +486,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             UpdateCleanupProgress(result);
             await RefreshCleanupHistoryAsync(_fileReview.JournalPath);
         }
-        catch (Exception error) { FileStatus = "Couldn't confirm the cleanup."; FileSummary = Plain("Close and reopen Remove apps to see where it got to.", error); }
+        catch (Exception error) { FileStatus = "Couldn't confirm the cleanup."; FileSummary = Plain("Close and reopen Clean up to see where it got to.", error); }
         finally { _cleanupRunning = false; Busy = false; }
     }
 
@@ -511,16 +511,16 @@ public partial class BulkRemovalViewModel : ObservableObject
         FileStatus = state.Status switch
         {
             "applied" => "Cleanup done.", "stopped" => "Cleanup stopped before the other apps.",
-            "restored" => "Restore done.", "restoring" => "Restoring…",
+            "restored" => "Cleanup undone.", "restoring" => "Undoing…",
             "prepared" => "A saved cleanup is ready.",
-            "running" when !_cleanupRunning => "A saved cleanup stopped partway. Resume it, or restore it.",
-            "needsReconciliation" => "This cleanup stopped partway. Restore it, or find leftovers again.", _ => "Deleting leftovers…",
+            "running" when !_cleanupRunning => "A saved cleanup stopped partway. Resume it, or select Undo cleanup.",
+            "needsReconciliation" => "This cleanup stopped partway. Select Undo cleanup, or find leftovers again.", _ => "Deleting leftovers…",
         };
         string Name(CleanupBatchEntry entry) => state.Preview.Parts.Single(part => part.Preview.OperationId == entry.OperationId).Preview.DisplayName;
         foreach (var entry in state.Entries.Where(entry => entry.Error is not null)) Log(Name(entry) + ": " + entry.Error);
         static string Kept(CleanupBatchEntry entry) => string.Concat((entry.Error ?? "").Split(["\r\n", "\n"], StringSplitOptions.None).Select(line =>
             line.StartsWith(FileCleanupEngine.ChangedAfterReview, StringComparison.Ordinal)
-                ? "\n" + line[FileCleanupEngine.ChangedAfterReview.Length..] + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted."
+                ? "\n" + line[FileCleanupEngine.ChangedAfterReview.Length..] + " changed after your review, so it stays. Undo cleanup puts back what was deleted."
                 : new[] { FileCleanupEngine.KeptAtRestore, FileCleanupEngine.RecheckFailed, FileCleanupEngine.StoppedAt }.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal)) ? "\n" + line : ""));
         FileSummary = string.Join("\n", state.Entries.Select(entry => Name(entry) + ": " + CleanupHistoryChoice.StatusLabel(entry.Status) + Kept(entry)));
         if (FileReviewReady)
@@ -548,7 +548,7 @@ public partial class BulkRemovalViewModel : ObservableObject
             UpdateCleanupProgress(await App.Operations.RestoreCleanupBatchAsync(path));
             await RefreshCleanupHistoryAsync(path);
         }
-        catch (Exception error) { FileStatus = "Couldn't restore this cleanup."; FileSummary = Plain("Press Restore this cleanup to try again.", error); }
+        catch (Exception error) { FileStatus = "Couldn't undo this cleanup."; FileSummary = Plain("Select Undo cleanup to try again.", error); }
         finally { Busy = false; }
     }
 
@@ -561,11 +561,11 @@ public partial class BulkRemovalViewModel : ObservableObject
         {
             using var running = RunningChanges.Begin();
             var result = await App.Operations.RestoreRemovedFilesAsync(_restoreReview);
-            FileStatus = result.Status == "success" ? "Earlier cleanup restored." : "Some files from the earlier cleanup couldn't be put back.";
-            FileSummary = "Restore doesn't reinstall the app.";
+            FileStatus = result.Status == "success" ? "Earlier cleanup undone." : "Some files from the earlier cleanup couldn't be put back.";
+            FileSummary = "Undo doesn't reinstall the app. Removed apps must be installed again.";
             FileRestoreAvailable = result.Status != "success";
         }
-        catch (Exception error) { FileStatus = "Couldn't restore the earlier cleanup."; FileSummary = Plain("Press Restore earlier cleanup to try again.", error); }
+        catch (Exception error) { FileStatus = "Couldn't undo the earlier cleanup."; FileSummary = Plain("Select Undo earlier cleanup to try again.", error); }
         finally { Busy = false; }
     }
 
