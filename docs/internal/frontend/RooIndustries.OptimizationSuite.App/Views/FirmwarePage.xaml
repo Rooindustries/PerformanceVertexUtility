@@ -10,7 +10,7 @@
                 <StackPanel Spacing="4">
                     <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Text="{x:Bind Help}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" ToolTipService.ToolTip="{x:Bind Help}" />
-                    <TextBlock Text="{x:Bind VerificationStatus, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesAccentBrush}" />
+                    <TextBlock Text="{x:Bind VerificationStatus, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                     <TextBlock Text="{x:Bind VerificationReason, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{x:Bind Current}" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -37,7 +37,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="{x:Bind ViewModel.StepText, Mode=OneWay}" Foreground="{StaticResource RooIndustriesAccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AutomationId="FirmwareStep" />
+            <TextBlock Text="{x:Bind ViewModel.StepText, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AutomationId="FirmwareStep" />
             <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Width="22" Height="22" AutomationProperties.AutomationId="FirmwareBusy" />
             <Button Grid.Column="2" Content="Start over" Click="StartOver" IsEnabled="{x:Bind ViewModel.CanStartOver, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" AutomationProperties.AutomationId="FirmwareStartOver" />
         </Grid>
@@ -133,7 +133,7 @@
                                 <TextBlock Text="{x:Bind Name}" TextWrapping="Wrap" FontWeight="SemiBold" />
                                 <TextBlock Grid.Column="1" Text="{x:Bind BeforeLabel}" TextWrapping="Wrap" />
                                 <TextBlock Grid.Column="2" Text="→" />
-                                <TextBlock Grid.Column="3" Text="{x:Bind AfterLabel}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesAccentBrush}" />
+                                <TextBlock Grid.Column="3" Text="{x:Bind AfterLabel}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>

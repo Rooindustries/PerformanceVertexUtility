@@ -20,13 +20,20 @@ public partial class DriversProfilesViewModel : PageViewModelBase
     [ObservableProperty] private string? _cpuCoreSummary;
     [ObservableProperty] private string? _primaryGpuName;
     [ObservableProperty] private string? _primaryGpuDriverSummary;
-    [ObservableProperty] private bool _hasRecommendations;
-    [ObservableProperty] private string _driverDownloadHint = AnyMakerHint;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDriverDownloads))]
+    private bool _hasRecommendations;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDriverDownloads))]
+    private string _driverDownloadHint = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDriverTool))]
+    [NotifyPropertyChangedFor(nameof(HasDriverDownloads))]
     [NotifyCanExecuteChangedFor(nameof(GetDriverCommand))]
     private string? _driverToolAction;
-    [ObservableProperty] private string _driverToolStatus = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDriverDownloads))]
+    private string _driverToolStatus = "";
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(GetDriverCommand))]
     private bool _driverToolBusy;
@@ -81,6 +88,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
     public ObservableCollection<NvidiaProfileEntry> NvidiaProfiles { get; } = new();
     public Func<ToolLauncherService>? Tools { get; init; }
     public bool HasDriverTool => DriverToolAction is not null;
+    public bool HasDriverDownloads => HasRecommendations || HasDriverTool || DriverDownloadHint.Length > 0 || DriverToolStatus.Length > 0;
     public bool CanCheckNvidiaAction => HasNvidiaProfiles && !NvidiaBusy;
     public bool CanApproveNvidiaProfile => HasNvidia && HasNvidiaProfiles && !NvidiaBusy;
     public bool CanApplyNvidiaProfile => CanApproveNvidiaProfile && NvidiaExportReviewed && NvidiaProfileApproved && NvidiaBenchmarkReady;
@@ -94,7 +102,6 @@ public partial class DriversProfilesViewModel : PageViewModelBase
                 : "Check all three boxes below before applying.";
 
     public const string ReadFailed = "Select Try again. If it keeps failing, send a report in Report a bug.";
-    private const string AnyMakerHint = "Download it from your graphics card maker's website.";
     public const string NvidiaDriverTool = "NVIDIA App & Driver";
     public const string AmdDriverTool = "AMD Software: Adrenalin Edition";
     private static readonly string[] PlaceholderMachineNames =
@@ -138,8 +145,8 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         PrimaryGpuDriverSummary = primary is null ? null : DriverSummary(primary);
         var driverTool = primary is null ? null : IsNvidia(primary) ? NvidiaDriverTool : IsAmd(primary) ? AmdDriverTool : null;
         DriverDownloadHint = driverTool is not null ? ""
-            : primary is not null && IsMaker(primary, "Intel") ? "Download it from Intel's website."
-            : AnyMakerHint;
+            : primary is not null && IsMaker(primary, "Intel") ? "Download your driver from Intel's website."
+            : "";
         await FindDriverToolAsync(driverTool);
 
         NetworkAdapters.Clear();

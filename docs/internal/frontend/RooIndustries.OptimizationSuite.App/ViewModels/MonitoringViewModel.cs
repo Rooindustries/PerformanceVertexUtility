@@ -15,7 +15,7 @@ namespace RooIndustries.OptimizationSuite.ViewModels;
 
 public partial class MonitoringViewModel : PageViewModelBase
 {
-    [ObservableProperty] private string _stutterActionTitle = "Timer and shader cache";
+    [ObservableProperty] private string _stutterActionTitle = "";
     [ObservableProperty] private string _stutterActionDetail = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRunStutterAction))]
@@ -24,14 +24,11 @@ public partial class MonitoringViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(CanRestoreShaderCache))]
     private bool _stutterBusy;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StutterGateSummary))]
     [NotifyPropertyChangedFor(nameof(CanRunTimerSession))]
     private bool _latencySessionApproved;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StutterGateSummary))]
     [NotifyPropertyChangedFor(nameof(CanPrepareShaderCache))]
     private bool _shaderCacheApproved;
-    [ObservableProperty] private string _shaderRestoreHint = "Undo unlocks after a shader cache backup is saved.";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRestoreShaderCache))]
     private bool _shaderRestoreAvailable;
@@ -45,9 +42,8 @@ public partial class MonitoringViewModel : PageViewModelBase
     public bool CanRunTimerSession => !StutterBusy && LatencySessionApproved;
     public bool CanPrepareShaderCache => !StutterBusy && ShaderCacheApproved;
     public bool CanRestoreShaderCache => !StutterBusy && ShaderRestoreAvailable;
-    public string StutterGateSummary => LatencySessionApproved && ShaderCacheApproved
-            ? "Ready: timer test and cache review are allowed."
-            : "Check the box for the action you want to allow.";
+    public bool StutterPlanReviewed { get; private set; }
+    public void ClearStutterStatus() => StutterActionTitle = StutterActionDetail = "";
 
     protected override async Task LoadCoreAsync()
     {
@@ -96,6 +92,7 @@ public partial class MonitoringViewModel : PageViewModelBase
         }
 
         StutterBusy = true;
+        StutterPlanReviewed = false;
         StutterActionTitle = "Reviewing timer and cache";
         StutterActionDetail = "Checking what can be tested. Nothing is changing yet.";
         try
@@ -107,6 +104,7 @@ public partial class MonitoringViewModel : PageViewModelBase
                 StutterActionDetail = response.Error ?? "Didn't get a result. Try again.";
                 return;
             }
+            StutterPlanReviewed = true;
             StutterActionTitle = "Review ready";
             StutterActionDetail = SummarizeStutterAction(response.Value, "Review finished. Nothing changed.");
         }
@@ -126,9 +124,7 @@ public partial class MonitoringViewModel : PageViewModelBase
 
         StutterBusy = true;
         StutterActionTitle = "Running timer test";
-        StutterActionDetail = LatencySessionApproved
-            ? "Testing a faster Windows timer. It returns to normal when the test ends."
-            : "Check \"Allow temporary timer test\" first.";
+        StutterActionDetail = "Testing a faster Windows timer. It returns to normal when the test ends.";
         try
         {
             var response = await App.Live.CheckTimerResolutionResultAsync(LatencySessionApproved);
@@ -157,9 +153,7 @@ public partial class MonitoringViewModel : PageViewModelBase
 
         StutterBusy = true;
         StutterActionTitle = "Reviewing shader cache";
-        StutterActionDetail = ShaderCacheApproved
-            ? "Checking shader cache folders and backup space."
-            : "Check \"Allow shader cache review\" first.";
+        StutterActionDetail = "Checking shader cache folders and backup space.";
         try
         {
             var response = await App.Live.CheckShaderCacheCleanupResultAsync(ShaderCacheApproved);
@@ -173,7 +167,6 @@ public partial class MonitoringViewModel : PageViewModelBase
                 return;
             }
 
-            ShaderRestoreHint = ShaderRestoreAvailable ? "Undo is ready." : "Nothing to undo.";
             StutterActionTitle = "Shader cache reviewed";
             StutterActionDetail = SummarizeStutterAction(response.Value, "Shader cache checked. Nothing was deleted.");
         }
@@ -196,7 +189,6 @@ public partial class MonitoringViewModel : PageViewModelBase
             StutterActionTitle = "Nothing to undo";
             StutterActionDetail = "Undo unlocks after a shader cache cleanup saves a backup.";
             ShaderRestoreAvailable = false;
-            ShaderRestoreHint = "Nothing to undo.";
             return;
         }
 
@@ -206,21 +198,35 @@ public partial class MonitoringViewModel : PageViewModelBase
         try
         {
             var response = await App.Live.RestoreShaderCacheCleanupResultAsync(_lastShaderRollbackPath!);
-            if (response.Value is null || response.Error is not null)
+            if (response.Error is not null || !ShaderRestored(response.Value))
             {
                 StutterActionTitle = "Couldn't confirm undo";
-                StutterActionDetail = response.Error ?? "Didn't get a result. Try again.";
-                ShaderRestoreHint = "Your backup is still saved so you can try Undo again.";
+                StutterActionDetail = (response.Error ?? (response.Value is null ? "Didn't get a result." : "Windows didn't put the files back.")) + " Your backup is still saved so you can try Undo again.";
                 return;
             }
-            StutterActionTitle = "Shader cache undo checked";
-            StutterActionDetail = SummarizeStutterAction(response.Value, "Checked shader cache undo.");
-            ShaderRestoreHint = "Undo checked.";
+            _lastShaderRollbackPath = null;
+            ShaderRestoreAvailable = false;
+            StutterActionTitle = "Shader cache cleanup undone";
+            StutterActionDetail = "Your shader cache files are back.";
         }
         finally
         {
             StutterBusy = false;
         }
+    }
+
+    private static bool ShaderRestored(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            return ExtractString(root, "actionId") == "performance.stutterOptimization.restore"
+                && ExtractString(root, "status") == "success"
+                && ExtractInt(root, "summary", "restoredCount") > 0;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static string? ShaderRecovery(string? json)
@@ -300,7 +306,7 @@ public partial class MonitoringViewModel : PageViewModelBase
 
                 if (blocking > 0)
                 {
-                    return "Waiting: check \"Allow temporary timer test\" first. Nothing changed.";
+                    return "The timer test wasn't approved. Nothing changed.";
                 }
             }
 
@@ -313,7 +319,7 @@ public partial class MonitoringViewModel : PageViewModelBase
 
                 if (blocking > 0)
                 {
-                    return "Waiting: check \"Allow shader cache review\" first. Nothing changed.";
+                    return "The shader cache check wasn't approved. Nothing changed.";
                 }
             }
 
@@ -327,7 +333,7 @@ public partial class MonitoringViewModel : PageViewModelBase
             if (blocking > 0)
             {
                 return statusText + ": " + blocking.ToString(CultureInfo.InvariantCulture)
-                    + " box" + (blocking == 1 ? "" : "s") + " still unchecked. Nothing changed.";
+                    + " check" + (blocking == 1 ? "" : "s") + " not passed. Nothing changed.";
             }
 
             return statusText + (willChangeSystem ? ": system change requested." : ": nothing changed.");

@@ -44,6 +44,7 @@ public sealed partial class FirmwarePage : Page
             var folder = await picker.PickSingleFolderAsync();
             if (folder is null) return;
             var package = await Task.Run(() => ScewinProvider.Inspect(folder.Path));
+            if (!IsLoaded) return;
             var details = "Version: " + package.Version + "\nPublisher: " + package.Publisher + "\nSignature: " + package.Signature
                 + "\n\nFiles: " + string.Join(", ", package.Files.Select(f => f.Name))
                 + "\n\nUse the original package supplied for this motherboard. Its helper files will be copied into the app. No BIOS setting is changed during setup."

@@ -46,7 +46,7 @@
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="About" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                        <TextBlock Text="{x:Bind ViewModel.ProductName, Mode=OneWay}" FontSize="16" LineHeight="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
+                        <TextBlock Text="{x:Bind ViewModel.ProductName, Mode=OneWay}" FontSize="16" LineHeight="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                         <TextBlock Text="{x:Bind ViewModel.VersionText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <TextBlock Text="Copyright Roo Industries. Source-available under GPLNC-1.0 (GPL-3.0 terms, excludes Anthropic, PBC). It comes with no warranty." Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutLicense" />
                         <TextBlock Text="Source code and license: github.com/Rooindustries/PerformanceVertexUtility" IsTextSelectionEnabled="True" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="AboutSource" />

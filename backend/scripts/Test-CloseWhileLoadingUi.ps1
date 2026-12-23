@@ -235,7 +235,7 @@ try {
     if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
     Start-Sleep -Seconds 2
     $null=Select-Nav 'Hardware/BiosTab'
-    $firmwareLoaded=try{Wait-Until {(Find-Id 'LoadFirmwareSettings').Current.IsEnabled} 'BIOS settings to finish loading' 120;$true}catch{$false}
+    $firmwareLoaded=try{Wait-Until {$busy=Find-Id 'FirmwareBusy';(Find-Id 'LoadFirmwareSettings') -and (-not $busy -or $busy.Current.IsOffscreen) -and -not (Find-Name ('Reading motherboard details'+[char]0x2026))} 'BIOS settings to finish loading' 120;$true}catch{$false}
     $failed=@(Get-LogLine '* Page load failed: *'|Select-Object -Skip $failedBefore|ForEach-Object {[regex]::Match($_,'\[(\w+)\] Page load failed').Groups[1].Value}|Select-Object -Unique)
     Check (-not $stuck.Count -and -not $failed.Count -and $firmwareLeft -and $firmwareLoaded -and -not $app.HasExited) ('Every page left while its first load ran finishes loading when opened again, the BIOS tab included (left while its read ran: '+$firmwareLeft+', loaded when opened again: '+$firmwareLoaded+')'+$(if($stuck.Count){': still loading on '+($stuck -join ', ')})+$(if($failed.Count){': load ended in its error state on '+($failed -join ', ')}))
     @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")|ForEach-Object {$helpers.Add($_)}

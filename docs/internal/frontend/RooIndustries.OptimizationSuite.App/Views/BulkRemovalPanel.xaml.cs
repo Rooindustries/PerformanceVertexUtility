@@ -50,6 +50,7 @@ public sealed partial class BulkRemovalPanel : UserControl
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary && ViewModel.CanApply) await ViewModel.ApplyCommand.ExecuteAsync(null);
     }
+    private int ListSpan(bool reviewPane) => reviewPane ? 1 : 2;
     private void SelectionChanged(object sender, SelectionChangedEventArgs args)
         => ViewModel.SetSelection(ApplicationList.SelectedItems.Cast<InstalledApp>());
 }

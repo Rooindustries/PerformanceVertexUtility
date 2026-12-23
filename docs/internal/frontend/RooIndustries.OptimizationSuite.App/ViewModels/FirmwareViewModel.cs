@@ -25,6 +25,7 @@ public partial class FirmwareViewModel : ObservableObject
     private static FirmwareViewModel? _page;
     public static FirmwareViewModel ForPage() => _page ??= new();
     private bool _initialized;
+    private bool _boardUnreadable;
     private string? _packageDirectory;
     private string? _sessionDirectory;
     private string? _reviewHash;
@@ -50,7 +51,7 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsEditing => Stage == "edit";
     public bool IsReview => Stage == "review";
     public bool IsResult => Stage == "result";
-    public bool CanLoad => !Busy;
+    public bool CanLoad => !Busy && (_packageDirectory is not null || !_boardUnreadable);
     public bool CanCancelSetup => _setupCancellation is not null;
     public string LoadLabel => _packageDirectory is null ? "Download tool and load BIOS" : "Load BIOS settings";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
@@ -71,7 +72,7 @@ public partial class FirmwareViewModel : ObservableObject
     };
     public string ChangesSummary => ChangedCount + (ChangedCount == 1 ? " change" : " changes");
     public string StepText => Stage switch { "setup" => "1  Set up  ·  2  Edit  ·  3  Review  ·  4  Restart", "edit" => "2  Edit settings", "review" => "3  Review changes", _ => "4  Restart and check" };
-    public string HistoryHelp => History.Count == 0 ? "No saved sessions yet. Load BIOS settings to create your first backup." : "";
+    public string HistoryHelp => History.Count == 0 ? "No saved sessions yet" : "";
     public string ApplyLabel => "Apply " + Changes.Count + (Changes.Count == 1 ? " change" : " changes");
     public bool HasExperimentalSettings => ExperimentalSettings.Count > 0;
     public string ExperimentalSummary => "Experimental (" + ExperimentalSettings.Count + (ExperimentalSettings.Count == 1 ? " setting)" : " settings)");
@@ -105,11 +106,24 @@ public partial class FirmwareViewModel : ObservableObject
     public async Task InitializeAsync() => await RunAsync(async () =>
     {
         if (_initialized) return;
-        var identity = await Task.Run(ScewinProvider.CurrentIdentity);
-        Board = identity.Board;
-        var stamp = Regex.Match(identity.Bios, @" (?<date>\d{4}-\d{2}-\d{2})T[^ ]+$");
-        Bios = stamp.Success && DateTime.TryParse(stamp.Groups["date"].Value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var released)
-            ? identity.Bios[..stamp.Index] + " · " + released.ToString("d MMM yyyy", CultureInfo.CurrentCulture) : identity.Bios;
+        var identityRead = false;
+        try
+        {
+            var identity = await Task.Run(ScewinProvider.CurrentIdentity);
+            Board = identity.Board;
+            var stamp = Regex.Match(identity.Bios, @" (?<date>\d{4}-\d{2}-\d{2})T[^ ]+$");
+            Bios = stamp.Success && DateTime.TryParse(stamp.Groups["date"].Value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var released)
+                ? identity.Bios[..stamp.Index] + " · " + released.ToString("d MMM yyyy", CultureInfo.CurrentCulture) : identity.Bios;
+            identityRead = true;
+            _boardUnreadable = false;
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Motherboard details", error.Message);
+            _boardUnreadable = true;
+            Board = "Couldn't read your motherboard details";
+            Message = AppLog.Refusal(error.Message) ?? "";
+        }
         var config = Path.Combine(Root, "workspace.json");
         var workspace = await Task.Run(() =>
         {
@@ -125,7 +139,7 @@ public partial class FirmwareViewModel : ObservableObject
             RefreshActions();
         }
         await LoadHistoryAsync();
-        _initialized = true;
+        _initialized = identityRead;
     });
 
     public async Task SetUpAsync(string directory, FirmwarePackage reviewed) => await RunAsync(async () =>

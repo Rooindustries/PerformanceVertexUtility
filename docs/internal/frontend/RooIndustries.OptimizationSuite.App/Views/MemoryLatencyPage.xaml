@@ -48,8 +48,8 @@
                                                 <TextBlock Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" AutomationProperties.AutomationId="MemoryAppName" />
                                                 <TextBlock Text="{x:Bind Role}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                             </StackPanel>
-                                            <TextBlock Grid.Column="2" Text="{x:Bind Ram}" FontSize="13" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
-                                            <TextBlock Grid.Column="1" Text="{x:Bind StateText}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" />
+                                            <TextBlock Grid.Column="2" Text="{x:Bind Ram}" FontSize="13" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind StateText}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
@@ -67,7 +67,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="140" />
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" Spacing="3">
+                                            <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                                 <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                                 <TextBlock Text="{x:Bind Detail}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                             </StackPanel>

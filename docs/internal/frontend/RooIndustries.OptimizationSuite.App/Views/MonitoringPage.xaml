@@ -43,30 +43,50 @@
             <StackPanel x:Name="MonitoringContent" Spacing="18">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                     <StackPanel Spacing="12">
-                        <Grid ColumnSpacing="12">
+                        <StackPanel>
+                        <Border Style="{StaticResource ListRowBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" MinWidth="180" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Timer test" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Review timer test" Click="ReviewTimer" AutomationProperties.AutomationId="TimerReview" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource ListRowBorderStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" MinWidth="180" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Shader cache" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Review shader cache" Click="ReviewShaderCache" AutomationProperties.AutomationId="ShaderReview" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource ListRowBorderStyle}" Visibility="{x:Bind ViewModel.ShaderRestoreAvailable, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" MinWidth="180" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Shader cache cleanup" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Undo" Command="{x:Bind ViewModel.RestoreShaderCacheCommand}" AutomationProperties.Name="Undo shader cache cleanup" AutomationProperties.AutomationId="ShaderUndo" IsEnabled="{x:Bind ViewModel.CanRestoreShaderCache, Mode=OneWay}" />
+                            </Grid>
+                        </Border>
+                        </StackPanel>
+                        <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.StutterActionTitle, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Spacing="5">
-                                <TextBlock Text="{x:Bind ViewModel.StutterActionTitle, Mode=OneWay}" Style="{StaticResource SectionHeaderTextBlockStyle}" />
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="{x:Bind ViewModel.StutterActionTitle, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" AutomationProperties.AutomationId="StutterStatus" AutomationProperties.LiveSetting="Polite" />
                                 <TextBlock Text="{x:Bind ViewModel.StutterActionDetail, Mode=OneWay}" Visibility="{x:Bind ViewModel.StutterActionDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                             </StackPanel>
                             <ProgressRing Grid.Column="1" Width="20" Height="20" IsActive="{x:Bind ViewModel.StutterBusy, Mode=OneWay}" VerticalAlignment="Center" />
                         </Grid>
-                        <StackPanel Spacing="4">
-                            <CheckBox Content="Allow temporary timer test" IsChecked="{x:Bind ViewModel.LatencySessionApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                            <CheckBox Content="Allow shader cache review" IsChecked="{x:Bind ViewModel.ShaderCacheApproved, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                            <TextBlock Text="{x:Bind ViewModel.StutterGateSummary, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            <TextBlock Text="{x:Bind ViewModel.ShaderRestoreHint, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                        <views:AdaptivePanel MinColumnWidth="180" MaxColumns="4">
-                            <Button HorizontalAlignment="Stretch" Content="Review changes" Command="{x:Bind ViewModel.CheckStutterPlanCommand}" AutomationProperties.Name="Review timer and cache settings" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Padding="12,7" />
-                            <Button HorizontalAlignment="Stretch" Content="Run timer test" Command="{x:Bind ViewModel.RunTimerSessionCommand}" AutomationProperties.Name="Run timer session" IsEnabled="{x:Bind ViewModel.CanRunTimerSession, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Padding="12,7" />
-                            <Button HorizontalAlignment="Stretch" Content="Review shader cache" Command="{x:Bind ViewModel.PrepareShaderCacheCommand}" AutomationProperties.Name="Check shader cache cleanup" IsEnabled="{x:Bind ViewModel.CanPrepareShaderCache, Mode=OneWay}" Padding="12,7" />
-                            <Button HorizontalAlignment="Stretch" Content="Undo" Command="{x:Bind ViewModel.RestoreShaderCacheCommand}" AutomationProperties.Name="Restore shader cache" IsEnabled="{x:Bind ViewModel.CanRestoreShaderCache, Mode=OneWay}" Padding="12,7" />
-                        </views:AdaptivePanel>
-                        <HyperlinkButton Content="Open persistent timer settings in Windows" Click="OpenTimerSettings" HorizontalAlignment="Left" Padding="0" AutomationProperties.AutomationId="PersistentTimerSettings"/>
+                        <HyperlinkButton Content="Keep the timer on" Click="OpenTimerSettings" HorizontalAlignment="Left" Padding="0" AutomationProperties.AutomationId="PersistentTimerSettings"/>
                     </StackPanel>
                 <Expander Header="Performance readings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="PerformanceReadings">
                     <StackPanel Spacing="12">

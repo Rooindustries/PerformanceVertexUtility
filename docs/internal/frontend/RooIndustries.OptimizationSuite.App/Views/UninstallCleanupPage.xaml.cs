@@ -1,3 +1,4 @@
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RooIndustries.OptimizationSuite.Models;
@@ -9,8 +10,6 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
 {
     public System.Threading.Tasks.Task RevalidateAsync() => ViewModel.RevalidateAsync();
     private const double CompactThreshold = 1000;
-    private bool _layoutApplied;
-    private bool _compact;
 
     public UninstallCleanupViewModel ViewModel { get; } = new();
 
@@ -18,6 +17,8 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
     {
         InitializeComponent();
         ShowSection(false);
+        ApplyLayout();
+        ViewModel.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(ViewModel.HasSelection)) ApplyLayout(); };
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
@@ -40,36 +41,21 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
         }
     }
 
-    private void MasterDetail_SizeChanged(object sender, SizeChangedEventArgs e)
+    private void MasterDetail_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyLayout();
+
+    private void ApplyLayout()
     {
-        var compact = e.NewSize.Width > 0 && e.NewSize.Width < CompactThreshold;
-        if (_layoutApplied && compact == _compact)
-        {
-            return;
-        }
-
-        _layoutApplied = true;
-        _compact = compact;
-
-        if (compact)
-        {
-            ListColumn.Width = new GridLength(1, GridUnitType.Star);
-            DetailColumn.Width = new GridLength(0);
-            TopRow.Height = GridLength.Auto;
-            DetailRow.Height = new GridLength(1, GridUnitType.Star);
-            Grid.SetRow(DetailPane, 2);
-            Grid.SetColumn(DetailPane, 0);
-            ListPane.MaxHeight = 220;
-        }
-        else
-        {
-            ListColumn.Width = new GridLength(1.1, GridUnitType.Star);
-            DetailColumn.Width = new GridLength(1.2, GridUnitType.Star);
-            TopRow.Height = new GridLength(1, GridUnitType.Star);
-            DetailRow.Height = new GridLength(0);
-            Grid.SetRow(DetailPane, 1);
-            Grid.SetColumn(DetailPane, 1);
-            ListPane.MaxHeight = double.PositiveInfinity;
-        }
+        var open = ViewModel.HasSelection;
+        var stacked = open && MasterDetail.ActualWidth < CompactThreshold;
+        var beside = open && !stacked;
+        DetailPane.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        DetailColumn.Width = beside ? new GridLength(1.1, GridUnitType.Star) : new GridLength(0);
+        TopRow.Height = stacked ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        DetailRow.Height = stacked ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetColumnSpan(ListPane, beside ? 1 : 2);
+        Grid.SetRow(DetailPane, stacked ? 2 : 1);
+        Grid.SetColumn(DetailPane, stacked ? 0 : 1);
+        Grid.SetColumnSpan(DetailPane, stacked ? 2 : 1);
+        ListPane.MaxHeight = stacked ? Math.Max(220, MasterDetail.ActualHeight / 2) : double.PositiveInfinity;
     }
 }

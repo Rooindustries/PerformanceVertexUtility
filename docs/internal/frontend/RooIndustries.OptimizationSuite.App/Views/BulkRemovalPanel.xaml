@@ -26,7 +26,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="1.2*" />
             </Grid.ColumnDefinitions>
-            <Border Style="{StaticResource PanelBorderStyle}">
+            <Border Grid.ColumnSpan="{x:Bind ListSpan(ViewModel.ShowReviewPane), Mode=OneWay}" Style="{StaticResource PanelBorderStyle}">
                 <Grid>
                     <TextBlock Text="No apps match this search." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.NoMatches, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalEmpty" />
                     <ListView x:Name="ApplicationList" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Multiple" SelectionChanged="SelectionChanged" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApps" ScrollViewer.VerticalScrollBarVisibility="Auto">
@@ -47,10 +47,10 @@
                     </ListView>
                 </Grid>
             </Border>
-            <Border Grid.Column="1" Style="{StaticResource PanelBorderStyle}">
+            <Border Grid.Column="1" Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.ShowReviewPane, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="RemovalReviewScroller">
                     <StackPanel Spacing="12">
-                        <TextBlock Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" Style="{StaticResource SectionHeaderTextBlockStyle}" AutomationProperties.AutomationId="RemovalSelection" />
+                        <TextBlock Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" Visibility="{x:Bind ViewModel.SelectionSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" Style="{StaticResource SectionHeaderTextBlockStyle}" AutomationProperties.AutomationId="RemovalSelection" />
                         <ItemsControl ItemsSource="{x:Bind ViewModel.ReviewRows}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:RemovalRow">
@@ -108,8 +108,8 @@
             <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="RemovalStatus" />
             <TextBlock Text="{x:Bind ViewModel.Detail, Mode=OneWay}" Visibility="{x:Bind ViewModel.Detail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
             <views:AdaptivePanel MinColumnWidth="220" MaxColumns="4" Compact="True">
-                <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" AutomationProperties.AutomationId="RemovalPreview" />
-                <Button Content="{x:Bind ViewModel.ApplyLabel, Mode=OneWay}" Click="Apply_Click" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApply" Style="{StaticResource AccentButtonStyle}" />
+                <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" AutomationProperties.AutomationId="RemovalPreview" Visibility="{x:Bind ViewModel.Reviewed, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" Style="{StaticResource AccentButtonStyle}" />
+                <Button Content="{x:Bind ViewModel.ApplyLabel, Mode=OneWay}" Click="Apply_Click" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApply" Visibility="{x:Bind ViewModel.Reviewed, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Style="{StaticResource AccentButtonStyle}" />
                 <Button Content="Stop removal" Command="{x:Bind ViewModel.CancelCommand}" Visibility="{x:Bind ViewModel.CanCancel, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalCancel" />
                 <Button Content="Check again" Command="{x:Bind ViewModel.ReconcileCommand}" Visibility="{x:Bind ViewModel.CanReconcile, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalReconcile" />
                 <Button Content="Start over" Command="{x:Bind ViewModel.StartOverCommand}" Visibility="{x:Bind ViewModel.CanStartOver, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalStartOver" />

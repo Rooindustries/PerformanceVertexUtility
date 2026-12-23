@@ -11,9 +11,6 @@ namespace RooIndustries.OptimizationSuite.ViewModels;
 
 public partial class StartupServicesViewModel : PageViewModelBase
 {
-    [ObservableProperty] private int _backgroundCount;
-    [ObservableProperty] private int _launcherCount;
-    [ObservableProperty] private int _protectedCount;
     [ObservableProperty] private string _loadSummary = "Checking background apps...";
 
     public ObservableCollection<BackgroundRow> BackgroundRows { get; } = new();
@@ -32,9 +29,6 @@ public partial class StartupServicesViewModel : PageViewModelBase
                         && !LocalDisplayFilter.Default.IsHidden(Naming.FriendlyName(p.Name), p.Name, null))
             .ToList();
 
-        BackgroundCount = background.Count;
-        LauncherCount = background.Count(p => p.Category is "launcher" or "vendorUtility");
-        ProtectedCount = processes.Count(p => p.Protected || p.Protection == "protected");
         LoadSummary = background.Count == 0
             ? "No background apps running."
             : "";
@@ -43,15 +37,14 @@ public partial class StartupServicesViewModel : PageViewModelBase
             string.IsNullOrWhiteSpace(p.DisplayName) ? Naming.FriendlyName(p.Name) : p.DisplayName!,
             Naming.CategoryLabel(p.Category),
             Format.Bytes(p.WorkingSetBytes),
-            p.Protected ? "Excluded" : "Normal",
-            p.Protected ? "low" : "neutral")));
+            p.Protected ? "Never limited" : "")));
 
         IsEmpty = false;
     }
 
 }
 
-public sealed record BackgroundRow(string Name, string Role, string Ram, string StateText, string State)
+public sealed record BackgroundRow(string Name, string Role, string Ram, string StateText)
 {
     public override string ToString() => Name;
 }
