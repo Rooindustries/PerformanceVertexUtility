@@ -5,6 +5,24 @@ using RooIndustries.Optimizer;
 
 static class SectionChecks
 {
+    private static void CheckTitles(WindowsTweaksViewModel model, Action<bool, string> check)
+    {
+        var rows = model.Rows.ToArray();
+        check(rows.All(row => row.Title.Trim().Length > 0 && row.SelectionAccessibleName == row.Title), "Every setting shown with advanced options off has a title, and its switch is named by it");
+        var repeated = rows.GroupBy(row => row.SectionId + " / " + row.Title.ToUpperInvariant()).Where(group => group.Count() > 1).Select(group => group.Key).ToArray();
+        check(repeated.Length == 0, "No title repeats in its section: " + string.Join(", ", repeated));
+        string[] on = ["On", "Enabled", "Allow", "Allowed", "Show", "Shown", "Running", "Automatic"], off = ["Off", "Disabled", "Block", "Blocked", "Hide", "Hidden", "Stopped"];
+        string[] offWords = ["Turn off ", "Block ", "Hide ", "Stop "], onWords = ["Turn on ", "Allow ", "Show ", "Start "];
+        var wrong = rows.SelectMany(row => row.ActionChoices.Select(choice => (Choice: choice, Option: row.Definition.Options.Single(option => option.Id == choice.Id), Title: WindowsTweakPresentation.Title(row.Presentation, row.Name, choice, false))))
+            .Where(item =>
+            {
+                var controls = (item.Option.Controls ?? []).Where(control => control.Address.Kind == "service").ToArray();
+                var turnsOff = off.Contains(item.Choice.Name) || controls.Any(control => control.Address.Property == "startup" ? control.Value.GetInt32() == 4 : control.Address.Property == "running" && !control.Value.GetBoolean());
+                var turnsOn = on.Contains(item.Choice.Name) || controls.Any(control => control.Address.Property == "startup" ? control.Value.GetInt32() != 4 : control.Address.Property == "running" && control.Value.GetBoolean());
+                return turnsOn && offWords.Any(word => item.Title.StartsWith(word, StringComparison.Ordinal)) || turnsOff && onWords.Any(word => item.Title.StartsWith(word, StringComparison.Ordinal));
+            }).Select(item => item.Title + " = " + item.Choice.Name).ToArray();
+        check(wrong.Length == 0, "No title says the opposite of what its choice does: " + string.Join(", ", wrong));
+    }
     public static async Task Run(string root, string repo, Action<bool, string> check)
     {
         var catalog = OperationFiles.Read<TweakCatalog>(Path.Combine(repo, "backend/catalogs/windows-tweaks.json"));
@@ -18,6 +36,7 @@ static class SectionChecks
             "All catalog settings remain present exactly once under All settings, and the search box counts them");
         model.ShowAdvanced = false;
         check(model.Rows.Count < catalog.Settings.Length && model.Rows.Count > 0 && model.SearchHint == "Search " + model.Rows.Count + " settings", "With advanced options off the search box counts only the settings the list shows: " + model.SearchHint);
+        CheckTitles(model, check);
         model.ShowAdvanced = true;
         var page = File.ReadAllText(Path.Combine(repo, "docs/internal/frontend/RooIndustries.OptimizationSuite.App/Views/WindowsTweaksPage.xaml.cs"));
         var constructorStart = page.IndexOf("public WindowsTweaksPage()", StringComparison.Ordinal);

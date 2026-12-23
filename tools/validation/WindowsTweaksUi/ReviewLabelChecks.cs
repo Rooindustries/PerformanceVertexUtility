@@ -44,9 +44,9 @@ static class ReviewLabelChecks
         var bottomUp = model.Rows.Single(row => row.Id == BottomUp).Name;
         check(model.Changes.All(change => change.Name != bottomUp), "SEHOP and Control Flow Guard are never labelled as another mitigation");
         var line = model.Changes.Single(change => change.Name == rows[DynamicTicks].Name);
-        check(line.Before == "No override" && line.After == "Disabled", "Dynamic timer ticks shows No override → Disabled when Disabled is chosen");
+        check(line.Before == "Not set" && line.After == "Disabled", "Dynamic timer ticks shows Not set → Disabled when Disabled is chosen");
         line = model.Changes.Single(change => change.Name == rows[Hypervisor].Name);
-        check(line.Before == "Automatic" && line.After == "Off", "Hypervisor at startup shows Automatic → Off instead of numbers");
+        check(line.Before == "Automatic" && line.After == "Off", "Windows hypervisor shows Automatic → Off instead of numbers");
         line = model.Changes.Single(change => change.Name == rows[Ipv6].Name);
         check(line.Before == "Enabled" && line.After == "Disabled", "IPv6 on resolved adapters shows its setting name and Enabled → Disabled");
         line = model.Changes.Single(change => change.Name == rows[DevicePower].Name);
@@ -74,7 +74,7 @@ static class ReviewLabelChecks
         check(model.Changes.All(change => Readable(change.Name) && Readable(change.Before) && Readable(change.After) && Readable(change.Target)
             && !ActionChecks.SourceDirection(change.Before) && !ActionChecks.SourceDirection(change.After)), "Every undo review line is plain text");
         string Undo(string id) { var found = model.Changes.SingleOrDefault(change => change.Name == rows[id].Name); return found is null ? "missing" : found.Before + " → " + found.After; }
-        check(Undo(DynamicTicks) == "Disabled → No override" && Undo(Hypervisor) == "Off → Automatic" && Undo(Ipv6) == "Disabled → Enabled" && Undo(Sehop) == "Off → Windows default" && Undo(DevicePower) == "Disabled → Enabled"
+        check(Undo(DynamicTicks) == "Disabled → Not set" && Undo(Hypervisor) == "Off → Automatic" && Undo(Ipv6) == "Disabled → Enabled" && Undo(Sehop) == "Off → Windows default" && Undo(DevicePower) == "Disabled → Enabled"
             && Undo(Defender) == "Never send samples → Windows default",
             "Undo lines show the applied choice going back to the original value: " + string.Join(" | ", new[] { DynamicTicks, Hypervisor, Ipv6, Sehop, DevicePower, Defender }.Select(Undo)));
 

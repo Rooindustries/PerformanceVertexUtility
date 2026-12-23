@@ -959,9 +959,9 @@ build 10239 · edition ServerStandard | advanced | not available here | advanced
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\IconsOnly = dword 0
 == windows.0c2df5b4c9887da8 · CPU Mitigations: Feature Settings Override · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Feature Settings Override: 3 | advanced toggle on → Feature Settings Override: 3
-build 10239 | advanced | not available here | advanced toggle on → Feature Settings Override: 3 (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Feature Settings Override: 3 (Picked · save for later)
+base | advanced | Use Windows default · Off (3) | advanced toggle on → Off (3)
+build 10239 | advanced | not available here | advanced toggle on → Off (3) (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (3) (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\FeatureSettingsOverride = removed
 effect Feature Settings Override: 3 (choice-dc6b5cc8eae3dd25) | LocalMachine\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\FeatureSettingsOverride = dword 3
 == windows.0c389a8455d307ab · Microsoft Edge - Debloat: Wallet Donation Enabled · 8 combinations
@@ -1818,7 +1818,7 @@ build 26201 · edition ServerStandard · clock 2026-11-02T00:00:00.0000000Z | ad
 effect Bytes 01 00 00 00 00 00 00 00 (choice-8b25020aabc84b9a) | LocalMachine\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters\{12345678-1234-1234-1234-123456789ABC}\DohInterfaceSettings\Doh6\2a07:e340::3\DohFlags = qword 1
 == windows.1d01b65657d5e690 · Core Isolation / Memory Integrity: Enabled · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\Enabled = removed
@@ -3151,7 +3151,7 @@ effect Allowed (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Policies\Micros
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\ScriptedDiagnosticsProvider\Policy\DisableQueryRemoteServer = removed
 == windows.373d0bc9505f99f5 · Hibernation & Sleep: Show Sleep Option · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\Explorer\ShowSleepOption = removed
@@ -3449,7 +3449,7 @@ effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\SOFTWARE\Microsoft\Window
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338393Enabled = removed
 == windows.3d74ed5a692c3882 · Virtualization-Based Security (VBS): Require Platform Security Features · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard\RequirePlatformSecurityFeatures = removed
@@ -3513,7 +3513,7 @@ build 10239 · edition ServerStandard | advanced | not available here | advanced
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\Software\Policies\Microsoft\Office\16.0\Outlook\Options\General\DoNewOutlookAutoMigration = dword 0
 == windows.3e8ff04043ea07d7 · Location: Let Apps Access Location Force Allow These Apps · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy\LetAppsAccessLocation_ForceAllowTheseApps = removed
@@ -3787,7 +3787,7 @@ effect Off (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Policies\Microsoft\
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Edge\AIGenThemesEnabled = removed
 == windows.4507a73b6ce058e6 · Core Isolation / Memory Integrity: Was Enabled By · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Was Enabled By: 2 · Was Enabled By: 0 | advanced toggle on → Was Enabled By: 2
+base | advanced | Was Enabled By: 2 · Cleared (0) | advanced toggle on → Was Enabled By: 2
 build 10239 | advanced | not available here | advanced toggle on → Was Enabled By: 2 (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Was Enabled By: 2 (Picked · save for later)
 effect Was Enabled By: 2 (choice-959723ea7b62f95c) | LocalMachine\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\WasEnabledBy = dword 2
@@ -4432,7 +4432,7 @@ effect Deny (choice-74c3d735f0aca9c0) | CurrentUser\SOFTWARE\Microsoft\Windows\C
 effect Allow (choice-f1b060aae3451094) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\DeviceAccess\Global\LooselyCoupled\Value = "Allow"
 == windows.4f4a7db22a77ee0d · Storage Sense: 01 · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\Software\Classes\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy\01 = removed
@@ -5534,7 +5534,7 @@ effect On (1) (choice-6b253977ea5987f3) | LocalMachine\SOFTWARE\Microsoft\Window
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint\DisableGenerativeFill = removed
 == windows.6e004d12fb8fbf31 · LLMNR: Enable Multicast · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Remove this preference | basic toggle on → Remove this preference | advanced toggle on → Remove this preference
+base | basic | Remove this preference | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Remove this preference (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Remove this preference (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\EnableMulticast = removed
@@ -7016,7 +7016,7 @@ effect On (1) (choice-6b253977ea5987f3) | LocalMachine\SYSTEM\CurrentControlSet\
 effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SYSTEM\CurrentControlSet\Enum\USB\0000\0000\Device Parameters\AllowIdleIrpInD3 = dword 0
 == windows.83e3708115254202 · Location: Let Apps Access Location User In Control Of These Apps · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy\LetAppsAccessLocation_UserInControlOfTheseApps = removed
@@ -7265,10 +7265,10 @@ effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\Software\Cla
 == windows.88fe51b11c7ae2aa · WiFi Sense for user · 12 combinations
 inputs · builds 10239 10240 10586 10587 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200 borrowed for build 10586, server borrowed for build 10586, client above 26200 borrowed for build 10587, server borrowed for build 10587, client above 26200, server borrowed for build 26201
 base | advanced | not available here | advanced toggle on → Remove this preference (Picked · save for later)
-build 10240 | basic | Remove this preference | basic toggle on → Remove this preference | advanced toggle on → Remove this preference
-build 10240 · edition ServerStandard | basic | Remove this preference | basic toggle on → Remove this preference | advanced toggle on → Remove this preference
-build 10586 | basic | Remove this preference | basic toggle on → Remove this preference | advanced toggle on → Remove this preference
-build 10586 · edition ServerStandard | basic | Remove this preference | basic toggle on → Remove this preference | advanced toggle on → Remove this preference
+build 10240 | basic | Remove this preference | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
+build 10240 · edition ServerStandard | basic | Remove this preference | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
+build 10586 | basic | Remove this preference | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
+build 10586 · edition ServerStandard | basic | Remove this preference | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\features\{user-sid}\FeatureStates = removed
 == windows.89995b6f4fcb8188 · Microsoft Rewards in Edge · 72 combinations
 inputs · builds 10239 10240 15062 15063 26200 26201 · editions Professional ServerStandard · Edge 150 none 76 77 999 1000 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200 borrowed for build 15062, server borrowed for build 15062, client above 26200 borrowed for build 15063, server borrowed for build 15063, client above 26200, server borrowed for build 26201
@@ -8934,7 +8934,7 @@ effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\Control Pane
 effect Allow (choice-95a6ed84299d0109) | CurrentUser\Control Panel\International\User Profile\HttpAcceptLanguageOptOut = dword 0
 == windows.a16e4b9ad8756998 · Multi-Plane Overlay (MPO): Enable Overlay · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\Windows\Dwm\EnableOverlay = removed
@@ -9385,7 +9385,7 @@ effect On (1) (choice-6b253977ea5987f3) | CurrentUser\SOFTWARE\Microsoft\Windows
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-280810Enabled = dword 0
 == windows.a71ca3e5541cb544 · SmartScreen: Debugger · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default | advanced toggle on → Use Windows default
+base | advanced | Use Windows default | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\smartscreen.exe\Debugger = removed
@@ -9648,7 +9648,7 @@ effect Manual (choice-a07ff647a2e4c1e3) | service vmicrdv startup = 3
 effect Disabled (choice-ee9a883679cdfeb1) | service vmicrdv startup = 4
 == windows.ae43ec1ad4d18806 · Virtualization-Based Security (VBS): Enable Virtualization Based Security · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard\EnableVirtualizationBasedSecurity = removed
@@ -9689,7 +9689,7 @@ effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\Control Panel\Keyboard\Ke
 effect On (1) (choice-6b253977ea5987f3) | CurrentUser\Control Panel\Keyboard\KeyboardDelay = "1"
 == windows.b10f431287eb9ff8 · Virtualization-Based Security (VBS): Lsa Cfg Flags · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard\LsaCfgFlags = removed
@@ -11491,7 +11491,7 @@ effect On (1) (choice-6b253977ea5987f3) | LocalMachine\SOFTWARE\Policies\Microso
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\MRT\DontReportInfectionInformation = removed
 == windows.bdc41efe78544606 · Windows Update: AUOptions · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\AUOptions = removed
@@ -13728,7 +13728,7 @@ effect Off (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Policies\Microsoft\
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Edge\AutofillCreditCardEnabled = removed
 == windows.e3deaa46306542cb · Location: Let Apps Access Location Force Deny These Apps · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy\LetAppsAccessLocation_ForceDenyTheseApps = removed
@@ -13980,7 +13980,7 @@ effect Stopped (choice-01c43a1bb3484ba2) | service DiagTrack running = false
 effect Running (choice-88665aca77848447) | service DiagTrack running = true
 == windows.e9532baa5070c199 · Windows Update: No Auto Reboot With Logged On Users · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers = removed
@@ -14461,9 +14461,9 @@ effect On (1) (choice-6b253977ea5987f3) | LocalMachine\SYSTEM\CurrentControlSet\
 effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SYSTEM\CurrentControlSet\Enum\USB\0000\0000\Device Parameters\EnhancedPowerManagementEnabled = dword 0
 == windows.f5bf7a12d3552d6f · CPU Mitigations: Feature Settings Override Mask · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Feature Settings Override Mask: 3 | advanced toggle on → Feature Settings Override Mask: 3
-build 10239 | advanced | not available here | advanced toggle on → Feature Settings Override Mask: 3 (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Feature Settings Override Mask: 3 (Picked · save for later)
+base | advanced | Use Windows default · On (3) | advanced toggle on → On (3)
+build 10239 | advanced | not available here | advanced toggle on → On (3) (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → On (3) (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\FeatureSettingsOverrideMask = removed
 effect Feature Settings Override Mask: 3 (choice-dc6b5cc8eae3dd25) | LocalMachine\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\FeatureSettingsOverrideMask = dword 3
 == windows.f5c43d5a93e63c26 · Extended GPU Timeout: Tdr Delay · 8 combinations
@@ -15038,7 +15038,7 @@ effect Deny (choice-74c3d735f0aca9c0) | CurrentUser\SOFTWARE\Microsoft\Windows\C
 effect Allow (choice-f1b060aae3451094) | CurrentUser\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\graphicsCaptureWithoutBorder\Value = "Allow"
 == windows.fc77ad1ae7fd45fa · Virtualization-Based Security (VBS): Enabled · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | basic | Use Windows default | basic toggle on → Use Windows default | advanced toggle on → Use Windows default
+base | basic | Use Windows default | basic toggle off → no change (Already on. This one can't be turned off from here.) | advanced toggle off → no change (Already on. This one can't be turned off from here.)
 build 10239 | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Use Windows default (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard\Scenarios\CredentialGuard\Enabled = removed

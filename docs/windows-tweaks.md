@@ -342,6 +342,9 @@ Defender sample submission reads as Windows default, Never send samples, Always 
 before sending or Send all samples automatically. Defender and exploit protection rows
 are named for what they do, and each exploit protection row's details say where Windows
 Security shows the same setting, if it does.
+With advanced options off, a row's title says what its switch does, such as Turn off
+Windows SmartScreen, and text beside the switch appears only when something needs
+attention. Advanced options show the setting's plain name with a list of its values.
 Choose a value, then turn on the row's switch to select that action for review;
 turning it back off clears that selection. Before another choice is selected, a row
 reads on when Windows has its starting choice, or any of its choices if the row has

@@ -121,7 +121,7 @@ static class FeatureChecks
             var plan = engine.Preview("order", [new("feature", "set"), new("start", "set")]);
             check(plan.Controls!.Changes.Length == 2 && plan.Controls.Changes[^1].Before.Address.Kind == "windows-features", "Feature changes are written last so no later control failure can follow a pending feature change");
         });
-        Scenario("Hypervisor at startup and Hyper-V features", () =>
+        Scenario("The Windows hypervisor and Hyper-V features", () =>
         {
             const string platform = "windows.f9609ebfa4139feb", platformOn = "choice-2585776417baa62b", launch = "windows.f621c6877f2af1d1", launchOff = "choice-8a82bd73e2e93338";
             var path = Path.Combine(root, "feature-hypervisor.json"); var store = FileTweakStore.Create(path);
@@ -136,14 +136,14 @@ static class FeatureChecks
                 var plan = engine.Preview(profile, choices); var file = Path.Combine(root, plan.OperationId + ".json");
                 OperationFiles.Write(file, plan); return engine.Apply(file, OperationFiles.HashFile(file)).State;
             }
-            check(Refusal(() => engine.Preview("both", [new(platform, platformOn), new(launch, launchOff)])) == "Hyper-V features and Hypervisor at startup can't change in the same apply. Apply one, restart Windows, then apply the other.", "One review cannot change a Hyper-V feature and Hypervisor at startup together, and says to apply them separately");
+            check(Refusal(() => engine.Preview("both", [new(platform, platformOn), new(launch, launchOff)])) == "Hyper-V features and the Windows hypervisor can't change in the same apply. Apply one, restart Windows, then apply the other.", "One review cannot change a Hyper-V feature and Windows hypervisor together, and says to apply them separately");
             Apply("fps", new TweakSelection(launch, launchOff));
-            check(Refusal(() => engine.Preview("mine", [new(platform, platformOn)])) == "Undo the FPS preset (or set Hypervisor at startup back to No override) first, apply, restart Windows, then change Hyper-V features. Windows resets Hypervisor at startup when it finishes Hyper-V changes.", "A Hyper-V feature change is refused while a profile owns Hypervisor at startup, and says to undo the FPS preset first");
+            check(Refusal(() => engine.Preview("mine", [new(platform, platformOn)])) == "Undo the FPS preset (or set the Windows hypervisor back to Not set) first, apply, restart Windows, then change Hyper-V features. Windows resets the Windows hypervisor setting when it finishes Hyper-V changes.", "A Hyper-V feature change is refused while a profile owns Windows hypervisor, and says to undo the FPS preset first");
             Apply("fps");
             Apply("mine", new TweakSelection(platform, platformOn));
             var pending = OperationFiles.Read<TweakFixture>(path);
             pending.Controls[Features.Key] = pending.Controls[Features.Key] with { RestartPending = true }; OperationFiles.Write(path, pending);
-            check(Refusal(() => engine.Preview("fps", [new(launch, launchOff)])) == "Restart Windows first, then change Hypervisor at startup. A Windows feature change is still waiting for restart and can reset it.", "Hypervisor at startup is refused while a feature change waits for restart, and says to restart first");
+            check(Refusal(() => engine.Preview("fps", [new(launch, launchOff)])) == "Restart Windows first, then change the Windows hypervisor. A Windows feature change is still waiting for restart and can reset it.", "Windows hypervisor is refused while a feature change waits for restart, and says to restart first");
             check(Refusal(() => engine.Preview("mine", [])).Contains("Restart Windows"), "Undoing a pending feature change before restart is refused");
             var status = engine.Detect().Settings.Single(setting => setting.Id == platform);
             check(status.ConfiguredChoices.SequenceEqual([platformOn]) && status.Controls!.Any(control => control.RestartPending), "Detection shows a pending enable as on and marks it pending");

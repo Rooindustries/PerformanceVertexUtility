@@ -45,7 +45,7 @@ SECURITY = {
     ('mitigations', 'Dep.Enable'): ('Block code from running in data memory' + EXPLOIT, 'Stops programs from running code out of memory meant only for data, a common attack trick. 64-bit programs always have this on, so it only changes 32-bit programs. In Windows Security: Data Execution Prevention (DEP).'),
     ('mitigations', 'Aslr.HighEntropy'): ('Wider memory randomization for 64-bit programs' + EXPLOIT, 'Gives 64-bit programs a much larger range of random memory spots, which makes memory attacks harder. In Windows Security: High-entropy ASLR.'),
     ('mitigations', 'Sehop.Enable'): ('Check crash handlers before they run' + EXPLOIT, "Makes sure a program's error handling hasn't been tampered with before Windows runs it. Only 32-bit programs use this kind of error handling. In Windows Security: Validate exception chains (SEHOP)."),
-    ('mitigations', 'Cfg.Enable'): ('Check where programs jump in their code' + EXPLOIT, 'Stops attacks from sending a program to code it was never meant to run. In Windows Security: Control flow guard (CFG).'),
+    ('mitigations', 'Cfg.Enable'): ('Control Flow Guard' + EXPLOIT, 'Checks where programs jump in their code and stops attacks from sending a program to code it was never meant to run. In Windows Security: Control flow guard (CFG).'),
     ('mitigations', 'StrictHandle.Enable'): ('Close programs that misuse system handles' + EXPLOIT, "Ends a program right away when it uses a Windows handle that isn't valid, instead of letting it carry on. Windows Security shows this only for each app, under Program settings: Validate handle usage."),
     ('mitigations', 'ExtensionPoint.DisableExtensionPoints'): ('Block old-style add-ins from loading into programs' + EXPLOIT, 'Stops older kinds of add-ins from loading themselves into every program. Windows Security shows this only for each app, under Program settings: Disable extension points.'),
     ('mitigations', 'Aslr.ForceRelocateImages'): ('Move every program to a new memory spot' + EXPLOIT, "Moves programs to a new memory spot even when they weren't built for it. With Randomize memory allocations on, that spot is hard to predict. Some older programs may not start. In Windows Security: Force randomization for images (Mandatory ASLR)."),
@@ -56,6 +56,134 @@ SECURITY = {
     ('mitigations', 'Cfg.SuppressExports'): ('Block direct jumps into shared functions' + EXPLOIT, "Tightens Control flow guard so attacks can't jump straight into a program's shared functions. Windows Security doesn't show this setting."),
     ('mitigations', 'DynamicCode.BlockDynamicCode'): ('Block code created while programs run' + EXPLOIT, 'Stops programs from creating or changing code in memory as they run. Browsers and some games rely on this and may not start. Windows Security shows this only for each app, under Program settings: Arbitrary code guard (ACG).'),
     ('mitigations', 'ImageLoad.BlockRemoteImageLoads'): ('Block programs loading files from network shares' + EXPLOIT, 'Stops programs from loading code files from another PC on the network. Windows Security shows this only for each app, under Program settings: Block remote images.'),
+}
+PLAIN_NAMES = {
+    'windows.a37f2d7904b12d56': ('Memory Integrity', {}),
+    'windows.4507a73b6ce058e6': ('Memory Integrity owner record', {'Was Enabled By: 0': 'Cleared (0)'}),
+    'windows.ebcb7d7c938e041a': ('Virtualization-based security (VBS)', {}),
+    'windows.1a312f189b5815d5': ('VBS opt-out for Hyper-V', {}),
+    'windows.22bf56124768d4a0': ('VBS security hardware requirement', {}),
+    'windows.ebdd8782dfaaa8f9': ('Credential Guard (Device Guard setting)', {}),
+    'windows.d47c42ef436fb54a': ('Secure Launch (Device Guard setting)', {}),
+    'windows.828d4b1f887bfaad': ('Credential Guard', {}),
+    'windows.bd24cb899aeebe80': ('Secure Launch', {}),
+    'windows.f6deda9293f22576': ('Credential Guard (LSA setting)', {}),
+    'windows.dadbb9f2b31a9392': ('Graphics memory isolation (IOMMU)', {}),
+    'windows.f621c6877f2af1d1': ('Windows hypervisor', {}),
+    'windows.0c2df5b4c9887da8': ('Spectre and Meltdown protections', {'Feature Settings Override: 3': 'Off (3)'}),
+    'windows.f5bf7a12d3552d6f': ('Spectre and Meltdown override', {'Feature Settings Override Mask: 3': 'On (3)'}),
+}
+TITLE_NAMES = {
+    'windows.22bf56124768d4a0': 'the VBS security hardware requirement',
+    'windows.f621c6877f2af1d1': 'the Windows hypervisor',
+    'windows.f5bf7a12d3552d6f': 'the Spectre and Meltdown override',
+    'windows.6eec44b714e4d017': 'Control Flow Guard',
+    'windows.1d01b65657d5e690': 'the Memory Integrity policy',
+    'windows.ae43ec1ad4d18806': 'the virtualization-based security (VBS) policy',
+    'windows.fc77ad1ae7fd45fa': 'the Credential Guard policy',
+    'windows.b10f431287eb9ff8': 'the Credential Guard LSA policy',
+    'windows.3d74ed5a692c3882': 'the VBS security hardware policy',
+    'windows.a16e4b9ad8756998': 'Multi-Plane Overlay (MPO)',
+    'windows.6e004d12fb8fbf31': 'finding nearby PCs by name',
+    'windows.88fe51b11c7ae2aa': 'Wi-Fi sharing (Wi-Fi Sense)',
+    'windows.bdc41efe78544606': 'automatic update downloads (this user)',
+    'windows.e9532baa5070c199': 'restarts while signed in (this user)',
+    'windows.373d0bc9505f99f5': 'the Sleep option in the power menu',
+    'windows.3e8ff04043ea07d7': 'the list of apps always allowed to use location',
+    'windows.e3deaa46306542cb': 'the list of apps never allowed to use location',
+    'windows.83e3708115254202': 'the list of apps you choose location access for',
+    'windows.4f4a7db22a77ee0d': 'Storage Sense',
+    'windows.be67257ae643130f': 'app access to your calendar',
+    'windows.1d1c29f00646cf6d': 'app access to your call history',
+    'windows.e0b7a561e07c8967': 'app access to your contacts',
+    'windows.f141a691cb4d08a1': 'app access to your email',
+    'windows.2569c61643c6be82': 'Windows error reporting',
+    'Download processing': 'download processing on the network adapter',
+    'Site information sent to Microsoft': 'sending site information to Microsoft',
+    'Browsing data for personalization': 'personalization from browsing data',
+    'Personalized tips from diagnostic data': 'personalized tips from diagnostic data',
+    'Activity publishing': 'publishing your activity history',
+    'Activity uploads': 'uploading your activity history',
+    'Advertising ID': 'the advertising ID',
+    'App diagnostic access': 'app access to details about other apps',
+    'New Outlook switch': 'the New Outlook switch',
+    'Screen capture without border': 'screen capture without a border',
+    'Search Companion content updates': 'Search Companion content updates',
+    'Automatic restart while signed in': "automatic restarts while you're signed in",
+    'Automatic update policy': 'automatic Windows updates',
+    'Crash screen emoticon': 'the sad face on crash screens',
+    'Crash screen technical details': 'technical details on crash screens',
+    'Notification Center': 'Notification Center',
+    'Toast notifications': 'pop-up notifications',
+    'Messenger improvement program': 'the Windows Messenger improvement program',
+    'Windows improvement program': 'the Windows improvement program',
+}
+TITLES = {
+    'windows.4507a73b6ce058e6': {'Cleared (0)': 'Clear the Memory Integrity owner record', 'Was Enabled By: 2': 'Set the Memory Integrity owner record to 2'},
+    'windows.1a312f189b5815d5': {'On (1)': 'Opt Hyper-V out of VBS'},
+    'windows.f621c6877f2af1d1': {'Automatic': 'Start the Windows hypervisor with Windows'},
+    '0.5 ms timer request': {'Start request': 'Request a 0.5 ms timer', 'Stop request': 'Stop the 0.5 ms timer request'},
+    'Start timer at Windows sign-in': {'Enabled': 'Start timer at Windows sign-in', 'Disabled': 'Stop starting the timer at Windows sign-in'},
+    'Do Not Track requests': {'Send requests': 'Send Do Not Track requests'},
+    'Websites checking saved payment methods': {'Off': 'Stop websites checking for saved payment methods'},
+    'File Explorer sync-provider suggestions': {'Hide': 'Hide sync provider suggestions in File Explorer', 'Show': 'Show sync provider suggestions in File Explorer'},
+    'Recall availability': {'Remove Recall and its snapshots': 'Remove Recall and its snapshots'},
+    'Recall snapshots': {'Off and delete saved snapshots': 'Turn off Recall snapshots and delete saved ones'},
+    'Edge encrypted DNS': {'Allow unencrypted fallback': 'Use encrypted DNS in Edge when available', 'Encrypted lookups only': 'Use only encrypted DNS in Edge'},
+    'Microsoft service address blocklist': {'Block listed addresses': 'Block Microsoft service addresses'},
+    'Telemetry address blocklist': {'Block listed addresses': 'Block telemetry addresses'},
+    'Update address blocklist': {'Block listed addresses': 'Block Windows Update addresses'},
+    'Network usage tracking': {'Automatic': 'Turn on network usage tracking'},
+    'Share update downloads': {'Direct downloads only': 'Download updates directly, not from other PCs', 'Share across the internet': 'Share update downloads across the internet'},
+    'Advertising ID': {'User chooses': 'Let each user choose about the advertising ID'},
+    'Device name in diagnostic data': {'Exclude': "Leave this PC's name out of diagnostic data"},
+    'Let Windows apps access presence sensing': {'Force Deny': 'Block apps from using presence sensing'},
+    'Let Windows apps make use of Text and image generation features of Windows': {'Force Deny': 'Block apps from using Windows text and image generation'},
+    'Office diagnostic data': {'No diagnostic data': 'Send no Office diagnostic data'},
+    'Office personal information sharing': {'Blocked — legacy Office': 'Block personal information sharing in older Office versions'},
+    'Outlook version': {'New': 'Use the new Outlook', 'Classic': 'Use classic Outlook'},
+    'Share language preferences with websites': {'Block': 'Stop sharing language preferences with websites', 'Allow': 'Share language preferences with websites'},
+    'Windows diagnostic data': {'Off — supported editions only': 'Turn off Windows diagnostic data', 'Required diagnostic data': 'Send only required Windows diagnostic data'},
+    'Legacy Defender disable policy': {'Legacy disable request': 'Turn off Microsoft Defender on older Windows versions'},
+    'SmartScreen response': {'Warn': 'Warn before running unrecognized apps (SmartScreen)'},
+    'Drivers from Windows Update': {'Exclude': 'Keep drivers out of Windows Update'},
+    'Feature update deferral': {'Use deferral policy': 'Turn on the feature update delay'},
+    'Feature update delay': {'365 days': 'Delay feature updates by 365 days'},
+    'Update download and installation': {'Notify before downloading': 'Notify me before downloading updates'},
+    'Update notifications': {'Hide all update notifications': 'Hide all update notifications'},
+    'Use custom update notification policy': {'Yes': 'Use a custom update notification policy'},
+    'Use optional-update policy': {'Yes': 'Let a policy control optional updates'},
+    'Adobe network block list': {'Block listed hosts': 'Block Adobe network addresses', 'Remove this block list': 'Remove the Adobe network block'},
+    'App theme': {'Dark': 'Use dark mode for apps', 'Light': 'Use light mode for apps'},
+    'Windows theme': {'Dark': 'Use dark mode for Windows', 'Light': 'Use light mode for Windows'},
+    'Hibernation': {'Full': 'Turn on full hibernation'},
+    'Internet Explorer improvement program': {'Participation required': 'Require the Internet Explorer improvement program'},
+    'Long file paths': {'Allow in compatible apps': 'Allow long file paths in compatible apps', 'Use legacy limit': 'Use the old file path length limit'},
+    'NTFS last-access timestamps': {'Update timestamps': 'Update the last-opened time on files', 'Do not update timestamps': 'Stop updating the last-opened time on files'},
+    'Scrollbars': {'Always show': 'Always show scrollbars', 'Hide when idle': 'Hide scrollbars when idle'},
+    'Taskbar alignment': {'Left': 'Align the taskbar to the left', 'Center': 'Center the taskbar'},
+    'Ultimate Performance power plan': {'Use Ultimate Performance': 'Use the Ultimate Performance power plan', 'Return to previous plan': 'Return to the previous power plan'},
+}
+SERVICE_TITLES = {
+    'BTHMODEM': 'the Bluetooth modem driver', 'BluetoothUserService': 'the Bluetooth user service', 'BthA4dp': 'the Bluetooth audio driver', 'BthHFEnum': 'the Bluetooth hands-free driver',
+    'BthLEEnum': 'the Bluetooth Low Energy driver', 'BthMini': 'the Bluetooth radio driver', 'HidBth': 'the Bluetooth mouse and keyboard driver', 'Microsoft_Bluetooth_AvrcpTransport': 'the Bluetooth media controls driver',
+    'CscService': 'Offline Files', 'DcpSvc': 'the data collection service', 'DiagTrack': 'the Windows telemetry service', 'InventorySvc': 'the app compatibility inventory', 'MapsBroker': 'the downloaded maps service',
+    'MessagingService': 'the text messaging service', 'NPSMSvc': 'the now playing service', 'NetBT': 'NetBIOS over TCP/IP', 'OneSyncSvc': 'mail, calendar and contacts sync', 'PcaSvc': 'the Program Compatibility Assistant',
+    'PimIndexMaintenanceSvc': 'contact search indexing', 'PrintDeviceConfigurationService': 'the printer setup service', 'PrintNotify': 'printer notifications', 'PrintScanBrokerService': 'the print and scan broker',
+    'Spooler': 'the printing service', 'printworkflowusersvc': 'the print workflow service', 'usbprint': 'the USB printer driver', 'SEMgrSvc': 'NFC payments', 'SharedAccess': 'Internet Connection Sharing',
+    'StorSvc': 'the storage service', 'SysMain': 'app preloading (SysMain)', 'UnistoreSvc': 'contacts and calendar storage', 'UserDataSvc': 'app access to contacts and calendar data', 'WFDSConMgrSvc': 'the Wi-Fi Direct service',
+    'WMPNetworkSvc': 'Windows Media Player sharing', 'WSAIFabricSvc': 'the Windows AI service', 'WSearch': 'Windows Search indexing', 'diagnosticshub.standardcollector.service': 'the diagnostics collector',
+    'dmwappushservice': 'device management push messages', 'fhsvc': 'File History', 'icssvc': 'the mobile hotspot service', 'lfsvc': 'the location service', 'stisvc': 'the scanner and camera service',
+    'wcncsvc': 'Wi-Fi Protected Setup', 'wisvc': 'the Windows Insider service', 'HvHost': 'the Hyper-V host service', 'Vid': 'the Hyper-V virtualization driver', 'hvcrash': 'the Hyper-V crash driver',
+    'hvservice': 'the Hyper-V hypervisor driver', 'hyperkbd': 'the Hyper-V virtual keyboard', 'hypervideo': 'the Hyper-V virtual display', 'vmicguestinterface': 'Hyper-V guest file copy', 'vmicheartbeat': 'the Hyper-V guest heartbeat',
+    'vmickvpexchange': 'Hyper-V guest data exchange', 'vmicrdv': 'the Hyper-V remote desktop service', 'vmicshutdown': 'Hyper-V guest shutdown', 'vmictimesync': 'Hyper-V guest time sync',
+    'vmicvmsession': 'Hyper-V PowerShell sessions', 'vmicvss': 'Hyper-V guest backup',
+}
+TASK_TITLES = {
+    'AitAgent': 'the app usage data task', 'BthSQM': 'the Bluetooth usage data task', 'Consolidator': 'the customer experience data task', 'Device': 'the device information task', 'GatherNetworkInfo': 'the network information task',
+    'KernelCeipTask': 'the Windows kernel usage data task', 'Microsoft Compatibility Appraiser': 'the Windows upgrade compatibility check', 'Microsoft-Windows-DiskDiagnosticDataCollector': 'the disk diagnostic data task',
+    'ProgramDataUpdater': 'the app compatibility data task', 'Proxy': 'the disk check usage data task', 'Scheduled Start': 'the Windows Update scheduled start', 'ScheduledDefrag': 'scheduled drive optimization',
+    'Sqm-Tasks': 'the security chip usage data task', 'UsbCeip': 'the USB usage data task',
 }
 SECTIONS = {'Privacy': 'privacy', 'Apps and browsers': 'apps', 'Services': 'services', 'Devices': 'devices', 'Network': 'network', 'Desktop and File Explorer': 'windows', 'Windows & Explorer': 'windows', 'Windows Update': 'updates', 'Scheduled tasks': 'services', 'Security': 'security', 'Gaming and display': 'gaming', 'System': 'windows'}
 NETWORK_SUMMARIES = {
@@ -169,16 +297,37 @@ def compile_presentation():
             entry['defaults'] = defaults
         if kind == 'dns-over-https' and address['target'] in BUILT_IN_DOH:
             entry['defaults'] = {prop: dict(change['value'], autoUpgrade=False)}
+        if setting['id'] in PLAIN_NAMES:
+            entry['name'], labels = PLAIN_NAMES[setting['id']]
+            if labels:
+                entry['choices'] = {option['id']: labels[option['name']] for option in setting['options'] if option['name'] in labels}
         if entry['section'] == 'network' and not entry.get('description'):
             raise ValueError('Missing network description: ' + setting['id'])
         if entry['section'] == 'network':
             summary_key = (kind, value_name if kind == 'value' else address.get('target') if kind == 'service' else prop)
             entry['summary'] = NETWORK_SUMMARIES[summary_key]
+        titles(setting, entry, address)
         result[setting['id']] = entry
     if len(result) != len(catalog['settings']):
         raise ValueError('Setting identity is not unique')
     distinguish(catalog, result)
     return result
+
+
+def titles(setting, entry, address):
+    name = entry.get('name') or setting['name']
+    kind, target = address.get('kind'), address.get('target', '')
+    noun = TITLE_NAMES.get(setting['id']) or TITLE_NAMES.get(name)
+    if kind == 'service' and address['property'] in ('startup', 'running'):
+        noun = SERVICE_TITLES.get(target, noun)
+    if kind == 'scheduled-task':
+        noun = TASK_TITLES.get(target.rsplit('\\', 1)[-1], noun)
+    if noun:
+        entry['titleName'] = noun
+    phrases = TITLES.get(setting['id']) or TITLES.get(name)
+    if phrases:
+        labels = {option['id']: entry.get('choices', {}).get(option['id'], option['name']) for option in setting['options']}
+        entry['titles'] = {identifier: phrases[label] for identifier, label in labels.items() if label in phrases}
 
 
 def detail(setting, where):
@@ -218,7 +367,12 @@ def distinguish(catalog, result):
             for identifier in members:
                 hive = address(settings[identifier]).get('hive')
                 if hive in scopes:
-                    result[identifier]['name'] = (result[identifier].get('name') or settings[identifier]['name']) + ' (' + scopes[hive] + ')'
+                    entry, scope = result[identifier], ' (' + scopes[hive] + ')'
+                    entry['name'] = (entry.get('name') or settings[identifier]['name']) + scope
+                    if 'titleName' in entry:
+                        entry['titleName'] += scope
+                    if 'titles' in entry:
+                        entry['titles'] = {option: title + scope for option, title in entry['titles'].items()}
     for members in groups():
         for identifier in members:
             result[identifier]['name'] = (result[identifier].get('name') or settings[identifier]['name']) + ' · ' + detail(settings[identifier], address(settings[identifier]))

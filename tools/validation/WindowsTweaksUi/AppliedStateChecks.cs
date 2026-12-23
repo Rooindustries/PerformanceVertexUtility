@@ -82,9 +82,9 @@ static class AppliedStateChecks
         check(level.ToggleOn && level.AppliedChoice?.Id == "slow" && level.Action.Id == "slow" && level.Selected.Id.Length == 0 && !level.HasPendingChange && level.StateLabel == "On",
             "A setting whose value is another of its choices shows on with that choice beside the switch");
         level.ShowDetails = false;
-        check(level.SimpleState == "Set to Slow", "Simple mode names the applied choice: " + level.SimpleState);
+        check(level.SimpleState.Length == 0 && level.Title.EndsWith(" to Slow", StringComparison.Ordinal) && level.SelectionAccessibleName == level.Title, "Simple mode names the applied choice in the title only: " + level.Title + " / " + level.SimpleState);
         var plain = Row(levels); plain.Observe(Status(levels, ["reset"])); plain.ShowDetails = false;
-        check(!plain.ToggleOn && plain.SimpleState == "Sets it to " + plain.Action.Name, "Simple mode says what a switch that is off would set: " + plain.SimpleState);
+        check(!plain.ToggleOn && plain.SimpleState.Length == 0 && plain.Title.EndsWith(" to " + plain.Action.Name, StringComparison.Ordinal), "The title of a switch that is off says what it sets: " + plain.Title + " / " + plain.SimpleState);
         level.ShowDetails = true;
         level.ToggleOn = false;
         check(level.Selected.Id == "reset" && level.HasPendingChange && !level.ToggleOn && level.StateLabel == "Will turn off" && level.Action.Id == "slow",

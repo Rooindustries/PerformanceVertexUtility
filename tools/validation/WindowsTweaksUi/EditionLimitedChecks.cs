@@ -39,19 +39,19 @@ static class EditionLimitedChecks
             {
                 var row = model.Rows.Single(item => item.Id == definition.Id);
                 var on = definition.Options.Single(option => option.Changes is [{ Dword: 1 }]).Id;
-                check(row.UnavailableHere == limitedHere && !row.CanRetry && row.Current == (limitedHere ? "Not available here" : "No override") && row.CanApplyChoice(on) == !limitedHere &&
+                check(row.UnavailableHere == limitedHere && !row.CanRetry && row.Current == (limitedHere ? "Not available here" : "Not set") && row.CanApplyChoice(on) == !limitedHere &&
                     row.Detail == (limitedHere ? "Not available on this version of Windows. You can still save it for later." : ""),
                     row.Name + " reads Not available here only where Windows ignores it: " + edition);
             }
             var tipsRow = model.Rows.Single(item => item.Id == tips.Id);
             check(tipsRow.Scope == (limitedHere ? "This user" : "Entire PC"), tipsRow.Name + " names the scope of the choice this Windows edition can use: " + edition);
-            check(!tipsRow.UnavailableHere && !tipsRow.CanRetry && tipsRow.Current == "No override" && tipsRow.Detail == "" && tipsRow.Action.Id == (limitedHere ? personal?.Id : tipsPolicy) &&
+            check(!tipsRow.UnavailableHere && !tipsRow.CanRetry && tipsRow.Current == "Not set" && tipsRow.Detail == "" && tipsRow.Action.Id == (limitedHere ? personal?.Id : tipsPolicy) &&
                 tipsRow.CanApplyChoice(tipsPolicy) == !limitedHere && (personal is not null && tipsRow.CanApplyChoice(personal.Id)) == limitedHere,
                 tipsRow.Name + " starts on the way to turn tips off that Windows honors here: " + edition);
             check(tipsRow.PickerChoices.Select(choice => choice.Id).SequenceEqual(limitedHere ? [homeReset!, personal!.Id] : [remove, tipsPolicy]) && tipsRow.PickerChoices.Count(choice => choice.Name == "Use Windows default") == 1,
                 tipsRow.Name + " lists one Use Windows default and only the choices this Windows edition can use: " + edition + ": " + string.Join(", ", tipsRow.PickerChoices.Select(choice => choice.Name)));
             var diagnosticRow = model.Rows.Single(item => item.Id == diagnostic.Id);
-            check(!diagnosticRow.UnavailableHere && diagnosticRow.Current == "No override" && diagnosticRow.CanApplyChoice(required!.Id) && diagnosticRow.CanApplyChoice(off.Id) == !limitedHere &&
+            check(!diagnosticRow.UnavailableHere && diagnosticRow.Current == "Not set" && diagnosticRow.CanApplyChoice(required!.Id) && diagnosticRow.CanApplyChoice(off.Id) == !limitedHere &&
                 diagnosticRow.ActionChoices.Any(choice => choice.Id == required.Id && choice.Name == "Required diagnostic data"),
                 "Windows diagnostic data offers Off only where Windows honors it and Required diagnostic data everywhere: " + edition);
             check(diagnosticRow.PickerChoices.SequenceEqual(diagnosticRow.ActionChoices), "Windows diagnostic data keeps every choice in its list, since Required diagnostic data is offered on every edition: " + edition);
@@ -126,7 +126,7 @@ static class EditionLimitedChecks
         }
         bool Reset(Fixture fixture) => personalAddresses.All(target => fixture.Windows.Read(target).Value is var data && (target.ValueName == "SoftLandingEnabled" ? data is { Type: 4 } && data.Bytes.SequenceEqual(BitConverter.GetBytes(1u)) : data is null));
         void ResetLines(WindowsTweaksViewModel model, string step) => check(model.Changes.Count == owners.Length && owners.Select((owner, slot) => model.Changes.Count(line => line.Name == (WindowsTweakPresentation.For(owner).Name ?? owner.Name) && line.Before == "Off (0)" &&
-            line.After == (personalAddresses[slot].ValueName == "SoftLandingEnabled" ? "On (1)" : "No override") && line.Target == "This user") == 1).All(found => found),
+            line.After == (personalAddresses[slot].ValueName == "SoftLandingEnabled" ? "On (1)" : "Not set") && line.Target == "This user") == 1).All(found => found),
             tips.Name + " " + step + " review puts each Settings switch back as a new profile has it: " + string.Join(" | ", model.Changes.Select(line => line.Name + ": " + line.Before + " → " + line.After + " · " + line.Target)));
         bool Switches(Fixture fixture, uint? value) => personalAddresses.All(target => fixture.Windows.Read(target).Value is var data && (value is null ? data is null : data is { Type: 4 } && data.Bytes.SequenceEqual(BitConverter.GetBytes(value.Value))));
         void Lines(WindowsTweaksViewModel model, string from, string to, string step) => check(model.Changes.Count == owners.Length && owners.All(owner => model.Changes.Count(line =>
@@ -139,10 +139,10 @@ static class EditionLimitedChecks
             if (seeded) SeedSwitches(folder, 1);
             bool Present(uint? value) => Switches(fixture, value);
             var original = seeded ? 1u : (uint?)null;
-            var before = seeded ? "On (1)" : "No override";
+            var before = seeded ? "On (1)" : "Not set";
             var model = await Load(fixture); model.ShowAdvanced = true;
             var row = model.Rows.Single(item => item.Id == tips.Id);
-            check(!row.UnavailableHere && row.Current == (seeded ? "Windows default" : "No override") && row.Action.Id == personal.Id && !row.ToggleOn, row.Name + " shows the per-user choice ready to switch on: " + edition);
+            check(!row.UnavailableHere && row.Current == (seeded ? "Windows default" : "Not set") && row.Action.Id == personal.Id && !row.ToggleOn, row.Name + " shows the per-user choice ready to switch on: " + edition);
             row.ToggleOn = true;
             check(row.Selected.Id == personal.Id && row.CanApplySelected, row.Name + " queues the per-user choice when switched on: " + edition);
             await model.ReviewCommand.ExecuteAsync(null); Lines(model, before, "Off (0)", "apply on " + edition);
@@ -170,8 +170,8 @@ static class EditionLimitedChecks
             SeedSwitches(folder, 1);
             var enterprise = await Load(seededEnterprise);
             enterprise.ShowAdvanced = true;
-            check(enterprise.Rows.Single(item => item.Id == tips.Id) is { UnavailableHere: false, Current: "No override" } enterpriseRow && enterpriseRow.Action.Id == tipsPolicy,
-                "Enterprise ignores this user's Settings switches, which only Home and Pro use, and reads No override with the policy choice ready");
+            check(enterprise.Rows.Single(item => item.Id == tips.Id) is { UnavailableHere: false, Current: "Not set" } enterpriseRow && enterpriseRow.Action.Id == tipsPolicy,
+                "Enterprise ignores this user's Settings switches, which only Home and Pro use, and reads Not set with the policy choice ready");
         }
         {
             var folder = Path.Combine(root, "edition-tips-Enterprise-damaged");
@@ -182,7 +182,7 @@ static class EditionLimitedChecks
             state.Keys[(@"\REGISTRY\USER\" + state.Context.Owner.UserSid + @"\" + target.KeyPath).ToUpperInvariant()].Values[target.ValueName!.ToUpperInvariant()] = new(target.ValueName!, 4, [1, 0, 0]);
             OperationFiles.Write(Path.Combine(folder, "windows.json"), state);
             var enterprise = await Load(damaged); enterprise.ShowAdvanced = true;
-            check(enterprise.Rows.Single(item => item.Id == tips.Id) is { CouldNotCheck: false, CanRetry: false, UnavailableHere: false, Current: "No override" } row && row.Action.Id == tipsPolicy,
+            check(enterprise.Rows.Single(item => item.Id == tips.Id) is { CouldNotCheck: false, CanRetry: false, UnavailableHere: false, Current: "Not set" } row && row.Action.Id == tipsPolicy,
                 "A damaged per-user tips switch, which Enterprise doesn't use, doesn't make the policy row Couldn't check on Enterprise");
         }
         foreach (var edition in new[] { "Core", "Professional" })
@@ -220,7 +220,7 @@ static class EditionLimitedChecks
             {
                 var row = model.Rows.Single(item => item.Id == definition.Id);
                 var policy = definition.Options.Single(option => option.Changes is [{ Dword: not null }]).Id;
-                check(row.UnavailableHere == !honored && !row.CanRetry && row.Current == (honored ? "No override" : "Not available here") && row.CanApplyChoice(policy) == honored,
+                check(row.UnavailableHere == !honored && !row.CanRetry && row.Current == (honored ? "Not set" : "Not available here") && row.CanApplyChoice(policy) == honored,
                     row.Name + " reads Not available here, without Retry, only where Windows Update client policies don't work: " + edition + " build " + build + ": " + row.Current);
             }
         }
@@ -232,7 +232,7 @@ static class EditionLimitedChecks
         check(pro.Windows.Read(address).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(1u)) && proModel.Rows.Single(item => item.Id == diagnostic.Id).Current == "Required diagnostic data",
             "Pro applies Required diagnostic data and reads it back");
         await proModel.ReviewRestoreCommand.ExecuteAsync(null); proModel.Approved = true; await proModel.ApplyCommand.ExecuteAsync(null);
-        check(pro.Windows.Read(address).Value is null && pro.Windows.ReadState()!.Profiles.Length == 0 && proModel.Rows.Single(item => item.Id == diagnostic.Id).Current == "No override",
+        check(pro.Windows.Read(address).Value is null && pro.Windows.ReadState()!.Profiles.Length == 0 && proModel.Rows.Single(item => item.Id == diagnostic.Id).Current == "Not set",
             "Undo removes Required diagnostic data again on Pro");
 
         var settingsAddress = settingsDiagnostic.Options.Single(option => option.Changes.Single().Dword == 3).Changes.Single().Address;
@@ -255,9 +255,9 @@ static class EditionLimitedChecks
             }
             await appliedModel.ReviewCommand.ExecuteAsync(null); appliedModel.Approved = true; await appliedModel.ApplyCommand.ExecuteAsync(null);
             check(applied.Windows.Read(address).Value is null && applied.Windows.Read(settingsAddress).Value is null, "Applying the switched-off rows removes both values: " + edition);
-            check(new[] { diagnostic, settingsDiagnostic }.All(definition => appliedModel.Rows.Single(item => item.Id == definition.Id) is { IsApplied: false, Current: "No override" } row
+            check(new[] { diagnostic, settingsDiagnostic }.All(definition => appliedModel.Rows.Single(item => item.Id == definition.Id) is { IsApplied: false, Current: "Not set" } row
                 && row.Selected.Id == definition.Options.Single(option => option.Changes.Single().Dword is null).Id),
-                "Both rows then read No override with the saved Use Windows default choice loaded: " + edition);
+                "Both rows then read Not set with the saved Use Windows default choice loaded: " + edition);
             await appliedModel.ReviewRestoreCommand.ExecuteAsync(null); appliedModel.Approved = true; await appliedModel.ApplyCommand.ExecuteAsync(null);
             check(applied.Windows.Read(address).Value is { Type: 4 } restored && restored.Bytes.SequenceEqual(BitConverter.GetBytes(1u))
                 && applied.Windows.Read(settingsAddress).Value is { Type: 4 } restoredSettings && restoredSettings.Bytes.SequenceEqual(BitConverter.GetBytes(3u))

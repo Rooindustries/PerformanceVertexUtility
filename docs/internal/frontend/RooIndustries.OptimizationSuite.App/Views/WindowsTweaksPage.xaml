@@ -14,6 +14,7 @@
                 <TextBlock Text="{x:Bind Refresh}" TextWrapping="Wrap" Visibility="{x:Bind Refresh, Converter={StaticResource StringToVisibility}}"/>
                 <TextBlock Text="{x:Bind ActionNote, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ActionNote, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
                 <TextBlock Text="{x:Bind Sources}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
+                <TextBlock Text="{x:Bind Location}" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Location, Converter={StaticResource StringToVisibility}}"/>
                 <ItemsControl ItemsSource="{x:Bind Alternatives}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:TweakAlternative">
                     <HyperlinkButton Command="{x:Bind OpenCommand}" Padding="0"><TextBlock Text="{x:Bind Name}" FontSize="12" TextWrapping="Wrap"/></HyperlinkButton>
                 </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -23,38 +24,43 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="{ThemeResource ComboBoxItemThemePadding}"/>
         </Style>
+        <Style x:Key="SettingRowBorderStyle" TargetType="Border" BasedOn="{StaticResource ListRowBorderStyle}">
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Padding" Value="0,8,0,12"/>
+        </Style>
         <DataTemplate x:Key="SimpleRowTemplate" x:DataType="vm:WindowsTweakRow">
-            <Border Style="{StaticResource ListRowBorderStyle}"><Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel Spacing="4" VerticalAlignment="Center">
-                    <TextBlock TextWrapping="Wrap" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind RestartNote}"><Run Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{x:Bind RestartNote}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/></TextBlock>
-                    <TextBlock Text="{x:Bind Problem, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Problem, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
-                    <TextBlock Text="{x:Bind ChoiceStatus, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ChoiceStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
-                    <Button Content="Try again" Command="{x:Bind RetryCommand}" Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="{x:Bind RetryAutomationId}"/>
+            <Border Style="{StaticResource SettingRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SimpleRowSizeChanged">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="28"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.HelpText="{x:Bind RestartNote}"/>
+                    <TextBlock Text="{x:Bind Problem, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Problem, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                    <TextBlock Text="{x:Bind ChoiceStatus, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ChoiceStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                    <Button Margin="0,4,0,0" Content="Try again" Command="{x:Bind RetryCommand}" Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="{x:Bind RetryAutomationId}"/>
                 </StackPanel>
-                <Button Grid.Column="1" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
+                <TextBlock x:Name="RowState" Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind StateText, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                <Button Grid.Column="2" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
                     <Image Source="ms-appx:///Assets/Icons/Idle/setting-details.svg" Width="16" Height="16"/>
                     <Button.Flyout><Flyout><ScrollViewer MaxHeight="360"><ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SettingDetailsTemplate}"/></ScrollViewer></Flyout></Button.Flyout>
                 </Button>
-                <TextBlock Grid.Column="2" Text="{x:Bind SimpleState, Mode=OneWay}" MaxWidth="200" FontSize="12" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}"/>
-                <ToggleSwitch Grid.Column="3" IsOn="{x:Bind ToggleOn, Mode=TwoWay}" Width="44" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="{x:Bind SelectionAutomationId}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Select this change for review" Visibility="{x:Bind HasToggle, Converter={StaticResource BoolToVisibility}}">
+                <ToggleSwitch Grid.Column="3" IsOn="{x:Bind ToggleOn, Mode=TwoWay}" Width="40" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="{x:Bind SelectionAutomationId}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Select this change for review" Visibility="{x:Bind HasToggle, Converter={StaticResource BoolToVisibility}}">
                     <ToolTipService.ToolTip><StackPanel Spacing="6" MaxWidth="420"><TextBlock Text="{x:Bind Help}" TextWrapping="Wrap"/><TextBlock Text="{x:Bind Sources}" TextWrapping="Wrap"/></StackPanel></ToolTipService.ToolTip>
                 </ToggleSwitch>
             </Grid></Border>
         </DataTemplate>
         <DataTemplate x:Key="AdvancedRowTemplate" x:DataType="vm:WindowsTweakRow">
-            <Border Style="{StaticResource ListRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SettingRowSizeChanged">
+            <Border Style="{StaticResource SettingRowBorderStyle}"><Grid ColumnSpacing="12" SizeChanged="SettingRowSizeChanged">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="1.3*"/><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Grid x:Name="RowName" ColumnSpacing="8">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel Spacing="4" VerticalAlignment="Center">
-                    <TextBlock TextWrapping="Wrap" AutomationProperties.Name="{x:Bind Name, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind RestartNote}"><Run Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold"/><Run Text="  "/><Run Text="{x:Bind RestartNote}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/></TextBlock>
-                    <TextBlock Text="{x:Bind Problem, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Problem, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
-                    <TextBlock Text="{x:Bind ChoiceStatus, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ChoiceStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
-                    <Button Content="Try again" Command="{x:Bind RetryCommand}" Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="{x:Bind RetryAutomationId}"/>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="28"/></Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.HelpText="{x:Bind RestartNote}"/>
+                    <TextBlock Text="{x:Bind Problem, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind Problem, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                    <TextBlock Text="{x:Bind ChoiceStatus, Mode=OneWay}" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ChoiceStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                    <Button Margin="0,4,0,0" Content="Try again" Command="{x:Bind RetryCommand}" Visibility="{x:Bind CanRetry, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="{x:Bind RetryAutomationId}"/>
                 </StackPanel>
-                <Button Grid.Column="1" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
+                <TextBlock x:Name="RowState" Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind StateText, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
+                <Button Grid.Column="2" VerticalAlignment="Center" MinHeight="28" MinWidth="28" Padding="5" ToolTipService.ToolTip="Setting details" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="{x:Bind DetailsAutomationId}" AutomationProperties.Name="{x:Bind DetailsAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Setting details">
                     <Image Source="ms-appx:///Assets/Icons/Idle/setting-details.svg" Width="16" Height="16"/>
                     <Button.Flyout><Flyout><ScrollViewer MaxHeight="360"><ContentPresenter Content="{x:Bind}" ContentTemplate="{StaticResource SettingDetailsTemplate}"/></ScrollViewer></Flyout></Button.Flyout>
                 </Button>
@@ -74,7 +80,7 @@
                     <TextBlock Text="{x:Bind Action.Name, Mode=OneWay}" TextWrapping="Wrap" VerticalAlignment="Center" Visibility="{x:Bind ShowValueText, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                         <ToolTipService.ToolTip><StackPanel Spacing="6" MaxWidth="420"><TextBlock Text="{x:Bind Help}" TextWrapping="Wrap"/><TextBlock Text="{x:Bind ActionNote, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ActionNote, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/><TextBlock Text="{x:Bind Sources}" TextWrapping="Wrap"/></StackPanel></ToolTipService.ToolTip>
                     </TextBlock>
-                    <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ToggleOn, Mode=TwoWay}" Width="44" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="{x:Bind SelectionAutomationId}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Select this change for review" Visibility="{x:Bind HasToggle, Converter={StaticResource BoolToVisibility}}">
+                    <ToggleSwitch Grid.Column="1" IsOn="{x:Bind ToggleOn, Mode=TwoWay}" Width="40" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center" AutomationProperties.AutomationId="{x:Bind SelectionAutomationId}" AutomationProperties.Name="{x:Bind SelectionAccessibleName, Mode=OneWay}" AutomationProperties.HelpText="Select this change for review" Visibility="{x:Bind HasToggle, Converter={StaticResource BoolToVisibility}}">
                     <ToolTipService.ToolTip><StackPanel Spacing="6" MaxWidth="420"><TextBlock Text="{x:Bind Help}" TextWrapping="Wrap"/><TextBlock Text="{x:Bind Sources}" TextWrapping="Wrap"/></StackPanel></ToolTipService.ToolTip>
                 </ToggleSwitch>
                     </Grid>
@@ -89,11 +95,11 @@
             </Grid>
         </DataTemplate>
         <DataTemplate x:Key="ChangeTemplate" x:DataType="vm:WindowsChangeRow">
-            <Border Style="{StaticResource ListRowBorderStyle}"><Grid ColumnSpacing="16">
+            <Border Style="{StaticResource SettingRowBorderStyle}"><Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
-                <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                <TextBlock Grid.Column="1" TextWrapping="Wrap"><Run Text="{x:Bind Before}"/><Run Text=" → "/><Run Text="{x:Bind After}"/></TextBlock>
-                <TextBlock Grid.Column="2" Text="{x:Bind Target}" FontSize="12" TextWrapping="Wrap" TextAlignment="Right" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
+                <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"><Run Text="{x:Bind Before}"/><Run Text=" → "/><Run Text="{x:Bind After}"/></TextBlock>
+                <TextBlock Grid.Column="2" Text="{x:Bind Target}" FontSize="12" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
             </Grid></Border>
         </DataTemplate>
     </Page.Resources>
@@ -106,7 +112,7 @@
             </VisualState.Setters></VisualState>
         </VisualStateGroup><VisualStateGroup>
             <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="720"/></VisualState.StateTriggers></VisualState>
-            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters><Setter Target="PageLayout.Padding" Value="24,52,24,0"/><Setter Target="ReviewView.Padding" Value="24,52,24,0"/></VisualState.Setters></VisualState>
+            <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters><Setter Target="PageLayout.Padding" Value="24,52,24,0"/><Setter Target="ReviewView.Padding" Value="24,52,24,0"/><Setter Target="ActionBar.Padding" Value="24,12"/></VisualState.Setters></VisualState>
         </VisualStateGroup></VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid x:Name="PageLayout" Padding="22,18,22,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
@@ -163,7 +169,7 @@
             <Grid x:Name="SectionLayout" Grid.Row="4" Margin="0,14,0,0" ColumnSpacing="24">
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="SectionColumn" Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Grid x:Name="SectionPane" MinWidth="176" MaxWidth="260" RowSpacing="8" Padding="0,0,0,12"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <ListView ItemsSource="{x:Bind ViewModel.Sections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" SelectionMode="Single" IsItemClickEnabled="False" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemTemplate="{StaticResource SectionTemplate}" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakSections"/>
+                    <ListView Margin="{x:Bind SectionMargin(ViewModel.ShowAdvanced), Mode=OneWay}" ItemsSource="{x:Bind ViewModel.Sections}" SelectedItem="{x:Bind ViewModel.SelectedSection, Mode=TwoWay}" SelectionMode="Single" IsItemClickEnabled="False" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ItemTemplate="{StaticResource SectionTemplate}" AutomationProperties.Name="Settings category" AutomationProperties.AutomationId="WindowsTweakSections"/>
                     <CheckBox Grid.Row="1" Content="Show advanced" IsChecked="{x:Bind ViewModel.ShowAdvanced, Mode=TwoWay}"/>
                 </Grid>
                 <Grid Grid.Column="1">
@@ -196,7 +202,7 @@
             </StackPanel>
         </ScrollViewer>
         <ProgressRing IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Visibility="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Width="32" Height="32"/>
-        <Border Grid.Row="1" Style="{StaticResource StickyBarBorderStyle}">
+        <Border x:Name="ActionBar" Grid.Row="1" Padding="22,12" Style="{StaticResource StickyBarBorderStyle}">
             <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel Spacing="4" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WindowsTweaksStatus"/>

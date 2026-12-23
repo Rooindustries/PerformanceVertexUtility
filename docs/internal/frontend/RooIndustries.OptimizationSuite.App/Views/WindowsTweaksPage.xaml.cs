@@ -53,6 +53,19 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             else if (!ViewModel.Busy) ReviewButton.Focus(FocusState.Programmatic);
         });
     }
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
+    private Thickness SectionMargin(bool advanced) => new(-4, advanced ? 0 : 10, 0, 0);
+    private void SimpleRowSizeChanged(object sender, SizeChangedEventArgs args) => PlaceState((Grid)sender, 150);
+    private void PlaceState(Grid row, double width)
+    {
+        var below = XamlRoot.Size.Width < 900 || _uiSettings.TextScaleFactor >= 1.5;
+        var text = (StackPanel)row.Children[0];
+        var state = row.Children.Concat(text.Children).OfType<TextBlock>().Single(child => child.Name == "RowState");
+        if (below && state.Parent == row) { row.Children.Remove(state); text.Children.Insert(1, state); }
+        else if (!below && state.Parent == text) { text.Children.Remove(state); row.Children.Insert(1, state); }
+        state.Margin = new Thickness(0, below ? 4 : 0, 0, 0);
+        row.ColumnDefinitions[1].Width = new GridLength(below ? 0 : width);
+    }
     private void SettingRowSizeChanged(object sender, SizeChangedEventArgs args)
     {
         var row = (Grid)sender;
@@ -60,6 +73,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         var title = row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowName");
         var current = (StackPanel)row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowCurrent");
         var actions = (StackPanel)row.Children.OfType<FrameworkElement>().Single(child => child.Name == "RowActions");
+        PlaceState((Grid)title, 100);
         Grid.SetColumnSpan(title, compact ? 3 : 1);
         Grid.SetRow(current, compact ? 1 : 0); Grid.SetColumn(current, compact ? 0 : 1);
         Grid.SetRow(actions, compact ? 1 : 0); Grid.SetColumn(actions, compact ? 1 : 2); Grid.SetColumnSpan(actions, compact ? 2 : 1);
