@@ -56,6 +56,10 @@ static class ProcessUndoChecks
             check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && App.Operations.ProcessPointer is null
                     && page.Status == ProcessControlEngine.LeftAsSet && page.Detail == "CPU priority: left as another program set it",
                 "Undo after another program changed the CPU priority keeps its value, says which setting it left and unlocks the page" + " | got: " + page.Status + " | " + page.Detail);
+            var priority = page.Controls.Single(row => row.Name == "cpuPriority");
+            priority.Selected = priority.Options.Single(option => option.Value?.GetString() == "AboveNormal");
+            check(page.Status == "Settings for Undo fixture" && !page.Detail.Contains("left as another program set it", StringComparison.Ordinal),
+                "Changing CPU priority after that Undo clears its result at once | got: " + page.Status + " | " + page.Detail);
             await Review("AboveNormal");
             check(page.CanApply, "A new Apply once review can be applied after that Undo");
             var failures = new List<string>();

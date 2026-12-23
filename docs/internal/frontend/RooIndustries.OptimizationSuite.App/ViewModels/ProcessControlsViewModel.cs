@@ -969,7 +969,11 @@ public partial class ProcessControlsViewModel : ObservableObject
         finally { Busy = false; }
     }
 
-    private void Invalidate() { _review = null; ReviewSummary = ""; _resultShown = false; NotifyState(); }
+    private void Invalidate()
+    {
+        if (_resultShown && _snapshot is not null && SelectedProcess is not null) { Status = "Settings for " + SelectedProcess.Name; Detail = ReadDetail(_snapshot); }
+        _review = null; ReviewSummary = ""; _resultShown = false; NotifyState();
+    }
     private void NotifyState()
     {
         foreach (var property in new[] { nameof(CanEdit), nameof(CanEditCpuSelection), nameof(CanEditAffinity), nameof(CanEditCpuChoices), nameof(HasProcess), nameof(ShowLogicalCpus), nameof(ShowTopology), nameof(CanPreview), nameof(CanApply), nameof(CanRestore), nameof(HasReview), nameof(RuleBlocker), nameof(HasRuleBlocker), nameof(CanSaveRule), nameof(CanManageRule), nameof(CanPauseGovernor), nameof(CanStartGovernor), nameof(CanRetryRestore), nameof(CanRemoveDamagedRule) }) OnPropertyChanged(property);
