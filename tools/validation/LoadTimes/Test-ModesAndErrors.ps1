@@ -256,18 +256,18 @@ try {
     Stop-SecondaryApps
 
     Nav 'Games'
-    $tab = WaitFor { ById 'BackgroundTab' } 30 'Background apps tab'
+    $tab = WaitFor { ById 'BackgroundTab' } 30 'Background limits tab'
     Invoke-Element $tab; Start-Sleep 2
-    $scroller = try { WaitFor { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::IsScrollPatternAvailableProperty, $true)) | Where-Object { -not $_.Current.IsOffscreen -and $_.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticallyScrollable -and $_.Current.BoundingRectangle.Height -gt 300 } | Select-Object -Last 1) } 30 'scrollable Background apps list' } catch { $null }
-    if (-not $scroller) { $script:Skipped++; Log 'NOT RUN the Background apps scroll check: the list is not long enough to scroll on this PC' }
+    $scroller = try { WaitFor { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::IsScrollPatternAvailableProperty, $true)) | Where-Object { -not $_.Current.IsOffscreen -and $_.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticallyScrollable -and $_.Current.BoundingRectangle.Height -gt 300 } | Select-Object -Last 1) } 30 'scrollable Background limits list' } catch { $null }
+    if (-not $scroller) { $script:Skipped++; Log 'NOT RUN the Background limits scroll check: the list is not long enough to scroll on this PC' }
     else {
     $scroll = $scroller.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
     $scroll.SetScrollPercent(-1, 60); Start-Sleep 1
     $set = $scroll.Current.VerticalScrollPercent
     Nav 'Home'; Start-Sleep 2; Nav 'Games'; Start-Sleep 4
-    $scroller = WaitFor { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::IsScrollPatternAvailableProperty, $true)) | Where-Object { -not $_.Current.IsOffscreen -and $_.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticallyScrollable -and $_.Current.BoundingRectangle.Height -gt 300 } | Select-Object -Last 1) } 30 'scrollable Background apps list'
+    $scroller = WaitFor { @($script:Win.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::IsScrollPatternAvailableProperty, $true)) | Where-Object { -not $_.Current.IsOffscreen -and $_.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticallyScrollable -and $_.Current.BoundingRectangle.Height -gt 300 } | Select-Object -Last 1) } 30 'scrollable Background limits list'
     $kept = $scroller.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticalScrollPercent
-    Check ($set -gt 30 -and [Math]::Abs($kept - $set) -lt 15) 'the Background apps list keeps its scroll position after a revisit refreshes it' ("set=" + [Math]::Round($set, 1) + "% after revisit=" + [Math]::Round($kept, 1) + "%")
+    Check ($set -gt 30 -and [Math]::Abs($kept - $set) -lt 15) 'the Background limits list keeps its scroll position after a revisit refreshes it' ("set=" + [Math]::Round($set, 1) + "% after revisit=" + [Math]::Round($kept, 1) + "%")
     Shot 'games-scroll-after-revisit'
     }
 } catch { $script:Failures++; Log ('FATAL ' + ($_ | Out-String)); try { Shot 'fatal' } catch {} }

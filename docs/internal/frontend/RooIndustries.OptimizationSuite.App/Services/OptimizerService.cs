@@ -261,7 +261,7 @@ public sealed partial class OptimizerService
         RooIndustries.Optimizer.OperationFiles.WriteBytes(path, new UTF8Encoding(false).GetBytes(value));
     private void Forget(string kind) => OperationFiles.Retire(Path.Combine(_storage, kind + "-active.txt"));
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(RooIndustries.Optimizer.OperationFiles.ReadAllBytes(path)));
-    private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The backend returned no operation details.");
+    private static T RequireData<T>(OptimizerResult<T> result) => result.Data ?? throw new InvalidDataException("The app didn't get a response. Try again.");
 
     private async Task<OptimizerResult<T>> RequestAsync<T>(string feature, string action, object request, string directory, bool confirm = false, bool waitForRemoval = false)
     {
@@ -332,7 +332,7 @@ public sealed partial class OptimizerService
             AppLog.Write("backend", script + " returned no response.");
             throw new InvalidOperationException(AppLog.Explain("backend", stderr, AppLog.Failed));
         }
-        var result = JsonSerializer.Deserialize<OptimizerResult<T>>(text, Json) ?? throw new InvalidDataException("The backend response could not be read.");
+        var result = JsonSerializer.Deserialize<OptimizerResult<T>>(text, Json) ?? throw new InvalidDataException("Couldn't read the app's response. Try again.");
         if (result.Status == "failed")
         {
             var message = string.Join(Environment.NewLine, result.Errors.Select(issue => issue.Message).Where(value => !string.IsNullOrWhiteSpace(value)));

@@ -45,7 +45,7 @@
       "summary": "Browsers, launchers and chat apps keep using RAM and CPU while you play.",
       "steps": [
         "Close what you don't need before you start a game.",
-        "For apps you keep open, go to Games > Background apps, pick Lower background apps and review the change. Windows then holds on to your game's memory first when RAM runs low.",
+        "For apps you keep open, go to Games > Background limits, pick Lower background apps and review the change. Windows then holds on to your game's memory first when RAM runs low.",
         "On Intel CPUs with E-cores, or Ryzen CPUs with two core groups (CCDs) like the 9950X3D, the other choice there moves background apps onto the E-cores or the second CCD instead, without lowering them. Your game can still use every core; only the background apps are limited.",
         "In your browser, turn on Memory Saver (Chrome) or Sleeping tabs (Edge) so idle tabs give memory back."
       ],

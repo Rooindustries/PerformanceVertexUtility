@@ -115,7 +115,12 @@ try{
   (WaitFor {Enabled 'GameSessionExecutable'} 60 'the game file box').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Game);Start-Sleep -Milliseconds 500
   Invoke (WaitFor {Enabled 'GameSessionRefresh'} 30 'Refresh')
   $evidence.launcher=Choose (WaitFor {Enabled 'GameSessionLauncher'} 60 'the launcher list') ($launcherName+'*') 'the launcher'
+  Invoke (WaitFor {Enabled 'GameSessionNext'} 60 'Next')
   $evidence.preset=Choose (WaitFor {Enabled 'GameSessionPreset'} 60 'the preset list') ($Preset+'*') 'the preset'
+  if($DiskPriority -or $Cores){
+   $fine=(WaitFor {ById 'GameSessionFineTune'} 60 'Fine-tune').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+   if($fine.Current.ExpandCollapseState -ne 'Expanded'){$fine.Expand()};Start-Sleep -Milliseconds 600
+  }
   if($DiskPriority){
    # Each launch priority is a list named after its setting; changing one turns the preset into Custom.
    $disk=WaitFor {$e=$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Disk priority'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ComboBox)));if($e -and $e.Current.IsEnabled){$e}} 60 'the disk priority list'
@@ -127,13 +132,13 @@ try{
    $evidence.cores=$choice.Current.Name;Invoke $choice
    Start-Sleep -Seconds 1;$evidence.coresText=Text 'GameSessionCoresText'
   }
-  $keep=WaitFor {Enabled 'GameSessionKeep'} 30 'Save for next time'
+  $keep=WaitFor {Enabled 'GameSessionKeep'} 30 'Turn on automatically'
   if($keep.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [Windows.Automation.ToggleState]::On){$keep.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()}
   Invoke (WaitFor {Enabled 'GameSessionPreview'} 60 'Review changes')
   $evidence.review=WaitFor {Text 'GameSessionReview'} 180 'the review'
   Invoke (WaitFor {Enabled 'GameSessionStart'} 60 'Start')
   WaitFor {(Text 'GameSessionStatus') -like 'Ready*'} 120 'the session to be ready'|Out-Null
-  $evidence.row=WaitFor {Text 'GameSessionProfileStatus'} 60 'the saved settings row'
+  WaitFor {Profiles} 60 'the saved settings'|Out-Null
   Shot 'saved'
   $profile=@(Profiles)
   Expect 'saved' ($profile.Count -eq 1) 'one set of saved launch settings'
@@ -179,7 +184,9 @@ try{
   $before=@(AppProcesses|ForEach-Object {$_.Id})
   Open-AppWindow|Out-Null
   Expect 'turn-off' ($before.Count -eq 0 -or $before -contains $window.Current.ProcessId) 'opening the app shows the running copy''s window'
-  WaitFor {ById 'GameSessionProfileStatus'} 60 'the saved settings row'|Out-Null
+  WaitFor {(Enabled 'GameSessionStop') -or (ById 'GameSessionProfileStatus')} 60 'the running session or the saved settings row'|Out-Null
+  if(Enabled 'GameSessionStop'){Invoke (Enabled 'GameSessionStop')}
+  $evidence.row=WaitFor {Text 'GameSessionProfileStatus'} 90 'the saved settings row'
   Shot 'before-turn-off'
   Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
   WaitFor {-not(ById 'GameSessionProfileStatus') -and (Text 'GameSessionStatus') -like 'Saved settings turned off*'} 90 'the settings to turn off'|Out-Null

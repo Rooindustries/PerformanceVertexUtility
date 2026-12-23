@@ -7,6 +7,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
 . (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
+. (Join-Path $root 'tools\validation\ConstrainedRun.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -197,10 +198,18 @@ function Test-SavedSettingsOff([switch]$WithSession){
         $saved=New-SavedSettings
         if($WithSession){
             $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
-            New-ActiveSession $saved $worker|Out-Null
+            Open-App 'profiles'
+            foreach($step in 'GameSessionNew','GameSessionBack'){
+                Wait-Until {
+                    $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $step))
+                    if(-not $button -or -not $button.Current.IsEnabled){return $false}
+                    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $true
+                } {'The page did not offer '+$step+'. Texts: '+((Get-Texts) -join ' | ')}
+                if($step -ceq 'GameSessionNew'){New-ActiveSession $saved $worker|Out-Null;$before=Get-Contents $operations}
+            }
         }
-        $before=Get-Contents $operations
-        Open-App 'profiles'
+        if(-not $WithSession){$before=Get-Contents $operations;Open-App 'profiles'}
         $script:clicked=$false
         $script:status=''
         $script:detail=''
@@ -398,7 +407,7 @@ function Select-Setting([string]$Setting='windows.d0b3259eb0b79e83',[string]$Fin
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
-$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
+$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','DOTNET_ROOT')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -424,11 +433,40 @@ try {
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE='ConstrainedLanguage'
     $languageFile=Join-Path $work 'language-mode.txt'
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
     $operations=Join-Path $data 'operations'
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+    Test-Arm 'Under a Windows script policy only a script the policy blocks is refused' {
+        $mode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+        $trusted=Join-Path $work 'policy\System32'
+        New-Item -ItemType Directory -Force -Path $trusted|Out-Null
+        foreach($file in 'native\Optimizer.Core\Invoke-RooIndustriesScript.ps1','scripts\FullLanguage.Common.ps1'){Copy-Item -LiteralPath (Join-Path $root ('backend\'+$file)) -Destination $trusted}
+        $wrapper=Join-Path $trusted 'Invoke-RooIndustriesScript.ps1'
+        $scripts=[ordered]@{allowed=(Join-Path $trusted 'action.ps1');blocked=(Join-Path $work 'policy\blocked.ps1');unreadable=(Join-Path $work 'policy\held.ps1')}
+        foreach($path in $scripts.Values){[IO.File]::WriteAllText($path,"'the action ran'")}
+        $held=[IO.File]::Open($scripts.unreadable,'Open','Read','None')
+        $seen=[ordered]@{}
+        try{
+            Remove-Item Env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
+            $ErrorActionPreference='Continue'
+            foreach($name in $scripts.Keys){
+                $env:ROO_INDUSTRIES_VALUE_COUNT='1';$env:ROO_INDUSTRIES_VALUE_0=$scripts[$name]
+                $reply=(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $wrapper 2>&1|ForEach-Object {[string]$_}) -join ' '
+                $seen[$name]=if($reply.Contains('FULL_LANGUAGE_REQUIRED')){'refused'}elseif($LASTEXITCODE -eq 0 -and $reply -ceq 'the action ran'){'ran'}else{'failed'}
+            }
+        }finally{
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$null,'Machine')
+            $held.Dispose()
+            Remove-Item Env:ROO_INDUSTRIES_VALUE_COUNT,Env:ROO_INDUSTRIES_VALUE_0 -ErrorAction SilentlyContinue
+            $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=$mode
+        }
+        $result=($seen.Keys|ForEach-Object {$_+' '+$seen[$_]}) -join ', '
+        if($result -cne 'allowed ran, blocked refused, unreadable failed'){throw $result}
+    }
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
         $script:message=''
@@ -453,10 +491,10 @@ try {
         Open-App 'restore'
         $script:rows=@()
         Wait-Until {
-            $script:rows=@((Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
-                $texts=@(Get-Names $_ $CT::Text)
-                if($texts.Count -and $texts[0] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$texts[0];value=$texts[1]}}
-            })
+            $titles=@((Get-Window).FindAll($TS::Descendants,(Has $A::AutomationIdProperty 'UndoRowTitle'))|ForEach-Object {$_.Current.Name})
+            $states=@((Get-Window).FindAll($TS::Descendants,(Has $A::AutomationIdProperty 'UndoRowState'))|ForEach-Object {$_.Current.Name})
+            if($titles.Count -ne $states.Count){return $false}
+            $script:rows=@(for($i=0;$i -lt $titles.Count;$i++){if($titles[$i] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$titles[$i];value=$states[$i]}}})
             $script:rows.Count -eq 2
         } {'Rows: '+(($script:rows|ForEach-Object {$_.label+' = '+$_.value}) -join ' | ')}
         foreach($row in $script:rows){if($row.value -cne $sentence){throw ('The row does not say why: '+$row.label+' = '+$row.value)}}
@@ -607,14 +645,14 @@ try {
             $files={@(Get-Tree $freshData|Where-Object {-not $_.StartsWith($logs,[StringComparison]::OrdinalIgnoreCase)})}
             Set-LanguageMode 'FullLanguage'
             Open-App 'profiles'
-            Wait-Until {Invoke-ById 'BackgroundTab'} {'The Background apps tab did not open.'}
+            Wait-Until {Invoke-ById 'BackgroundTab'} {'The Background limits tab did not open.'}
             $script:apply=$null
             Wait-Until {
                 $script:apply=$null
-                $panel=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Review process changes'),(Has $A::ControlTypeProperty $CT::Button)))
+                $panel=(Get-Window).FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Review changes'),(Has $A::ControlTypeProperty $CT::Button)))
                 while($panel -and -not $script:apply){
                     $panel=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($panel)
-                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply'),(Has $A::ControlTypeProperty $CT::Button)))})
+                    $found=@(if($panel){$panel.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new((Has $A::NameProperty 'Apply changes'),(Has $A::ControlTypeProperty $CT::Button)))})
                     if($found.Count -eq 1){$script:apply=$found[0]}
                 }
                 $script:apply -and $script:apply.Current.IsEnabled
@@ -628,7 +666,7 @@ try {
             $waited=Wait-Result {
                 if((Test-Path -LiteralPath $lock) -or (-not $hadSettings -and (Test-Path -LiteralPath $settings))){$script:made=$true}
                 $script:texts=@(Get-Texts)
-                $script:texts -ccontains 'Process priorities not confirmed' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
+                $script:texts -ccontains 'Couldn''t confirm changes' -and @($script:texts|Where-Object {$_ -clike ($sentence+'*')}).Count
             } {'Texts: '+($script:texts -join ' | ')}
             Close-App
             $after=& $files
@@ -657,10 +695,10 @@ try {
             Wait-Until {Invoke-ById 'ProcessesTab'} {'The Processes tab did not open.'}
             Wait-Until {Invoke-ById 'ProcessRefresh'} {'The process list did not load.'}
             Select-ComboChoice (Get-Window) 'ProcessPicker' ('*'+$name+'*')|Out-Null
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Controls for*'} {'Status: '+$script:status}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -clike 'Settings for*'} {'Status: '+$script:status}
             Select-ComboChoice (Get-Window) 'cpuPriority' 'Below normal'|Out-Null
             Wait-Until {Invoke-ById 'ProcessPreview'} {'Status: '+(Get-Name 'ProcessStatus')}
-            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review the requested controls.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
+            Wait-Until {$script:status=Get-Name 'ProcessStatus';$script:status -ceq 'Review these changes.'} {'Status: '+$script:status+' || detail: '+(Get-Name 'ProcessDetail')}
             (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSavedRules')).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
             Wait-Until {$box=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessRuleName'));if($box){$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Constrained rule')};[bool]$box} {'The rule name box is missing.'}
             $ready={$save=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'ProcessSaveRule'));$save -and $save.Current.IsEnabled}
@@ -1007,22 +1045,24 @@ try {
     Test-Arm 'A preset that keeps only the settings available here reports its scripted reads, and its Apply is refused under Constrained Language before the fixture changes' {
         $fixture=Join-Path $work 'preset-fixture.json'
         $preview=Join-Path $work 'preset-preview.json'
+        $body=Join-Path $work 'preset-apply.txt'
         try{
             Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings'}
             if((ConvertFrom-Json $script:reply).data.scripted -ne $true){throw ('The preset review did not report its scripted reads: '+$script:reply)}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings';outputPath=$preview}
             $before=Get-Sha $fixture
-            $quoted=@((Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1'),$preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
-            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';& $($quoted[0]) -Action Apply -PreviewPath $($quoted[1]) -ReviewHash $($quoted[2]) -FixturePath $($quoted[3]) -ConfirmApply"
+            $quoted=@($preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
+            $run=Get-ConstrainedRun (Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1') "-Action Apply -PreviewPath $($quoted[0]) -ReviewHash $($quoted[1]) -FixturePath $($quoted[2]) -ConfirmApply" $body
+            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';"+$run
             $ErrorActionPreference='Continue'
-            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command $command 2>&1)|ForEach-Object {[string]$_}) -join ' | '
+            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) 2>&1)|ForEach-Object {[string]$_}) -join ' | '
             $code=$LASTEXITCODE
             $ErrorActionPreference='Stop'
-            if($code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
+            if((Get-ConstrainedMode $body) -cne 'ConstrainedLanguage' -or $code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
             if((Get-Sha $fixture) -cne $before){throw 'The preset Apply changed the fixture under Constrained Language'}
         } finally {
-            Remove-Item -LiteralPath $fixture,$preview -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $fixture,$preview,$body,($body+'.mode') -Force -ErrorAction SilentlyContinue
         }
     }
     Test-Arm 'A Windows apply that fails in Full Language after the click keeps the requested choices, as before' {

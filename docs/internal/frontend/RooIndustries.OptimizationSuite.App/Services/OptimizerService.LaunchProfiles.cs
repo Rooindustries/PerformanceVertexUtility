@@ -85,7 +85,7 @@ public sealed partial class OptimizerService
         {
             if (entry.Profile.Enabled && (string.Equals(entry.Saved.Launcher.ExecutablePath, plan.Launcher.ExecutablePath, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(Path.GetFileName(entry.Saved.GamePath), Path.GetFileName(plan.GamePath), StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException("Saved launch settings already use " + entry.Title + ". Turn them off first.");
+                throw new InvalidOperationException(entry.Title + " is already listed under " + GameSessionDisplay.AutomaticSection + ". Select " + GameSessionDisplay.TurnOff(DescribeLaunchProfile(entry)) + " there first.");
         }
     }
 
@@ -97,7 +97,7 @@ public sealed partial class OptimizerService
         {
             RequireNoLaunchProfile(review.Plan);
             var bytes = OperationFiles.ReadAllBytes(review.PreviewPath);
-            if (!string.Equals(OperationFiles.Hash(bytes), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed game settings changed. Preview them again.");
+            if (!string.Equals(OperationFiles.Hash(bytes), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed game settings changed. Select Review changes again.");
             // Saved settings also turn on after a restart: the app starts at sign-in, without a window, to watch for the launcher.
             await SetSignInStartAsync(true).ConfigureAwait(false);
             Directory.CreateDirectory(root);
@@ -214,15 +214,17 @@ public sealed partial class OptimizerService
     {
         var launcher = Path.GetFileName(entry.Saved.Launcher.ExecutablePath);
         var state = entry.State;
-        if (!entry.Profile.Enabled) return "Turned off, but a session still needs restoring. Pick it under Previous sessions and select Recover settings.";
+        if (!entry.Profile.Enabled) return "Turned off, but a session still needs undoing. Select " + (Live(state?.SessionRoot) is { } unfinished ? GameSessionDisplay.WayOut(unfinished) : "Recover settings") + " in Games.";
         if (state is null) return "Waiting for " + launcher + " to open.";
+        var session = Live(state.SessionRoot);
+        if (session is not null && GameSessionDisplay.GameOpen(session)) return GameSessionDisplay.BoostOn;
         var running = Running(state.Launcher);
         return state.Status switch
         {
-            "armed" when running && Live(state.SessionRoot) => "Ready. Start the game from " + launcher + " as usual.",
+            "armed" when running && session is not null => "Ready. Start the game from " + launcher + " as usual.",
             "armed" when running => "Stopped until " + launcher + " opens again.",
             "retrying" when running => "Not on yet. Trying again: " + state.Message,
-            "changed" when running => "Not turned on this time. " + state.Message + " Turn these off and set the game up again.",
+            "changed" when running => "Not turned on this time. " + state.Message + " Select " + GameSessionDisplay.TurnOff("") + ", then set the game up again.",
             "failed" when running => "Not turned on this time. " + state.Message,
             "changed" or "failed" => "Waiting for " + launcher + " to open. Last time they didn't turn on: " + state.Message,
             _ => "Waiting for " + launcher + " to open.",
@@ -273,15 +275,15 @@ public sealed partial class OptimizerService
         var id = entry.Profile.ProfileId;
         foreach (var stale in (await ReadGameSessionsAsync().ConfigureAwait(false)).Where(session => session.ProfileId == id && !GameSessionDisplay.Restored(session.Worker) &&
             (session.Worker.HostRunning == false || session.Worker is { HostRunning: true, State: null })))
-            if (!GameSessionDisplay.Restored(await (stale.Worker.HostRunning == true ? StopGameSessionAsync(stale.SessionRoot) : RecoverGameSessionAsync(stale.SessionRoot)).ConfigureAwait(false)))
-                return Ended("failed", "A saved session couldn't be restored. Pick it under Previous sessions and select Recover settings.");
+            if (await (stale.Worker.HostRunning == true ? StopGameSessionAsync(stale.SessionRoot) : RecoverGameSessionAsync(stale.SessionRoot)).ConfigureAwait(false) is var undone && !GameSessionDisplay.Restored(undone))
+                return Ended("failed", "Couldn't undo a saved session. Select " + GameSessionDisplay.WayOut(undone) + " in Games.");
         var sessions = await ReadGameSessionsAsync().ConfigureAwait(false);
         if (sessions.FirstOrDefault(session => !GameSessionDisplay.Restored(session.Worker)) is { } outstanding)
         {
             if (outstanding.ProfileId == id && outstanding.Worker.HostRunning == true && outstanding.Worker.State?.Preview.Launcher == launcher)
                 return new(launcher, "armed", outstanding.SessionRoot, null, 0, DateTime.UtcNow);
-            throw new InvalidOperationException(outstanding.Worker.HostRunning == true ? "Another game session is still running. Stop it and these settings can turn on."
-                : "Another game session needs restoring first. Pick it under Previous sessions.");
+            throw new InvalidOperationException(outstanding.Worker.HostRunning == true ? "Another game session is still active. Select Stop and restore on it first."
+                : "Another game session needs undoing first. Select " + GameSessionDisplay.WayOut(outstanding.Worker) + " in Games.");
         }
         var review = await PreviewGameSessionAsync(launcher.ProcessId, entry.Saved.GamePath, entry.Saved.Controls, true).ConfigureAwait(false);
         var mismatch = review.Plan.Launcher == launcher ? ProtectedSessions.ProfileMismatch(entry.Saved, review.Plan) : ProtectedSessions.LauncherClosed;
@@ -321,10 +323,10 @@ public sealed partial class OptimizerService
         return found;
     }
 
-    private static bool Live(string? sessionRoot)
+    private static ProtectedSessionStatus? Live(string? sessionRoot)
     {
-        try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot).HostRunning == true; }
-        catch (Exception error) when (error is not OperationStillFinishingException) { return false; }
+        try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot) is { HostRunning: true } status ? status : null; }
+        catch (Exception error) when (error is not OperationStillFinishingException) { return null; }
     }
 
     private static bool Running(RunningProcess identity)

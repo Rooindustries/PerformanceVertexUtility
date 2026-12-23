@@ -151,7 +151,7 @@ function Stop-App{
     if($problem){throw $problem}
 }
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE','ROO_INDUSTRIES_TEST_UPDATE_READY')
-$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE')
+$setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','ROO_INDUSTRIES_INITIAL_NAV','ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_HOLD_CHANGE','DOTNET_ROOT')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -182,6 +182,7 @@ try {
     $env:ROO_INDUSTRIES_TEST_TWEAK_FIXTURE=$fixture
     $env:ROO_INDUSTRIES_INITIAL_NAV='windows'
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
     $offsets=@(50,150,250,350)
     $counted=0
     for($attempt=0;$counted -lt $Tries -and $attempt -lt 2*$Tries;$attempt++){
@@ -303,12 +304,12 @@ try {
     $offered=try{
         $section=Wait-Until {
             $window=Get-RequiredWindow 'CPU recovery'
-            $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Restore earlier CPU settings'))
+            $window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::NameProperty,'Undo earlier CPU settings'))
         } 'the earlier CPU settings' 60
         $section.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
         Wait-Until {
             $restore=Find-Id 'CpuRestore'
-            $restore.Current.IsEnabled -and $restore.Current.Name -eq ('Restore '+$process.MainModule.ModuleName)
+            $restore.Current.IsEnabled -and $restore.Current.Name -eq ('Undo '+$process.MainModule.ModuleName)
         } 'Restore for the saved CPU selection' 60
     }catch{Write-Host $_.Exception.Message;$false}
     Check ($offered -and [IO.File]::ReadAllText($pointer) -ceq $journal) 'An interrupted CPU pointer save offers Restore for the original process'

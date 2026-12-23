@@ -34,7 +34,7 @@ The independent mappings below use Microsoft documentation and Microsoft ADMX fi
 | Blocker | 3 |
 | Experimental | 8 |
 
-There are also 29 documented CLI entries, including argument forms with optional values. They cover application behavior, tab loading, presets, state export, restore-point creation, firewall selection and per-switch selection. These are controls, not 29 more Windows tweaks. WPD's Apps page is an installed-package operation, and its custom-switch constructor is open-ended. Neither has a finite universal machine-independent list. The private inventory retains these boundaries explicitly. [Arguments](https://wpd.app/docs/arguments/), [requirements](https://wpd.app/docs/), [official screenshot](https://wpd.app/assets/img/mainwindow.png).
+There are also 29 documented CLI entries, including argument forms with optional values. They cover application behavior, tab loading, presets, state export, restore-point creation, firewall selection and per-switch selection. These are controls, not 29 more Windows. WPD's Apps page is an installed-package operation, and its custom-switch constructor is open-ended. Neither has a finite universal machine-independent list. The private inventory retains these boundaries explicitly. [Arguments](https://wpd.app/docs/arguments/), [requirements](https://wpd.app/docs/), [official screenshot](https://wpd.app/assets/img/mainwindow.png).
 
 The tables give independent Windows targets. Each private inventory row now also has a `vendorControl` containing the source-specific WPD registration, off/default operations, availability and linked effects. `vendor-static-mapped` establishes static source behavior, not current OS effectiveness or executed parity. No entry is automatically selected or execution-verified.
 

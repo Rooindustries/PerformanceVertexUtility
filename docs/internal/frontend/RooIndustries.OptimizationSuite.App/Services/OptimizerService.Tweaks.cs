@@ -90,7 +90,8 @@ public sealed partial class OptimizerService
     public async Task<System.Text.Json.JsonElement> RecoverWindowsTweaksAsync(string reviewHash, bool scripted)
     {
         var earlier = await EarlierReceiptsConfirmedAsync().ConfigureAwait(false);
-        if (scripted) await ScriptStorageAsync().ConfigureAwait(false);
+        if (scripted && await StorageRefusalAsync().ConfigureAwait(false) is { } refusal)
+            throw new InvalidOperationException(refusal == AppLog.FullLanguageRequired ? AppLog.FullLanguageUnfinished : refusal);
         return await RunCoreAsync<System.Text.Json.JsonElement>("tweak-recover", new() { ["reviewHash"] = reviewHash, ["confirm"] = true, ["acceptEarlierVersion"] = earlier });
     }
     public async Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool background = false, bool streamed = true)
@@ -151,7 +152,7 @@ public sealed partial class OptimizerService
     }
     public async Task<RestorePointResult> CreateRestorePointAsync(WindowsRestorePointReview review)
     {
-        await ScriptStorageAsync().ConfigureAwait(false);
+        if (!File.Exists(review.JournalPath)) await ScriptStorageAsync().ConfigureAwait(false);
         return await RunCoreAsync<RestorePointResult>("restore-point-create", new() { ["previewPath"] = review.Path, ["reviewHash"] = review.Hash, ["journalPath"] = review.JournalPath, ["confirm"] = true }).ConfigureAwait(false);
     }
 }

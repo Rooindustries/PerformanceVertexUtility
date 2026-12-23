@@ -133,10 +133,11 @@ try{
     Check 'The BIOS link on Undo opens Hardware on its BIOS tab' ($link -and (Test-Soon {Test-Tab 'Hardware' 'BiosTab'}))
     Open-Page 'Home'
     [void](Test-Soon {$script:preset=Find 'HomePreset';$script:preset -and $script:preset.Current.IsEnabled} 60)
-    function Test-Review{[bool]@(Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -eq 'Back' -and -not $_.Current.IsOffscreen}).Count}
-    $early=Test-Review
+    function Find-Back{Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -eq 'Back' -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
+    $early=[bool](Find-Back)
     if($script:preset){$script:preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
-    Check "Home's preset button opens the preset's review on Windows" ($script:preset -and -not $early -and (Test-Soon {(Test-Selected (Get-Item 'Windows')) -and (Test-Review)} 60))
+    Check "Home's preset button opens the preset's review on Windows" ($script:preset -and -not $early -and (Test-Soon {(Test-Selected (Get-Item 'Windows')) -and (Find-Back)} 60))
+    if($back=Find-Back){$back.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();[void](Test-Soon {-not (Find-Back)})}
     foreach($name in $plain){
         Open-Page $name
         Check "$name has no tabs from another page" (Test-Soon {Test-Plain $name})

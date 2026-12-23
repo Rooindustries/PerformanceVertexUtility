@@ -27,6 +27,16 @@ static class RestorePointChecks
         check(delayed.Created && delayed.Point == requested && pauses == 2, "Delayed Windows enumeration is verified using the same sequence without another creation request");
         var pending = RestorePoints.VerifyUntil(plan, 23, true, () => [previous, requested with { Description = "Another request" }], () => { }, 2);
         check(pending.Pending && !pending.Created && !pending.AvailableNow, "A visibility deadline or conflicting description stays pending and never claims a backup exists");
+        IOException Locked() => new("Windows control helper exited 1: FULL_LANGUAGE_REQUIRED: Controlled refusal");
+        string? Failure(long at, bool ended, IOException error)
+        {
+            try { RestorePoints.VerifyUntil(plan, at, ended, () => throw error, () => { }, 2); return null; }
+            catch (IOException thrown) { return thrown.Message; }
+        }
+        var locked = RestorePoints.VerifyUntil(plan, 23, true, () => throw Locked(), () => throw new InvalidOperationException("Unexpected retry"), 2);
+        check(locked == pending, "PowerShell locked down after Windows accepted the request leaves it pending, to be checked again: " + locked.Message);
+        check(Failure(21, true, Locked()) == Locked().Message && Failure(23, false, Locked()) == Locked().Message && Failure(23, true, new("Controlled read failure")) == "Controlled read failure",
+            "A refusal without an accepted request, and any other read failure, is still reported");
         check(!RestorePoints.VerifyUntil(plan, 21, true, () => [previous], () => throw new InvalidOperationException("Unexpected retry"), 2).Pending,
             "An existing sequence is not reclassified as pending creation");
         var rejected = false;

@@ -67,8 +67,8 @@ function Open-TransparencyRegistry {
     if (-not $writable) { throw 'Transparency registry key unavailable; retained' }
     $writable
 }
-function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $CheckProfile -and $texts[$i + 1] -match 'settings? · undo (it|them) on the Windows page$') { return $true } }; return $false }
-function Undo-Profiles { Nav 'Undo'; WaitFor { $t = @(Texts); if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t } } 60 'Undo page' }
+function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $CheckProfile -and $texts[$i + 1] -match '^Windows · \d+ settings?$') { return $true } }; return $false }
+function Undo-Profiles { Nav 'Undo'; WaitFor { $t = @(Texts); if (((ById 'UndoRowTitle') -or (ById 'UndoHeadline')) -and ($t -notcontains 'Checking what you can undo')) { $t } } 60 'Undo page' }
 function Find-Row {
     $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
     $search.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Transparency Effects'); Start-Sleep 1
@@ -89,30 +89,21 @@ function Wait-Listed([string]$id, [bool]$present, [double]$seconds) {
 }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
 function New-CacheGameSession {
-    $history = WaitFor { $h = ById 'GameSessionHistory'; if ($h -and $h.Current.IsEnabled) { $h } } 30 'previous sessions loaded'
-    $selected = @($history.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection())
-    if ($selected.Count) {
-        try { $new = WaitFor { $b = ById 'GameSessionNew'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'New game session enabled' }
-        catch {
-            $status = (ById 'GameSessionStatus').Current.Name
-            if (-not $status.StartsWith('Stopped ', [StringComparison]::Ordinal)) { throw "New stays disabled while a session is outstanding (not restored): $status" }
-            throw "New stays disabled for the selected restored session: $status"
-        }
-        Invoke-Element $new
-    }
+    if (ById 'GameSessionStop') { throw "A game session is still on, so a new one can't be set up: $((ById 'GameSessionStatus').Current.Name)" }
+    Invoke-Element (WaitFor { $b = ById 'GameSessionNew'; if ($b -and $b.Current.IsEnabled) { $b } } 30 'Add a game enabled')
     $deadline = (Get-Date).AddSeconds(30)
     do {
         $detail = ById 'GameSessionDetail'
-        if ($detail -and $detail.Current.Name -eq 'Stop or recover the existing session before starting another.') { throw $detail.Current.Name }
+        if ($detail -and $detail.Current.Name -eq 'Select Stop and restore on the active session before starting another.') { throw $detail.Current.Name }
         $picker = ById 'GameSessionLauncher'
-        if ($picker -and $picker.Current.IsEnabled) { Check $true 'Games launcher picker is editable for a new session' ("previous selection=$($selected.Count)"); return }
+        if ($picker -and $picker.Current.IsEnabled) { Check $true 'Games launcher picker is editable for a new session' ''; return }
         Start-Sleep -Milliseconds 100
     } while ((Get-Date) -lt $deadline)
     throw "Games launcher picker stayed disabled after New: $((ById 'GameSessionStatus').Current.Name)"
 }
 function Governor-Row {
     Nav 'Undo'
-    WaitFor { $t = @(Texts); $i = [Array]::IndexOf($t, 'Automatic app rules'); if (($t -notcontains 'Checking what you can undo') -and $i -ge 0 -and $i -lt $t.Count - 1) { $t[$i + 1] } } 60 'Governor row on the Undo page'
+    WaitFor { $t = @(Texts); $i = [Array]::IndexOf($t, 'App rules'); if (($t -notcontains 'Checking what you can undo') -and ((ById 'UndoRowTitle') -or (ById 'UndoHeadline'))) { if ($i -ge 0) { $t[$i + 1] } else { 'No row' } } } 60 'Governor row on the Undo page'
 }
 function Find-PickItem($combo, [string]$like) {
     $item = @($combo.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) | Where-Object { $_.Current.Name -like $like })[0]
@@ -222,8 +213,6 @@ function Start-CacheProbe([int]$Seconds) {
     $process | Add-Member -MemberType NoteProperty -Name OwnershipReceipt -Value $script:ProbeReceipts[$script:ProbeReceipts.Count - 1]
     $process
 }
-$script:RuleSaved = $false
-$script:RuleTest = $false
 $script:GovernorRule = $false
 $ruleName = 'roo-industries-cache-check rule'
 try {
@@ -304,7 +293,7 @@ try {
     WaitFor { if (Wait-Listed 'GameSessionLauncher' $true 5) { $true } } 30 'probe in the launcher list' | Out-Null
     Select-ComboItem 'GameSessionLauncher' '*RooIndustriesLoadTimesProbe*'
     Start-Sleep 3
-    $statusBefore = (WaitFor { ById 'GameSessionStatus' } 20 'Games tab status').Current.Name
+    $statusBefore = [string](ById 'GameSessionStatus').Current.Name
     Log ("Games tab status with the probe selected as launcher: " + $statusBefore)
 
     Nav 'Windows'; Tweaks-Idle | Out-Null
@@ -326,83 +315,45 @@ try {
     Shot '5-games-notice'
     Stop-OwnedProcess $probe2.OwnershipReceipt
 
-    $ruleTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'ProcessRules' })
-    $policyRoot = Get-ChildItem $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'OptimizationSuite' } | ForEach-Object { Join-Path $_.FullName 'process-rules' } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    $governorBuild = (@(Undo-Profiles) -contains 'Automatic app rules')
-    if ($governorBuild) {
-        $probe = Start-CacheProbe 900
-        Start-Sleep 3
-        $rowBefore = Governor-Row
-        Log ('Governor row before the rule: ' + $rowBefore); Shot '5-undo-before-rule'
-        if ($rowBefore -ne 'Nothing set up') { throw "The governor already has rules on this PC ($rowBefore); refusing to add a test rule." }
-        Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        Invoke-Element (WaitFor { ById 'ProcessRefresh' } 20 'process refresh'); Start-Sleep 2
-        Pick 'ProcessPicker' '*RooIndustriesLoadTimesProbe*'
-        Process-Status '^Controls for' 60 'probe controls' | Out-Null
-        Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
-        Process-Status '^Review the requested controls' 60 'process review' | Out-Null
-        try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
-        (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($ruleName); Start-Sleep 1
-        $script:Cleanup = "delete the governor rule '$ruleName' in Games > Processes"; $script:GovernorRule = $true
-        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Seconds 30
-        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
-        Check ($saved -match '^Rule saved') 'the governor rule was saved' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $rowAfter = Governor-Row
-        Check ($rowAfter -match '^Running') 'cached Undo page shows the governor row for the new rule on return' ("row=" + $rowAfter + " ms=" + $sw.ElapsedMilliseconds)
-        Shot '6-undo-after-rule'
+    $probe = Start-CacheProbe 900
+    Start-Sleep 3
+    $rowBefore = Governor-Row
+    Log ('Governor row before the rule: ' + $rowBefore); Shot '5-undo-before-rule'
+    if ($rowBefore -ne 'No row') { throw "The governor already has rules on this PC ($rowBefore); refusing to add a test rule." }
+    Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
+    Invoke-Element (WaitFor { ById 'ProcessRefresh' } 20 'process refresh'); Start-Sleep 2
+    $governor = WaitFor { $s = ById 'GovernorStatus'; if ($s -and $s.Current.Name) { $s.Current.Name } } 60 'governor status'
+    (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
+    $existing = @(Combo-Items 'ProcessRulesList')
+    if ($existing.Count -or (ById 'GovernorDamagedRules')) { throw "The governor already has rules on this PC ($governor; $($existing -join ', ')); refusing to add a test rule." }
+    Pick 'ProcessPicker' '*RooIndustriesLoadTimesProbe*'
+    Process-Status '^Settings for' 60 'probe controls' | Out-Null
+    Pick 'cpuPriority' 'Below normal'
+    Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
+    Process-Status '^Review these changes' 60 'process review' | Out-Null
+    try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+    (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($ruleName); Start-Sleep 1
+    $script:Cleanup = "delete the governor rule '$ruleName' in Games > Running apps"; $script:GovernorRule = $true
+    Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Seconds 30
+    $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. App rules are paused|Saved rules need attention)' 180 'rule save'
+    Check ($saved -match '^Rule saved') 'the governor rule was saved' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $rowAfter = $null; $deadline = (Get-Date).AddSeconds(60)
+    do { if ($rowAfter) { Nav 'Games'; Start-Sleep 1 }; $rowAfter = Governor-Row } while ($rowAfter -notmatch '^Running' -and (Get-Date) -lt $deadline)
+    Check ($rowAfter -match '^Running') 'cached Undo page shows the governor row for the new rule on return' ("row=" + $rowAfter + " ms=" + $sw.ElapsedMilliseconds)
+    Shot '6-undo-after-rule'
 
-        Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
-        Pick 'ProcessRulesList' ($ruleName + '*')
-        Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
-        $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
-        Check ($deleted -match '^Rule deleted') 'the governor rule was deleted' ($deleted + ' :: ' + (ById 'ProcessDetail').Current.Name)
-        if ($deleted -match '^Rule deleted') { $script:Cleanup = $null; $script:GovernorRule = $false }
-        $rowDeleted = Governor-Row
-        Check ($rowDeleted -eq 'Nothing set up') 'cached Undo page drops the governor rule after it is deleted' ("row=" + $rowDeleted)
-        Shot '7-undo-after-delete'
-        Stop-OwnedProcess $probe.OwnershipReceipt
-    }
-    elseif ($ruleTasksBefore.Count -or $policyRoot) {
-        $script:Skipped++; Log ('SKIPPED the process rule check: this PC already has saved process rules or a rule task (' + $ruleTasksBefore.Count + ' tasks); the test does not touch them')
-    }
-    else {
-        Stop-RooIndustriesApp
-        $probe2 = Start-CacheProbe 900
-        Start-RooIndustriesApp
-        Nav 'Games'; Start-Sleep 2; Select-Tab 'ProcessesTab'
-        Select-ComboItem 'ProcessPicker' '*RooIndustriesLoadTimesProbe*'
-        $priority = WaitFor { $c = ById 'cpuPriority'; if ($c -and $c.Current.IsEnabled) { $c } } 30 'CPU priority control'
-        $pattern = $priority.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern); $pattern.Expand(); Start-Sleep -Milliseconds 700
-        $options = @($priority.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)))
-        @($options | Where-Object { $_.Current.Name -match 'Below normal' })[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
-        try { $pattern.Collapse() } catch {}
-        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
-        $rules = WaitFor { ById 'ProcessSavedRules' } 20 'saved rules'
-        try { $rules.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
-        $save = WaitFor { $b = ById 'ProcessSaveRule'; if ($b -and $b.Current.IsEnabled) { $b } } 60 'save rule button'
-        $script:RuleTest = $true
-        $script:Cleanup = 'delete the RooIndustriesLoadTimesProbe rule, stop the rule worker, remove the rule task and the process-rules folder'
-        Invoke-Element $save; $script:RuleSaved = $true
-        WaitFor { $s = ById 'ProcessStatus'; if ($s -and $s.Current.Name -match 'Rule saved and enabled|need attention') { $s.Current.Name } } 60 'rule save result' | Out-Null
-        Log ('rule save status: ' + (ById 'ProcessStatus').Current.Name)
-        Select-Tab 'GamesTab'; Nav 'Undo'; Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        $listed = @(Combo-Items 'ProcessRulesList') -join ' | '
-        Check ($listed -match 'RooIndustriesLoadTimesProbe') 'a saved process rule is listed on the Processes tab after leaving and returning' $listed
-        $undoTexts = @(Undo-Profiles) -join ' | '
-        Log ('Undo page after the rule save (this branch does not list process rules there): ' + $undoTexts.Substring(0, [Math]::Min(300, $undoTexts.Length)))
-        Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        Select-ComboItem 'ProcessRulesList' '*RooIndustriesLoadTimesProbe*'
-        Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
-        WaitFor { $s = ById 'ProcessStatus'; if ($s -and $s.Current.Name -match 'Rule deleted|Couldn') { $true } } 60 'rule delete' | Out-Null
-        $stop = ById 'ProcessStopWorker'; if ($stop -and $stop.Current.IsEnabled) { Invoke-Element $stop; Start-Sleep 5 }
-        $left = @(Combo-Items 'ProcessRulesList') -join ' | '
-        if ($left -notmatch 'RooIndustriesLoadTimesProbe') { $script:RuleSaved = $false }
-        Check (-not $script:RuleSaved) 'the test rule was deleted and the rule worker stopped' $left
-        Stop-OwnedProcess $probe2.OwnershipReceipt
-    }
+    Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
+    try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
+    Pick 'ProcessRulesList' ($ruleName + '*')
+    Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
+    $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
+    Check ($deleted -match '^Rule deleted') 'the governor rule was deleted' ($deleted + ' :: ' + (ById 'ProcessDetail').Current.Name)
+    if ($deleted -match '^Rule deleted') { $script:Cleanup = $null; $script:GovernorRule = $false }
+    $rowDeleted = Governor-Row
+    Check ($rowDeleted -eq 'No row') 'cached Undo page drops the governor rule after it is deleted' ("row=" + $rowDeleted)
+    Shot '7-undo-after-delete'
+    Stop-OwnedProcess $probe.OwnershipReceipt
 
     Stop-RooIndustriesApp
     Start-RooIndustriesApp
@@ -432,21 +383,8 @@ finally {
             $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
             if ($deleted -match '^Rule deleted') { $script:GovernorRule = $false; Log 'cleanup: deleted the governor test rule' }
         } catch { Log ('cleanup: could not delete the governor test rule: ' + $_.Exception.Message) }
-        if ($script:GovernorRule) { Log "CLEANUP NEEDED: delete the governor rule '$ruleName' in Games > Processes" }
+        if ($script:GovernorRule) { Log "CLEANUP NEEDED: delete the governor rule '$ruleName' in Games > Running apps" }
     }
-    if ($script:RuleSaved) {
-        try {
-            Restart-ExitedValidationApp
-            Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-            Select-ComboItem 'ProcessRulesList' '*RooIndustriesLoadTimesProbe*'
-            Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Seconds 30
-            Start-Sleep 5
-            $stop = ById 'ProcessStopWorker'; if ($stop -and $stop.Current.IsEnabled) { Invoke-Element $stop; Start-Sleep 5 }
-            if ((@(Combo-Items 'ProcessRulesList') -join ' ') -notmatch 'RooIndustriesLoadTimesProbe') { $script:RuleSaved = $false; Log 'cleanup: deleted the test rule' }
-        } catch { Log ('cleanup: could not delete the test rule: ' + $_.Exception.Message) }
-        if ($script:RuleSaved) { Log 'CLEANUP NEEDED: delete the RooIndustriesLoadTimesProbe rule on the Processes tab and stop the rule worker' }
-    }
-    if ($script:RuleTest -and ($script:RuleSaved -or $script:GovernorRule)) {Log 'CLEANUP NEEDED: rule cleanup failed; retained the rules and recovery state for the owner.'}
     if ($null -ne $script:RegistryBefore) {
         try {
             $current = Assert-OwnedRegistryFieldCurrent $script:RegistryBefore

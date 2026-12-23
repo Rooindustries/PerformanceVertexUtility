@@ -298,10 +298,10 @@ if ($Part -in 'both', 'governor') {
         Invoke-Element (WaitFor { ById 'ProcessRefresh' } 20 'process refresh'); Start-Sleep 2
         Pick 'ProcessPicker' ('*' + $probeName + '*')
         Log ('picked ProcessPicker probe ' + $probeName + ' pid=' + $probeId)
-        Log (Process-Status '^Controls for' 60 'probe controls')
+        Log (Process-Status '^Settings for' 60 'probe controls')
         Pick 'cpuPriority' 'Below normal'
         Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Seconds 30
-        Process-Status '^Review the requested controls' 60 'process review' | Out-Null
+        Process-Status '^Review these changes\.' 60 'process review' | Out-Null
         try { (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
         (WaitFor { ById 'ProcessRuleName' } 10 'rule name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($ruleName); Start-Sleep 1
         $script:RuleSaved = $true
@@ -309,7 +309,7 @@ if ($Part -in 'both', 'governor') {
         Plant-Name
         Test-Inheritance
         Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Seconds 30
-        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
+        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. App rules are paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the governor rule was saved through the app' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         Shot 'rule-saved'
 

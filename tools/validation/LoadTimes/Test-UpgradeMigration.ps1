@@ -256,7 +256,7 @@ function Read-MigrationTweakState {
 }
 function Has-SavedChoices([string]$id) { $choices = Join-Path (Data-Root) 'settings\windows-choices.json'; (Test-Path -LiteralPath $choices) -and @((Get-Content -LiteralPath $choices -Raw | ConvertFrom-Json).profiles | Where-Object id -CEQ $id).Count -gt 0 }
 function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $Profile -and $texts[$i + 1] -match 'settings? · undo (it|them) in Windows tweaks$') { return $true } }; return $false }
-function Undo-Texts { Nav 'Undo'; $seen = @{ last = $null }; WaitFor { $t = @(Texts); $prev = $seen.last; $seen.last = if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t -join "`n" } else { $null }; if ($null -ne $seen.last -and $seen.last -ceq $prev) { $t } } 60 'Undo page' }
+function Undo-Texts { Nav 'Undo'; $seen = @{ last = $null }; WaitFor { $t = @(Texts); $prev = $seen.last; $seen.last = if (((ById 'UndoRowTitle') -or (ById 'UndoHeadline')) -and ($t -notcontains 'Checking what you can undo')) { $t -join "`n" } else { $null }; if ($null -ne $seen.last -and $seen.last -ceq $prev) { $t } } 60 'Undo page' }
 function Select-Tab([string]$id) { Invoke-Element (WaitFor { ById $id } 20 $id); Start-Sleep 1 }
 function Find-PickItem($combo, [string]$like) {
     $item = @($combo.FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) | Where-Object { $_.Current.Name -like $like })[0]
@@ -279,7 +279,7 @@ function Find-PickItem($combo, [string]$like) {
 }
 function Pick([string]$id, [string]$like) {
     for ($attempt = 1; $attempt -le 4; $attempt++) {
-        $combo = WaitEnabled $id 60 'Games > Processes'
+        $combo = WaitEnabled $id 60 'Games > Running apps'
         Set-Expanded $combo $true; Start-Sleep -Milliseconds 700
         $item = WaitFor { Find-PickItem $combo $like } 20 "$id item $like"
         try { Select-Item $item }
@@ -332,7 +332,7 @@ function Remove-AfterChanges {
     Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
     Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
     Pick 'ProcessRulesList' ($RuleName + '*')
-    Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Page 'Games > Processes' -Seconds 30
+    Invoke-Element (WaitFor { ById 'ProcessDeleteRule' } 30 'ProcessDeleteRule') -Page 'Games > Running apps' -Seconds 30
     $deleted = Process-Status '^(Rule deleted|Couldn.t update the rule)' 180 'rule delete'
     $released = $null; try { $released = WaitFor { if ((Probe-Priority $state.probeId) -eq 'Normal') { $true } } 60 'rule released' } catch {}
     Check ($deleted -match '^Rule deleted' -and [bool]$released) 'deleting the migrated rule gives the probe its normal priority back' ($deleted + ' priority=' + (Probe-Priority $state.probeId))
@@ -467,16 +467,16 @@ try {
         Check ((Probe-Priority $probeId) -eq 'Normal') 'the probe starts at normal priority (a process started by a scheduled task inherits below normal, so it is set explicitly)' ('priority=' + (Probe-Priority $probeId))
         Start-Sleep 3
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
-        Invoke-Element (WaitFor { ById 'ProcessRefresh' } 60 'ProcessRefresh') -Page 'Games > Processes' -Seconds 60; Start-Sleep 2
+        Invoke-Element (WaitFor { ById 'ProcessRefresh' } 60 'ProcessRefresh') -Page 'Games > Running apps' -Seconds 60; Start-Sleep 2
         Pick 'ProcessPicker' '*RooIndustriesMigrationProbe*'
-        Process-Status '^Controls for' 60 'probe controls' | Out-Null
+        Process-Status '^(Controls|Settings) for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
-        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Page 'Games > Processes' -Seconds 30
-        Process-Status '^Review the requested controls' 60 'process review' | Out-Null
+        Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Page 'Games > Running apps' -Seconds 30
+        Process-Status '^Review (the requested controls|these changes)\.' 60 'process review' | Out-Null
         Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
         Set-Text (WaitFor { ById 'ProcessRuleName' } 10 'rule name') $RuleName; Start-Sleep 1
-        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Page 'Games > Processes' -Seconds 30
-        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
+        Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Page 'Games > Running apps' -Seconds 30
+        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. (The governor is|App rules are) paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         $enforced = $null; try { $enforced = WaitFor { if ((Probe-Priority $probeId) -eq 'BelowNormal') { $true } } 240 'rule enforced' } catch {}
         Check ([bool]$enforced) 'the earlier version enforces the rule on the probe' ('priority=' + (Probe-Priority $probeId))

@@ -1054,13 +1054,13 @@ function Test-ScenarioClaimsCpuSelectionFirst {
     $applied=Invoke-ClaimsCpuSets $probe $id
     Assert ($applied.status -eq 'applied' -and (Read-Field $probe 'cpuSets') -eq [string]$id) 'CPU selection assigned a CPU Set to the probe'
     $choice=Get-TopologyChoice $probe
-    Assert-Refused {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection)} 'Undo the CPU selection change on ClaimsCpuSelection.exe (or close ClaimsCpuSelection.exe) first' 'A Preferred CPUs rule is refused while CPU selection holds the probe'
+    Assert-Refused {Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection)} 'Undo the CPU selection change on ClaimsCpuSelection.exe (or close ClaimsCpuSelection.exe) first' 'A Preferred cores rule is refused while CPU selection holds the probe'
     Save-ClaimsRule (New-Rule $path @{cpuPriority='High'})|Out-Null
     Assert $true 'A CPU priority rule is not blocked by CPU selection'
     $restored=Read-ClaimsOutput (& (Join-Path $scriptsRoot 'Invoke-ProcessCpuSets.ps1') -Action Restore -JournalPath $applied.journal -ConfirmApply)
     Assert ($restored.status -eq 'restored') 'CPU selection undo restored the probe'
     Save-ClaimsRule (New-Rule $path @{} -CpuSelection $choice.selection)|Out-Null
-    Assert $true 'After undo the Preferred CPUs rule saves'
+    Assert $true 'After undo the Preferred cores rule saves'
 }
 
 function Test-ScenarioClaimsGamePriorityFirst {
@@ -1209,7 +1209,7 @@ function Test-ScenarioClaimsPausedRuleOwned {
     Assert ((Read-Field $probe 'cpuPriority') -eq 'Normal' -and ($background|ConvertTo-Json -Depth 12) -like '*Managed by the governor*') 'Background priorities still skips the CPU priority of a paused rule'
     $cpu=Invoke-ClaimsChildCpuSets $probe (Get-ClaimsCpuSetId $probe)
     Note 'cpuSelection' $cpu
-    Assert ($cpu.status -eq 'failed' -and ($cpu.errors|ConvertTo-Json -Depth 6) -like '*Managed by the governor*' -and (Read-Field $probe 'cpuSets') -eq '') 'CPU selection still refuses the Preferred CPUs of a paused rule'
+    Assert ($cpu.status -eq 'failed' -and ($cpu.errors|ConvertTo-Json -Depth 6) -like '*Managed by the governor*' -and (Read-Field $probe 'cpuSets') -eq '') 'CPU selection still refuses the Preferred cores of a paused rule'
     Assert-Refused {Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules} 'Managed by the governor' 'Apply once still refuses the CPU priority of a paused rule'
 }
 

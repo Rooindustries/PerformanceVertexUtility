@@ -54,8 +54,8 @@ try {
  [RooIndustriesGameTuneUi]::SetForegroundWindow($handle)|Out-Null
  $later=$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'UpdateLaterButton'));if($later){Activate $later}
  WaitFor {@(Texts) -contains 'Do next'} 120 'Home'|Out-Null
- Nav 'Games';Activate (WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'BackgroundTab'))} 60 'Background apps tab')
- $review=WaitFor {$e=Button 'Review game priority';if($e -and $e.Current.IsEnabled){$e}} 120 'Review enabled'
+ Nav 'Games';Activate (WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'BackgroundTab'))} 60 'Background limits tab')
+ $review=WaitFor {$e=Button 'Review game priority changes';if($e -and $e.Current.IsEnabled){$e}} 120 'Review enabled'
  try{$review.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{}
  WaitFor {$c=Card;$c -and $c.status -notlike 'Checking*'} 60 'game card settled'|Out-Null
  Start-Sleep -Seconds 2
@@ -68,7 +68,7 @@ try {
  Shot '01-before-review'
  $beforeReview=Card
  Activate $review
- $reviewed=WaitFor {$c=Card;if($c -and $c.status -in 'Game priorities checked','Game priority check not confirmed'){$c}} 90 'review result'
+ $reviewed=WaitFor {$c=Card;if($c -and $c.status -in 'Game priority ready',"Couldn't review game priority"){$c}} 90 'review result'
  Start-Sleep -Seconds 1
  Shot '02-reviewed'
  $aAtReview=Read $gameA
@@ -82,7 +82,7 @@ try {
  [RooIndustriesGameTuneUi]::SetForegroundWindow($handle)|Out-Null
  $bBeforeStart=Read $gameB
  Activate (WaitFor {$e=Button 'Start game priority';if($e -and $e.Current.IsEnabled){$e}} 30 'Start enabled')
- $started=WaitFor {$c=Card;if($c -and $c.status -notin $reviewed.status,'Starting game priorities' -and (Button 'Review game priority').Current.IsEnabled){$c}} 120 'Start result'
+ $started=WaitFor {$c=Card;if($c -and $c.status -notin $reviewed.status,'Starting game priority' -and (Button 'Review game priority changes').Current.IsEnabled){$c}} 120 'Start result'
  Start-Sleep -Seconds 8
  Shot '03-after-start'
  $after=Card;$bAfter=Read $gameB
@@ -91,8 +91,8 @@ try {
  [IO.File]::WriteAllText($stopFile,'stop');[void]$recorder.EndInvoke($recording)
  $restored=$null
  if($bAfter.priorityClass -ne $bBeforeStart.priorityClass){
-  Activate (WaitFor {$e=Button 'Restore game priority';if($e -and $e.Current.IsEnabled){$e}} 30 'Restore enabled')
-  WaitFor {$c=Card;$c -and $c.status -in 'Game priorities restored','Game restore needs attention','Game restore not confirmed'} 90 'restore result'|Out-Null
+  Activate (WaitFor {$e=Button 'Undo game priority';if($e -and $e.Current.IsEnabled){$e}} 30 'Restore enabled')
+  WaitFor {$c=Card;$c -and $c.status -in 'Game priority undone','Undo needs attention',"Couldn't confirm undo"} 90 'restore result'|Out-Null
   Start-Sleep -Seconds 2;Shot '04-restored';$restored=Read $gameB
  }
  $bound=$bAfter.priorityClass -eq $bBeforeStart.priorityClass -and $after.status -eq 'Not started' -and $after.detail -like 'Overwatch.exe closed or restarted after you reviewed it*'

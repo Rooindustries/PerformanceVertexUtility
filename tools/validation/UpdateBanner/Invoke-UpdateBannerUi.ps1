@@ -27,6 +27,7 @@ if(Test-HarnessPath $out){throw 'The output folder already exists; use a new lab
 Enter-HarnessHostLease
 New-HarnessDirectory $out 'evidence'|Out-Null
 $flag=Join-Path $out 'hold-change.flag'
+$appLog=Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\logs\app.log'
 $checks=[Collections.Generic.List[object]]::new()
 $script:app=$null;$script:window=$null;$script:frames=$null
 
@@ -119,6 +120,12 @@ function Launch([hashtable]$extra){
  if(-not(Poll {Enabled 'UpdateBannerInstall'} 30)){throw 'Install update never became available.'}
  Start-Sleep -Seconds 2
 }
+function HeldCount{@(Select-String -LiteralPath $appLog -Pattern '[test] change held' -SimpleMatch -ErrorAction SilentlyContinue).Count}
+function StartChange{
+ $held=HeldCount
+ New-Item -ItemType File -Path $flag|Out-Null
+ if(-not(Poll {(HeldCount) -gt $held} 30)){throw 'The app never started the held change.'}
+}
 function CloseApp{
  if(-not$script:app -or $script:app.HasExited){return}
  Remove-Item -LiteralPath $flag -ErrorAction SilentlyContinue
@@ -168,8 +175,7 @@ try{
  Launch @{}
  Shot 'ready'
  Check 'The banner offers the fixture update' ((BannerTexts) -contains $ready) (BannerTexts)
- New-Item -ItemType File -Path $flag|Out-Null
- Start-Sleep -Milliseconds 1500
+ StartChange
  StartFrames 'install-while-change-runs'
  Start-Sleep -Milliseconds 1500
  Press 'id' 'UpdateBannerInstall'
@@ -213,8 +219,7 @@ try{
  $hidden=Poll {if(-not@(BannerTexts).Count){$true}} 10
  Check 'Later still hides the banner and Settings keeps the update' ([bool]$hidden -and (Enabled 'UpdateInstallButton')) @{banner=@(BannerTexts);settings=(SettingsStatus)}
  OpenTools
- New-Item -ItemType File -Path $flag|Out-Null
- Start-Sleep -Milliseconds 1500
+ StartChange
  try{$script:window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()}catch{}
  $guard=Poll {if($script:app.HasExited){'exited'}elseif(Find 'name' 'Keep open'){'asked'}} 10
  Check 'Running change: closing the window asks instead of closing' ($guard -eq 'asked') @{outcome=$guard}

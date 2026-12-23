@@ -153,11 +153,14 @@ function Next-Launcher([string]$Name){
  try{return WaitFor {$state=ProfileState;if($state -and $state.status -eq 'armed' -and $state.launcher.processId -eq [int]$launcher.Identity.pid -and (Test-Path -LiteralPath $ifeo)){$state}} 90 ('the saved settings to turn on for the next launcher run ('+$Name+')')}
  catch{return $null}
 }
+function To-List{for($step=0;$step -lt 3 -and -not(ById 'GameSessionNew');$step++){Invoke (WaitFor {Enabled 'GameSessionBack'} 60 'Back on Games')};WaitFor {Enabled 'GameSessionNew'} 60 'the game list'|Out-Null}
 function Setup([string]$Game=$gamePath){
+ To-List
  Invoke (WaitFor {Enabled 'GameSessionNew'} 60 'New on Games');Start-Sleep -Milliseconds 500
  (WaitFor {Enabled 'GameSessionExecutable'} 60 'the game file box').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Game);Start-Sleep -Milliseconds 500
  Invoke (WaitFor {Enabled 'GameSessionRefresh'} 30 'Refresh on Games')
  $choice=Choose (WaitFor {Enabled 'GameSessionLauncher'} 60 'the launcher list') {param($n) $n -like ([IO.Path]::GetFileNameWithoutExtension($launcherPath)+'*')} 'the launcher fixture'
+ Invoke (WaitFor {Enabled 'GameSessionNext'} 60 'Next on Games')
  $preset=Choose (WaitFor {Enabled 'GameSessionPreset'} 60 'the preset list') {param($n) $n -like 'Balanced*'} 'the Balanced preset'
  return @{launcher=$choice;preset=$preset}
 }
@@ -204,17 +207,17 @@ try{
  if($LASTEXITCODE -ne 0){$link=$null;throw 'The folder junction to the game could not be made.'}
  $legacyGame=Join-Path $link ([IO.Path]::GetFileName($gamePath))
  Setup $legacyGame|Out-Null
- Toggle (WaitFor {Enabled 'GameSessionKeep'} 30 'Save for next time') $true
+ Toggle (WaitFor {Enabled 'GameSessionKeep'} 30 'Turn on automatically') $true
  Invoke (WaitFor {Enabled 'GameSessionPreview'} 60 'Review changes')
  WaitFor {Text 'GameSessionReview'} 120 'the review'|Out-Null
  Invoke (WaitFor {Enabled 'GameSessionStart'} 60 'Start')
  WaitFor {(Text 'GameSessionStatus') -like 'Ready*'} 120 'the session to be ready'|Out-Null
- WaitFor {ById 'GameSessionProfileStatus'} 60 'the saved settings row'|Out-Null
+ WaitFor {ProfileState} 60 'the saved settings'|Out-Null
  [IO.File]::WriteAllText((Join-Path $launcherRoot 'stop-launcher'),'')
  WaitFor {-not(Get-Process -Name 'RooIndustriesSavedLauncher' -ErrorAction SilentlyContinue)} 30 'the launcher to close'|Out-Null
  WaitFor {-not(Test-Path -LiteralPath $ifeo)} 60 'the closed launcher''s session to put its launch priorities back'|Out-Null
  $profileRoot=@([IO.Directory]::GetDirectories($operations,'launch-profile-*')|Where-Object {$before -notcontains $_})
- if($profileRoot.Count -ne 1){throw 'Save for next time did not save one set of launch settings.'}
+ if($profileRoot.Count -ne 1){throw 'Turning on automatically did not save one set of launch settings.'}
  $savedPreview=Join-Path $profileRoot[0] 'reviewed-preview.json';$profileFile=Join-Path $profileRoot[0] 'profile.json'
  $realGame=([IO.File]::ReadAllText($savedPreview)|ConvertFrom-Json).gamePath
  Expect 'saved' ($realGame -ieq $gamePath) 'settings saved for a game picked through a junction keep its real path'
@@ -230,7 +233,7 @@ try{
  WaitFor {(Text 'GameSessionProfileStatus') -like 'Not turned on this time*'} 120 'the saved settings row to ask for a fresh review'|Out-Null
  Start-Sleep -Seconds 1
  $review=Step 'link-review' @{row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus');launchPriorities=(Test-Path -LiteralPath $ifeo)}
- Expect 'link-review' ($review.row -ceq ('Not turned on this time. These settings were saved for '+$legacyGame+', but Windows now finds the game at '+$realGame+'. Turn these off and set the game up again.')) 'the row says where Windows now finds the game and how to set it up again'
+ Expect 'link-review' ($review.row -ceq ('Not turned on this time. These settings were saved for '+$legacyGame+', but Windows now finds the game at '+$realGame+'. Select Turn off and restore, then set the game up again.')) 'the row says where Windows now finds the game and how to set it up again'
  Expect 'link-review' (-not $review.launchPriorities) 'settings that need a fresh review change nothing'
  Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
  WaitFor {-not(ById 'GameSessionProfileStatus') -and (Text 'GameSessionStatus') -like 'Saved settings turned off*'} 60 'the saved settings to turn off'|Out-Null
@@ -239,14 +242,14 @@ try{
  Expect 'closed' ($app.process.WaitForExit(30000)) 'with no saved settings left, closing the window ends the app'
  }else{
  $picked=Setup
- Toggle (WaitFor {Enabled 'GameSessionKeep'} 30 'Save for next time') $true
+ Toggle (WaitFor {Enabled 'GameSessionKeep'} 30 'Turn on automatically') $true
  Invoke (WaitFor {Enabled 'GameSessionPreview'} 60 'Review changes')
  WaitFor {Text 'GameSessionReview'} 120 'the review'|Out-Null
  Invoke (WaitFor {Enabled 'GameSessionStart'} 60 'Start')
  WaitFor {(Text 'GameSessionStatus') -like 'Ready*'} 120 'the session to be ready'|Out-Null
- WaitFor {ById 'GameSessionProfileStatus'} 60 'the saved settings row'|Out-Null
+ WaitFor {ProfileState} 60 'the saved settings'|Out-Null
  Start-Sleep -Seconds 1
- Step 'saved-ready' @{launcher=$picked.launcher;preset=$picked.preset;row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus')}|Out-Null
+ Step 'saved-ready' @{launcher=$picked.launcher;preset=$picked.preset;status=(Text 'GameSessionStatus')}|Out-Null
 
  # Saved settings turn on without the window too: after it closes, and after a restart, through a sign-in start.
  $owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -254,7 +257,7 @@ try{
  $startsApp=$signIn.Count -eq 1 -and "$($signIn[0].Actions[0].Arguments)".Contains($exe[0].FullName+'?--saved-settings') -and [string]$signIn[0].Principal.RunLevel -eq 'Highest' -and
   @($signIn[0].Triggers).Count -eq 1 -and $signIn[0].Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger'
  Step 'sign-in-start' @{tasks=@($signIn|ForEach-Object {$_.TaskName});startsApp=$startsApp}|Out-Null
- if(-not $startsApp){throw 'Save for next time did not add a sign-in start that runs this app with --saved-settings.'}
+ if(-not $startsApp){throw 'Turning on automatically did not add a sign-in start that runs this app with --saved-settings.'}
  # The sign-in task runs elevated, so it never points at a program other programs could change.
  $unsafe=Join-Path $env:TEMP ('roo-industries-sign-in-'+[Guid]::NewGuid().ToString('N')+'.exe');[IO.File]::Copy($probe,$unsafe)
  try{& (Join-Path $Source 'backend\scripts\Invoke-ProtectedGameSession.ps1') -Action WatchAtSignIn -AppPath $unsafe -OperationsRoot $operations -ConfirmApply|Out-Null;$refused=''}
@@ -320,8 +323,17 @@ try{
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  [RooIndustriesSavedSettingsUi]::SetWindowPos($hwnd,[IntPtr]::new(-1),20,20,1400,1000,0x40)|Out-Null;[RooIndustriesSavedSettingsUi]::SetForegroundWindow($hwnd)|Out-Null
  Open-GamesTab
+ WaitFor {(Text 'GameSessionStatus') -like 'Ready*'} 60 'the session to say Ready'|Out-Null
+ Step 'reopened' @{status=(Text 'GameSessionStatus')}|Out-Null
+ Invoke (WaitFor {Enabled 'GameSessionStop'} 60 'Stop and restore on the open session')
+ WaitFor {(Enabled 'GameSessionNew') -and (Text 'GameSessionProfileStatus') -like 'Stopped until*'} 90 'the saved settings row on the game list'|Out-Null
+ Step 'session-stopped' @{row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus');launchPriorities=(Test-Path -LiteralPath $ifeo)}|Out-Null
+ Invoke (WaitFor {Enabled 'GameSessionNew'} 60 'New on Games')
+ (WaitFor {Enabled 'GameSessionExecutable'} 60 'the game file box').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($gamePath);Start-Sleep -Milliseconds 500
+ Expect 'live-row' ([bool](Next-Launcher 'live-row')) 'the saved settings turn on for the next launcher run while a new game is being added'
+ To-List
  WaitFor {(Text 'GameSessionProfileStatus') -like 'Ready*'} 60 'the saved settings row to say Ready'|Out-Null
- Step 'reopened' @{row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus')}|Out-Null
+ Step 'live-row' @{row=(Text 'GameSessionProfileStatus');status=(Text 'GameSessionStatus')}|Out-Null
 
  $recorder=Start-Recorder 'turn-off'
  Invoke (WaitFor {Enabled 'GameSessionProfileOff'} 30 'Turn off and restore')
@@ -368,7 +380,9 @@ try{
  $endedOperation=Join-Path $operations ('game-session-'+[Guid]::NewGuid().ToString('N'));$endedRoot=Join-Path $endedOperation 'session'
  [IO.Directory]::CreateDirectory($endedRoot)|Out-Null
  [IO.File]::WriteAllText((Join-Path $endedRoot 'worker-request.json'),(@{schemaVersion=1;repoRoot=$Source;sessionRoot=$endedRoot;previewPath=(Join-Path $endedOperation 'preview.json');reviewHash='';confirm=$true}|ConvertTo-Json))
+ To-List
  Invoke (WaitFor {Enabled 'GameSessionRefresh'} 60 'Refresh on Games');Start-Sleep -Seconds 2
+ (WaitFor {ById 'GameSessionPrevious'} 60 'Previous sessions').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
  $entry=Choose (WaitFor {Enabled 'GameSessionHistory'} 60 'the session list') {param($n) $n -like ([IO.Path]::GetFileName($endedOperation)+' ·*')} 'the start that never got going'
  Start-Sleep -Seconds 3
  $endedStep=Step 'ended-start' @{entry=$entry;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}

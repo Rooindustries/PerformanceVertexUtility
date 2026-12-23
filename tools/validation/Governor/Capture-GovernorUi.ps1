@@ -54,10 +54,10 @@ try {
             Log ('click '+$Click)
             Invoke-Element $button -Page $Page -SelectFirst -Seconds 30
             WaitFor {$e=ById $win $Click;$e -and -not $e.Current.IsEnabled} 10 'busy' |Out-Null
-            WaitFor {$s=ById $win 'ProcessStatus';$s -and $s.Current.Name -match 'Governor (paused|started)|needs attention'} 120 'governor action result'|Out-Null
+            WaitFor {$s=ById $win 'ProcessStatus';$s -and $s.Current.Name -match '^App rules (paused|started)\.|needs attention'} 120 'governor action result'|Out-Null
             Start-Sleep -Seconds $SettleSeconds
         }
-        $texts=@($win.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::Text))|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match 'Governor|Wanted:|Now:|rule'})
+        $texts=@($win.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,[Windows.Automation.ControlType]::Text))|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match 'App rules|Wanted:|Now:|rule'})
         Log ('GovernorStatus: '+(ById $win 'GovernorStatus').Current.Name)
         Log ('GovernorDetail: '+(ById $win 'GovernorDetail').Current.Name)
         Log ('Pause enabled: '+(ById $win 'GovernorPause').Current.IsEnabled+'; Start enabled: '+(ById $win 'GovernorStart').Current.IsEnabled)
