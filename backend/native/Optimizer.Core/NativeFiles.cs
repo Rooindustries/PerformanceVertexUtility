@@ -23,6 +23,8 @@ internal static class NativeFiles
     public const FileAttributes Placeholder = (FileAttributes)(0x1000 | 0x40000 | 0x400000);
     public const FileAttributes Preserved = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed | FileAttributes.Archive;
 
+    static NativeFiles() => RtlGetLastNtStatus();
+
     public static string Extended(string path)
     {
         if (path.Length < 240 || path.StartsWith(@"\\?\", StringComparison.Ordinal)) return path;
@@ -294,13 +296,16 @@ internal static class NativeFiles
         var directoryInfo = Info(directory);
         if (directoryInfo.IsLink || !directoryInfo.IsDirectory) throw new UnauthorizedAccessException("The folder for " + Path.GetFileName(path) + " is a link, so it is not trusted.");
         var directoryFinal = FinalPath(directory);
-        var handle = CreateFile(Extended(path), GenericRead | 0x40000000 | Delete, 0, IntPtr.Zero, 4, OpenReparsePoint, IntPtr.Zero);
-        if (handle.IsInvalid)
+        SafeFileHandle handle;
+        for (var attempt = 0; ; attempt++)
         {
+            handle = CreateFile(Extended(path), GenericRead | 0x40000000 | Delete, 0, IntPtr.Zero, 4, OpenReparsePoint, IntPtr.Zero);
+            if (!handle.IsInvalid) break;
             var status = RtlGetLastNtStatus();
             var error = Marshal.GetLastWin32Error();
             handle.Dispose();
-            throw Fail(error == 5 && status == DeletePending ? 32 : error, path);
+            if (error != 5 || attempt >= 40) throw Fail(error == 5 && status == DeletePending ? 32 : error, path);
+            Thread.Sleep(25);
         }
         try
         {
