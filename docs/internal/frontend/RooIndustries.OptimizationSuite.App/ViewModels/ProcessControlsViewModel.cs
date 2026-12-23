@@ -408,10 +408,11 @@ public partial class ProcessControlsViewModel : ObservableObject
 
     private async Task ReadLegacyCpuAsync()
     {
+        var outcome = _outcomes;
         _checkingCpu = false;
         try { HasLegacyCpuRecovery = await Task.Run(() => App.Operations.FindLastJournal("cpu")) is not null; }
         catch (OperationStillFinishingException) { _checkingCpu = true; }
-        catch (Exception error) { Status = "Couldn't read saved CPU controls."; Detail = error.Message; }
+        catch (Exception error) { if (outcome == _outcomes) (Status, Detail) = ("Couldn't read saved CPU controls.", error.Message); }
     }
 
     private async Task ReadSavedAsync()

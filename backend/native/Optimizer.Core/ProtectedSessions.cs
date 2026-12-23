@@ -221,16 +221,22 @@ public sealed class ProtectedSessions
             return "The launcher's I/O or memory defaults changed since you saved these settings.";
         return null;
     }
-    public ProtectedSessionStatus Status(string root) => SavedStatus(root) ?? StartStatus(root);
-    public ProtectedSessionStatus? SavedStatus(string root)
+    public ProtectedSessionStatus Status(string root) => SavedStatus(root, publish: true) ?? StartStatus(root);
+    public ProtectedSessionStatus? SavedStatus(string root) => SavedStatus(root, publish: false);
+    private static ProtectedSessionStatus? SavedStatus(string root, bool publish)
     {
-        var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root));
+        var state = OperationFiles.ReadIfPresent<ProtectedSessionState>(StatePath(root), publish: publish);
         if (state is null) return !File.Exists(Path.Combine(Path.GetFullPath(root), "worker-request.json")) ||
             File.Exists(FailurePath(root)) || File.Exists(CancelPath(root)) ? new(null, false, null) : null;
-        VerifyReviewedState(root, state);
+        VerifyReviewedState(root, state, publish);
         try { var alive = Alive(state.Host); return new(state, alive, !alive && !IsRestored(state) ? "The boost stopped unexpectedly." : alive && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) ? "The boost isn't responding." : null)
-            { LauncherOpen = !alive && state.Status == "recoveryRequired" && state.JobStatus is "attachIntent" or "applied" && Alive(state.Preview.Launcher) }; }
+            { LauncherOpen = !alive && state.Status == "recoveryRequired" && state.JobStatus is "attachIntent" or "applied" && LauncherSeen(state.Preview.Launcher) }; }
         catch (Exception error) { return new(state, null, error.Message); }
+    }
+    private static bool LauncherSeen(RunningProcess launcher)
+    {
+        try { return Alive(launcher); }
+        catch (Exception) { return false; }
     }
     public void Command(string root, string action, AffinityState? affinity = null)
     {
@@ -740,11 +746,11 @@ public sealed class ProtectedSessions
         VerifyReviewedState(root, state);
         return state;
     }
-    private static void VerifyReviewedState(string root, ProtectedSessionState state)
+    private static void VerifyReviewedState(string root, ProtectedSessionState state, bool publish = true)
     {
         if (state.Preview is null || state.Host is null || state.Games is null || state.Errors is null || string.IsNullOrWhiteSpace(state.PreviewPath) || string.IsNullOrWhiteSpace(state.ReviewHash)) throw new InvalidDataException("Incomplete session recovery state.").WithReason(GovernorReason.IncompleteSessionState);
         ValidatePlan(state.Preview);
-        var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash);
+        var plan = OperationFiles.Read<ProtectedSessionPreview>(state.PreviewPath, state.ReviewHash, publish);
         if (state.SchemaVersion != 1 || JsonSerializer.Serialize(plan, OperationFiles.Json) != JsonSerializer.Serialize(state.Preview, OperationFiles.Json)) throw new InvalidDataException("Session recovery no longer matches its reviewed source.").WithReason(GovernorReason.SessionSourceChanged);
         ValidateState(root, state);
     }

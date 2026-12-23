@@ -181,15 +181,36 @@ static class ProcessUndoChecks
             File.WriteAllBytes(young.JournalPath, intact);
             var stranded = Strand(young.JournalPath, 600);
             var opened = new ProcessControlsViewModel();
+            var unsaved = Path.Combine(root, "cpu-unsaved.json");
+            OperationFiles.Write(unsaved, new { status = "applied" });
+            Strand(unsaved, 600);
+            void CpuStillSaving() => App.Operations.JournalRead = () => { App.Operations.JournalRead = null; OperationFiles.Read<JsonElement>(unsaved); };
+            CpuStillSaving();
             await opened.InitializeAsync();
             Soft(opened.CanRestore && !opened.CanEdit && opened.Detail == OperationFiles.Finishing,
                 "Opening Processes while the last change is still being saved keeps Undo and refuses another change"
                 + " | got: " + opened.CanRestore + " " + opened.CanEdit + " " + opened.Detail);
             File.SetLastWriteTimeUtc(stranded, DateTime.UtcNow.AddSeconds(-30));
+            CpuStillSaving();
             await opened.ObserveAsync();
             Soft(opened.CanRestore && !opened.CanEdit && opened.Detail != OperationFiles.Finishing,
                 "The next check reads that change once it is saved and still offers Undo | got: " + opened.CanRestore + " " + opened.Detail);
-            await opened.RestoreCommand.ExecuteAsync(null);
+            using var cpuReading = new ManualResetEventSlim();
+            using var cpuAnswer = new ManualResetEventSlim();
+            App.Operations.JournalRead = () => { App.Operations.JournalRead = null; cpuReading.Set(); cpuAnswer.Wait(TimeSpan.FromSeconds(30)); throw new IOException("The CPU record can't be read."); };
+            var observing = opened.ObserveAsync();
+            while (!cpuReading.IsSet && !observing.IsCompleted) await Task.Delay(10);
+            App.Operations.JournalRead = null;
+            (string Status, string Detail) result;
+            try
+            {
+                await opened.RestoreCommand.ExecuteAsync(null);
+                result = (opened.Status, opened.Detail);
+            }
+            finally { cpuAnswer.Set(); }
+            await observing;
+            Soft(cpuReading.IsSet && result.Status == "Original settings restored." && (opened.Status, opened.Detail) == result,
+                "A CPU record that can't be read doesn't replace the result of an undo that finished meanwhile | got: " + result + " | " + (opened.Status, opened.Detail));
             probe.Refresh();
             Soft(probe.PriorityClass == ProcessPriorityClass.Idle && !opened.CanRestore,
                 "Undo of that change puts the CPU priority back | got: " + probe.PriorityClass + " | " + opened.Status);

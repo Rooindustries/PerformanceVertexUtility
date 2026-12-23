@@ -779,6 +779,49 @@ static class LaunchProfileChecks
                     await App().RecoverGameSessionAsync(unchanged.SessionRoot);
                 }
                 EndGame(unchangedGame);
+
+                var renamedLauncher = await OpenLauncher();
+                var renamed = await Arm(renamedLauncher, new() { ["priorityBoost"] = V(false), ["cpuPriority"] = V("AboveNormal") });
+                var renamedGame = await Game(renamedLauncher);
+                await Until(async () => (await App().ReadGameSessionAsync(renamed.SessionRoot)).State?.Status == "active", "The boost under the renamed launcher did not apply.");
+                PowerLoss(renamed.SessionRoot);
+                var renamedPath = Path.Combine(renamed.SessionRoot, "session.json");
+                var refused = OperationFiles.Read<ProtectedSessionState>(renamedPath); refused.Status = "recoveryRequired";
+                OperationFiles.Write(renamedPath, refused);
+                async Task<ProtectedSessionStatus> Listed(OptimizerService app) => (await app.RecoverAndReadGameSessionsAsync()).Single(entry => entry.SessionRoot == renamed.SessionRoot).Worker;
+                async Task<ProtectedSessionStatus> Shown() => (await Sessions()).Single(entry => entry.SessionRoot == renamed.SessionRoot).Worker;
+                Check(await Shown() is { HostRunning: false, LauncherOpen: true }, "A dead worker with its launcher open names the launcher");
+                File.Move(launcherPath, launcherPath + ".old");
+                try
+                {
+                    var status = await Shown();
+                    Check(status is { HostRunning: false, LauncherOpen: false, State: not null }, "A launcher that can't be checked leaves the dead worker known | " + status.HostRunning + ", " + status.Error);
+                    var stopped = await App().StopGameSessionAsync(renamed.SessionRoot);
+                    renamedGame.Refresh();
+                    Check(stopped is { HostRunning: false, State: { Status: "recoveryRequired", RegistryStatus: "restored", JobStatus: "applied" } } && renamedGame.PriorityBoostEnabled && NoLaunchPolicy(),
+                        "Stop and restore still puts back what it can while the launcher can't be checked");
+                    var before = stopped.State!.UpdatedAtUtc;
+                    Check((await Listed(App())).State!.UpdatedAtUtc > before, "The app's own recovery still runs while the launcher can't be checked");
+                    var signIn = Path.Combine(renamed.SessionRoot, "recovery-result.json"); File.Delete(signIn);
+                    using var retry = Start(Path.Combine(repo, "backend", "bin", "optimizer", "session", "RooIndustries.SessionHost.exe"), "run", Path.Combine(renamed.SessionRoot, "worker-request.json"));
+                    Check(retry.WaitForExit(RooIndustriesJobChild.ChildDeadline) && File.Exists(signIn), "Sign-in recovery still runs while the launcher can't be checked");
+                }
+                finally { File.Move(launcherPath + ".old", launcherPath); }
+                EndGame(renamedGame);
+                await CloseLauncher(renamedLauncher);
+
+                string[] Files() => Directory.GetFiles(renamed.SessionRoot, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(file => file + " " + OperationFiles.HashFile(file)).ToArray();
+                var interrupted = OperationFiles.TemporaryPath(renamedPath);
+                File.Move(renamedPath, interrupted);
+                File.SetLastWriteTimeUtc(interrupted, DateTime.UtcNow.AddMinutes(-1));
+                var left = Files();
+                var listed = await Listed(App());
+                var kept = Files().SequenceEqual(left);
+                var helper = await App().ReadGameSessionAsync(renamed.SessionRoot);
+                Check(kept && listed.State is not null && JsonSerializer.Serialize(listed, OperationFiles.Json) == JsonSerializer.Serialize(helper, OperationFiles.Json) && Files().SequenceEqual(left),
+                    "Listing boosts leaves an interrupted write as it was and shows the same status as the helper");
+                Check(GameSessionDisplay.Restored(await App().StopGameSessionAsync(renamed.SessionRoot)) && File.Exists(renamedPath) && !TaskExists(renamed.SessionRoot),
+                    "Stop and restore still finishes from an interrupted write once the launcher closed");
             }
 
             async Task Recovery()
