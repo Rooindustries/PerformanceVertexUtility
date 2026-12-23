@@ -71,7 +71,7 @@ public partial class FirmwareViewModel : ObservableObject
     };
     public string ChangesSummary => ChangedCount + (ChangedCount == 1 ? " change" : " changes");
     public string StepText => Stage switch { "setup" => "1  Set up  ·  2  Edit  ·  3  Review  ·  4  Restart", "edit" => "2  Edit settings", "review" => "3  Review changes", _ => "4  Restart and check" };
-    public string HistoryHelp => History.Count == 0 ? "No saved sessions yet. Load BIOS settings to create your first backup." : "Reopen a session to verify after restart or review an undo.";
+    public string HistoryHelp => History.Count == 0 ? "No saved sessions yet. Load BIOS settings to create your first backup." : "";
     public string ApplyLabel => "Apply " + Changes.Count + (Changes.Count == 1 ? " change" : " changes");
     public bool HasExperimentalSettings => ExperimentalSettings.Count > 0;
     public string ExperimentalSummary => "Experimental (" + ExperimentalSettings.Count + (ExperimentalSettings.Count == 1 ? " setting)" : " settings)");

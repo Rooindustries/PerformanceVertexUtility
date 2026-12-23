@@ -17,27 +17,40 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
     public UninstallCleanupPage()
     {
         InitializeComponent();
+        ShowSection(false);
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) =>
         {
             App.Theme.SimpleModeChanged += ApplySimpleMode;
             ApplySimpleMode();
-            ResizeContent();
             await ViewModel.InitializeAsync();
-            ResizeContent();
         };
         Unloaded += (_, _) => App.Theme.SimpleModeChanged -= ApplySimpleMode;
-        SizeChanged += (_, _) => ResizeContent();
     }
 
     private void ApplySimpleMode()
     {
         LeftoversTab.Visibility = App.Theme.SimpleMode ? Visibility.Collapsed : Visibility.Visible;
-        if (App.Theme.SimpleMode && ReferenceEquals(CleanupTabs.SelectedItem, LeftoversTab)) CleanupTabs.SelectedIndex = 0;
+        if (App.Theme.SimpleMode) ShowSection(false);
     }
 
-    public void ShowGroup(string group) { CleanupTabs.SelectedIndex = 0; BulkRemoval.ViewModel.ShowGroup(group); }
-    private void ResizeContent() => ResponsiveContentSizer.Apply(this, CleanupContent);
+    public void ShowTab(string tab)
+    {
+        CleanupTabs.Visibility = Visibility.Collapsed;
+        ShowSection(tab == "leftovers");
+    }
+
+    public void ShowGroup(string group) { ShowSection(false); BulkRemoval.ViewModel.ShowGroup(group); }
+
+    private void Tab_Changed(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => ShowSection(ReferenceEquals(sender.SelectedItem, LeftoversTab));
+
+    private void ShowSection(bool leftovers)
+    {
+        MasterDetail.Visibility = leftovers ? Visibility.Visible : Visibility.Collapsed;
+        BulkRemoval.Visibility = leftovers ? Visibility.Collapsed : Visibility.Visible;
+        var tab = leftovers ? LeftoversTab : RemovalTab;
+        if (!ReferenceEquals(CleanupTabs.SelectedItem, tab)) CleanupTabs.SelectedItem = tab;
+    }
 
     private void AppsList_ItemClick(object sender, ItemClickEventArgs e)
     {
@@ -64,7 +77,7 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
             DetailColumn.Width = new GridLength(0);
             TopRow.Height = GridLength.Auto;
             DetailRow.Height = new GridLength(1, GridUnitType.Star);
-            Grid.SetRow(DetailPane, 1);
+            Grid.SetRow(DetailPane, 2);
             Grid.SetColumn(DetailPane, 0);
             ListPane.MaxHeight = 220;
         }
@@ -74,7 +87,7 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
             DetailColumn.Width = new GridLength(1.2, GridUnitType.Star);
             TopRow.Height = new GridLength(1, GridUnitType.Star);
             DetailRow.Height = new GridLength(0);
-            Grid.SetRow(DetailPane, 0);
+            Grid.SetRow(DetailPane, 1);
             Grid.SetColumn(DetailPane, 1);
             ListPane.MaxHeight = double.PositiveInfinity;
         }
