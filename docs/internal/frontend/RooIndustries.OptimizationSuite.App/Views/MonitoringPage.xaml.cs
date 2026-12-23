@@ -44,7 +44,7 @@ public sealed partial class MonitoringPage : Page, IRevalidatingPage
         {
             XamlRoot = XamlRoot,
             Title = title,
-            Content = new TextBlock { Text = effect + "\n\n" + ViewModel.StutterActionDetail, TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap },
+            Content = new TextBlock { Text = effect, TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap },
             PrimaryButtonText = action,
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
