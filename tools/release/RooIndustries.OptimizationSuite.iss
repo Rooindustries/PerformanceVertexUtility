@@ -348,7 +348,7 @@ begin
       exit;
     Count := 100;
     SetLength(Apps, Count * 334);
-    Result := (RmGetList(Session, Needed, Count, Apps, Reasons) = 0) and (Count > 0) and (Reasons = 0);
+    Result := not WizardForm.PreparingNoRadio.Checked and (RmGetList(Session, Needed, Count, Apps, Reasons) = 0) and (Count > 0) and (Reasons = 0);
   finally
     RmEndSession(Session);
   end;

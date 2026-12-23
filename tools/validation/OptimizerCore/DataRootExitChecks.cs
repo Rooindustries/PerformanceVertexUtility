@@ -1166,6 +1166,59 @@ static partial class DataFolderChecks
         }
     }
 
+    private static void TimerResume(Action<bool, string> check)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var id = H.Name("resume");
+        var root = Path.Combine(H.Local, id);
+        var operations = PolicyRootSecurity.Normalize(Path.Combine(root, "operations"));
+        var state = Path.Combine(H.Local, H.Name("resumestate"));
+        var marker = PolicyRootSecurity.MarkerName(root);
+        var started = typeof(TimerControl).GetProperty("WorkerStartedForTest", flags);
+        var starts = 0;
+        object? Record() => typeof(DataFolder).GetMethod("Load", flags)!.Invoke(null, [marker]);
+        void Interrupt()
+        {
+            using var key = Registry.LocalMachine.CreateSubKey(DataFolder.SuspendKey, true);
+            key.SetValue(marker, JsonSerializer.Serialize(new { tasks = Array.Empty<string>(), timer = true, operations }));
+        }
+        using var worker = H.Start(["--timer-worker-fake", "--timer-worker"]);
+        Exception? resumeFailure = null;
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", state);
+        Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", "0");
+        try
+        {
+            Legacy(root, ("A.txt", "A"));
+            PolicyRootSecurity.Secure(root, DataFolder.Kind);
+            started?.SetValue(null, (Func<Microsoft.Win32.SafeHandles.SafeProcessHandle, int, int>)((_, _) => { starts++; throw new InvalidOperationException("The timer start was attempted."); }));
+            Directory.CreateDirectory(state);
+            File.WriteAllText(Path.Combine(state, "session.json"), WorkerState(Path.Combine(operations, OperationsFolder.TimerFolder), worker.Id, worker.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!));
+            Interrupt();
+            DataFolder.ResumeInterrupted(root);
+            check(Record() is null && starts == 0 && !worker.HasExited, "A record left by an interrupted setup is cleared when the timer already runs");
+            worker.Kill(); if (!worker.WaitForExit(10000)) throw new TimeoutException("The fake timer worker did not exit within 10 s (" + RooIndustriesJobChild.Ended(worker) + ")");
+            Interrupt();
+            TimerControl.HostsWorker = false;
+            DataFolder.ResumeInterrupted(root);
+            check(Record() is not null && starts == 0, "The app's own process keeps the record and does not start the timer");
+            TimerControl.HostsWorker = true;
+            DataFolder.ResumeInterrupted(root);
+            check(Record() is not null && starts == 1, "The helper starts the timer and keeps the record when that fails");
+        }
+        catch (Exception error) { resumeFailure = error; throw; }
+        finally
+        {
+            var killed = new List<Exception>();
+            Cleanup(resumeFailure, "timer resume check",
+                () => TimerControl.HostsWorker = true,
+                () => started?.SetValue(null, null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
+                () => Ending(killed, worker),
+                () => Fixture(killed, root, () => H.Forget(root), () => H.Delete(root), () => H.Delete(state), () => H.Sweep(id)));
+        }
+    }
+
     private static void SuspendResume(Action<bool, string> check)
     {
         var id = H.Name("suspend");

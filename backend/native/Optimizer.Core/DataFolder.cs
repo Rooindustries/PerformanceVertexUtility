@@ -24,7 +24,6 @@ public static class DataFolder
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private static PolicyRootLease? _lease;
-    private static bool _resumed;
 
     private sealed record Suspended(string[] Tasks, bool Timer, string Operations);
     private sealed record Recovery(string Message);
@@ -84,14 +83,12 @@ public static class DataFolder
             var root = Root;
             if (_lease is { Moved: false }) return root;
             if (!PolicyRootSecurity.Marked(PolicyRootSecurity.MarkerName(root))) throw new UnauthorizedAccessException(NotProtected);
-            if (!_resumed) ResumeInterrupted(root);
             PolicyRootSecurity.RepairMarker(root);
             PolicyRootLease lease;
             try { lease = PolicyRootLease.Acquire(root, Kind, deep: false); }
             catch (Exception error) when (error is UnauthorizedAccessException or IOException) { throw new UnauthorizedAccessException(NotProtected + " (" + error.Message + ")", error); }
             _lease?.Dispose();
             _lease = lease;
-            _resumed = true;
             return root;
         }
     }
@@ -217,13 +214,22 @@ public static class DataFolder
             else Schtasks("/Run", "/TN", name);
         }
         var timer = record.Timer;
-        if (timer)
+        if (timer && TimerControl.HostsWorker)
         {
             try { TimerControl.StartAfterMove(record.Operations); timer = false; }
             catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception or TimeoutException) { }
         }
         if (failed.Count == 0 && !timer) Forget(marker);
         else Save(marker, new(failed.ToArray(), timer, record.Operations));
+    }
+
+    public static bool ResumePending
+    {
+        get
+        {
+            var marker = PolicyRootSecurity.MarkerName(Root);
+            return PolicyRootSecurity.Moving(marker) || Load(marker) is not null;
+        }
     }
 
     public static void ResumeInterrupted() => ResumeInterrupted(Root);
