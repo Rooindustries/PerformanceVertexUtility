@@ -65,13 +65,13 @@
             <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="FlyoutPresenterBackground" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="RooIndustriesSurfaceBrush" />
-            <StaticResource x:Key="ToolTipBackground" ResourceKey="RooIndustriesSurfaceBrush" />
+            <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="ContentDialogBackground" ResourceKey="RooIndustriesSurfaceBrush" />
             <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="RooIndustriesBorderStrongBrush" />
             <StaticResource x:Key="ProgressBarForeground" ResourceKey="RooIndustriesAccentBrush" />
             <StaticResource x:Key="ProgressBarBackground" ResourceKey="RooIndustriesBorderBrush" />
-            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
+            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceElevatedBrush" />
             <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <StaticResource x:Key="NavigationViewContentBackground" ResourceKey="RooIndustriesContentVeilBrush" />
             <StaticResource x:Key="NavigationViewContentGridBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
@@ -92,6 +92,7 @@
             <StaticResource x:Key="SelectorBarItemForegroundSelected" ResourceKey="RooIndustriesTextPrimaryBrush" />
             <StaticResource x:Key="SelectorBarItemForegroundPressed" ResourceKey="RooIndustriesTextPrimaryBrush" />
             <StaticResource x:Key="SelectorBarItemPillFill" ResourceKey="RooIndustriesAccentBrush" />
+            <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
             <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
             <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
             <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
@@ -111,6 +112,7 @@
             <StaticResource x:Key="InfoBarInformationalSeverityBackgroundBrush" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <StaticResource x:Key="InfoBarBorderBrush" ResourceKey="RooIndustriesBorderBrush" />
             <StaticResource x:Key="FocusStrokeColorOuterBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
+            <StaticResource x:Key="ComboBoxBackgroundBorderBrushFocused" ResourceKey="RooIndustriesFocusVisualBrush" />
             <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
             <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent" />
             <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="Transparent" />
@@ -175,10 +177,16 @@
         <Setter Property="CornerRadius" Value="0" />
     </Style>
 
+    <Style TargetType="SelectorBarItem" BasedOn="{StaticResource DefaultSelectorBarItemStyle}">
+        <Setter Property="Padding" Value="0,10,0,7" />
+        <Setter Property="Margin" Value="0,0,24,0" />
+    </Style>
+
     <Style x:Key="StretchListViewItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="Padding" Value="0" />
+        <Setter Property="Padding" Value="4,0" />
+        <Setter Property="Margin" Value="-4,0" />
         <Setter Property="MinHeight" Value="0" />
     </Style>
 
@@ -240,10 +248,10 @@
     </Style>
 
     <Style x:Key="StickyBarBorderStyle" TargetType="Border">
-        <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceElevatedBrush}" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,1,0,0" />
-        <Setter Property="Padding" Value="20,12" />
+        <Setter Property="Padding" Value="0,12" />
     </Style>
 
     <Style x:Key="CardBorderStyle" TargetType="Border">

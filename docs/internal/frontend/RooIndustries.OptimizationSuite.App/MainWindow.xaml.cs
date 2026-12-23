@@ -200,6 +200,10 @@ public sealed partial class MainWindow : Window
         foreach (var item in new[] { NavStartup, NavTimer }) item.Visibility = advanced;
     }
 
+    private double MenuWidth { get; } = 224 * Math.Min(1.4, new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+
+    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
+
     private void ApplyEffects()
     {
         RadialOverlay.Visibility = App.Settings.IsReady && !App.Theme.ReducedEffects ? Visibility.Visible : Visibility.Collapsed;
@@ -290,7 +294,8 @@ public sealed partial class MainWindow : Window
         foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).Append(Nav.SettingsItem).OfType<NavigationViewItem>())
         {
             var name = ReferenceEquals(item, Nav.SettingsItem) ? "settings" : NavIcons[(string)item.Tag];
-            item.Icon = new ImageIcon { Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem)) };
+            if (item.Icon is not ImageIcon icon) item.Icon = icon = new ImageIcon();
+            icon.Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem));
         }
     }
 

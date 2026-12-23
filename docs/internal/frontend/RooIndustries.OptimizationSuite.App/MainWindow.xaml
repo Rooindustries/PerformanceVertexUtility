@@ -14,9 +14,10 @@
             FontFamily="{StaticResource RooIndustriesFontFamily}"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="True"
+            IsPaneToggleButtonVisible="{x:Bind ShowMenuButton(Nav.DisplayMode, Nav.IsPaneOpen), Mode=OneWay}"
             PaneDisplayMode="Auto"
             ExpandedModeThresholdWidth="1100" CompactModeThresholdWidth="720"
-            OpenPaneLength="224"
+            OpenPaneLength="{x:Bind MenuWidth}"
             SelectionChanged="Nav_SelectionChanged"
             ItemInvoked="Nav_ItemInvoked">
 

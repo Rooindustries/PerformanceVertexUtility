@@ -130,7 +130,7 @@ public sealed class ThemeService
     private void RecordThemeKeys(string when)
     {
         if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_THEME_KEYS") is not { Length: > 0 } path) return;
-        var keys = LiveTheme().Keys.Select(key => key.ToString()).Order(StringComparer.Ordinal);
+        var keys = LiveTheme().Select(entry => entry.Key + "=" + entry.Value).Order(StringComparer.Ordinal);
         System.IO.File.AppendAllText(path, when + "\t" + CurrentThemeId + "\t" + string.Join(",", keys) + Environment.NewLine);
     }
 #endif

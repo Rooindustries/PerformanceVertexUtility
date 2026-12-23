@@ -47,22 +47,15 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Grid Grid.Column="0" ColumnSpacing="14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Image Grid.Column="0" Source="ms-appx:///Assets/Icons/timer.svg" Style="{StaticResource PageHeaderIconStyle}" />
-                            <StackPanel Grid.Column="1" Spacing="7">
-                                <TextBlock Text="Timer &amp; cache" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                <TextBlock Text="{x:Bind ViewModel.Subtitle, Mode=OneWay}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                            </StackPanel>
-                        </Grid>
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="Timer &amp; cache" Style="{StaticResource PageTitleTextBlockStyle}" />
+                            <TextBlock Text="{x:Bind ViewModel.Subtitle, Mode=OneWay}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        </StackPanel>
                     </Grid>
                 </Border>
                 <Border Style="{StaticResource PanelBorderStyle}">
                     <StackPanel Spacing="12">
-                        <TextBlock Text="Timer &amp; shader cache" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                        <TextBlock Text="Timer &amp; shader cache" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -88,7 +81,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="0" Content="Check" Command="{x:Bind ViewModel.CheckStutterPlanCommand}" AutomationProperties.Name="Review timer and cache settings" IsEnabled="{x:Bind ViewModel.CanRunStutterAction, Mode=OneWay}" Padding="12,7" />
-                            <Button Grid.Column="1" Content="Test timer" Command="{x:Bind ViewModel.RunTimerSessionCommand}" AutomationProperties.Name="Run timer session" IsEnabled="{x:Bind ViewModel.CanRunTimerSession, Mode=OneWay}" Background="{StaticResource RooIndustriesNavCtaBrush}" Foreground="{StaticResource RooIndustriesOnCtaBrush}" Padding="12,7" />
+                            <Button Grid.Column="1" Content="Test timer" Command="{x:Bind ViewModel.RunTimerSessionCommand}" AutomationProperties.Name="Run timer session" IsEnabled="{x:Bind ViewModel.CanRunTimerSession, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" Padding="12,7" />
                             <Button Grid.Column="2" Content="Check cache" Command="{x:Bind ViewModel.PrepareShaderCacheCommand}" AutomationProperties.Name="Check shader cache cleanup" IsEnabled="{x:Bind ViewModel.CanPrepareShaderCache, Mode=OneWay}" Padding="12,7" />
                             <Button Grid.Column="3" Content="Restore" Command="{x:Bind ViewModel.RestoreShaderCacheCommand}" AutomationProperties.Name="Restore shader cache" IsEnabled="{x:Bind ViewModel.CanRestoreShaderCache, Mode=OneWay}" Padding="12,7" />
                         </Grid>
@@ -99,7 +92,7 @@
                     <StackPanel Spacing="12">
                         <Border Style="{StaticResource PanelBorderStyle}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="Current readings" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                <TextBlock Text="Current readings" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.LiveTiles}" ItemTemplate="{StaticResource LiveTileTemplate}">
                                     <ItemsRepeater.Layout>
                                         <UniformGridLayout MinItemWidth="160" MinColumnSpacing="8" MinRowSpacing="16" ItemsStretch="Fill" />
@@ -109,7 +102,7 @@
                         </Border>
                         <Border Style="{StaticResource PanelBorderStyle}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="Frame rate" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                <TextBlock Text="Frame rate" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.PendingTiles}" ItemTemplate="{StaticResource PendingTileTemplate}">
                                     <ItemsRepeater.Layout>
                                         <UniformGridLayout MinItemWidth="160" MinColumnSpacing="8" MinRowSpacing="16" ItemsStretch="Fill" />
@@ -120,7 +113,7 @@
                         </Border>
                         <Border Style="{StaticResource PanelBorderStyle}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="Sensors" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                <TextBlock Text="Sensors" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.Sensors}" ItemTemplate="{StaticResource SensorTemplate}" />
                             </StackPanel>
                         </Border>
