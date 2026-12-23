@@ -53,6 +53,16 @@ static class HomeChecks
             await Reads(6, model.ReloadAsync);
             Finish(5, "a", "b"); await Until(() => !model.ShowPreset);
             check(!model.ShowPreset, "With every change in place Home hides the button");
+
+            var timedOut = Inspection("b"); timedOut = timedOut with { Settings = [timedOut.Settings[0] with { Error = TweakEngine.FeaturesTimedOut }, timedOut.Settings[1]] };
+            await Reads(7, model.ReloadAsync);
+            inspections[6].SetResult(timedOut); recoveries[6].SetResult(new(null, null, null)); await Task.Delay(300);
+            check(!model.ShowPreset, "A setting that could not be read yet is not counted");
+            await Reads(8, model.InitializeAsync);
+            Finish(7, "b"); await Until(() => model.ShowPreset);
+            check(model.ShowPreset && model.PresetLabel == "See 1 change", "The next visit to Home reads again and shows the button: " + model.PresetLabel);
+            await model.InitializeAsync(); await Until(() => recoveries.Count == 9); await Task.Delay(300);
+            check(inspections.Count == 8, "A complete read is kept for the next visit");
         }
         finally
         {

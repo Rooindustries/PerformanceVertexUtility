@@ -131,7 +131,7 @@ public partial class DashboardViewModel : PageViewModelBase
         if (fresh) _inspection = null;
         var catalog = await TryAsync(() => App.Operations.ReadWindowsTweakCatalogAsync(background: true));
         if (read != _reads) return;
-        if (catalog is not null && (_inspection is null || !DataGeneration.IsCurrent(_inspected)))
+        if (catalog is not null && (_inspection is null || TweakEngine.HasTransientErrors(_inspection) || !DataGeneration.IsCurrent(_inspected)))
         {
             var generation = DataGeneration.Snapshot();
             var inspection = await TryAsync(() => App.Operations.ReadWindowsTweaksAsync(fresh, background: true));
