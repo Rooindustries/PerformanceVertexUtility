@@ -11,7 +11,7 @@ function Test-Ready{$found=Find 'WindowsTweaksRefresh';$found -and $found.Curren
 function Set-Search([string]$Text){(Find 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)}
 function Get-Switch([string]$Id){[void](Test-Soon {Find "$Id.select"});Find "$Id.select"}
 function Get-StatusReads{
-    foreach($line in Get-Content -LiteralPath (Join-Path (Get-RooIndustriesLocalDataRoot) 'logs\app.log') -ErrorAction SilentlyContinue){
+    foreach($line in Get-Content -LiteralPath (Join-Path $dataRoot 'logs\app.log') -ErrorAction SilentlyContinue){
         if($line -match '^(\S+ \S+) \[timing\] tweak-status (\d+) ms'){
             $ended=[datetime]::ParseExact($Matches[1],'yyyy-MM-dd HH:mm:ss',[Globalization.CultureInfo]::InvariantCulture)
             [pscustomobject]@{Started=$ended.AddMilliseconds(-[int]$Matches[2]);Ended=$ended}

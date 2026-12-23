@@ -4,6 +4,7 @@ Assert-RooIndustriesDisposableMachine
 . (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'WindowsReviewSteps.ps1')
 $ErrorActionPreference='Stop'
+$dataRoot=Get-RooIndustriesLocalDataRoot
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 Add-Type @'
 using System;
@@ -189,7 +190,7 @@ try{
         Set-Advanced $false
         Check "$group moves to its first tab when the open tab is hidden" (Test-Soon {Test-Tab $group $groups[$group][0]} 30)
     }
-    $sessions=Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite\firmware\sessions'
+    $sessions=Join-Path $dataRoot 'firmware\sessions'
     $added=@((Split-Path $sessions),$sessions|Where-Object {-not [IO.Directory]::Exists($_)})
     $session=Join-Path $sessions "navigation-$([guid]::NewGuid().ToString('N'))"
     $link=$null
