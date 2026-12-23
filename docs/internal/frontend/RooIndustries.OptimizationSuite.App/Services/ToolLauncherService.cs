@@ -62,11 +62,11 @@ public sealed class ToolLauncherService
         {
             if (!Uri.TryCreate(tool.Website, UriKind.Absolute, out var uri) || uri.Scheme != "https")
                 throw new UriFormatException("The official download address is invalid.");
-            RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(uri.AbsoluteUri);
+            await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(uri.AbsoluteUri);
             return "Opened the " + tool.Name + " download page.";
         }
         var path = target.FromArchive ? await Task.Run(() => Extract(tool)) : target.Path!;
-        using var process = Start(path);
+        await StartAsync(path);
         return target.Action == "Install" ? "Opened the " + tool.Name + " installer. Finish setup, then click Refresh."
             : "Opened " + tool.Name + ".";
     }
@@ -94,16 +94,16 @@ public sealed class ToolLauncherService
         _ => "The tool list is damaged. Reinstall the app to fix it."
     };
 
-    private Process? Start(string path)
+    private async Task StartAsync(string path)
     {
         if (!RooIndustries.Optimizer.PolicyRootSecurity.Elevated() || AdministratorsOnly(path))
         {
             var start = new ProcessStartInfo(path) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(path)! };
             RooIndustries.Optimizer.RuntimeEnvironment.Apply(start);
-            return Process.Start(start);
+            await RooIndustries.Optimizer.RuntimeEnvironment.StartOnce(start);
+            return;
         }
-        RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(path);
-        return null;
+        await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(path);
     }
 
     private bool AdministratorsOnly(string path)

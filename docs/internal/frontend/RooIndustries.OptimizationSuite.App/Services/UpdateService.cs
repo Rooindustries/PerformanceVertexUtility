@@ -449,7 +449,7 @@ public sealed class UpdateService
             var start = new ProcessStartInfo(installer) { UseShellExecute = false, WorkingDirectory = Folder(release),
                 Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"" + log + "\" /ROORELAUNCH=1 /ROOWAITPID=" + Environment.ProcessId };
             RuntimeEnvironment.Apply(start);
-            using var setup = Process.Start(start) ?? throw new InvalidOperationException("Windows did not start the update installer.");
+            using var setup = await Task.Run(() => Process.Start(start)) ?? throw new InvalidOperationException("Windows did not start the update installer.");
             _handoff = true;
             AppLog.Write("update", "Started installer PID " + setup.Id + " for " + release.Version + ". Setup log: " + log);
             Stop();

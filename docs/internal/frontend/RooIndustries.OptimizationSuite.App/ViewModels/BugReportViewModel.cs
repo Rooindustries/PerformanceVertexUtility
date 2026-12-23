@@ -202,12 +202,12 @@ public partial class BugReportViewModel : ObservableObject
         }
     }
 
-    public void OpenFolder()
+    public async void OpenFolder()
     {
         if (SavedPath is not { } path) return;
         try
         {
-            RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(path, select: true);
+            await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(path, select: true);
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {

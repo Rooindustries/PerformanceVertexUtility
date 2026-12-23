@@ -93,6 +93,8 @@ static class BugReportChecks
     private static IEnumerable<System.Reflection.MethodBase> Calls(System.Reflection.MethodInfo method)
     {
         var codes = typeof(System.Reflection.Emit.OpCodes).GetFields().Where(field => field.FieldType == typeof(System.Reflection.Emit.OpCode)).Select(field => (System.Reflection.Emit.OpCode)field.GetValue(null)!).ToDictionary(code => unchecked((ushort)code.Value));
+        if (method.GetCustomAttributes(typeof(System.Runtime.CompilerServices.AsyncStateMachineAttribute), false).SingleOrDefault() is System.Runtime.CompilerServices.AsyncStateMachineAttribute machine)
+            method = machine.StateMachineType.GetMethod("MoveNext", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         var bytes = method.GetMethodBody()!.GetILAsByteArray()!;
         for (var offset = 0; offset < bytes.Length;)
         {

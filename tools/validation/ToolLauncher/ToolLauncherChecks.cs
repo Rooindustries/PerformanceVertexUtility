@@ -59,6 +59,7 @@ static class ToolLauncherChecks
             var folder = Path.Combine(cache, "Utilities", "Other", "Fixture");
             check(WaitForFixture(folder, RooIndustriesJobChild.ChildDeadline) && File.Exists(Path.Combine(folder, "dependency.txt")), "Open launches the disposable executable with its companion files after extraction completes");
             check(!service.Resolve(tool).FromArchive && service.Resolve(tool).Action == "Open", "A completely extracted portable tool is reused without a download");
+            ClickDuringStart(check, () => service.OpenAsync(tool), folder);
         }
         catch (Exception error) { failure = error; throw; }
         finally
@@ -73,6 +74,31 @@ static class ToolLauncherChecks
         PlainErrors(check);
         HeldMove(check, fixture);
         UtilitiesFallback(check, fixture);
+    }
+
+    private static void ClickDuringStart(Action<bool, string> check, Func<Task<string>> open, string folder)
+    {
+        var starting = typeof(System.Diagnostics.Process).GetField("s_createProcessLock", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)?.GetValue(null)
+            ?? throw new InvalidOperationException("This .NET version has no process start lock to hold.");
+        Thread.Sleep(1000);
+        File.Delete(Path.Combine(folder, "calls.log"));
+        Task<string>? opening = null;
+        var click = new Thread(() => opening = open());
+        bool returned, waiting;
+        lock (starting)
+        {
+            click.Start();
+            returned = click.Join(5000);
+            waiting = opening is { IsCompleted: false };
+        }
+        click.Join();
+        var status = opening!.GetAwaiter().GetResult();
+        open().GetAwaiter().GetResult();
+        var opened = WaitForFixture(folder, RooIndustriesJobChild.ChildDeadline);
+        check(returned && waiting, "A click on Open returns at once while another process start is running");
+        check(status == "Opened File fixture." && opened, "The clicked tool opens as soon as the other start finishes");
+        Thread.Sleep(1000);
+        check(File.ReadAllLines(Path.Combine(folder, "calls.log")).Length == 1, "A double click on Open starts the tool once");
     }
 
     private static void HeldMove(Action<bool, string> check, string fixture)

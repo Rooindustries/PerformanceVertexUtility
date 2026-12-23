@@ -20,7 +20,7 @@ if(mode=="fallback") {
         if(target.Path!=probe||target.FromArchive||target.Action!="Open")throw new InvalidOperationException("Fixture did not select Utilities fallback");
         await service.OpenAsync(tool);
     } finally {Environment.SetEnvironmentVariable("ROO_INDUSTRIES_UTILITIES_ROOT",previous);}
-} else if(mode=="direct") RuntimeEnvironment.OpenInExplorer(probe);
+} else if(mode=="direct") await RuntimeEnvironment.OpenInExplorer(probe);
 else if(mode=="temp") {
     var start=new ProcessStartInfo(probe){UseShellExecute=false};
     RuntimeEnvironment.Apply(start);protectedTemp=start.Environment["TEMP"];

@@ -321,7 +321,47 @@ public static class RuntimeEnvironment
     private static string[] Prefixed()
         => Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name => ClearPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray();
 
-    public static void OpenInExplorer(string target, bool select = false)
+    private static readonly object StartGate = new();
+    private static (string Key, Task<Process?> Start, long At) _lastStart = ("", Task.FromResult<Process?>(null), 0);
+
+    public static Task StartOnce(ProcessStartInfo start)
+    {
+        var key = string.Join('\n', start.ArgumentList.Prepend(start.FileName));
+        lock (StartGate)
+        {
+            if (_lastStart.Key == key && (!_lastStart.Start.IsCompleted || Environment.TickCount64 - _lastStart.At < GetDoubleClickTime()))
+            {
+                var first = _lastStart.Start;
+                AllowSetForegroundWindow(-1);
+                new Thread(() => BringForward(first)) { IsBackground = true }.Start();
+                return first;
+            }
+            var started = Task.Factory.StartNew(() => Process.Start(start), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            _lastStart = (key, started, Environment.TickCount64);
+            return started;
+        }
+    }
+
+    private static void BringForward(Task<Process?> start)
+    {
+        try
+        {
+            using var process = start.GetAwaiter().GetResult();
+            for (var tries = 0; process is { HasExited: false } && tries < 50; tries++)
+            {
+                process.Refresh();
+                if (process.MainWindowHandle != IntPtr.Zero)
+                {
+                    SetForegroundWindow(process.MainWindowHandle);
+                    return;
+                }
+                Thread.Sleep(100);
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
+    public static Task OpenInExplorer(string target, bool select = false)
     {
         if (GetShellWindow() == IntPtr.Zero) throw new InvalidOperationException(ExplorerNotRunning);
         if (select)
@@ -333,8 +373,17 @@ public static class RuntimeEnvironment
         Apply(start);
         if (select) start.ArgumentList.Add("/select,");
         start.ArgumentList.Add(target);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Windows Explorer did not start.");
+        return StartOnce(start);
     }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();

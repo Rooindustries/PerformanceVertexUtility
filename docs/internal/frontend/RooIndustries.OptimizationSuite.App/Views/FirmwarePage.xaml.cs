@@ -76,10 +76,10 @@ public sealed partial class FirmwarePage : Page
     {
         if (e.ClickedItem is FirmwareHistoryRow row) await ViewModel.OpenHistoryAsync(row);
     }
-    private void OpenFiles(object sender, RoutedEventArgs e)
+    private async void OpenFiles(object sender, RoutedEventArgs e)
     {
         if (ViewModel.SessionDirectory is not { } directory) return;
-        try { RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(directory); }
+        try { await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(directory); }
         catch (Exception ex) { ViewModel.Message = ex.Message; }
     }
     private bool _restarting;
