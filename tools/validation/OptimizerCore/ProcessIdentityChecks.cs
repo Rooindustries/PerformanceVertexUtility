@@ -58,6 +58,7 @@ static class ProcessIdentityChecks
         Refusing(check);
 #if GOVERNOR_TEST_HOOKS
         Claimed(check);
+        Unlisted(check);
 #endif
     }
 
@@ -152,6 +153,32 @@ static class ProcessIdentityChecks
     }
 
 #if GOVERNOR_TEST_HOOKS
+    static void Unlisted(Action<bool, string> check)
+    {
+        var listed = ProcessSnapshot.Take().Values.First(process => process.ImageName.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));
+        var earlier = new RunningProcess(listed.ProcessId, "1", listed.ImageName);
+        string Changed(Action<Dictionary<int, SnapshotProcess>> change, Func<object> read)
+        {
+            ProcessSnapshot.Taken = change;
+            try { return Attempt(read); }
+            finally { ProcessSnapshot.Taken = null; }
+        }
+        Action<Dictionary<int, SnapshotProcess>> unread = _ => throw new InvalidOperationException("The program list can't be read.");
+        var kept = Changed(unread, () => ProcessPolicyStore.Exited(new RunningProcess(0, "1", "")));
+        check(kept == "False", "A program that refuses access counts as running when the program list can't be read (got " + kept + ")");
+        var gone = Changed(found => found.Remove(listed.ProcessId), () => ProtectedSessions.Replaced(earlier, long.MaxValue));
+        var unknown = Changed(unread, () => ProtectedSessions.Replaced(earlier, long.MaxValue));
+        check(gone == "False" && unknown == "False", "A parent that is gone, or can't be looked up, isn't taken for a reused process number (got " + gone + ", " + unknown + ")");
+        using var self = Process.GetCurrentProcess();
+        var readable = new RunningProcess(self.Id, "1", "");
+        foreach (var (identity, started, kind) in new[] { (earlier, long.Parse(listed.CreationTimeFileTimeUtc, System.Globalization.CultureInfo.InvariantCulture), "refuses access"), (readable, self.StartTime.ToFileTimeUtc(), "can be read") })
+        {
+            var before = Attempt(() => ProtectedSessions.Replaced(identity, started + 1));
+            var after = Attempt(() => ProtectedSessions.Replaced(identity, started - 1));
+            check(before == "True" && after == "False", "A process number reused by a program that " + kind + " rules out the recorded parent only when that program started before the child (got " + before + ", " + after + ")");
+        }
+    }
+
     static void Claimed(Action<bool, string> check)
     {
         var listed = ProcessSnapshot.Take().Values.First(process => process.ImageName.Equals("csrss.exe", StringComparison.OrdinalIgnoreCase));

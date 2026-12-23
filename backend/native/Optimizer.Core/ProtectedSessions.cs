@@ -563,7 +563,7 @@ public sealed class ProtectedSessions
         var tuned = state.Games.Where(game => game.Identity != identity && Created(game.Identity) < created)
             .Select(game => (Game: game, Original: SessionOriginal(game, desired))).Where(item => item.Original is not null).ToArray();
         if (tuned.Length == 0) return null;
-        var parent = tuned.FirstOrDefault(item => item.Game.Identity.ProcessId == parentId && !Replaced(item.Game.Identity));
+        var parent = tuned.FirstOrDefault(item => item.Game.Identity.ProcessId == parentId && !Replaced(item.Game.Identity, created));
         if (parent.Original is not null) return parent.Original;
         return LauncherMayHave(state.Preview.Launcher, desired) ? null : tuned.MaxBy(item => Created(item.Game.Identity)).Original;
     }
@@ -580,12 +580,10 @@ public sealed class ProtectedSessions
         return change is { Status: "applied" } && ProcessTarget.Equivalent("ioPriority", change.Desired, desired) ? ControlRead.From(change.Original) : null;
     }
 
-    private static bool Replaced(RunningProcess identity)
+    internal static bool Replaced(RunningProcess identity, long before)
     {
-        try { using var live = new ProcessTarget(identity.ProcessId); return live.Identity().CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc; }
-        catch (ProcessEndedException) { return false; }
-        catch (RooIndustries.Optimization.CpuSets.NativeFailure error) when (error.Api == "OpenProcess" && error.NativeErrorCode == 87) { return false; }
-        catch (Exception error) when (ProcessFailures.Denied(error)) { return ProcessPolicyStore.Exited(identity); }
+        try { return ProcessSnapshot.Take().TryGetValue(identity.ProcessId, out var listed) && listed.CreationTimeFileTimeUtc != identity.CreationTimeFileTimeUtc && long.Parse(listed.CreationTimeFileTimeUtc, System.Globalization.CultureInfo.InvariantCulture) < before; }
+        catch (InvalidOperationException) { return false; }
     }
 
     private static bool LauncherMayHave(RunningProcess launcher, JsonElement desired)
