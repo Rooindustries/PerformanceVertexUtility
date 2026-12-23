@@ -66,6 +66,7 @@ public partial class FirmwareViewModel : ObservableObject
         "restartRequired" => "Changes saved. Restart when ready.",
         "applied" => "Settings verified after restart.",
         "needsAttention" => "The import needs attention.",
+        "returned" => "Every setting already has its old value.",
         "importing" => "The previous import was interrupted.",
         _ => "Verification could not finish."
     };
@@ -320,7 +321,11 @@ public partial class FirmwareViewModel : ObservableObject
     {
         if (_sessionDirectory is null) return;
         var workflow = Workflow();
-        var directory = await Task.Run(() => workflow.ReviewUndo(_sessionDirectory));
+        if (await Task.Run(() => workflow.ReviewUndo(_sessionDirectory)) is not { } directory)
+        {
+            ResultStatus = "returned"; Message = "Nothing was written.";
+            return;
+        }
         _sessionDirectory = directory;
         await LoadEditorAsync(await Task.Run(() => workflow.Read(directory)));
         _reviewHash = OperationFiles.HashFile(Path.Combine(_sessionDirectory, "review.json"));

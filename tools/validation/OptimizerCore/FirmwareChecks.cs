@@ -179,7 +179,7 @@ Value =0A
             provider.Mode = "02";
             Reject(() => flow.ReviewUndo(ready.Directory), "Undo does not overwrite a setting changed again by someone else");
             provider.Mode = "01";
-            var inverse = flow.ReviewUndo(ready.Directory);
+            var inverse = flow.ReviewUndo(ready.Directory)!;
             var inverseHash = OperationFiles.HashFile(Path.Combine(inverse, "review.json"));
             check(flow.Apply(inverse, inverseHash).Status == "restartRequired" && provider.Mode == "00" && provider.Delay == "5", "Undo creates a fresh review and restores only settings still owned by the earlier change");
             check(!FirmwareWorkflow.HasChanges(root, () => provider.Identity), "Undoing a BIOS change leaves nothing to undo");
@@ -198,6 +198,7 @@ Value =0A
                 provider.FailExport = false; provider.FailExportAfterImport = false;
                 check(flow.Verify(attempt.Directory).Status == "needsAttention", "Later matching values do not erase the independent " + failure + " import failure");
             }
+            ReturnedChecks(check, edits);
             var interrupted = Prepared();
             OperationFiles.Write(Path.Combine(interrupted.Directory, "journal.json"), new FirmwareJournal(interrupted.Hash, "importing", "Interrupted", null, DateTimeOffset.UtcNow));
             calls = provider.ImportCalls;
@@ -237,7 +238,7 @@ Value =0A
             var checksumOnlyResult = vcoreFlow.Verify(checksumOnly);
             check(checksumOnlyResult.Status == "needsAttention" && checksumOnlyResult.Message.Contains("layout no longer matches", StringComparison.Ordinal),
                 "Verify after restart rejects a changed HII checksum with no name drift as a layout change");
-            var vcoreUndo = vcoreFlow.ReviewUndo(AppliedVcore());
+            var vcoreUndo = vcoreFlow.ReviewUndo(AppliedVcore())!;
             check(vcoreFlow.Apply(vcoreUndo, OperationFiles.HashFile(Path.Combine(vcoreUndo, "review.json"))).Status == "restartRequired" && vcoreProvider.Value == "0",
                 "Undo finds the reviewed question after its live voltage name drifted");
             var staleLoad = vcoreFlow.Load();
@@ -267,6 +268,54 @@ Value =0A
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
         check(!Directory.Exists(root), "Firmware fixtures leave no helper, state or export behind");
         RestartChecks.Run(check);
+    }
+
+    private static void ReturnedChecks(Action<bool, string> check, Dictionary<string, string> edits)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "firmware-returned-" + Guid.NewGuid().ToString("N"));
+        var provider = new FixtureProvider(); var flow = new FirmwareWorkflow(provider, root);
+        bool Changed() => FirmwareWorkflow.HasChanges(root, () => provider.Identity);
+        bool Refused(string directory) { try { flow.ReviewUndo(directory); return false; } catch (Exception error) when (error is IOException or InvalidDataException) { return true; } }
+        string Imported()
+        {
+            provider.Mode = "00"; provider.Delay = "5";
+            var directory = flow.Load();
+            flow.Apply(directory, flow.Review(directory, edits));
+            return directory;
+        }
+        try
+        {
+            var applied = Imported();
+            provider.FailExport = true;
+            check(Refused(applied) && Changed(), "BIOS values that can't be read keep the change");
+            provider.FailExport = false; provider.Mode = "02";
+            check(Refused(applied) && Changed(), "A BIOS value something else changed keeps the change");
+            provider.Mode = "00";
+            var partly = flow.ReviewUndo(applied);
+            check(partly is not null && Changed(), "One BIOS value set back by hand leaves the other to undo");
+            provider.Delay = "5";
+            var saved = Directory.GetDirectories(root, "*", SearchOption.AllDirectories).Length;
+            check(flow.ReviewUndo(applied) is null && !Changed() && Directory.GetDirectories(root, "*", SearchOption.AllDirectories).Length == saved,
+                "Undoing a BIOS change whose values are all back clears it and leaves no empty review");
+            provider.Mode = "01"; provider.Delay = "7";
+            check(flow.ReviewUndo(applied) is not null && Changed(), "A BIOS value that went back and was then changed again counts again");
+            provider.Mode = "00"; provider.Delay = "5";
+            check(flow.ReviewUndo(applied) is null && !Changed(), "Setting it back again clears it again");
+            provider.Mode = "02"; provider.Delay = "9";
+            check(Refused(applied) && Changed(), "A value changed to something else after it went back counts again");
+            provider.Mode = "00"; provider.Delay = "5";
+            check(flow.ReviewUndo(applied) is null && !Changed(), "Undo clears it once more when every value is back");
+            provider.BeforeImport = () => throw new IOException("Fixture import failed before writing");
+            var failed = Imported();
+            check(Changed(), "A later BIOS import that failed counts as a change until its values are read");
+            check(flow.ReviewUndo(failed) is null && !Changed(), "A failed BIOS import that changed nothing is cleared once its values are read");
+            provider.BeforeImport = null;
+            var last = Imported();
+            check(Changed(), "A BIOS import after an earlier one was cleared counts again");
+            var inverse = flow.ReviewUndo(last)!;
+            check(flow.Apply(inverse, OperationFiles.HashFile(Path.Combine(inverse, "review.json"))).Status == "restartRequired" && !Changed(), "Undoing that import clears it too");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
     private sealed class VcoreProvider : IFirmwareProvider
