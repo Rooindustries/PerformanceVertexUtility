@@ -610,7 +610,7 @@ if (args is [] or ["process"])
     await ReadProcess(process);
     Check(process.Status == "Settings for Fixture" && process.Controls.Count == 6 && process.Controls.All(row => row.Available),
         "A failed affinity read preserves neighboring process controls");
-    Check(process.Detail.Contains("Hard affinity: unavailable", StringComparison.OrdinalIgnoreCase),
+    Check(process.Detail.Contains("Locked cores: unavailable", StringComparison.OrdinalIgnoreCase),
         "Process detail identifies only the failed affinity read as unavailable");
     process.Controls[0].Selected = process.Controls[0].Options[1];
     Check(process.CanPreview, "A readable process control remains reviewable beside a failed affinity read");
@@ -634,7 +634,7 @@ if (args is [] or ["process"])
     process = new ProcessControlsViewModel();
     await ReadProcess(process);
     process.SetHardAffinity = true;
-    Check(!process.CanPreview && process.Detail.Contains("Hard affinity: unavailable", StringComparison.OrdinalIgnoreCase),
+    Check(!process.CanPreview && process.Detail.Contains("Locked cores: unavailable", StringComparison.OrdinalIgnoreCase),
         "Known false blocks affinity even when a value is present");
 
     var cpuSetValue = Read(Array.Empty<uint>());
