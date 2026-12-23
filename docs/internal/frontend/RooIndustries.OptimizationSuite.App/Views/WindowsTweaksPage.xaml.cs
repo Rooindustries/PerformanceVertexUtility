@@ -111,7 +111,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
             if (action == "oosu") { if (App.MainWindow is MainWindow window) window.FindTool("ShutUp"); return; }
             if (action == "recall")
             {
-                await Task.Run(() => RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer("ms-settings:privacy"));
+                await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer("ms-settings:privacy");
                 ViewModel.Status = "Open Recall & snapshots in Windows Settings";
                 ViewModel.Detail = "Open Recall & snapshots, expand Delete snapshots, then choose Delete all. Windows asks for Windows Hello where required. Deleted snapshots cannot be restored.";
                 return;

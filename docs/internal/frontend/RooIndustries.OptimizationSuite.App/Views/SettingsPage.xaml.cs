@@ -77,12 +77,12 @@ public sealed partial class SettingsPage : Page
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e) => Open(ViewModel.LogFolder, folder: true);
 
-    private static void Open(string target, bool folder = false)
+    private static async void Open(string target, bool folder = false)
     {
         try
         {
             if (folder) Directory.CreateDirectory(target);
-            RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(target);
+            await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(target);
         }
         catch (Exception error)
         {

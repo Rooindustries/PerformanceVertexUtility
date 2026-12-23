@@ -351,12 +351,26 @@ try{
     if([string]$toggle.Current.ToggleState -eq 'Off'){$toggle.Toggle()}
    }
    if($Scenario -eq 'ready'){
+    StopApp
+    $previous=Join-Path $install 'previous';$previousEntry=New-HarnessDirectory $previous 'interrupted-setup' 'invocation'
+    $markEntry=New-HarnessText (Join-Path $previous 'ready') '' 'interrupted-setup' 'invocation'
+    $interrupted="The last setup didn't finish, so the app may be incomplete. Run setup again."
+    Launch;Settings;WaitStatus $interrupted 60|Out-Null
+    if(ById 'UpdateInstallButton'){throw 'The interrupted setup check started with a downloaded update'}
     Click 'UpdateCheckButton';WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved
+    if(@(Texts) -notcontains $interrupted -or -not(ById 'UpdateBannerInstall')){throw 'The downloaded update replaced the interrupted setup banner'}
+    Shot 'interrupted-setup-download'
     $cache=Register-HarnessCache $NextVersion;if(-not$cache){throw 'Ready priming did not create a verified cache.'}
     Save 'ready-cache-prime.json' @{app=$script:owned.Identity;cache=$cache.identity;status=StatusText}
     $cachedInstaller=Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe')
     $cachedHash=Get-HarnessFileSha256 $cachedInstaller;$cachedLength=(Get-HarnessItem $cachedInstaller).Length
     StopApp
+    Launch;Activate (WaitFor {ByName 'Home'} 40 'Home navigation');WaitFor {@(Texts) -contains $interrupted} 60 'the interrupted setup banner without an update record'|Out-Null
+    Shot 'interrupted-setup';Settings;WaitStatus $interrupted 60|Out-Null
+    WaitFor {ById 'UpdateInstallButton'} 60 'the ready update after an interrupted setup'|Out-Null
+    if((StatusText) -cne $interrupted){throw 'The ready update replaced the interrupted setup message'}
+    Save 'interrupted-setup.json' @{status='pass';banner=$interrupted;log=(Read-ShippedLog $script:appLogCursor)}
+    StopApp;Remove-HarnessEntry $markEntry;Remove-HarnessEntry $previousEntry
     $older=Join-Path $updates '0.0.1';$olderEntry=New-HarnessDirectory $older 'older-installed-cache' 'invocation'
     $olderFile=New-HarnessText (Join-Path $older 'owned-old.txt') $nonce 'older-installed-cache' 'invocation'
     $record=Join-Path $updates 'pending-install.json';$damagedEntry=New-HarnessText $record '{"fromVersion":"damaged"}' 'damaged-update-record' 'invocation'
@@ -464,6 +478,12 @@ try{
      $prior=0
      Set-HarnessOldReleaseEnd $script:defenderOld $script:owned (Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe'))
      $prior=$script:app.Id;Click 'UpdateInstallButton';WaitFor {ById 'PrimaryButton'} 60 'confirmation'|Out-Null;Shot 'confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle});Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ById 'PrimaryButton')
+      if($Scenario -eq 'install'){
+       $pending=Get-HarnessLongPath (Join-Path $updates 'pending-install.json');$handle=[IntPtr]$script:window.Current.NativeWindowHandle;$until=[DateTime]::UtcNow.AddSeconds(60)
+       while(-not[IO.File]::Exists($pending) -and [DateTime]::UtcNow -lt $until){Start-Sleep -Milliseconds 1}
+       while(-not$script:app.HasExited -and [DateTime]::UtcNow -lt $until){[RooIndustriesUpdateUi]::PostMessage($handle,0x10,[IntPtr]::Zero,[IntPtr]::Zero)|Out-Null;Start-Sleep -Milliseconds 5}
+       if(-not(Read-ShippedLog $script:appLogCursor).Contains('Started installer PID')){throw 'Closing the window while setup was starting ended the app before setup had started'}
+      }
       WaitFor {CollectOwnedStarts;if($script:app.HasExited){return $true};if((StatusText) -like "Couldn't install the update.*"){throw (StatusText)}} 90 'old app exits'|Out-Null;if($script:app.ExitCode -ne 0){throw ('The old app ended with exit code 0x'+$script:app.ExitCode.ToString('X8')+' instead of 0 when it handed over to the installer')}
      if($Scenario -eq 'copy-failure'){
       $script:window=WaitFor {$A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {($_.Current.Name -like '*Setup*Performance Vertex Utility*' -or $_.Current.Name -like '*Setup*Roo Industries*') -and $_.Current.ClassName -eq 'TWizardForm'}|ForEach-Object {Register-HarnessWindow $_}|Select-Object -First 1} 180 'interactive recovery setup'

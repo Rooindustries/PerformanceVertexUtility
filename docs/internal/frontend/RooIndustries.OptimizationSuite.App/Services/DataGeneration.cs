@@ -62,6 +62,7 @@ public static class RunningChanges
     private static int _count;
     private static bool _held;
     public static bool Any { get { lock (Gate) return _count > 0; } }
+    public static bool Held { get { lock (Gate) return _held; } }
     public static event Action? Finished;
 
     public static IDisposable Begin()

@@ -295,7 +295,7 @@ public sealed class ProcessControlEngine
             Save(journalPath, journal);
             return journal;
         }
-        catch (ProcessEndedException)
+        catch (Exception error) when (error is ProcessEndedException || ProcessFailures.Denied(error) && ProcessPolicyStore.Exited(journal.Preview.Identity))
         {
             journal.Status = "expired";
             Save(journalPath, journal);
