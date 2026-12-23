@@ -142,7 +142,7 @@ try {
                 if (-not (Test-RooIndustriesCleanupPathWithin ([string]$backup.backupPath) $fixtureBackups)) { throw ("Restore backup is outside the fixture's backup folder: " + $backup.backupPath) }
             }
         }
-        $lock = [System.IO.FileStream]::new($manifestPath + '.lock', [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::DeleteOnClose)
+        $lock = Lock-RooIndustriesOperation $manifestPath
         foreach ($backup in $backups) {
             $source = [string](Get-RooIndustriesUninstallPropertyValue $backup 'backupPath' '')
             $target = [string](Get-RooIndustriesUninstallPropertyValue $backup 'source' '')
