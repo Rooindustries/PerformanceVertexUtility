@@ -143,7 +143,7 @@ public static class WindowsTweakPresentation
         {
             "On" or "Enabled" => "Turn on " + subject,
             "Off" or "Disabled" => "Turn off " + subject,
-            "Block" or "Blocked" or "Block all apps" or "Force Deny" => "Block " + subject,
+            "Block" or "Blocked" or "Block all apps" or "Deny" or "Force Deny" => "Block " + subject,
             "Allow" or "Allowed" => "Allow " + subject,
             "Hide" or "Hidden" => "Hide " + subject,
             "Show" or "Shown" => "Show " + subject,

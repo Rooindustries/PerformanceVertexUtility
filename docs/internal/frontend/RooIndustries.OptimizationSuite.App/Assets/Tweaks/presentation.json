@@ -44,7 +44,8 @@
   },
   "windows.87e3c0d51161c726": {
     "section": "apps",
-    "name": "Brave Browser: Brave AIChat Enabled"
+    "name": "Brave Browser: Brave AIChat Enabled",
+    "titleName": "the Leo AI chat in Brave"
   },
   "windows.9a7f4d6928b21954": {
     "section": "apps",
@@ -55,7 +56,8 @@
   },
   "windows.a62306ccd179d306": {
     "section": "apps",
-    "name": "Brave Browser: Brave P3 AEnabled"
+    "name": "Brave Browser: Brave P3 AEnabled",
+    "titleName": "usage statistics from Brave (P3A)"
   },
   "windows.6b3aa23aaa157f74": {
     "section": "apps",
@@ -66,7 +68,8 @@
   },
   "windows.d9e44f6da0aa2abf": {
     "section": "apps",
-    "name": "Brave Browser: Brave Stats Ping Enabled"
+    "name": "Brave Browser: Brave Stats Ping Enabled",
+    "titleName": "the usage ping from Brave"
   },
   "windows.2798eafc53775495": {
     "section": "apps",
@@ -92,11 +95,13 @@
   },
   "windows.5d3b11f8a7c0b4de": {
     "section": "apps",
-    "name": "Brave Browser: Metrics Reporting Enabled"
+    "name": "Brave Browser: Metrics Reporting Enabled",
+    "titleName": "usage and crash reports from Brave"
   },
   "windows.4b3cbe4de1386404": {
     "section": "apps",
-    "name": "Brave Browser: Safe Browsing Extended Reporting Enabled"
+    "name": "Brave Browser: Safe Browsing Extended Reporting Enabled",
+    "titleName": "extra Safe Browsing reports from Brave"
   },
   "windows.a5176e23e48cf55f": {
     "section": "apps",
@@ -108,7 +113,8 @@
   },
   "windows.533e90897d348df0": {
     "section": "apps",
-    "name": "Brave Browser: Url Keyed Anonymized Data Collection Enabled"
+    "name": "Brave Browser: Url Keyed Anonymized Data Collection Enabled",
+    "titleName": "reports about the pages you visit from Brave"
   },
   "windows.2dc8cb3bbd80b67d": {
     "section": "apps",
@@ -379,27 +385,36 @@
   },
   "windows.16d7e93acb51a80d": {
     "section": "apps",
-    "name": "Microsoft Edge: 1"
+    "name": "Microsoft Edge: 1",
+    "titleName": "one Edge extension (ofefcgjbeghpigppfmkologfjadafddi)",
+    "titles": {
+      "choice-8f2c610e4da35fc9": "Block one Edge extension (ofefcgjbeghpigppfmkologfjadafddi)"
+    }
   },
   "windows.d98a72c5f18faf64": {
     "section": "apps",
-    "name": "Microsoft Edge: Create Desktop Shortcut Default"
+    "name": "Microsoft Edge: Create Desktop Shortcut Default",
+    "titleName": "the desktop shortcut when Edge is installed"
   },
   "windows.917b760569e4c0c5": {
     "section": "apps",
-    "name": "Microsoft Edge: Edge Asset Delivery Service Enabled"
+    "name": "Microsoft Edge: Edge Asset Delivery Service Enabled",
+    "titleName": "features Edge downloads in the background"
   },
   "windows.6479c1a3fd46255d": {
     "section": "apps",
-    "name": "Microsoft Edge: Edge Collections Enabled"
+    "name": "Microsoft Edge: Edge Collections Enabled",
+    "titleName": "Collections in Edge"
   },
   "windows.3b1c22af4ac2bf82": {
     "section": "apps",
-    "name": "Microsoft Edge: Microsoft Edge Insider Promotion Enabled"
+    "name": "Microsoft Edge: Microsoft Edge Insider Promotion Enabled",
+    "titleName": "Edge Insider promotions"
   },
   "windows.0c389a8455d307ab": {
     "section": "apps",
-    "name": "Microsoft Edge: Wallet Donation Enabled"
+    "name": "Microsoft Edge: Wallet Donation Enabled",
+    "titleName": "donation suggestions in Edge"
   },
   "windows.c54200c456d6fc40": {
     "section": "network",
@@ -433,10 +448,12 @@
     "section": "privacy"
   },
   "windows.3e2ef460aed7f8bd": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "the automatic move to the new Outlook"
   },
   "windows.46da89b548fb96f6": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "the automatic move to the new Outlook (user setting)"
   },
   "windows.89995b6f4fcb8188": {
     "section": "apps",
@@ -670,60 +687,74 @@
     }
   },
   "windows.3ea6b90b43ac0657": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "recently opened files in Start and File Explorer"
   },
   "windows.7f840ab65f2480ca": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "saving taskbar thumbnail previews"
   },
   "windows.25ac47d176b5aaa7": {
     "section": "windows",
     "choices": {
       "choice-6b253977ea5987f3": "1"
     },
+    "titleName": "the default for the shadow under the mouse pointer",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\CursorShadow"
   },
   "windows.415e5f2812d356e8": {
     "section": "windows",
+    "titleName": "the default for animations inside windows",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\ControlAnimations"
   },
   "windows.73c0b56497d5ff67": {
     "section": "windows",
+    "titleName": "the default for fading menu items",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\SelectionFade"
   },
   "windows.7dfb60938b3f8d59": {
     "section": "windows",
+    "titleName": "the default for tooltip animations",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\TooltipAnimation"
   },
   "windows.848ea9516f57bcaa": {
     "section": "windows",
+    "titleName": "the default for peeking at the desktop",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\DWMAeroPeekEnabled"
   },
   "windows.8e461c826e188da2": {
     "section": "windows",
+    "titleName": "the default for menu animations",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\MenuAnimation"
   },
   "windows.9f2a4b261c5e4738": {
     "section": "windows",
+    "titleName": "the default for saving taskbar thumbnail previews",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\DWMSaveThumbnailEnabled"
   },
   "windows.b76e23a133f51587": {
     "section": "windows",
+    "titleName": "the default for sliding list boxes open",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\ComboBoxAnimation"
   },
   "windows.c761d5bf4014a520": {
     "section": "windows",
+    "titleName": "the default for animations when windows are minimized or maximized",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\AnimateMinMax"
   },
   "windows.db6e67a5039ae167": {
     "section": "windows",
+    "titleName": "the default for the see-through selection box",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\ListviewAlphaSelect"
   },
   "windows.edcd8bebaad068e7": {
     "section": "windows",
+    "titleName": "the default for taskbar animations",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\TaskbarAnimations"
   },
   "windows.f775a7ba4180e003": {
     "section": "windows",
+    "titleName": "the default for smooth scrolling lists",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\ListBoxSmoothScrolling"
   },
   "windows.fdc66443254012ec": {
@@ -731,47 +762,83 @@
     "choices": {
       "choice-6b253977ea5987f3": "1"
     },
+    "titleName": "the default for shadows under windows",
     "name": "Animations: Default Value · Default Value · SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects\\DropShadow"
   },
   "windows.f83fa56ccd83bc69": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "window contents while dragging",
+    "titles": {
+      "choice-ac858648fbfa434f": "Show window contents while dragging",
+      "choice-f75c5bd152602d09": "Hide window contents while dragging"
+    }
   },
   "windows.4e6bfb30b8dfb004": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "peeking at the desktop"
   },
   "windows.d0d508fd6190fb3f": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "font smoothing",
+    "titles": {
+      "choice-d89d498dda1b8e09": "Turn on font smoothing"
+    }
   },
   "windows.a587442ede22c7bd": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "the kind of font smoothing",
+    "titles": {
+      "choice-959723ea7b62f95c": "Use ClearType for font smoothing"
+    }
   },
   "windows.0bec4fb74cb2a65a": {
     "section": "windows",
     "choices": {
       "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "thumbnails instead of icons",
+    "titles": {
+      "choice-95a6ed84299d0109": "Show thumbnails instead of icons"
     }
   },
   "windows.77b147e14f1dabc7": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "the see-through selection box in File Explorer"
   },
   "windows.3ace9a32873e249e": {
     "section": "windows",
     "choices": {
       "choice-6b253977ea5987f3": "1",
       "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "shadows behind desktop icon names",
+    "titles": {
+      "choice-6b253977ea5987f3": "Turn on shadows behind desktop icon names",
+      "choice-95a6ed84299d0109": "Turn off shadows behind desktop icon names"
     }
   },
   "windows.8af0b4fc90a8f16a": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "animations when windows are minimized or maximized",
+    "titles": {
+      "choice-256c293c76a59d99": "Turn on animations when windows are minimized or maximized",
+      "choice-625175258bbbfb8b": "Turn off animations when windows are minimized or maximized"
+    }
   },
   "windows.759094d42700331c": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "taskbar animations"
   },
   "windows.1269b601b083a41c": {
     "section": "windows"
   },
   "windows.3d8a7ac1606c89b0": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "the visual effects choice in Windows",
+    "titles": {
+      "choice-6b253977ea5987f3": "Set the visual effects choice in Windows to best appearance",
+      "choice-dc6b5cc8eae3dd25": "Set the visual effects choice in Windows to custom"
+    }
   },
   "windows.96b51b359cfc2ab5": {
     "section": "windows"
@@ -784,10 +851,20 @@
     }
   },
   "windows.e8d47a9189180b1e": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "combining taskbar buttons on other displays",
+    "titles": {
+      "choice-95a6ed84299d0109": "Always combine taskbar buttons on other displays",
+      "choice-959723ea7b62f95c": "Never combine taskbar buttons on other displays"
+    }
   },
   "windows.a3ef1b9be546a49a": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "combining taskbar buttons",
+    "titles": {
+      "choice-95a6ed84299d0109": "Always combine taskbar buttons",
+      "choice-959723ea7b62f95c": "Never combine taskbar buttons"
+    }
   },
   "windows.1fdae84413ebcc1d": {
     "section": "windows",
@@ -825,6 +902,11 @@
   },
   "windows.0b49273b328b977a": {
     "section": "windows",
+    "titleName": "Sleep in the power menu",
+    "titles": {
+      "choice-6b253977ea5987f3": "Show Sleep in the power menu",
+      "choice-95a6ed84299d0109": "Hide Sleep in the power menu"
+    },
     "name": "Hibernation & Sleep: Show Sleep Option · Show Sleep Option"
   },
   "windows.373d0bc9505f99f5": {
@@ -834,7 +916,12 @@
   },
   "windows.4bb03ab1a2d9e3f2": {
     "section": "windows",
-    "name": "Hibernation: Show Hibernate Option"
+    "name": "Hibernation: Show Hibernate Option",
+    "titleName": "Hibernate in the power menu",
+    "titles": {
+      "choice-95a6ed84299d0109": "Hide Hibernate in the power menu",
+      "choice-6b253977ea5987f3": "Show Hibernate in the power menu"
+    }
   },
   "explorer.hidden-files": {
     "section": "windows"
@@ -848,17 +935,27 @@
     "titleName": "Multi-Plane Overlay (MPO)"
   },
   "windows.ddf593f5b0b79658": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "the minimum frame rate for display overlays"
   },
   "windows.b3ed2a21f895b89b": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "the display overlay test mode",
+    "titles": {
+      "choice-950ca1b1a0b488e2": "Set the display overlay test mode to 5"
+    }
   },
   "windows.ff9ff1f1dc8c714b": {
     "section": "windows",
     "titleName": "Notification Center"
   },
   "windows.e0e33ada9b3951f7": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "what File Explorer opens to",
+    "titles": {
+      "choice-6b253977ea5987f3": "Open File Explorer to This PC",
+      "choice-959723ea7b62f95c": "Open File Explorer to Home"
+    }
   },
   "windows.0119f1f1672952e8": {
     "section": "windows"
@@ -868,6 +965,9 @@
   },
   "windows.8770c13a482bd972": {
     "section": "security",
+    "titles": {
+      "choice-b1e0cdc97468603b": "Warn before running unrecognized apps (SmartScreen) (all users)"
+    },
     "name": "SmartScreen: Smart Screen Enabled (all users)"
   },
   "windows.a327c0f376c71695": {
@@ -921,7 +1021,8 @@
     "choices": {
       "choice-95a6ed84299d0109": "0",
       "choice-6b253977ea5987f3": "1"
-    }
+    },
+    "titleName": "the Chat icon in the taskbar (TaskbarMn)"
   },
   "windows.097b68b347ea5404": {
     "section": "debloat"
@@ -931,7 +1032,11 @@
   },
   "windows.665b3c1700d0d9f2": {
     "section": "windows",
-    "name": "Windows AI: Settings Page Visibility"
+    "name": "Windows AI: Settings Page Visibility",
+    "titleName": "the AI components page in Settings",
+    "titles": {
+      "choice-aa2d4c6d30e79508": "Hide the AI components page in Settings"
+    }
   },
   "explorer.system-theme": {
     "section": "windows",
@@ -1071,7 +1176,11 @@
     "titleName": "the Hibernate option in the power menu"
   },
   "windows.f736ec652cbeba77": {
-    "section": "devices"
+    "section": "devices",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the mouse update interval for background apps (RawMouseThrottleDuration)"
   },
   "windows.28c1ddbf4b6316e4": {
     "section": "devices",
@@ -1086,25 +1195,49 @@
     }
   },
   "windows.b9588d8d21303ffe": {
-    "section": "devices"
+    "section": "devices",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the leeway for that mouse update interval (RawMouseThrottleLeeway)"
   },
   "windows.c55fa4621a954e21": {
     "section": "devices"
   },
   "windows.079018f691b27542": {
-    "section": "devices"
+    "section": "devices",
+    "titleName": "the first mouse acceleration threshold",
+    "titles": {
+      "choice-4b2161bf9c2d794a": "Set the first mouse acceleration threshold to 6",
+      "choice-95a6ed84299d0109": "Set the first mouse acceleration threshold to 0"
+    }
   },
   "windows.ced5e140ccf6e55d": {
-    "section": "devices"
+    "section": "devices",
+    "titleName": "the second mouse acceleration threshold",
+    "titles": {
+      "choice-58acca08b103278c": "Set the second mouse acceleration threshold to 10",
+      "choice-95a6ed84299d0109": "Set the second mouse acceleration threshold to 0"
+    }
   },
   "windows.09240c8c2144ffde": {
     "section": "devices",
     "defaults": {
       "InitialKeyboardIndicators": "2147483648"
+    },
+    "titleName": "Num Lock on the sign-in screen",
+    "titles": {
+      "choice-bfc50fc152fbf682": "Turn on Num Lock on the sign-in screen",
+      "choice-278d38bcff52da50": "Turn off Num Lock on the sign-in screen"
     }
   },
   "windows.791468133ef9ae2a": {
     "section": "devices",
+    "titleName": "Num Lock after you sign in (this user)",
+    "titles": {
+      "choice-bfc50fc152fbf682": "Turn on Num Lock after you sign in (this user)",
+      "choice-278d38bcff52da50": "Turn off Num Lock after you sign in (this user)"
+    },
     "name": "Num Lock on Startup: Initial Keyboard Indicators (this user)"
   },
   "windows.83d4b1b8f7a55f84": {
@@ -1221,19 +1354,37 @@
     "choices": {
       "choice-95a6ed84299d0109": "0",
       "choice-6b253977ea5987f3": "1"
+    },
+    "titleName": "the wait before a held key repeats",
+    "titles": {
+      "choice-95a6ed84299d0109": "Set the wait before a held key repeats to the shortest",
+      "choice-6b253977ea5987f3": "Set the wait before a held key repeats to the second shortest"
     }
   },
   "windows.ffdaea0af733370b": {
     "section": "devices"
   },
   "windows.692663b76fcc7c15": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "the time a graphics driver gets to finish",
+    "titles": {
+      "choice-58acca08b103278c": "Give a graphics driver 10 seconds to finish"
+    }
   },
   "windows.f5c43d5a93e63c26": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "the time the graphics card gets to respond",
+    "titles": {
+      "choice-58acca08b103278c": "Give the graphics card 10 seconds to respond"
+    }
   },
   "windows.de0e39e04f73dbfa": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "hardware-accelerated GPU scheduling",
+    "titles": {
+      "choice-959723ea7b62f95c": "Turn on hardware-accelerated GPU scheduling",
+      "choice-6b253977ea5987f3": "Turn off hardware-accelerated GPU scheduling"
+    }
   },
   "windows.afc9a1a923dc6c65": {
     "section": "gaming",
@@ -1262,10 +1413,12 @@
     "section": "gaming"
   },
   "windows.2fad674f85267c09": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "Windows game recording (Game DVR)"
   },
   "windows.6915144d3bff380d": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "recording games and apps (App capture)"
   },
   "windows.0d4a4a9622843707": {
     "section": "network",
@@ -2286,7 +2439,11 @@
   },
   "windows.653ccb5ad8a90725": {
     "section": "privacy",
-    "name": "App access to generative AI: Let Apps Access Generative AI"
+    "name": "App access to generative AI: Let Apps Access Generative AI",
+    "titleName": "app access to generative AI (policy)",
+    "titles": {
+      "choice-959723ea7b62f95c": "Block app access to generative AI (policy)"
+    }
   },
   "windows.093ca1254e69a658": {
     "section": "privacy",
@@ -2349,10 +2506,12 @@
     "section": "privacy"
   },
   "windows.c5a3463ac3fe7bce": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "the consent for online typing and speech personalization"
   },
   "windows.90d6e61ebdfaf38b": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "learning from your contacts"
   },
   "windows.9a3ceb91b2ff8afc": {
     "section": "privacy",
@@ -2448,7 +2607,8 @@
     "titleName": "Search Companion content updates"
   },
   "windows.5d7add5cbb495d27": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "SmartScreen web checks for Microsoft Store apps"
   },
   "windows.ea7cf01cc96bc10b": {
     "section": "privacy",
@@ -2491,7 +2651,11 @@
     "section": "privacy"
   },
   "windows.d9059312ddd8f108": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "syncing all Windows settings",
+    "titles": {
+      "choice-950ca1b1a0b488e2": "Turn off syncing all Windows settings"
+    }
   },
   "windows.b3c344f8330098ed": {
     "section": "privacy"
@@ -2650,6 +2814,10 @@
     "choices": {
       "choice-b5bb494d28763265": "On",
       "choice-5a2b45fa154b0ead": "Off"
+    },
+    "titles": {
+      "choice-b5bb494d28763265": "Put program memory at random spots (exploit protection)",
+      "choice-5a2b45fa154b0ead": "Stop putting program memory at random spots (exploit protection)"
     }
   },
   "windows.05719d3bbe469a81": {
@@ -2658,6 +2826,9 @@
     "description": "Stops programs from running code out of memory meant only for data, a common attack trick. 64-bit programs always have this on, so it only changes 32-bit programs. In Windows Security: Data Execution Prevention (DEP).",
     "choices": {
       "choice-1bccf6645cfb1195": "On"
+    },
+    "titles": {
+      "choice-1bccf6645cfb1195": "Keep programs from running code hidden in data (exploit protection)"
     }
   },
   "windows.feed5b43081ccd87": {
@@ -2667,6 +2838,10 @@
     "choices": {
       "choice-7ed8500cd1f27f9e": "On",
       "choice-469cfe8a8a4f4b3c": "Off"
+    },
+    "titles": {
+      "choice-7ed8500cd1f27f9e": "Use a wider range of random memory spots for 64-bit programs (exploit protection)",
+      "choice-469cfe8a8a4f4b3c": "Stop using a wider range of random memory spots for 64-bit programs (exploit protection)"
     }
   },
   "windows.ff7c1955e9c48cfa": {
@@ -2676,6 +2851,10 @@
     "choices": {
       "choice-585b84483305050c": "On",
       "choice-96716c2fb599b6fc": "Off"
+    },
+    "titles": {
+      "choice-585b84483305050c": "Check a program's error handling before it runs (exploit protection)",
+      "choice-96716c2fb599b6fc": "Stop checking a program's error handling before it runs (exploit protection)"
     }
   },
   "windows.6eec44b714e4d017": {
@@ -2689,7 +2868,11 @@
     "titleName": "Control Flow Guard"
   },
   "windows.4eea42c34823699b": {
-    "section": "security"
+    "section": "security",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "energy recommendations (EnergyRecommendations)"
   },
   "windows.6b9cebfef5eca2fa": {
     "section": "security",
@@ -2706,6 +2889,9 @@
     "description": "Ends a program right away when it uses a Windows handle that isn't valid, instead of letting it carry on. Windows Security shows this only for each app, under Program settings: Validate handle usage.",
     "choices": {
       "choice-5d2fc10b38b64fc2": "Off"
+    },
+    "titles": {
+      "choice-5d2fc10b38b64fc2": "Stop closing programs that misuse system handles (exploit protection)"
     }
   },
   "windows.425c7c122debad41": {
@@ -2714,6 +2900,9 @@
     "description": "Stops older kinds of add-ins from loading themselves into every program. Windows Security shows this only for each app, under Program settings: Disable extension points.",
     "choices": {
       "choice-c40ff98b4b385d37": "Off"
+    },
+    "titles": {
+      "choice-c40ff98b4b385d37": "Stop blocking old-style add-ins in programs (exploit protection)"
     }
   },
   "windows.4e370476ec7da1d5": {
@@ -2722,6 +2911,9 @@
     "description": "Moves programs to a new memory spot even when they weren't built for it. With Randomize memory allocations on, that spot is hard to predict. Some older programs may not start. In Windows Security: Force randomization for images (Mandatory ASLR).",
     "choices": {
       "choice-becc1f1ad15a3fd1": "Off"
+    },
+    "titles": {
+      "choice-becc1f1ad15a3fd1": "Stop moving every program to a new memory spot (exploit protection)"
     }
   },
   "windows.4f67b523391fa90d": {
@@ -2730,6 +2922,9 @@
     "description": "Writes to Windows' event log when a program loads a font from outside the Windows fonts folder. It only logs; nothing is blocked. Windows Security shows this only for each app, under Program settings: Block untrusted fonts, audit mode.",
     "choices": {
       "choice-233094d84b3d095b": "Off"
+    },
+    "titles": {
+      "choice-233094d84b3d095b": "Stop logging fonts from outside the Windows font folder (exploit protection)"
     }
   },
   "windows.503faa10463becc1": {
@@ -2738,6 +2933,9 @@
     "description": "Writes to Windows' event log when a program creates or changes code in memory as it runs. It only logs; nothing is blocked. Windows Security shows this only for each app, under Program settings: Arbitrary code guard (ACG), audit mode.",
     "choices": {
       "choice-c59144ebc5327970": "Off"
+    },
+    "titles": {
+      "choice-c59144ebc5327970": "Stop logging code that programs create while they run (exploit protection)"
     }
   },
   "windows.8888baaf939cd57c": {
@@ -2746,6 +2944,9 @@
     "description": "Writes to Windows' event log when a program loads a code file from another PC on the network. It only logs; nothing is blocked. Windows Security shows this only for each app, under Program settings: Block remote images, audit mode.",
     "choices": {
       "choice-634add7bfd8b3f37": "Off"
+    },
+    "titles": {
+      "choice-634add7bfd8b3f37": "Stop logging program files loaded from network shares (exploit protection)"
     }
   },
   "windows.ce1a1856ab034ce4": {
@@ -2754,6 +2955,9 @@
     "description": "Lets older programs built on a common Windows code library keep running while data memory protection is on. Windows Security shows this only for each app, under Program settings: Enable ATL thunk emulation, part of Data Execution Prevention (DEP).",
     "choices": {
       "choice-6e985a4340dff0d9": "Off"
+    },
+    "titles": {
+      "choice-6e985a4340dff0d9": "Stop making exceptions for older programs that run code from data (exploit protection)"
     }
   },
   "windows.edfcc4d1ab758ab8": {
@@ -2762,6 +2966,9 @@
     "description": "Tightens Control flow guard so attacks can't jump straight into a program's shared functions. Windows Security doesn't show this setting.",
     "choices": {
       "choice-af6083940d1a7fef": "Off"
+    },
+    "titles": {
+      "choice-af6083940d1a7fef": "Stop blocking jumps into shared functions a program never asked for (exploit protection)"
     }
   },
   "windows.f906140db3b12805": {
@@ -2770,6 +2977,9 @@
     "description": "Stops programs from creating or changing code in memory as they run. Browsers and some games rely on this and may not start. Windows Security shows this only for each app, under Program settings: Arbitrary code guard (ACG).",
     "choices": {
       "choice-4da5f609ee854f17": "Off"
+    },
+    "titles": {
+      "choice-4da5f609ee854f17": "Stop blocking code that programs create while they run (exploit protection)"
     }
   },
   "windows.fb2a5a0a4f1642de": {
@@ -2778,13 +2988,20 @@
     "description": "Stops programs from loading code files from another PC on the network. Windows Security shows this only for each app, under Program settings: Block remote images.",
     "choices": {
       "choice-e36f4c3110949957": "Off"
+    },
+    "titles": {
+      "choice-e36f4c3110949957": "Stop blocking program files loaded from network shares (exploit protection)"
     }
   },
   "windows.a71ca3e5541cb544": {
     "section": "security"
   },
   "windows.f869659084b9cfa8": {
-    "section": "security"
+    "section": "security",
+    "titleName": "file samples to Microsoft (Defender policy)",
+    "titles": {
+      "choice-959723ea7b62f95c": "Send no file samples to Microsoft (Defender policy)"
+    }
   },
   "windows.e2faf6a5bc7f7fbf": {
     "section": "security"
@@ -3382,7 +3599,8 @@
     }
   },
   "windows.a42338997dc856a9": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "automatic driver updates (SearchOrderConfig)"
   },
   "windows.190ec8140565cdbe": {
     "section": "windows",
@@ -3402,7 +3620,8 @@
     "section": "windows"
   },
   "windows.6d5218c2f3c4b252": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "automatic driver updates (policy)"
   },
   "windows.2900a873e3dd1f50": {
     "section": "windows"
@@ -3460,7 +3679,8 @@
     "section": "privacy"
   },
   "windows.f1a56afdb6eea613": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "timer requests that count for the whole PC"
   },
   "windows.a57c4c1f9946a175": {
     "section": "windows"
@@ -4163,17 +4383,21 @@
   },
   "windows.df796a6bd69f00d9": {
     "section": "windows",
+    "titleName": "Dynamic Lighting (all users)",
     "name": "Dynamic Lighting: Ambient Lighting Enabled (all users)"
   },
   "windows.ecde31c4d826f41e": {
     "section": "windows",
+    "titleName": "Dynamic Lighting (this user)",
     "name": "Dynamic Lighting: Ambient Lighting Enabled (this user)"
   },
   "windows.2a0ca22e7943f7cd": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "letting the app in front control your lights"
   },
   "windows.4bcc4643e31ed24e": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "matching your lights to the Windows accent color"
   },
   "windows.487406904cd4e971": {
     "section": "gaming"
@@ -4190,7 +4414,11 @@
     "summary": "Lower power use can affect connection response."
   },
   "windows.faaeee4eb9a3c4a0": {
-    "section": "debloat"
+    "section": "debloat",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the energy saver state (EnergySaverState)"
   },
   "windows.c91ab90a915b7acb": {
     "section": "debloat"
@@ -4216,10 +4444,15 @@
     "section": "gaming"
   },
   "windows.9f626a72aa00c77a": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "feedback questions from Windows"
   },
   "windows.ace5da5cbef46267": {
-    "section": "windows"
+    "section": "windows",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the time between feedback questions"
   },
   "windows.1d061001ad639f42": {
     "section": "windows",
@@ -4227,11 +4460,19 @@
   },
   "windows.88eaa4f9f6eaf65c": {
     "section": "windows",
-    "name": "File Explorer Home and Gallery: System.Is Pinned To Name Space Tree · System.Is Pinned To Name Space Tree · Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"
+    "name": "File Explorer Home and Gallery: System.Is Pinned To Name Space Tree · System.Is Pinned To Name Space Tree · Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
+    "titleName": "Home in File Explorer",
+    "titles": {
+      "choice-95a6ed84299d0109": "Hide Home in File Explorer"
+    }
   },
   "windows.f18928d6bc25be49": {
     "section": "windows",
-    "name": "File Explorer Home and Gallery: System.Is Pinned To Name Space Tree · System.Is Pinned To Name Space Tree · Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}"
+    "name": "File Explorer Home and Gallery: System.Is Pinned To Name Space Tree · System.Is Pinned To Name Space Tree · Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}",
+    "titleName": "Gallery in File Explorer",
+    "titles": {
+      "choice-95a6ed84299d0109": "Hide Gallery in File Explorer"
+    }
   },
   "windows.9e156c49a16c4ed9": {
     "section": "gaming"
@@ -4345,14 +4586,16 @@
       "choice-c4697634bc8964cb": "Remove this preference",
       "choice-95a6ed84299d0109": "Disabled"
     },
-    "summary": "Some local sharing setups need name discovery."
+    "summary": "Some local sharing setups need name discovery.",
+    "titleName": "finding nearby PCs by name (LLMNR)"
   },
   "windows.7926759d2704ce3c": {
     "section": "windows"
   },
   "windows.a773a727307cc063": {
     "section": "windows",
-    "name": "Location Tracking: Auto Update Enabled"
+    "name": "Location Tracking: Auto Update Enabled",
+    "titleName": "automatic updates of offline maps"
   },
   "windows.502838d154ef3c8b": {
     "section": "windows"
@@ -4395,7 +4638,8 @@
     "section": "windows"
   },
   "windows.959d3b09b1fa7945": {
-    "section": "windows"
+    "section": "windows",
+    "titleName": "notices when an app asks for your location"
   },
   "windows.8087a9e9861a78cc": {
     "section": "windows"
@@ -4461,10 +4705,18 @@
     }
   },
   "windows.85d652fd4834d729": {
-    "section": "devices"
+    "section": "devices",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the mouse timer coalescing value (RITdemonTimerPowerSaveCoalescing)"
   },
   "windows.5def080487a3a583": {
-    "section": "devices"
+    "section": "devices",
+    "choices": {
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the mouse timer power saving delay (RITdemonTimerPowerSaveElapse)"
   },
   "windows.d0b3259eb0b79e83": {
     "section": "windows",
@@ -4809,15 +5061,25 @@
     "section": "windows"
   },
   "windows.11f19fdb926f9d81": {
-    "section": "windows"
+    "section": "windows",
+    "choices": {
+      "choice-6b253977ea5987f3": "1",
+      "choice-95a6ed84299d0109": "0"
+    },
+    "titleName": "the restore point interval while you use the PC"
   },
   "windows.ad6fb424404e94c0": {
     "section": "privacy",
-    "name": "Telemetry: Has Accepted"
+    "name": "Telemetry: Has Accepted",
+    "titleName": "online speech recognition (this user)"
   },
   "windows.c3ff4641d275bd79": {
     "section": "privacy",
-    "name": "Telemetry: POWERSHELL TELEMETRY OPTOUT"
+    "name": "Telemetry: POWERSHELL TELEMETRY OPTOUT",
+    "titleName": "usage data from PowerShell",
+    "titles": {
+      "choice-ddc5d54ef96d6b7b": "Turn off usage data from PowerShell"
+    }
   },
   "windows.171a004ed11767da": {
     "section": "privacy",
@@ -4825,7 +5087,8 @@
     "description": "Microsoft Defender can send files it isn't sure about to Microsoft for a closer look. Windows default sends files that are unlikely to hold personal data and asks before sending others. Never send keeps every file on this PC, but it also stops Defender from blocking brand-new threats on first sight."
   },
   "windows.2cc6f805d9290289": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "the older startup log for diagnostic data (AutoLogger-Diagtrack-Listener)"
   },
   "windows.945ba365c1bdd7de": {
     "section": "network",
@@ -4900,6 +5163,7 @@
   },
   "windows.bcf993da8ddf0da3": {
     "section": "security",
+    "titleName": "the dimmed screen behind administrator prompts",
     "name": "User Account Control · Prompt On Secure Desktop"
   },
   "windows.f6deda9293f22576": {
@@ -4911,7 +5175,11 @@
   },
   "windows.0765f2bafa20be4c": {
     "section": "debloat",
-    "name": "Windows AI: system"
+    "name": "Windows AI: system",
+    "titleName": "the Recall feature",
+    "titles": {
+      "choice-ffc10555b475eb57": "Turn off the Recall feature"
+    }
   },
   "windows.36a7c29bfe1ea35e": {
     "section": "windows"
@@ -4967,7 +5235,8 @@
     "section": "privacy"
   },
   "windows.4465a16836885dd9": {
-    "section": "privacy"
+    "section": "privacy",
+    "titleName": "the startup log for diagnostic data (Diagtrack-Listener)"
   },
   "windows.3c9ad96209a9da2f": {
     "section": "windows"
@@ -4992,7 +5261,8 @@
     "section": "windows"
   },
   "windows.f70cb08b28f96d33": {
-    "section": "gaming"
+    "section": "gaming",
+    "titleName": "background game recording (Game DVR, this user)"
   },
   "windows.72fcf05d8d3eb1d2": {
     "section": "updates",
@@ -5009,10 +5279,15 @@
     }
   },
   "windows.70e9af4619936877": {
-    "section": "updates"
+    "section": "updates",
+    "titleName": "delaying Windows upgrades (older policy)"
   },
   "windows.583497ca75548150": {
-    "section": "updates"
+    "section": "updates",
+    "titleName": "the delay for Windows upgrades (older policy)",
+    "titles": {
+      "choice-6b253977ea5987f3": "Delay Windows upgrades by 1 month (older policy)"
+    }
   },
   "windows.4a788482e013cb6a": {
     "section": "updates",
@@ -5105,14 +5380,16 @@
     }
   },
   "windows.67abb85af8c72539": {
-    "section": "updates"
+    "section": "updates",
+    "titleName": "getting updates from other PCs (SystemSettingsDownloadMode)"
   },
   "windows.bdc41efe78544606": {
     "section": "updates",
     "titleName": "automatic update downloads (this user)"
   },
   "windows.a550d8f52be3bc63": {
-    "section": "updates"
+    "section": "updates",
+    "titleName": "waking the PC to install updates"
   },
   "windows.89bbc1696582864f": {
     "section": "updates"
@@ -5178,7 +5455,8 @@
     "section": "updates"
   },
   "windows.47547b7aa50a1068": {
-    "section": "updates"
+    "section": "updates",
+    "titleName": "restart notifications from Windows Update"
   },
   "windows.3485f5f04d4517e9": {
     "section": "updates",
@@ -5187,7 +5465,11 @@
     }
   },
   "windows.227d16767c511a3f": {
-    "section": "updates"
+    "section": "updates",
+    "titleName": "the Windows Update icon in the taskbar",
+    "titles": {
+      "choice-95a6ed84299d0109": "Hide the Windows Update icon in the taskbar"
+    }
   },
   "windows.530f71b023bac5c5": {
     "section": "updates",

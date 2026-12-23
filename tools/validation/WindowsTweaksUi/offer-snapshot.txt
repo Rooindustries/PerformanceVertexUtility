@@ -1204,9 +1204,9 @@ effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SYSTEM\Curr
 effect Pn PCapabilities: 24 (choice-e96f3cdb4275553e) | LocalMachine\SYSTEM\CurrentControlSet\Control\Class\{4d36e96f-e325-11ce-bfc1-08002be10318}\0000\PnPCapabilities = dword 24
 == windows.11f19fdb926f9d81 · System Restore: RPSession Interval · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | On (1) · Off (0) | advanced toggle on → On (1)
-build 10239 | advanced | not available here | advanced toggle on → On (1) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → On (1) (Picked · save for later)
+base | advanced | 1 · 0 | advanced toggle on → 1
+build 10239 | advanced | not available here | advanced toggle on → 1 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 1 (Picked · save for later)
 effect On (1) (choice-6b253977ea5987f3) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\RPSessionInterval = dword 1
 effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\RPSessionInterval = dword 0
 == windows.11f32cc92c4077e9 · Automatic update policy · 8 combinations
@@ -4405,13 +4405,13 @@ effect no (choice-763478ea718ce017) | CurrentUser\SOFTWARE\Classes\Local Setting
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\microsoft.microsoftedge_8wekyb3d8bbwe\MicrosoftEdge\Main\Use FormSuggest = removed
 == windows.4eea42c34823699b · Energy Recommendations: Energy Recommendations · 12 combinations
 inputs · builds 10239 10240 21999 22000 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200 borrowed for build 21999, server borrowed for build 21999, client above 26200 borrowed for build 22000, server borrowed for build 22000, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Off (0) | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10240 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10240 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 21999 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 21999 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | Use Windows default · 0 | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10240 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10240 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 21999 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 21999 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\Software\Microsoft\Windows\Security\EnergySaver\EnergyRecommendations = removed
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\Software\Microsoft\Windows\Security\EnergySaver\EnergyRecommendations = dword 0
 == windows.4ef312bab5dad406 · Sharing of handwriting data · 8 combinations
@@ -4928,9 +4928,9 @@ effect Manual (choice-a07ff647a2e4c1e3) | service StorSvc startup = 3
 effect Automatic (choice-abe3c9cd2753a893) | service StorSvc startup = 2
 == windows.5def080487a3a583 · Mouse Throttling: RITdemon Timer Power Save Elapse · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Off (0) | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | Use Windows default · 0 | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows\RITdemonTimerPowerSaveElapse = removed
 effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows\RITdemonTimerPowerSaveElapse = dword 0
 == windows.5df582a036223787 · Updates to the speech recognition and speech synthesis modules. · 12 combinations
@@ -7092,9 +7092,9 @@ effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Policies\Micros
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Windows\Bluetooth\AllowBluetooth = removed
 == windows.85d652fd4834d729 · Mouse Throttling: RITdemon Timer Power Save Coalescing · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Off (0) | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | Use Windows default · 0 | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows\RITdemonTimerPowerSaveCoalescing = removed
 effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows\RITdemonTimerPowerSaveCoalescing = dword 0
 == windows.866ba99f43849189 · Copilot access to page content · 72 combinations
@@ -9593,9 +9593,9 @@ effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\SOFTWARE\Classes\Local Se
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Storage\microsoft.microsoftedge_8wekyb3d8bbwe\MicrosoftEdge\ServiceUI\EnableCortana = removed
 == windows.ace5da5cbef46267 · Feedback reminders: Period In Nano Seconds · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Off (0) · Use Windows default | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | 0 · Use Windows default | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\SOFTWARE\Microsoft\Siuf\Rules\PeriodInNanoSeconds = dword 0
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\SOFTWARE\Microsoft\Siuf\Rules\PeriodInNanoSeconds = removed
 == windows.ad1a26908324284c · DNS - Set to:: 2a07:e340::3 · 24 combinations
@@ -10917,9 +10917,9 @@ effect Automatic (choice-abe3c9cd2753a893) | service SysMain startup = 2
 effect Disabled (choice-ee9a883679cdfeb1) | service SysMain startup = 4
 == windows.b9588d8d21303ffe · Mouse Throttling: Raw Mouse Throttle Leeway · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Off (0) | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | Use Windows default · 0 | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\Control Panel\Mouse\RawMouseThrottleLeeway = removed
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\Control Panel\Mouse\RawMouseThrottleLeeway = dword 0
 == windows.b9857fd500cda45e · The ability for apps to take screenshots without borders · 8 combinations
@@ -14665,9 +14665,9 @@ effect Off (choice-959723ea7b62f95c) | LocalMachine\SOFTWARE\Policies\Microsoft\
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Messenger\Client\CEIP = removed
 == windows.f736ec652cbeba77 · Mouse Throttling: Raw Mouse Throttle Duration · 8 combinations
 inputs · builds 10239 10240 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Off (0) | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | Use Windows default · 0 | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | CurrentUser\Control Panel\Mouse\RawMouseThrottleDuration = removed
 effect Off (0) (choice-95a6ed84299d0109) | CurrentUser\Control Panel\Mouse\RawMouseThrottleDuration = dword 0
 == windows.f739575b5d709a81 · App access to Bluetooth devices · 8 combinations
@@ -14981,13 +14981,13 @@ effect Off (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Policies\Microsoft\
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Policies\Microsoft\Edge\DefaultBrowserSettingEnabled = removed
 == windows.faaeee4eb9a3c4a0 · Energy Recommendations: Energy Saver State · 12 combinations
 inputs · builds 10239 10240 21999 22000 26200 26201 · editions Professional ServerStandard · Edge 150 · Edge profile 150 · sessions local · Office 16 · Word Office16 path yes · S4 yes · clocks 2026-01-01T00:00:00.0000000Z · inventories client above 26200 borrowed for build 26200, server borrowed for build 26200, client above 26200 borrowed for build 10239, server borrowed for build 10239, client above 26200 borrowed for build 10240, server borrowed for build 10240, client above 26200 borrowed for build 21999, server borrowed for build 21999, client above 26200 borrowed for build 22000, server borrowed for build 22000, client above 26200, server borrowed for build 26201
-base | advanced | Use Windows default · Off (0) | advanced toggle on → Off (0)
-build 10239 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10240 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 10240 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 21999 | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
-build 21999 · edition ServerStandard | advanced | not available here | advanced toggle on → Off (0) (Picked · save for later)
+base | advanced | Use Windows default · 0 | advanced toggle on → 0
+build 10239 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10239 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10240 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 10240 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 21999 | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
+build 21999 · edition ServerStandard | advanced | not available here | advanced toggle on → 0 (Picked · save for later)
 effect Remove this override (choice-c4697634bc8964cb) | LocalMachine\SOFTWARE\Microsoft\Windows\CurrentVersion\Energy\EnergySaverState\EnergySaverState = removed
 effect Off (0) (choice-95a6ed84299d0109) | LocalMachine\SOFTWARE\Microsoft\Windows\CurrentVersion\Energy\EnergySaverState\EnergySaverState = dword 0
 == windows.fb0f0d44df21e700 · Power Saving: Selective Suspend Enabled · 8 combinations

@@ -19,9 +19,9 @@ static class SectionChecks
             model.ShowAdvanced = advanced;
             return model.Rows.SelectMany(row => row.Choices.Where(choice => choice.Id.Length > 0 && choice.Name != "Use Windows default").Select(choice =>
             {
-                var title = WindowsTweakPresentation.Title(row.Presentation, row.Name, choice, false); var effect = effects.Of(row.Definition, row.Definition.Options.Single(item => item.Id == choice.Id));
+                var option = row.Definition.Options.Single(item => item.Id == choice.Id); var title = WindowsTweakPresentation.Title(row.Presentation, row.Name, choice, false); var effect = effects.Of(row.Definition, option);
                 var label = WindowsTweakPresentation.PlainChoice(choice.Name) switch { "On" or "Enabled" or "Allow" or "Allowed" or "Show" or "Shown" => true, "Off" or "Disabled" or "Block" or "Blocked" or "Hide" or "Hidden" => false, _ => (bool?)null };
-                return (row.Id, Text: title + " = " + choice.Name + " (" + (effect is { } known ? known ? "turns it on" : "turns it off" : "effect not proven") + ")", Wrong: SettingEffects.Says(title) is { } says && says != effect || label is { } named && named != effect);
+                return (row.Id, Text: title + " = " + choice.Name + " (" + (effect is { } known ? known ? "turns it on" : "turns it off" : "effect not proven") + ")", Wrong: SettingEffects.Says(title) is { } says && says != effect || SettingEffects.Contradicts(title, effect, option) || label is { } named && named != effect);
             })).ToArray();
         }).Where(item => item.Wrong).Distinct().ToArray();
         check(wrong.Length == 0, "Every title and choice, simple and advanced, says what its value does, and none claims an effect the evidence doesn't prove: " + wrong.Select(item => item.Id).Distinct().Count() + " wrong" + string.Concat(wrong.Select(item => "\n" + item.Id + " " + item.Text)));
