@@ -1204,6 +1204,11 @@ static partial class DataFolderChecks
             TimerControl.HostsWorker = true;
             DataFolder.ResumeInterrupted(root);
             check(Record() is not null && starts == 1, "The helper starts the timer and keeps the record when that fails");
+            Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", Path.Combine(operations, OperationsFolder.TimerFolder));
+            var store = new WindowsControlStore();
+            store.Write(store.Read(new ControlAddress("timer", "system", "half-millisecond")), ControlValues.From(false));
+            DataFolder.ResumeInterrupted(root);
+            check(Record() is null && starts == 1, "Turning the timer off clears the record, so the next start leaves the timer off");
         }
         catch (Exception error) { resumeFailure = error; throw; }
         finally
@@ -1213,6 +1218,7 @@ static partial class DataFolderChecks
                 () => TimerControl.HostsWorker = true,
                 () => started?.SetValue(null, null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_SPLIT_TOKEN", null),
+                () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", null),
                 () => Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_STATE", null),
                 () => Ending(killed, worker),
                 () => Fixture(killed, root, () => H.Forget(root), () => H.Delete(root), () => H.Delete(state), () => H.Sweep(id)));
