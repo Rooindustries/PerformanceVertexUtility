@@ -74,7 +74,7 @@ function Get-Helper{
     Get-CimInstance Win32_Process -Filter $filter|Select-Object -First 1
 }
 function Wait-Settled([DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds(300)){
-    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^\d+ settings' -and $status -notmatch 'checking'} 'the Windows tweaks page to finish reading' -Deadline $Deadline|Out-Null
+    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^(No changes|\d+ changes?) picked$'} 'the Windows page to finish reading' -Deadline $Deadline|Out-Null
 }
 function Start-Read{
     (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

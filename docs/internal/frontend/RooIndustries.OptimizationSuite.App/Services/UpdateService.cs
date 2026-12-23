@@ -23,7 +23,7 @@ public sealed record PendingUpdate([property: JsonRequired] string FromVersion, 
 
 public sealed class UpdateService
 {
-    private string DownloadRetry => AutomaticDownloads ? "The app will try again later." : "Select Download update to try again.";
+    private string DownloadRetry => AutomaticDownloads && !State.Installing ? "The app will try again later." : "Select Download update in Settings to try again.";
     private string Mismatch => "The download didn't match the signed release, so it was deleted. " + DownloadRetry;
     private readonly Uri? _feed;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
@@ -199,6 +199,28 @@ public sealed class UpdateService
         catch (Exception error) { AppLog.Write("update", "Couldn't clean up the installed update: " + error.Message); }
     }
 
+    private PendingUpdate? ReadPending(string path)
+    {
+        try
+        {
+            var pending = OperationFiles.ReadIfPresent<PendingUpdate>(path);
+            if (pending is not null && (!SemanticVersion.TryParse(pending.FromVersion, out _) || !SemanticVersion.TryParse(pending.ToVersion, out _) ||
+                !string.Equals(pending.LogPath, InstallLog(pending.ToVersion), StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The versions or the setup log path are not valid.");
+            return pending;
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException)
+        {
+            var archive = path + ".invalid-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ") + "-" + Guid.NewGuid().ToString("N");
+            OperationFiles.Retire(path, archive);
+            var message = "Couldn't tell if the last update finished because its record was damaged. You have version " + CurrentVersion + ".";
+            Set(State with { Status = message, Banner = message, BannerKind = "failed" });
+            AppLog.Write("update", message);
+            AppLog.Write("update", "Kept the damaged update record at " + archive + ": " + error.Message);
+            return null;
+        }
+    }
+
     private async Task RecoverAsync()
     {
         try
@@ -206,12 +228,9 @@ public sealed class UpdateService
             if (!PolicyRootSecurity.Elevated()) return;
             var root = Storage();
             var pendingPath = Path.Combine(root, "pending-install.json");
-            var pending = OperationFiles.ReadIfPresent<PendingUpdate>(pendingPath);
+            var pending = ReadPending(pendingPath);
             if (pending is not null)
             {
-                if (!SemanticVersion.TryParse(pending.FromVersion, out _) || !SemanticVersion.TryParse(pending.ToVersion, out _) ||
-                    !string.Equals(pending.LogPath, InstallLog(pending.ToVersion), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Couldn't verify the last update record. Reopen the app or reinstall to fix it.");
                 var success = CurrentVersion == pending.ToVersion;
                 var message = success ? "Updated to version " + CurrentVersion : "The update to " + pending.ToVersion + " didn't finish. Setup log: " + pending.LogPath;
                 Set(State with { Status = message, Banner = message, BannerKind = success ? "updated" : "failed" });
@@ -254,7 +273,7 @@ public sealed class UpdateService
                     continue;
                 }
                 _release = release; _envelope = bytes;
-                var failed = pending is not null && CurrentVersion != pending.ToVersion && pending.ToVersion == release.Version;
+                var failed = State.BannerKind == "failed" && (pending is null || pending.ToVersion == release.Version);
                 Set(State with { Ready = true, Notes = release.Notes, Status = failed ? State.Status : "Version " + release.Version + " is ready to install",
                     Banner = failed ? State.Banner : "Version " + release.Version + " is ready to install", BannerKind = failed ? "failed" : "ready" });
                 KeepVersion(release.Version);
@@ -345,6 +364,12 @@ public sealed class UpdateService
         AppLog.Write("update", message);
     }
 
+    private void DownloadAgain(string status, string reason)
+    {
+        Set(State with { Ready = false, CanDownload = true, Status = status, Banner = State.Installing ? status : "", BannerKind = State.Installing ? "failed" : "" });
+        AppLog.Write("update", status + " " + reason);
+    }
+
     public async Task DownloadAsync()
     {
         if (!State.CanDownload || !await _gate.WaitAsync(0)) return;
@@ -386,11 +411,7 @@ public sealed class UpdateService
             if (!result.Verified)
             {
                 File.Delete(partial);
-                if (result.Failure == UpdateFileFailure.Mismatch)
-                {
-                    Set(State with { Ready = false, CanDownload = true, Status = Mismatch, Banner = "", BannerKind = "" });
-                    AppLog.Write("update", Mismatch + " " + result.Reason);
-                }
+                if (result.Failure == UpdateFileFailure.Mismatch) DownloadAgain(Mismatch, result.Reason);
                 else if (result.Failure != UpdateFileFailure.Canceled || !_stop.IsCancellationRequested)
                     DownloadFailed(result.Failure == UpdateFileFailure.Canceled ? "The download timed out" : result.Reason);
                 return;
@@ -436,11 +457,17 @@ public sealed class UpdateService
             if (_fixture) { Status("Fixture release: setup isn't started."); return; }
 #endif
             var installer = Installer(release);
+            if (!File.Exists(installer)) { DownloadAgain("The downloaded update is no longer on this PC. " + DownloadRetry, installer); return; }
             _installerHandle = new FileStream(installer, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous);
             var verification = await Task.Run(() => UpdateFeed.VerifyInstallerAsync(_installerHandle, release, _stop.Token));
-            if (!verification.Verified) throw new InvalidDataException(verification.Reason);
-            if (FileVersionInfo.GetVersionInfo(installer).ProductVersion?.TrimEnd(' ') != release.Version)
-                throw new InvalidDataException("The downloaded installer didn't match the expected version, so it was blocked. Try downloading again.");
+            if (!verification.Verified && verification.Failure != UpdateFileFailure.Mismatch) throw new InvalidDataException(verification.Reason);
+            if (!verification.Verified || FileVersionInfo.GetVersionInfo(installer).ProductVersion?.TrimEnd(' ') != release.Version)
+            {
+                _installerHandle.Dispose();
+                File.Delete(installer);
+                DownloadAgain(Mismatch, verification.Verified ? "The installer has a different version than the signed release." : verification.Reason);
+                return;
+            }
             var root = Storage();
             var log = InstallLog(release.Version);
             if (await _install.ReasonAsync() is { } finalReason) { Refuse(finalReason); return; }

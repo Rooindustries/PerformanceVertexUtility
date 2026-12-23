@@ -44,11 +44,11 @@ no "Run anyway" button. The beta can't run while it's on.
 
 4. Before you change anything
 -----------------------------
-- Make a Windows restore point first. The Windows page has a Restore points
-  button that does it for you.
+- Make a Windows restore point first. On the Windows page, tick "Show
+  advanced", open "Advanced tools" and use "Manage restore points".
 - Close your games before you apply tweaks.
 - Some tweaks need a restart. The app tells you when.
-- The BIOS settings page is experimental. A wrong BIOS setting can stop your PC
+- The BIOS tab is experimental. A wrong BIOS setting can stop your PC
   from starting, so learn how to reset the BIOS on your motherboard first.
 - If this PC has more than one operating system, check your boot order after
   you change BIOS settings. Some boards move another system to the front when
@@ -80,9 +80,9 @@ PC doesn't have are skipped). Turned off together, they raised average FPS by
 about 7 to 10% in our Counter-Strike 2 tests on two PCs. Your results depend on
 your PC, so compare your FPS before and after.
 
-Nothing changes until you do all three steps: press "1. Check", tick "2. Yes,
-these changes look right", then press "3. Apply". The changes take effect after
-a restart.
+The button on the FPS preset bar only opens the list of changes. Nothing changes
+until you tick "These changes look right" and press "Apply changes". The changes
+take effect after a restart.
 
 The security trade-off: the preset turns off Memory Integrity, VBS,
 Credential Guard, Secure Launch, the Windows hypervisor, Spectre and Meltdown
@@ -91,18 +91,17 @@ attack if you ever run something malicious. Hyper-V, WSL 2, Windows Sandbox and
 Docker also stop working. Some anti-cheat systems check Windows security
 settings, so if a game refuses to start afterwards, undo the preset. Don't use
 the FPS preset on a PC you use for banking, work or school.
-"Undo all my tweaks" puts everything back after a restart.
+"Undo" on the Windows page puts everything back after a restart.
 
 
 7. Undo
 -------
 - The app saves the original value of every setting before it changes it.
-- To go back, open the Windows page and click "Undo all my tweaks",
-  check the list, tick "2. Yes, these changes look right", then press
-  "Restore settings". Some settings come back only after a restart.
+- To go back, open the Windows page and press "Undo", check the list, tick
+  "These changes look right", then press "Undo changes". Some settings come back only after a restart.
 - Uninstalling the app does NOT undo your tweaks, and it keeps your undo
-  information. If you want your old settings back, press "Undo all my tweaks"
-  before you uninstall. If you already uninstalled, install the app again and
+  information. If you want your old settings back, press "Undo"
+  on the Windows page before you uninstall. If you already uninstalled, install the app again and
   the undo button still works.
 
 

@@ -101,7 +101,7 @@ public partial class FirmwareViewModel : ObservableObject
     {
         foreach (var name in new[] { nameof(CanLoad), nameof(CanCancelSetup), nameof(LoadLabel), nameof(CanReview), nameof(CanApply), nameof(CanRestart), nameof(CanVerify), nameof(CanOpenFiles), nameof(CanStartOver), nameof(HasUnsavedPicks), nameof(ApplyLabel) }) OnPropertyChanged(name);
     }
-    private FirmwareWorkflow Workflow() => new(new ScewinProvider(_packageDirectory ?? throw new InvalidOperationException("Load BIOS settings first to set up the tool.")), Path.Combine(Root, "sessions"));
+    private FirmwareWorkflow Workflow() => new(new ScewinProvider(_packageDirectory ?? throw new InvalidOperationException($"Select {LoadLabel} first to set up the tool.")), Path.Combine(Root, "sessions"));
 
     public async Task InitializeAsync() => await RunAsync(async () =>
     {

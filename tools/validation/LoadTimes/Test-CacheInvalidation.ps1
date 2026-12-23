@@ -56,7 +56,7 @@ function Nav([string]$name) {
     $script:ClickPage = $name
     Log "nav $name"
 }
-function Tweaks-Idle { WaitFor { $r = ById 'WindowsTweaksRefresh'; $s = ById 'WindowsTweaksStatus'; if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading') { $s.Current.Name } } 600 'Windows tweaks idle' }
+function Tweaks-Idle { WaitFor { $r = ById 'WindowsTweaksRefresh'; if (-not $r) { $r = ById 'WindowsTweaksBack' }; $s = ById 'WindowsTweaksStatus'; if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading') { $s.Current.Name } } 600 'Windows tweaks idle' }
 function Review-Texts { @((ById 'WindowsTweaksReview').FindAll($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Text)) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
 function Transparency { $v = Get-ItemProperty $Personalize -Name EnableTransparency -ErrorAction SilentlyContinue; if ($v) { [string]$v.EnableTransparency } else { '<absent>' } }
 function Open-TransparencyRegistry {
@@ -238,9 +238,9 @@ try {
     $script:RegistryBefore = New-OwnedRegistryFieldIntent $registryKey 'EnableTransparency' $targetValue 'DWord'
     $transparencyBefore = if ($script:RegistryBefore.before -ceq 'absent') { '<absent>' } else { [string]$script:RegistryBefore.original }
     Nav 'Windows'; Tweaks-Idle | Out-Null
-    $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options'
+    $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced')) } 20 'Show advanced'
     Set-Toggle $advanced $true; Start-Sleep 1
-    $expander = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profiles & tools')) } 20 'Profiles & tools'
+    $expander = WaitFor { ById 'WindowsTweaksProfileTools' } 20 'Advanced tools'
     try { $expander.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } catch {}; Start-Sleep 1
     $name = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profile name'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Edit))) } 20 'profile name'
     $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($CheckProfile); Start-Sleep 1

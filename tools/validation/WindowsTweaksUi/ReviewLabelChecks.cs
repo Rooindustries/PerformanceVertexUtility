@@ -15,7 +15,7 @@ static class ReviewLabelChecks
         var devices = Enumerable.Range(1, 40).Select(index => @"PCI\VEN_1022&DEV_14" + index.ToString("D2") + @"&SUBSYS_00000000&REV_00\3&2411E6FE&0&" + index.ToString("X2")).ToArray();
         var adapters = new[] { Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D") };
         var fixture = Seeded(Path.Combine(root, "review-labels"), catalog, devices, adapters);
-        App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+        App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
         var picks = new Dictionary<string, string>
         {
             [DynamicTicks] = "Disabled", [Hypervisor] = "Off", [Sehop] = "Disabled", [Cfg] = "Disabled", [Ipv6] = "Disabled", [DevicePower] = "Disabled", [Logitech] = "Enabled", [Defender] = NeverSend,
@@ -44,9 +44,9 @@ static class ReviewLabelChecks
         var bottomUp = model.Rows.Single(row => row.Id == BottomUp).Name;
         check(model.Changes.All(change => change.Name != bottomUp), "SEHOP and Control Flow Guard are never labelled as another mitigation");
         var line = model.Changes.Single(change => change.Name == rows[DynamicTicks].Name);
-        check(line.Before == "No override" && line.After == "Disabled", "Dynamic timer ticks shows No override → Disabled when Disabled is chosen");
+        check(line.Before == "Not set" && line.After == "Disabled", "Dynamic timer ticks shows Not set → Disabled when Disabled is chosen");
         line = model.Changes.Single(change => change.Name == rows[Hypervisor].Name);
-        check(line.Before == "Automatic" && line.After == "Off", "Hypervisor at startup shows Automatic → Off instead of numbers");
+        check(line.Before == "Automatic" && line.After == "Off", "Windows hypervisor shows Automatic → Off instead of numbers");
         line = model.Changes.Single(change => change.Name == rows[Ipv6].Name);
         check(line.Before == "Enabled" && line.After == "Disabled", "IPv6 on resolved adapters shows its setting name and Enabled → Disabled");
         line = model.Changes.Single(change => change.Name == rows[DevicePower].Name);
@@ -67,14 +67,14 @@ static class ReviewLabelChecks
         await model.ReviewRestoreCommand.ExecuteAsync(null);
         Print(model);
         var refresh = model.Changes.Where(change => change.Name == rows[Logitech].Name).ToArray();
-        check(refresh.Length == 1 && refresh[0].After == WindowsTweaksViewModel.OwnershipRefresh && refresh[0].Before == "Disabled",
+        check(refresh.Length == 1 && refresh[0].After == WindowsTweaksViewModel.OwnershipRefresh && refresh[0].Before == "Allowed",
             "A same-value lease release is listed as re-taking ownership instead of being hidden: " + string.Join(" | ", refresh.Select(change => change.Before + " → " + change.After)));
         check(model.HasReview && model.Changes.Count > 0 && model.Changes.All(change => change.Before != change.After),
             "The undo review never shows a value changing to itself, like Disabled → Disabled: " + string.Join(" | ", model.Changes.Select(change => change.Name + ": " + change.Before + " → " + change.After)));
         check(model.Changes.All(change => Readable(change.Name) && Readable(change.Before) && Readable(change.After) && Readable(change.Target)
             && !ActionChecks.SourceDirection(change.Before) && !ActionChecks.SourceDirection(change.After)), "Every undo review line is plain text");
         string Undo(string id) { var found = model.Changes.SingleOrDefault(change => change.Name == rows[id].Name); return found is null ? "missing" : found.Before + " → " + found.After; }
-        check(Undo(DynamicTicks) == "Disabled → No override" && Undo(Hypervisor) == "Off → Automatic" && Undo(Ipv6) == "Disabled → Enabled" && Undo(Sehop) == "Off → Windows default" && Undo(DevicePower) == "Disabled → Enabled"
+        check(Undo(DynamicTicks) == "Disabled → Not set" && Undo(Hypervisor) == "Off → Automatic" && Undo(Ipv6) == "Disabled → Enabled" && Undo(Sehop) == "Off → Windows default" && Undo(DevicePower) == "Disabled → Enabled"
             && Undo(Defender) == "Never send samples → Windows default",
             "Undo lines show the applied choice going back to the original value: " + string.Join(" | ", new[] { DynamicTicks, Hypervisor, Ipv6, Sehop, DevicePower, Defender }.Select(Undo)));
 
@@ -84,7 +84,7 @@ static class ReviewLabelChecks
         foreach (var address in new ControlAddress[] { new("timer-startup", "system", "enabled"), new("timer", "system", "half-millisecond") })
             timerState.Controls[address.Key] = new(address, address.Key, "fixture", ControlValues.From(false));
         OperationFiles.Write(timerPath, timerState);
-        App.Operations = timerFixture; var timerModel = new WindowsTweaksViewModel(); await timerModel.RefreshCommand.ExecuteAsync(null);
+        App.Operations = timerFixture; var timerModel = Fixture.OpenPage(); await timerModel.RefreshCommand.ExecuteAsync(null);
         var startup = timerModel.Rows.Single(row => row.Id == "windows.e9d78835a38cf818"); var request = timerModel.Rows.Single(row => row.Id == "windows.14ff050f1e4e53b5");
         startup.Selected = startup.Choices.Single(choice => choice.Id == "choice-88665aca77848447");
         await timerModel.ReviewCommand.ExecuteAsync(null);
@@ -98,7 +98,7 @@ static class ReviewLabelChecks
         var consent = new ControlAddress("defender", "system", "SubmitSamplesConsent");
         sampleState.Controls[consent.Key] = new(consent, consent.Key, "fixture", ControlValues.From(3));
         OperationFiles.Write(samplePath, sampleState);
-        App.Operations = sampleFixture; var sampleModel = new WindowsTweaksViewModel(); await sampleModel.RefreshCommand.ExecuteAsync(null);
+        App.Operations = sampleFixture; var sampleModel = Fixture.OpenPage(); await sampleModel.RefreshCommand.ExecuteAsync(null);
         var sampling = sampleModel.Rows.Single(row => row.Id == Defender);
         check(sampling.Current == "Send all samples automatically", "The Defender row reads a sample choice the app doesn't offer in words: " + sampling.Current);
         sampling.Selected = sampling.Choices.Single(choice => choice.Id == NeverSend);

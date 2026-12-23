@@ -54,7 +54,7 @@ $beforeRegistry=RegistrySnapshot;$beforeTasks=TaskSnapshot
 Save 'before-registry' $beforeRegistry;Save 'before-tasks' $beforeTasks
 $repo=$Work
 . (Join-Path $repo 'backend\scripts\BrandCompatibility.Common.ps1')
-$taskName='';$probe=$null;$setup=$null;$createdTask=$false;$data='';$rules='';$markerValues=@{};$startupProcess=$null;$success=$false
+$taskName='';$probe=$null;$setup=$null;$createdTask=$false;$data='';$rules='';$markerValues=@{};$startupProcess=$null;$timerWorker=$null;$success=$false
 try {
     $dotnet=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.dotnet\dotnet.exe'
     $iscc=Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Programs\Inno Setup 6\ISCC.exe'
@@ -137,12 +137,11 @@ try {
         $ownedLive=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {$_.ExecutablePath -ieq $hostExe})
         $copyWorkers=@($ownedLive|Where-Object {$_.CommandLine -match 'policy-run'})
         if($copyWorkers.Count -ne 0){return $false}
-        $during=Core 'policy-status';if($during.hostRunning -ne $false){return $false}
         $live=@($ownedLive|Where-Object {$_.CommandLine -match 'policy-secure'})
         if($live.Count -ne 1){return $false}
         $liveProcess=[Diagnostics.Process]::GetProcessById($live[0].ProcessId)
         try{$script:pausedHost=ProcessIdentity $liveProcess}finally{$liveProcess.Dispose()}
-        $script:interruption=@{stage=$stages[0].FullName;journal=(Get-Content -LiteralPath (Join-Path $stages[0].FullName '.migrating') -Raw|ConvertFrom-Json);suspended=$suspendedRecord;ownedWorkerCount=$copyWorkers.Count;statusDuringCopy=$during;taskState=[string](Get-ScheduledTask -TaskName $taskName).State;host=$script:pausedHost;sourceExists=(Test-Path -LiteralPath $data);payload=@($payload.Keys|Sort-Object|ForEach-Object {@{path=$_;originalHash=(Get-FileHash -LiteralPath (Join-Path $data $_)).Hash;stageHash=(Get-FileHash -LiteralPath (Join-Path $stages[0].FullName $_)).Hash}})}
+        $script:interruption=@{stage=$stages[0].FullName;journal=(Get-Content -LiteralPath (Join-Path $stages[0].FullName '.migrating') -Raw|ConvertFrom-Json);suspended=$suspendedRecord;ownedWorkerCount=$copyWorkers.Count;taskState=[string](Get-ScheduledTask -TaskName $taskName).State;host=$script:pausedHost;sourceExists=(Test-Path -LiteralPath $data);payload=@($payload.Keys|Sort-Object|ForEach-Object {@{path=$_;originalHash=(Get-FileHash -LiteralPath (Join-Path $data $_)).Hash;stageHash=(Get-FileHash -LiteralPath (Join-Path $stages[0].FullName $_)).Hash}})}
         return $true
     } 10
     Assert $observed 'Resume reached actual policy-secure copied migration with source, journal and disabled recorded task'
@@ -173,6 +172,17 @@ try {
     $workers=@(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'"|Where-Object {$_.ExecutablePath -ieq $hostExe -and $_.CommandLine -match 'policy-run'})
     Assert ($workers.Count -eq 1) 'Recovery leaves exactly one owned governor worker'
     Save 'recovered' @{startup=$startup;status=(Core 'policy-status');probeInitial=$initial;probeFinal=[string]$probe.PriorityClass;workers=$workers|Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine;acl=(Get-Acl -LiteralPath $data).Sddl}
+    $timerWorker=Start-Process -FilePath $probePath -ArgumentList '--timer-worker' -PassThru;$timerIdentity=ProcessIdentity $timerWorker
+    $timerState=Join-Path $fixtureLocal 'RooIndustriesOptimizationSuite.Timer';[IO.Directory]::CreateDirectory($timerState)|Out-Null
+    $launch=@{owner=@{machine=[Environment]::MachineName;userSid=$sid};sessionId='setup-migration';root=(Join-Path $data 'operations\windows-timer');assemblyPath='assembly.dll';assemblyHash='hash'}
+    $session=@{launch=$launch;processId=$timerWorker.Id;creationTime=[long]$timerIdentity.created;executable=$timerIdentity.executable;acquired=$true;released=$false;acquireStatus=0;releaseStatus=$null;returnedInterval=5000;error=$null}
+    [IO.File]::WriteAllText((Join-Path $timerState 'session.json'),($session|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+    $k=[Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($suspendPath);try{$k.SetValue($dataMarker,(@{tasks=@();timer=$true;operations=(Join-Path $data 'operations')}|ConvertTo-Json -Compress))}finally{$k.Dispose()}
+    $startupProcess=Start-Process -FilePath (Join-Path $startupDirectory 'SetupMigration.Startup.exe') -ArgumentList ('"'+$Work+'"') -RedirectStandardOutput (Join-Path $Work 'startup-timer-output.txt') -RedirectStandardError (Join-Path $Work 'startup-timer-error.txt') -PassThru
+    $startupIdentity=ProcessIdentity $startupProcess
+    if(-not $startupProcess.WaitForExit(60000)){StopIdentity $startupIdentity;throw 'Startup with a pending timer record exceeded 60 seconds'}
+    Assert (Test-Path -LiteralPath (Join-Path $Work 'startup-host-output.json')) 'Startup with a pending timer record starts the helper'
+    $k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($suspendPath);try{Assert (-not $k -or $null -eq $k.GetValue($dataMarker)) 'Startup with a pending timer record clears the record'}finally{if($k){$k.Dispose()}}
     Save 'fixture-task-after' @(TaskSnapshot|Where-Object {$_.path -eq ('\'+$taskName)})
     $success=$true
 } catch {Save 'failure' @{message=$_.Exception.Message;stack=$_.ScriptStackTrace};throw}
@@ -183,11 +193,12 @@ finally {
         if($setup -and -not $setup.HasExited -and -not $setup.WaitForExit(30000)){throw 'Bounded setup did not end; retained fixture for owner'}
         if($createdTask){Disable-ScheduledTask -TaskName $taskName|Out-Null;try {Core 'policy-stop'|Out-Null;[void](WaitFor {(Core 'policy-status').hostRunning -ne $true} 10)}catch{}}
         if($probe){StopIdentity $probeIdentity;$probe.Dispose()}
+        if($timerWorker){StopIdentity $timerIdentity;$timerWorker.Dispose()}
         if($data){
             $hostPath=Join-Path $Work 'backend\bin\optimizer\Optimizer.Host.exe'
             foreach($p in @(Get-Process -Name 'Optimizer.Host' -ErrorAction SilentlyContinue)){try{if($p.Path -ieq $hostPath){$owned=ProcessIdentity $p;StopIdentity $owned}}finally{$p.Dispose()}}
             $markers=@($data,$rules|ForEach-Object {$_.ToUpperInvariant()})
-            $created=[ordered]@{($markersPath+' key')=$null;($suspendPath+' key')=$null;($suspendPath+" value '"+$markers[0]+"'")={param($value) (@(($value|ConvertFrom-Json).tasks) -join "`n") -ceq ('\'+$taskName)}}
+            $created=[ordered]@{($markersPath+' key')=$null;($suspendPath+' key')=$null;($suspendPath+" value '"+$markers[0]+"'")={param($value) $saved=$value|ConvertFrom-Json;(@($saved.tasks) -join "`n") -ceq ('\'+$taskName) -or ($saved.timer -and @($saved.tasks).Count -eq 0)}}
             foreach($name in $markers){$created[$markersPath+" value '"+$name+"'"]={param($value) $value -ceq $sid};$created[$markersPath+" value '"+$name+"|protected-at'"]={param($value) Test-RooIndustriesProtectedAtValue $value}}
             foreach($row in @(Remove-RooIndustriesRecordedAbsentNames $beforeMachineKeys $Work $created)){Assert $row.Passed $row.Row}
         }

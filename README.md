@@ -15,7 +15,7 @@ Get the setup file from the [Releases page](https://github.com/Rooindustries/Per
 ## What it does
 
 - **Games:** gives a game more CPU priority. The settings stay on until you press **Stop and restore**. If you save them for next time, they turn back on whenever the game's launcher (such as Steam) opens, until you turn them off.
-- **Windows:** pick the settings you want, press **1. Check** to see the old and new values, then apply.
+- **Windows:** pick the settings you want, press **Review changes** to see the old and new values, then apply.
 - **Clean up:** uninstalls an app, then finds its leftover files and registry entries for you to review. It backs them up before deleting them.
 - **Hardware > Graphics:** shows your card and driver version and points you to the maker's newest driver.
 - **Hardware > BIOS (experimental):** shows your motherboard's BIOS settings in Windows and lets you change them. Not every motherboard works.
@@ -27,11 +27,11 @@ Get the setup file from the [Releases page](https://github.com/Rooindustries/Per
 
 ## Before you start
 
-- Make a Windows restore point. To make one in the app, open **Windows**, tick **Show advanced options**, open **Profiles & tools**, then choose **Restore points** > **Create restore point**.
+- Make a Windows restore point. To make one in the app, open **Windows**, tick **Show advanced**, open **Advanced tools**, then choose **Manage restore points** > **Create restore point**.
 - **The FPS preset turns off Windows security protections.** It raised average FPS by about 7 to 10% in our Counter-Strike 2 tests on two PCs, and your results will differ. With those protections off, your PC is easier to attack, and WSL 2, Hyper-V, Windows Sandbox and Docker stop working. It needs a restart. Some games with anti-cheat may not start afterwards; if that happens, undo the preset. Don't use it on a PC you use for banking, work or school.
-- Uninstalling the app doesn't undo your tweaks. To get your old settings back, first press **Undo all my tweaks** in **Windows**, check the list, tick **2. Yes, these changes look right** and press **Restore settings**. This covers one saved profile. If you made more, tick **Show advanced options**, open **Profiles & tools**, and do the same for each one under **Saved profiles**. Some settings need a restart.
-- **The BIOS page is experimental.** A wrong BIOS setting can stop your PC from starting. Before you apply changes there, make sure you know how to reset the BIOS on your motherboard.
-- The app has no telemetry. It goes online to update itself, and to download the BIOS tool when you use the BIOS page. Bug reports are saved to a file on your PC, and the app doesn't send them.
+- Uninstalling the app doesn't undo your tweaks. To get your old settings back, first press **Undo** in **Windows**, check the list, tick **These changes look right** and press **Undo changes**. This covers one saved profile. If you made more, tick **Show advanced**, open **Advanced tools**, and do the same for each one under **Saved profiles**. Some settings need a restart.
+- **The BIOS tab is experimental.** A wrong BIOS setting can stop your PC from starting. Before you apply changes there, make sure you know how to reset the BIOS on your motherboard.
+- The app has no telemetry. It goes online to update itself, and to download the BIOS tool when you use the BIOS tab. Bug reports are saved to a file on your PC, and the app doesn't send them.
 
 Found a problem? In the app, open **Report a bug** and choose **Save report to a file**, then email the file to serviroo@rooindustries.com. It contains details about your PC, so don't attach it to a public GitHub issue. You can also [open an issue](https://github.com/Rooindustries/PerformanceVertexUtility/issues) without the file.
 

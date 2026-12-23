@@ -150,7 +150,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
         }
         if (!Quiet || wasAvailable != RestoreAvailable)
             RestoreHint = App.Live.ProcessProfileApplyFinishing ? "The last apply is still finishing"
-                : App.Live.ProcessProfileRestorePending ? "Restore the last change first" : "Apply creates a restore point";
+                : App.Live.ProcessProfileRestorePending ? "Undo the last change first" : "Apply creates a restore point";
         await RefreshSessionStatusesAsync();
 
         ApplyFilter();
@@ -231,7 +231,7 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
                 _lastBackupId = recovery.Id;
                 _lastBackupGeneration = recovery.Generation;
                 RestoreAvailable = true;
-                RestoreHint = "Restore the last change first";
+                RestoreHint = "Undo the last change first";
             }
             else recovery = null;
             if (response.Value is null)

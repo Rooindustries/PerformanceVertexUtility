@@ -175,7 +175,7 @@ try {
    $choicesPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'settings\windows-choices.json';if(Test-Path $choicesPath){$choicesBytes=[IO.File]::ReadAllBytes($choicesPath)}
    $serviceBefore=@(Get-CimInstance Win32_Service -Filter "Name LIKE 'PrintWorkflowUserSvc%'"|Select-Object Name,State,StartMode,ProcessId);Save 'service-before.json' $serviceBefore
    Nav 'Windows';WaitFor {(ById 'WindowsTweaksRefresh').Current.IsEnabled} 180 'Windows settings loaded'|Out-Null
-   $advanced=ByName 'Show advanced options';$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+   $advanced=ByName 'Show advanced';$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
    SetValue 'WindowsTweaksSearch' 'PrintWorkflow';WaitFor {ById ($ServiceRunningId+'.select')} 45 'Print Workflow rows'|Out-Null;Shot 'service-availability'
    if(-not(@(Texts) -match "Windows doesn't let administrators change the startup.*printworkflowusersvc")){throw 'Startup refusal reason is missing'}
    $inspection=HostCall 'tweak-status' @{};Save 'service-status.json' @($inspection.settings|Where-Object {$_.id -in @($ServiceRunningId,'windows.b356c3123766a188')})

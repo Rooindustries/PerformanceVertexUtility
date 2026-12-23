@@ -40,7 +40,7 @@ A limit can instead name the Windows setting that does the same job where the po
 is ignored, with its own values and editions (`equivalentChoice.changes` and
 `equivalentChoice.editions`). The policy and that choice must split every edition
 between them. On Home, Pro, Windows 10 S and Windows 11 SE, **Windows tips** offers
-**On for this user**: it turns off this user's own **Get tips and suggestions when
+**Off for this user**: it turns off this user's own **Get tips and suggestions when
 using Windows** switch by setting `SubscribedContent-338389Enabled` and
 `SoftLandingEnabled` under `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager`
 to 0. The review lists each of the two values for this user, and Undo restores each
@@ -342,12 +342,18 @@ Defender sample submission reads as Windows default, Never send samples, Always 
 before sending or Send all samples automatically. Defender and exploit protection rows
 are named for what they do, and each exploit protection row's details say where Windows
 Security shows the same setting, if it does.
+With advanced options off, a row's title says what its switch does, such as Turn off
+Windows SmartScreen, and text beside the switch appears only when something needs
+attention. A category with nothing to show is left out, and the list follows the titles
+it shows. Turning advanced options off clears the source and group filters. The review
+names the protections its picks turn off. Advanced options show the setting's plain name with a list of its values.
 Choose a value, then turn on the row's switch to select that action for review;
 turning it back off clears that selection. Before another choice is selected, a row
 reads on when Windows has its starting choice, or any of its choices if the row has
 a Windows default choice, and the choice beside the switch is the one Windows has.
 Turning that row off selects the Windows default for review, or the other value of
-a two-value row without one; it does not restore a backup. Rows without a Windows
+a two-value row without one; it does not restore a backup. The row keeps its title
+once that is applied, and its switch selects the same choice again. Rows without a Windows
 default choice, such as service startup, read on only for their starting choice or
 a selected choice Windows already has, because one of their values always matches.
 Use Windows default explicitly removes the local override, and another policy may
@@ -358,7 +364,7 @@ backup. They require a new review before Windows applies them. Backups & history
 the actual recovery state. An empty list does not become a sample backup.
 
 The section list separates Gaming, Network, Debloat, Apps, Privacy, Windows,
-Updates, Devices, Security, and Services. All tweaks provides a combined search.
+Updates, Devices, Security, and Services. All settings provides a combined search.
 Selections and reviewed changes survive switching sections. Network opens first
 and describes each preference's purpose, scope and material effects. Registry
 paths and native command details stay in the internal review and recovery data.

@@ -224,7 +224,7 @@ function Tweaks-Idle {
             }
         } else {
             $seen = $false
-            $r = ById 'WindowsTweaksRefresh'; $s = ById 'WindowsTweaksStatus'
+            $r = ById 'WindowsTweaksRefresh'; if (-not $r) { $r = ById 'WindowsTweaksBack' }; $s = ById 'WindowsTweaksStatus'
             if ($r -and $r.Current.IsEnabled -and $s -and $s.Current.Name -notmatch '^Loading') { return $s.Current.Name }
         }
         Start-Sleep -Milliseconds 150
@@ -298,9 +298,9 @@ function Pick([string]$id, [string]$like) {
 function Process-Status([string]$pattern, [double]$seconds, [string]$what) { WaitFor { $s = ById 'ProcessStatus'; if ($s -and $s.Current.Name -match $pattern) { $s.Current.Name } } $seconds $what }
 function Probe-Priority($id) { try { [string](Get-Process -Id $id -ErrorAction Stop).PriorityClass } catch { '<gone>' } }
 function Set-Profile([string]$profileName = $Profile) {
-    $advanced = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options'
+    $advanced = WaitFor { foreach ($n in 'Show advanced', 'Show advanced options') { $found = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $n)); if ($found) { return $found } } } 20 'Show advanced options'
     Set-Toggle $advanced $true; Start-Sleep 1
-    $expander = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profiles & tools')) } 20 'Profiles & tools'
+    $expander = WaitFor { foreach ($n in 'Advanced tools', 'Profiles & tools') { $found = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $n)); if ($found) { return $found } } } 20 'Profiles & tools'
     Set-Expanded $expander $true; Start-Sleep 1
     $name = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Profile name'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Edit))) } 20 'Profile name box'
     Set-Text $name $profileName; Start-Sleep 1
@@ -313,8 +313,8 @@ function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid,
     Apply-Reviewed "restore $profileName" $expect $forbid -MayBeEmpty:$MayBeEmpty
 }
 function Clear-Picks {
-    Invoke-Element (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks'), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))) } 20 'Undo picks button')
-    WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -eq 'Nothing selected' } 20 'previous selections cleared' | Out-Null
+    Invoke-Element (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.OrCondition]::new([Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, 'WindowsTweaksClear'), [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks')), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))) } 20 'Undo picks button')
+    WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -in 'No changes picked', 'Nothing selected' } 20 'previous selections cleared' | Out-Null
 }
 function Assert-TimerProfileOnly([string]$when) {
     $saved = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile)
@@ -338,7 +338,7 @@ function Remove-AfterChanges {
     Check ($deleted -match '^Rule deleted' -and [bool]$released) 'deleting the migrated rule gives the probe its normal priority back' ($deleted + ' priority=' + (Probe-Priority $state.probeId))
     Shot 'done'
 }
-function Show-Advanced([bool]$on) { Set-Toggle (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Show advanced options')) } 20 'Show advanced options') $on; Start-Sleep 1 }
+function Show-Advanced([bool]$on) { Set-Toggle (WaitFor { foreach ($n in 'Show advanced', 'Show advanced options') { $found = $script:Win.FindFirst($TS::Descendants, [Windows.Automation.PropertyCondition]::new($A::NameProperty, $n)); if ($found) { return $found } } } 20 'Show advanced options') $on; Start-Sleep 1 }
 function Choose-Setting([string]$settingId, [string]$search, [string]$choice) {
     $box = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'
     Set-Text $box $search; Start-Sleep 1

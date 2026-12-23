@@ -1181,6 +1181,17 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     drivers.NvidiaExportReviewed = true;
     drivers.NvidiaProfileApproved = true;
     drivers.NvidiaBenchmarkReady = true;
+    string Reviewed(string status, params string[] blocked) => JsonSerializer.Serialize(new { status, gates = blocked.Select(id => new { gateId = id, blocking = true }), summary = new { blockingGateCount = blocked.Length } });
+    string[] always = ["export-before-import", "explicit-user-approval", "future-nvpi-execution-flag", "local-benchmark-evidence"];
+    App.Live.NvidiaPreviewText = Reviewed("preview", always);
+    await drivers.PreviewNvidiaProfileCommand.ExecuteAsync(null);
+    Check(drivers.NvidiaGateSummary.StartsWith("Ready to apply", StringComparison.Ordinal) && drivers.NvidiaActionDetail == "Review is ready. Nothing changed yet.",
+        "With all three boxes checked, a finished NVIDIA review never says boxes are unchecked");
+    App.Live.NvidiaPreviewText = Reviewed("blocked", ["nvidia-hardware-present", .. always]);
+    await drivers.PreviewNvidiaProfileCommand.ExecuteAsync(null);
+    Check(drivers.NvidiaActionDetail == "This PC doesn't have an NVIDIA graphics card. Nothing changed.",
+        "A review without an NVIDIA graphics card says so");
+    App.Live.NvidiaPreviewText = null;
     await drivers.ApplyNvidiaProfileCommand.ExecuteAsync(null);
     Check(drivers.NvidiaActionTitle == "Couldn't confirm apply" && !drivers.CanRestoreNvidiaProfile,
         "A missing NVIDIA apply response cannot claim completion or invent restore evidence");

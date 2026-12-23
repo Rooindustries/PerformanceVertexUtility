@@ -64,7 +64,7 @@ try{
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
  $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid))} 120 'the Suite window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
- $evidence.loaded=WaitFor {$state=PageState $window;if($state.status -eq 'Restart required to finish Windows settings recovery' -and $state.reviewRecovery){$state}} 300 'the pending restart record to load'
+ $evidence.loaded=WaitFor {$state=PageState $window;if($state.status -eq 'Restart needed to finish undoing Windows changes' -and $state.reviewRecovery){$state}} 300 'the pending restart record to load'
  [RooIndustriesRestartCapture]::SetWindowPos($hwnd,[IntPtr]::new(-1),0,0,0,0,0x0003)|Out-Null
  [RooIndustriesRestartCapture]::SetForegroundWindow($hwnd)|Out-Null
  Start-Sleep -Milliseconds 1500
@@ -79,7 +79,7 @@ try{
   if(-not$checked){if($now -ge $approved+1.5){$apply=ById $window 'WindowsTweaksApply';$evidence.states+=@([ordered]@{at=[Math]::Round($now,3);action='check restart completion';page=(PageState $window)});$apply.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();$checked=$now};continue}
   if(-not$done){
    $state=PageState $window
-   if($state.status -eq 'Settings were not confirmed'){$evidence.outcome='refused'}
+   if($state.status -eq 'Couldn''t confirm these changes'){$evidence.outcome='refused'}
    elseif($state.detail -like "Windows undid these feature changes*" -and -not$state.reviewRecovery){$evidence.outcome='undone'}
    if($evidence.outcome){$done=$now;$evidence.states+=@([ordered]@{at=[Math]::Round($now,3);action='settled';page=$state})}
   }

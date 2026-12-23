@@ -202,9 +202,9 @@ static class UpdateInstallChecks
             new("Damaged rule removal", ["rule delete", "governor Sync"], "the governor sync", () => damaged.RemoveDamagedRuleCommand.ExecuteAsync(null),
                 () => App.Operations.DeletedRules.SequenceEqual([rule.RuleId]), () => Refused(damaged.Detail), () => App.Operations.DeletedRules.Count == 0),
             new("Saved Windows settings restore", ["Windows helper", "remove saved choices"], "the removed saved choices", () => (windows = Reviewed(restoring: true)).ApplyCommand.ExecuteAsync(null),
-                () => true, () => windows!.Status == "Settings were not confirmed" && Refused(windows.Detail), () => true),
+                () => true, () => windows!.Status == "Couldn't confirm these changes" && Refused(windows.Detail), () => true),
             new("Windows settings apply", ["save choices", "Windows helper"], "the Windows apply", () => (windows = Reviewed(restoring: false)).ApplyCommand.ExecuteAsync(null),
-                () => true, () => windows!.Status == "Settings were not confirmed" && Refused(windows.Detail), () => true),
+                () => true, () => windows!.Status == "Couldn't confirm these changes" && Refused(windows.Detail), () => true),
             new("Remove selected apps", ["removal"], "the removal result", () => removing.ApplyCommand.ExecuteAsync(null),
                 () => App.Operations.RemovalPointer == removalJournal, () => removing.Status == "Removal didn't start." && Refused(removing.Detail) && removing.CanApply, () => App.Operations.RemovalPointer is null),
             new("Reviewed cleanup apply", ["cleanup"], "the cleanup result", () => cleanup!.ApplyCleanupCommand.ExecuteAsync(null),
@@ -311,7 +311,7 @@ static class UpdateInstallChecks
             }
             check(queued, "A confirmed BIOS write counts as running before its worker starts, so the window X and Install both wait for it");
             await write;
-            check(!RunningChanges.Any && closed.SequenceEqual([true]) && firmware.Message == "Load BIOS settings first to set up the tool." && !firmware.Busy,
+            check(!RunningChanges.Any && closed.SequenceEqual([true]) && firmware.Message == "Select Download tool and load BIOS first to set up the tool." && !firmware.Busy,
                 "The fixture BIOS write has no SCEWIN package, so nothing is written, and Close when done fires once when it ends");
 
             Pause();

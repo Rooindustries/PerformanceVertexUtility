@@ -31,7 +31,7 @@ static class NoWayBackChecks
             var reviewed = "";
             async Task<WindowsTweaksViewModel> Pick(string option)
             {
-                App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
                 var row = model.Rows.Single(item => item.Id == news.Id); row.Selected = row.Choices.Single(choice => choice.Id == option);
                 await model.ReviewCommand.ExecuteAsync(null); reviewed = model.Detail;
                 model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
@@ -192,7 +192,7 @@ static class NoWayBackChecks
                 {
                     var desk = Seed("desk-" + route, 0);
                     desk.WriteRefused = (target, _) => target == address;
-                    App.Operations = desk; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                    App.Operations = desk; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
                     if (route == "preset") model.SelectedPreset = model.Presets.Single(choice => choice.Id == "held-remove");
                     else
                     {
@@ -267,7 +267,7 @@ static class NoWayBackChecks
                     }
                     else
                     {
-                        App.Operations = land; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                        App.Operations = land; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
                         model.SelectedPreset = model.Presets.Single(choice => choice.Id == "soft-on");
                         await model.ReviewCommand.ExecuteAsync(null);
                         check(model.Changes.Count == 1 && model.Detail.Contains(soft.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
@@ -426,7 +426,7 @@ static class NoWayBackChecks
                 var page = Seed("outside-page", null);
                 PutRaw(page, dx, Text("SwapEffectUpgradeEnable=0;Outside=a;"));
                 App.Operations = page;
-                var model = new WindowsTweaksViewModel();
+                var model = Fixture.OpenPage();
                 await model.RefreshCommand.ExecuteAsync(null);
                 var row = model.Rows.Single(item => item.Id == windowed.Id);
                 row.Selected = row.Choices.Single(choice => choice.Id == swapOn);
@@ -502,7 +502,7 @@ static class NoWayBackChecks
                     drift.WriteRefused = (target, _) => target == address;
                     if (route == "desktop")
                     {
-                        App.Operations = drift; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+                        App.Operations = drift; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
                         model.SelectedPreset = model.Presets.Single(choice => choice.Id == "drift");
                         await model.ReviewCommand.ExecuteAsync(null);
                         check(model.Changes.Count == 1 && model.Detail.Contains(news.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),

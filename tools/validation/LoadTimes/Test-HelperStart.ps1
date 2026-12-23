@@ -192,7 +192,7 @@ try {
         $hostRows = @(Watch-Rows | Where-Object { $_.name -eq 'Optimizer.Host.exe' -and [int]$_.ppid -eq $script:App.Id -and $_.command_line })
         $images = @($hostRows | ForEach-Object { Image-Of $_.command_line } | Select-Object -Unique)
         $inside = @($images | Where-Object { $_.StartsWith($install + '\', [StringComparison]::OrdinalIgnoreCase) })
-        Check ($rows -gt 0 -and $status -match '^\d+ settings$') 'with ROO_INDUSTRIES_DOTNET_EXE pointing at a missing dotnet.exe, the release app still loads the Windows tweaks rows and finishes reading Windows' ("rows=$rows status=$status")
+        Check ($rows -gt 0 -and $status -eq 'No changes picked') 'with ROO_INDUSTRIES_DOTNET_EXE pointing at a missing dotnet.exe, the release app still loads the Windows tweaks rows and finishes reading Windows' ("rows=$rows status=$status")
         Check ($initialNames -contains 'ROO_INDUSTRIES_DOTNET_EXE') 'the override reached the app: ROO_INDUSTRIES_DOTNET_EXE is in the environment block the app process was created with, read before its first instruction ran' ('names in that environment block: ' + $initialNames.Count)
         Check ($hostRows.Count -gt 0 -and $inside.Count -eq $images.Count) 'the app started Optimizer.Host.exe children whose image is inside the install folder' ("children=$($hostRows.Count) images=" + ($images -join '; '))
         $new = @(Log-Since $logBefore)
