@@ -537,7 +537,7 @@
     "section": "privacy",
     "name": "Office diagnostic data level",
     "choices": {
-      "choice-95a6ed84299d0109": "Neither (0)"
+      "choice-95a6ed84299d0109": "0"
     }
   },
   "windows.a323a1cd44c333ce": {

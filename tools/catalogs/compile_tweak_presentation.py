@@ -153,7 +153,7 @@ PLAIN_NAMES = {
     'windows.d2bfe18a6b3f5d99': ('Crash dump collection', {'On (1)': 'Limited (1)'}),
     'windows.50bd3b2d47c9e7b3': ('Do Not Track requests in the old Microsoft Edge', {}),
     'windows.d09ccd0fee309f49': ('Windows tips', {'On (1)': 'Off (1)', 'On for this user': 'Off for this user'}),
-    'windows.7a5a7438fd4441bd': ('Office diagnostic data level', {'Off (0)': 'Neither (0)'}),
+    'windows.7a5a7438fd4441bd': ('Office diagnostic data level', RAW_LABELS),
     'windows.1aba5d3678f141eb': ('Taskbar web results tuned for screen readers', {}),
     'windows.858f06d3db1fb866': ('Bluetooth pairing', RAW_LABELS),
     'windows.bba5c1b83c82738d': ('Privacy settings notice on first run', RAW_LABELS),
