@@ -468,7 +468,7 @@ public partial class FirmwareViewModel : ObservableObject
         if (Busy) return;
         Busy = true;
         try { await operation(); }
-        catch (OperationCanceledException) { Message = "Download canceled. Select Load BIOS settings when you're ready to try again."; }
+        catch (OperationCanceledException) { Message = $"Download canceled. Select {LoadLabel} when you're ready to try again."; }
         catch (Exception ex) { Message = ex.Message; }
         finally { Busy = false; }
     }
