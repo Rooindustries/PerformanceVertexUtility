@@ -16,6 +16,9 @@ public static class NavigationWindow {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+    public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     public static int ClientRight(IntPtr window) { Rect rect; GetClientRect(window, out rect); var point = new Point { X = rect.Right }; ClientToScreen(window, ref point); return point.X; }
 }
 '@
@@ -81,6 +84,16 @@ function Start-Window([string]$Page){
     $script:handle=[IntPtr]$script:window.Current.NativeWindowHandle
     $script:scale=[NavigationWindow]::GetDpiForWindow($script:handle)/96
 }
+function Click-Element($Element,[int]$Times=1){
+    [void][NavigationWindow]::SetForegroundWindow($script:handle)
+    $box=$Element.Current.BoundingRectangle
+    foreach($press in 1..$Times){[NavigationWindow]::Click([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2))}
+}
+function Find-Back{$found=Find 'WindowsTweaksBack';if($found -and -not $found.Current.IsOffscreen){$found}}
+function Get-Status{$found=Find 'WindowsTweaksStatus';if($found){$found.Current.Name}}
+function Wait-Preset{Test-Soon {$script:preset=Find 'HomePreset';$script:preset -and $script:preset.Current.IsEnabled -and -not $script:preset.Current.IsOffscreen} 60}
+function Test-PresetReview{(Test-Selected (Get-Item 'Windows')) -and (Find-Back) -and (Get-Status) -match '^\d+ changes? ready to review$'}
+function Close-Review{if($back=Find-Back){$back.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();[void](Test-Soon {-not (Find-Back)})}}
 function Stop-Window{
     if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
     $script:process=$null
@@ -141,12 +154,26 @@ try{
         foreach($folder in @($session)+@($added|Sort-Object Length -Descending)){if([IO.Directory]::Exists($folder) -and -not [IO.Directory]::GetFileSystemEntries($folder)){[IO.Directory]::Delete($folder)}}
     }
     Open-Page 'Home'
-    [void](Test-Soon {$script:preset=Find 'HomePreset';$script:preset -and $script:preset.Current.IsEnabled} 60)
-    function Find-Back{Find-Kind $script:window $CT::Button|Where-Object {$_.Current.Name -eq 'Back' -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
+    [void](Wait-Preset)
     $early=[bool](Find-Back)
     if($script:preset){$script:preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
     Check "Home's preset button opens the preset's review on Windows" ($script:preset -and -not $early -and (Test-Soon {(Test-Selected (Get-Item 'Windows')) -and (Find-Back)} 60))
-    if($back=Find-Back){$back.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();[void](Test-Soon {-not (Find-Back)})}
+    Close-Review
+    Click-Element (Get-Item 'Home')
+    if(Wait-Preset){Click-Element $script:preset 2}
+    Check "Two quick presses on Home's preset button open one review" ((Test-Soon {Test-PresetReview} 60) -and -not (Test-Soon {-not (Test-PresetReview)} 5))
+    Close-Review
+    Check 'Back closes that review' (-not (Find-Back))
+    $owned=Join-Path $env:LOCALAPPDATA "Temp\navigation-$([guid]::NewGuid().ToString('N')).txt"
+    try{
+        [IO.File]::WriteAllText($owned,'x')
+        [void](Start-Process -FilePath $App -ArgumentList '--ownership-review',('"'+$owned+'"') -PassThru).WaitForExit(30000)
+        $asked=Test-Soon {(Get-Status) -eq 'Review file ownership' -and (Find-Back)} 60
+        Click-Element (Get-Item 'Home')
+        if(Wait-Preset){Click-Element $script:preset}
+        Check "Home's preset button replaces an open file ownership review" ($asked -and (Test-Soon {Test-PresetReview} 60))
+        Close-Review
+    }finally{[IO.File]::Delete($owned)}
     foreach($name in $plain){
         Open-Page $name
         Check "$name has no tabs from another page" (Test-Soon {Test-Plain $name})
@@ -171,6 +198,19 @@ try{
         [Windows.Forms.SendKeys]::SendWait('{TAB}');Start-Sleep -Milliseconds 120
     })
     Check "Tab moves from the menu to the tabs, Show advanced, then the page ($($order -join ' '))" (((@($order)|Select-Object -Unique) -join ' ') -eq '0 1 2 3')
+    Stop-Window
+    Start-Window 'dashboard'
+    Set-Size 1366 768
+    [void](Wait-Preset)
+    $label=$script:preset.Current.Name
+    Click-Element $script:preset
+    $loading=Test-Soon {(Test-Selected (Get-Item 'Windows')) -and -not (Find-Back)} 5
+    Click-Element (Get-Item 'Tools')
+    Check "Home's button names no number before the first read ends ($label)" ($label -ceq 'See the changes')
+    Check 'Leaving while the Windows page loads stays on the page you picked' ($loading -and (Test-Soon {Test-Plain 'Tools'}) -and -not (Test-Soon {-not (Test-Plain 'Tools')} 15))
+    Open-Page 'Windows'
+    [void](Test-Soon {(Find 'WindowsTweaksRefresh').Current.IsEnabled -and (Get-Status) -match 'picked$'} 120)
+    Check "The preset's review does not open after you left ($(Get-Status))" (-not (Find-Back) -and (Get-Status) -ceq 'No changes picked')
     }
     if($Part -ne 'moves'){
     foreach($size in @(1366,768),@(1920,1040),@(760,900)){
