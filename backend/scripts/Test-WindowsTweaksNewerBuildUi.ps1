@@ -305,9 +305,10 @@ try {
         Invoke-Element (Wait-Until {Find-Named ('Create restore point'+[char]0x2026)} 'the restore point menu')
         $freshName='Allow a new point even if Windows created one recently'
         $fresh=Wait-Until {Find-Named $freshName} 'the restore point dialog'
+        $before=Get-Status
         $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         Invoke-Element (Wait-Until {Find-Id 'PrimaryButton'} 'restore point confirmation') -Seconds 120
-        $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*'){$text}} 'the restore point' 120
+        $status=Wait-Until {$text=Get-Status;if($text -notlike 'Creating*' -and $text -cne $before){$text}} 'the restore point' 120
         Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
         $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
         Check ($null -eq $frequency) 'The creation-frequency policy is restored'
