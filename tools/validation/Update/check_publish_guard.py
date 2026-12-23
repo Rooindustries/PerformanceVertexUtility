@@ -97,6 +97,8 @@ try:
         problem = problem or after()
         rows.append({'case': name, 'passed': problem is None, 'problem': problem, 'exitCode': result.returncode, 'expectedExitCode': code, 'expectedText': text, 'output': output})
         print(('PASS ' if problem is None else 'FAIL ') + name + ('' if problem is None else ': ' + problem))
+        if problem:
+            print('exit code ' + str(result.returncode) + ', expected ' + str(code) + ', output:\n' + output)
         return result
 
     def publish_case(name, tool, version, code, text, live, path, origin, run_env, extra=(), after=lambda: None):
@@ -183,6 +185,7 @@ try:
     arrived = threading.Event()
     release = threading.Event()
     hanging = set()
+    held_checks = set()
     gets = {}
     stalls = {}
     after_listing = []
@@ -257,9 +260,12 @@ try:
                 release.wait(30)
                 return
             if path in hanging:
-                arrived.set()
+                if all(gets.get(other) for other in hanging):
+                    arrived.set()
                 time.sleep(25)
                 return
+            if path in held_checks:
+                arrived.wait(120)
             if lingering.get(path):
                 lingering[path] -= 1
                 self.send_body(b'cached installer')
@@ -504,6 +510,7 @@ try:
         lagging.clear()
         lingering.clear()
         hanging.clear()
+        held_checks.clear()
         gets.clear()
         stalls.clear()
         after_listing.clear()
@@ -584,26 +591,10 @@ try:
               'python3 tools/release/publish_update.py set-feed --manifest')
     run('store-delete-rollback-during-delete-reported', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
         1, repair, store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env)
-    reset()
-    slow = [urlparse(fixture_url('0.10.0-beta', origin)).path[1:] for _ in range(5)]
-    for path in slow:
-        put(path, dummy.read_bytes(), '2026-09-02T10:00:00.000Z')
-        hanging.add('/' + path)
-    during_delete.append((feed_key, rollback))
-    slow_args = ['delete-installers', '--yes-delete'] + [part for path in slow + [old[1]] for part in ('--path', path)]
-    slow_text = [repair, 'These URLs were not confirmed gone: '] + [origin + '/' + path + ': ' for path in slow]
-    started = time.monotonic()
-    def all_checked():
-        unchecked = [path for path in slow + [old[1]] if not gets.get('/' + path)]
-        if unchecked:
-            return 'never checked ' + ', '.join(unchecked)
-        if time.monotonic() - started > 120:
-            return 'the checks ran ' + str(int(time.monotonic() - started)) + ' seconds'
-        return store_kept(everything - {old[1]}, [origin + '/' + path for path in slow + [old[1]]], rollback)()
-    run('store-delete-slow-checks-and-rollback-both-reported', tool, slow_args, 1, slow_text, all_checked, store_env)
     clock = work / 'clock.py'
     clock.write_text('''import runpy
 import signal
+import socket
 import sys
 import threading
 import time
@@ -617,25 +608,51 @@ offset = [0.0]
 def monotonic():
     if sys._getframe(1).f_globals.get('__file__') == tool:
         calls.append(None)
-        if mode == 'jump' and len(calls) == int(value):
-            offset[0] = 200.0
+        if mode == 'jump':
+            jumps = value.split(',')
+            offset[0] = float(jumps[min(len(calls), len(jumps)) - 1])
     return real() + offset[0]
 def stop(seconds):
     raise RuntimeError(value)
 time.monotonic = monotonic
 if mode == 'stop':
     time.sleep = stop
+if mode == 'jump':
+    connect = socket.create_connection
+    socket.create_connection = lambda address, timeout, source: connect(address, 300, source)
 runpy.run_path(tool, run_name='__main__')
 ''')
     def clocked(mode, value, arguments):
         return [mode, str(value), str(tool)] + arguments
+    reset()
+    slow = [urlparse(fixture_url('0.10.0-beta', origin)).path[1:] for _ in range(5)]
+    for path in slow:
+        put(path, dummy.read_bytes(), '2026-09-02T10:00:00.000Z')
+        hanging.add('/' + path)
+    held_checks.update('/' + path for path in old)
+    slow_order = [old[0]] + slow + [old[1]]
+    during_delete.append((feed_key, rollback))
+    slow_args = ['delete-installers', '--yes-delete'] + [part for path in slow_order for part in ('--path', path)]
+    slow_text = ['refused: The live feed now points at ' + repair, 'These URLs were not confirmed gone: ']
+    slow_text += [origin + '/' + path + ': ' for path in slow]
+    started = time.monotonic()
+    def all_checked():
+        miscounted = [path for path in slow_order if gets.get('/' + path) != 1]
+        if miscounted:
+            return 'not checked exactly once: ' + ', '.join(miscounted)
+        if time.monotonic() - started > 120:
+            return 'the checks ran ' + str(int(time.monotonic() - started)) + ' seconds'
+        return store_kept(everything - set(old), [origin + '/' + path for path in slow_order], rollback)()
+    run('store-delete-slow-checks-and-rollback-both-reported', clock,
+        clocked('jump', '0,600,0,900,900,900,900,900,0,100', slow_args), 1, slow_text, all_checked, store_env,
+        absent=old_urls[0] + ': ')
     stopped = 'The run stopped early'
     reset()
     during_delete.append((feed_key, rollback))
     rejected_deletes.append(True)
     unconfirmed_live = (old[1] + ', which this run tried to delete but did not confirm gone (it still answers HTTP 200)'
                         ': a publish or rollback ran at the same time. Run list-store before changing the feed.')
-    run('store-delete-rejected-with-rollback-asks-no-repair', clock, clocked('jump', 4, both[:1] + both[3:]), 1,
+    run('store-delete-rejected-with-rollback-asks-no-repair', clock, clocked('jump', '0,600,0,900', both[:1] + both[3:]), 1,
         [unconfirmed_live, 'These URLs were not confirmed gone: ' + old_urls[1] + ': it still answers HTTP 200'],
         store_kept(everything, [old_urls[1]], rollback), store_env, absent='Repair the feed now')
     reset()
@@ -648,7 +665,7 @@ runpy.run_path(tool, run_name='__main__')
     reset()
     during_delete.append((feed_key, rollback))
     failures['/' + old[0]] = [503] * 50
-    run('store-delete-deadline-crossed-between-clock-reads', clock, clocked('jump', 6, both), 1,
+    run('store-delete-deadline-crossed-between-clock-reads', clock, clocked('jump', '0,600,0,0,0,900', both), 1,
         [repair, first_503], store_kept(everything - set(old), old_urls, rollback), store_env, absent=stopped)
     reset()
     served[feed_key] = rollback
