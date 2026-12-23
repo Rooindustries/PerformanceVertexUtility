@@ -88,6 +88,7 @@ static class PickReviewChecks
 
         await Outside(root, catalog, check);
         await Ownership(root, check);
+        await UndoTarget(root, check);
         await Interrupted(root, catalog, check);
 
         var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
@@ -99,12 +100,91 @@ static class PickReviewChecks
         drift.ToggleOn = true;
         check(drift.ToggleOn && !drift.HasPendingChange && drift.Title == title, "Turning that setting back on keeps what Windows has");
     }
+    private static TweakCatalog OwnershipCatalog()
+    {
+        TweakDefinition Setting(string id) => new(id, id, "Apps", "Fixture", 10240, 26200, ["*"], "none",
+            [new("on", "On", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 1)]), new("off", "Off", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
+        return new(1, "ownership", [Setting("setting"), Setting("waiting"), Setting("picked")], [new(WindowsTweaksViewModel.FpsPresetId, "Fixture preset", [new("picked", "on")])]);
+    }
+    private static async Task UndoTarget(string root, Action<bool, string> check)
+    {
+        var kept = App.Operations; var catalog = OwnershipCatalog(); const string own = "my-settings", file = "setting", mine = "picked";
+        Fixture fixture = null!; WindowsTweaksViewModel model = null!;
+        async Task Apply() { model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
+        async Task Pick(string id) { var row = model.Rows.Single(item => item.Id == id); row.Selected = row.Choices.Single(choice => choice.Id == "on"); await model.ReviewCommand.ExecuteAsync(null); }
+        async Task Open(string name)
+        {
+            fixture = new(Path.Combine(root, "undo-" + name), catalog) { Missing = false, AllowOwnership = true }; App.Operations = fixture;
+            model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null); await Pick(mine); await Apply();
+        }
+        async Task Own() { await model.ReviewOwnershipAsync(@"C:\fixture-ownership.txt"); await Apply(); }
+        async Task Undoes(string expected, string label)
+        {
+            var shown = model.CanRestore; await model.ReviewRestoreCommand.ExecuteAsync(null);
+            var opened = string.Join(",", model.Changes.Select(change => change.Name).Order());
+            check(shown && model.HasReview && opened == expected, label + ", Undo opens " + expected + ": " + opened);
+            model.CloseReviewCommand.Execute(null);
+        }
+        void Age() => typeof(WindowsTweaksViewModel).GetField("_loadedTicks", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(model, Environment.TickCount64 - 61000);
+        try
+        {
+            foreach (var id in new[] { "file-permissions-0123456789abcdef", "restore-point-0123456789abcdef" })
+            {
+                await Open("read-" + id[..4]);
+                var review = await fixture.PreviewWindowsTweaksAsync(id, [new(file, "on")]); await fixture.ApplyWindowsTweaksAsync(review, false);
+                await model.RefreshCommand.ExecuteAsync(null); Age();
+                var reads = fixture.StatusReads; var gate = new TaskCompletionSource(); fixture.BeforeStatus = () => gate.Task;
+                var read = model.ShowAsync();
+                model.SelectedProfile = model.Profiles.Single(profile => profile.Id == id);
+                gate.SetResult(); await read; fixture.BeforeStatus = null;
+                check(fixture.StatusReads == reads + 1 && model.ProfileId == id && model.SelectedProfile?.Id == id, "A profile chosen during a background read stays chosen: " + model.ProfileId);
+                await Undoes(file, "After that read of " + id);
+                check(model.ProfileId == id && model.SelectedProfile?.Id == id, "Back keeps the chosen profile: " + model.ProfileId);
+                await Undoes(file, "After Back from " + id);
+                model.ShowAdvanced = false;
+                check(model.ProfileId == own, "Hiding the profiles leaves the chosen one: " + model.ProfileId);
+                await Undoes(mine, "With the profiles hidden");
+            }
+
+            foreach (var (step, act) in new (string, Func<Task>)[]
+            {
+                ("nothing else", () => Task.CompletedTask),
+                ("Refresh", () => model.RefreshCommand.ExecuteAsync(null)),
+                ("a background read", () => { Age(); return model.ShowAsync(); }),
+                ("Clear", () => { model.ClearSelectionCommand.Execute(null); return Task.CompletedTask; }),
+                ("a search", () => { model.FindSetting("waiting"); return Task.CompletedTask; }),
+                ("Show advanced off", () => { model.ShowAdvanced = false; return Task.CompletedTask; }),
+                ("a closed review", async () => { await Pick("waiting"); model.CloseReviewCommand.Execute(null); }),
+                ("a refused second file", async () => { fixture.OwnershipId = "file-permissions-fedcba9876543210"; fixture.FailApply = true; await Own(); fixture.FailApply = false; }),
+                ("a failed reload", async () => { fixture.FailRead = true; await model.RefreshCommand.ExecuteAsync(null); fixture.FailRead = false; await model.RefreshCommand.ExecuteAsync(null); }),
+            })
+            {
+                await Open("step-" + step.Replace(" ", "")); await Own(); await act();
+                check(model.ProfileId == own && model.ShowProfileName, "The page shows my-settings after a file ownership change and " + step + ": " + model.ProfileId);
+                await Undoes(file, "After a file ownership change and " + step);
+                check(model.ProfileId == own, "Back shows my-settings again after " + step + ": " + model.ProfileId);
+                await Undoes(file, "After Back and " + step);
+            }
+
+            await Open("undone"); await Own(); await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply();
+            check(fixture.Choices.Read().Profiles is [{ Id: own, Selections: [{ SettingId: mine }] }] && fixture.Windows.ReadState()!.Profiles is [{ Id: own }], "Undoing the file change keeps my-settings and its choices");
+            await Undoes(mine, "After the file change is undone");
+
+            await Open("chosen"); await Own(); model.SelectedProfile = model.Profiles.Single(profile => profile.Id == own);
+            await Undoes(mine, "After choosing my-settings");
+
+            await Open("typed"); await Own(); model.ProfileId = "other"; model.ProfileId = own;
+            await Undoes(mine, "After typing my-settings");
+
+            await Open("own-later"); await Own(); await Pick("waiting"); await Apply();
+            await Undoes("picked,waiting", "After my-settings is changed last");
+        }
+        finally { App.Operations = kept; }
+    }
     private static async Task Ownership(string root, Action<bool, string> check)
     {
         var kept = App.Operations; const string owned = "file-permissions-0123456789abcdef", waiting = "waiting";
-        TweakDefinition Setting(string id) => new(id, id, "Apps", "Fixture", 10240, 26200, ["*"], "none",
-            [new("on", "On", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 1)]), new("off", "Off", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
-        var catalog = new TweakCatalog(1, "ownership", [Setting("setting"), Setting(waiting), Setting("picked")], [new(WindowsTweaksViewModel.FpsPresetId, "Fixture preset", [new("picked", "on")])]);
+        var catalog = OwnershipCatalog();
         try
         {
             foreach (var end in new[] { "applied", "closed", "chosen for undo", "undone" })

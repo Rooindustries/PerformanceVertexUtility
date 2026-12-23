@@ -106,6 +106,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<TweakInspection, TweakInspection>? TransformStatus { get; set; }
         public int StatusReads { get; private set; }
         public bool AllowOwnership { get; set; }
+        public string OwnershipId { get; set; } = "file-permissions-0123456789abcdef";
         public void RaisePartial(TweakInspection partial, long generation) { PendingWindowsTweaks = (partial, generation); WindowsTweaksPartial?.Invoke(partial, generation); }
         public async Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool streamed = true)
         {
@@ -141,7 +142,7 @@ namespace RooIndustries.OptimizationSuite.Services
             if (!AllowOwnership) throw new InvalidOperationException("Unexpected ownership call");
             using (DataGeneration.BeginChange())
             {
-                var plan = Engine.Preview("file-permissions-0123456789abcdef", [new("setting", "on")]); var file = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(file, plan);
+                var plan = Engine.Preview(OwnershipId, [new("setting", "on")]); var file = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(file, plan);
                 return Task.FromResult(new WindowsTweakReview(plan, file, OperationFiles.HashFile(file)));
             }
         }
