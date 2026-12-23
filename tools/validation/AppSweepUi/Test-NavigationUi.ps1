@@ -234,6 +234,11 @@ try{
         }
         Check-Edge "$at row titles line up" @($texts|ForEach-Object {$_[0].Left})
         Check-Edge "$at row states line up" @($texts|ForEach-Object {$_[1].Left})
+        Open-Page 'Windows'
+        [void](Test-Soon {(Test-Title 'Windows') -and (Find 'WindowsTweaksRefresh')})
+        $heading=@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Windows'))|Where-Object {$_.GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1})[0]
+        Check-Edge "$at Windows and Home share the left edge" @($title.Left,(Get-Box $heading).Left)
+        Check-Edge "$at Windows' Refresh ends 32 px from the window edge" @((Get-Box (Find 'WindowsTweaksRefresh')).Right,($script:right-32))
         foreach($group in $groups.Keys){
             Open-Page $group
             [void](Test-Soon {Find 'ShowAdvancedTabs'});Set-Advanced $true

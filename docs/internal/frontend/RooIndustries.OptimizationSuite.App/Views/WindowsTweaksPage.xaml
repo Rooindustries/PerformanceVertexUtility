@@ -111,7 +111,7 @@
             <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters><Setter Target="PageLayout.Padding" Value="24,52,24,0"/><Setter Target="ReviewView.Padding" Value="24,52,24,0"/><Setter Target="ActionBar.Margin" Value="24,0"/></VisualState.Setters></VisualState>
         </VisualStateGroup></VisualStateManager.VisualStateGroups>
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Grid x:Name="PageLayout" Padding="22,18,22,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
+        <Grid x:Name="PageLayout" Padding="32,24,32,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -187,7 +187,7 @@
                 </Grid>
             </Grid>
         </Grid>
-        <ScrollViewer x:Name="ReviewView" Padding="22,18,22,0" AutomationProperties.Name="Review changes" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+        <ScrollViewer x:Name="ReviewView" Padding="32,24,32,0" AutomationProperties.Name="Review changes" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <StackPanel Spacing="14" Padding="0,0,0,18">
                 <TextBlock x:Name="ReviewHeading" Text="Review changes" Style="{StaticResource PageTitleTextBlockStyle}" HorizontalAlignment="Left" IsTextSelectionEnabled="True" AutomationProperties.HeadingLevel="Level1" AutomationProperties.AutomationId="WindowsTweaksReviewHeading"/>
                 <InfoBar HighContrastAdjustment="None" IsOpen="{x:Bind HasText(ViewModel.SecurityWarning), Mode=OneWay}" IsClosable="False" Severity="Warning" Message="{x:Bind ViewModel.SecurityWarning, Mode=OneWay}" AutomationProperties.AutomationId="WindowsTweaksSecurityWarning"/>
@@ -198,7 +198,7 @@
             </StackPanel>
         </ScrollViewer>
         <ProgressRing IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Visibility="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Width="32" Height="32"/>
-        <Border x:Name="ActionBar" Grid.Row="1" Margin="22,0" Style="{StaticResource StickyBarBorderStyle}">
+        <Border x:Name="ActionBar" Grid.Row="1" Margin="32,0" Style="{StaticResource StickyBarBorderStyle}">
             <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel Spacing="4" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="WindowsTweaksStatus"/>
