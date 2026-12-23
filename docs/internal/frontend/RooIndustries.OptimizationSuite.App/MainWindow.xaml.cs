@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
         App.Theme.RefreshContrast();
         InitializeComponent();
         Title = "Performance Vertex Utility Beta";
+        if (BrandAssets.TryGetIcon() is { } icon) AppWindow.SetIcon(icon);
         _pendingTag = _currentTag = PageMap.ContainsKey(navTag) ? navTag : "dashboard";
         _ownershipPath = ownershipPath;
         ConfigureTitleBar();
