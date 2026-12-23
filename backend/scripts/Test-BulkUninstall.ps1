@@ -345,7 +345,7 @@ public class RooIndustriesBulkFixture {
     $self=[Diagnostics.Process]::GetCurrentProcess()
     Write-RooIndustriesOperationJson ([pscustomobject]@{kind='cleanup-apply';appId=$case.plan.entries[0].appId;invocation=[pscustomobject]@{processId=$PID;creationTimeFileTimeUtc=$self.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();descendants=@()}}) $claimFile
     $busyClaim=Read-Result (& $runScript @a)
-    Assert ($busyClaim.status -eq 'needs-reconciliation' -and $busyClaim.data.entries[0].error -like '*Leftover cleanup is still running*' -and -not(Test-Path $case.counter)) 'A running Leftover cleanup remover blocks the same app in the removal queue'
+    Assert ($busyClaim.status -eq 'needs-reconciliation' -and $busyClaim.data.entries[0].error -like '*Leftovers is still running*' -and -not(Test-Path $case.counter)) 'A running Leftover cleanup remover blocks the same app in the removal queue'
     $claimHash=(Get-FileHash -LiteralPath $claimFile).Hash
     $lease=Lock-RooIndustriesOperation $claimFile
     try{$cleanupDismiss=Read-Result (& {Set-StrictMode -Version Latest; & $runScript -Action Dismiss -JournalPath $a.JournalPath -AllowFixtureExecution -ConfirmApply})}finally{$lease.Dispose()}

@@ -43,13 +43,13 @@
             <Button Grid.Column="2" Content="Start over" Click="StartOver" IsEnabled="{x:Bind ViewModel.CanStartOver, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" AutomationProperties.AutomationId="FirmwareStartOver" />
         </Grid>
         <Grid Grid.Row="2">
-            <ScrollViewer Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel Spacing="16">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="Load your BIOS settings" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <TextBlock Text="{x:Bind ViewModel.PackageText, Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="FirmwarePackageStatus" />
-                            <views:AdaptivePanel MinColumnWidth="220" MaxColumns="2" Compact="True">
+                            <views:AdaptivePanel MinColumnWidth="280" MaxColumns="2" Compact="True">
                                 <Button Content="{x:Bind ViewModel.LoadLabel, Mode=OneWay}" Click="LoadSettings" IsEnabled="{x:Bind ViewModel.CanLoad, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="LoadFirmwareSettings" />
                                 <Button Content="Cancel download" Click="CancelSetup" Visibility="{x:Bind ViewModel.CanCancelSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="CancelFirmwareSetup" />
                             </views:AdaptivePanel>

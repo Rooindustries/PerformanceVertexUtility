@@ -76,7 +76,7 @@ try{
  $script:hwnd=[IntPtr]::new([long]$script:window.Current.NativeWindowHandle)
  [RooIndustriesRemoveAppsCapture]::SetWindowPos($script:hwnd,[IntPtr]::Zero,40,40,1440,940,0x0040)|Out-Null
  if(-not (Shown (ById $script:window 'LeftoversTab'))){$simpleWasOn=$true;$evidence.simpleModeChanged=$true;SimpleMode $false}
- WaitFor {Shown (ById $script:window 'LeftoversTab')} 30 'the Leftover cleanup tab'|Out-Null
+ WaitFor {Shown (ById $script:window 'LeftoversTab')} 30 'the Leftovers tab'|Out-Null
 
  (ById $script:window 'RemovalTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
  $list=WaitFor {$l=ById $script:window 'RemovalApps';if($l -and $l.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)).Count){$l}} 120 'the installed apps list'
@@ -91,7 +91,7 @@ try{
  Shot 'remove-apps'
 
  (ById $script:window 'LeftoversTab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
- $apps=WaitFor {$l=ById $script:window 'AppsCleanupInstalledAppsList';if($l -and $l.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)).Count){$l}} 120 'the Leftover cleanup app list'
+ $apps=WaitFor {$l=ById $script:window 'AppsCleanupInstalledAppsList';if($l -and $l.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)).Count){$l}} 120 'the Leftovers app list'
  $chosen=$null
  foreach($item in @($apps.FindAll($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Select-Object -First 25)){
   $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep -Seconds 1

@@ -14,7 +14,7 @@ internal static class Review2Checks
         var generationBefore = OperationFiles.HashFile(generation);
         var live = new LiveDataService(new BackendLocator(), recoveryDirectory);
         var result = await live.ApplyProcessProfileResultAsync(preset: "placement");
-        if (result.Value is not null || result.Error != "Restore the last change first" ||
+        if (result.Value is not null || result.Error != "Undo the last change first" ||
             OperationFiles.HashFile(pointer) != pointerBefore || OperationFiles.HashFile(generation) != generationBefore)
             throw new InvalidOperationException("Pending restore did not refuse the service Apply before changing its records.");
         File.WriteAllText(Path.Combine(output, "restore-pending-service.json"), JsonSerializer.Serialize(new { result, pointerBefore, generationBefore, pointerAfter = OperationFiles.HashFile(pointer), generationAfter = OperationFiles.HashFile(generation) }));

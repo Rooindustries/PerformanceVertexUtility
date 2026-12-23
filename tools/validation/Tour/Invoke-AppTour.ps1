@@ -60,9 +60,9 @@ function Action([string]$Kind,[string]$Selector,$Element=$null,[double]$Value=0)
   'section' {$parent=FindId 'WindowsTweakSections';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
   'simple' {if($Selector -cne 'SimpleModeToggle'){throw 'Toggle is not allowed'};$target=FindId $Selector;$patternName='TogglePattern.Toggle'}
   'theme' {if($Selector -cne 'ThemePicker'){throw 'ComboBox is not allowed'};$target=FindId $Selector;$patternName='ExpandCollapsePattern.Expand'}
-  'theme-choice' {if($Selector -notin 'Blue','Blackout Gold'){throw 'Theme is not allowed'};$parent=FindId 'ThemePicker';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
+  'theme-choice' {if($Selector -notin 'Blue','Gold'){throw 'Theme is not allowed'};$parent=FindId 'ThemePicker';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
   'firmware' {if($Selector -cne 'OpenFirmware'){throw 'Button is not allowed'};$target=FindId $Selector;$patternName='InvokePattern.Invoke'}
-  'back' {if($Selector -cne ([string][char]0x2190+' Tools')){throw 'Button is not allowed'};$target=Unique $parent '' $Selector $CT::Button;$patternName='InvokePattern.Invoke'}
+  'back' {if($Selector -cne 'Back to Hardware'){throw 'Button is not allowed'};$target=Unique $parent '' $Selector $CT::Button;$patternName='InvokePattern.Invoke'}
   'scroll' {
    if(-not$Element -or ($Element.Current.ClassName -ne 'ScrollViewer' -and $Element.Current.AutomationId -notin 'WindowsTweaksList','RemovalApps','AppsCleanupInstalledAppsList')){throw 'Only a page ScrollViewer or its named list viewport may scroll'}
    $parent=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($Element)
@@ -148,7 +148,7 @@ function CapturePass([string]$value){
   if($name -eq 'Games'){foreach($tab in @(@('GamesTab','games'),@('ProcessesTab','processes'),@('BackgroundTab','background-apps'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
   elseif($name -eq 'Remove apps'){foreach($tab in @(@('RemovalTab','remove-apps'),@('LeftoversTab','leftover-cleanup'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
   elseif($name -eq 'Windows tweaks'){Sections}
-  else{CapturePage $slug;if($name -eq 'Tools'){Action firmware 'OpenFirmware';Start-Sleep -Seconds 3;CapturePage 'bios';Action back ([string][char]0x2190+' Tools');Start-Sleep -Seconds 2}}
+  else{CapturePage $slug;if($name -eq 'Tools'){Action firmware 'OpenFirmware';Start-Sleep -Seconds 3;CapturePage 'bios';Action back 'Back to Hardware';Start-Sleep -Seconds 2}}
  }
 }
 $status='fail';$tourMovie=$null;$failure=$null
@@ -162,7 +162,7 @@ try{
  $originalSimple=(FindId 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::Off
  $originalTheme=(FindId 'ThemePicker').GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()[0].Current.Name
  $captureError=$null
- try{foreach($requestedPass in $Passes){Simple ($requestedPass -eq 'A');if($requestedPass -eq 'C'){Theme 'Blackout Gold'};CapturePass $requestedPass}}
+ try{foreach($requestedPass in $Passes){Simple ($requestedPass -eq 'A');if($requestedPass -eq 'C'){Theme 'Gold'};CapturePass $requestedPass}}
  catch{$captureError=$_}finally{Invoke-HarnessFinish $captureError @({Theme $originalTheme},{Simple $originalSimple})}
  $script:recorder.Dispose();$tourMovie=@{folder=$tourFrames;frames=$script:recorder.Count;skippedTicks=$script:recorder.Skipped;wallSeconds=$script:recorder.Seconds;fps=15};$script:recorder=$null
  $script:missing.Add(@{state='BIOS inventory/session states';reason='Loading a firmware package/session, review or restart is outside the read-only tour.'})

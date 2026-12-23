@@ -11,7 +11,7 @@
                 <Button Content="Try again" Command="{x:Bind ViewModel.RetryCommand}" HorizontalAlignment="Left" AutomationProperties.AutomationId="StartupRetry" />
             </StackPanel>
         </Border>
-        <ScrollViewer Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="16">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 <Grid ColumnSpacing="16">
@@ -44,7 +44,7 @@
                         <StackPanel Spacing="10">
                             <TextBlock Text="Running background apps" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <TextBlock Text="{x:Bind ViewModel.LoadSummary, Mode=OneWay}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.LoadSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                            <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.BackgroundRows}">
+                            <ListView AutomationProperties.AutomationId="StartupApps" AutomationProperties.Name="Running background apps" SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.BackgroundRows}">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vm:BackgroundRow">
                                         <Grid ColumnSpacing="14" Padding="0,9" VerticalAlignment="Center">

@@ -2,7 +2,7 @@
 
 The launcher checks vary only launcher identity. Use both an exact protected name (`steam.exe`) and a wildcard name (`RooFixtureLauncher.exe`), with an updater and a web helper as positive controls. Run Lower, Placement, Game priority and Background limits with the same fixtures. Inspect each preview's exclusion reason, every fixture's CPU/I/O/memory/affinity readback, and a child started by each launcher after Apply. Restore must recover the positive controls. Keep the installed profile's launcher protections when limiting the fixture profile to owned processes.
 
-The restore-slot check varies only whether a recovery pointer is pending. After Lower Apply, switching presets must leave Review available and Apply disabled with “Restore the last change first”. A direct call to the app service must refuse the second Apply before launching PowerShell or changing the generation, pointer, backup or processes. Restore, then Placement Apply, must work.
+The restore-slot check varies only whether a recovery pointer is pending. After Lower Apply, switching presets must leave Review available and Apply disabled with “Undo the last change first”. A direct call to the app service must refuse the second Apply before launching PowerShell or changing the generation, pointer, backup or processes. Restore, then Placement Apply, must work.
 
 The memory-reader check grants a fixture only `PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE`. Classification must read memory priority without requesting all-access; deny set-information and all-access as negative controls. The fixture owner holds its original handle only for cleanup and independent readback.
 

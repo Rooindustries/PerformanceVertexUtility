@@ -175,7 +175,7 @@ function Add-Check([string]$Name, [bool]$Passed) {
     Write-Output (($(if ($Passed) { 'PASS ' } else { 'FAIL ' })) + $Name)
 }
 function Wait-Load {
-    Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load settings' 60)
+    Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load BIOS settings' 60)
 }
 function Wait-Written {
     [void](Wait-For { @(Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\journal.json') -ErrorAction SilentlyContinue | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json).status -ne 'importing' }).Count } 'the fixture write to finish')
@@ -256,7 +256,7 @@ try {
     Remove-Item -LiteralPath $hold
     Wait-Written
     $result = Add-Checkpoint '06-result'
-    Add-Check 'The write result and restart prompt appear once on the page' ($result.step -eq '4  Verify and restart' -and $result.restartShown -and [bool](Find-Named 'Changes saved. Restart when ready.' $controls::Text) -and (Get-Calls '/i') -eq 1)
+    Add-Check 'The write result and restart prompt appear once on the page' ($result.step -eq '4  Restart and check' -and $result.restartShown -and [bool](Find-Named 'Changes saved. Restart when ready.' $controls::Text) -and (Get-Calls '/i') -eq 1)
     Stop-Frames
 
     Open-Nav 'Tools'

@@ -666,7 +666,7 @@ if (args is [] or ["startup"])
     App.Live.Classification = new ProcessClassification { Processes = [] };
     App.Live.LastError = null;
     await startup.ReloadAsync();
-    Check(startup.IsReady && startup.BackgroundCount == 0 && startup.LoadSummary == "No background processes reported.",
+    Check(startup.IsReady && startup.BackgroundCount == 0 && startup.LoadSummary == "No background apps running.",
         "A successful empty classification is distinct from an unavailable read");
 
     App.Live.Classification = new ProcessClassification
@@ -1173,16 +1173,16 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     App.Live.LastError = "Controlled NVIDIA response failure";
     var drivers = new DriversProfilesViewModel { HasNvidia = true, HasNvidiaProfiles = true };
     await drivers.CheckNvidiaToolCommand.ExecuteAsync(null);
-    Check(drivers.NvidiaActionTitle == "Tool check not confirmed" && drivers.NvidiaActionDetail.Contains("Controlled NVIDIA response failure", StringComparison.Ordinal),
+    Check(drivers.NvidiaActionTitle == "Couldn't check NVIDIA tool" && drivers.NvidiaActionDetail.Contains("Controlled NVIDIA response failure", StringComparison.Ordinal),
         "A missing NVIDIA probe response cannot claim the tool check finished");
     await drivers.PreviewNvidiaProfileCommand.ExecuteAsync(null);
-    Check(drivers.NvidiaActionTitle == "Profile plan not confirmed",
+    Check(drivers.NvidiaActionTitle == "Couldn't review profile",
         "A missing NVIDIA preview response cannot claim a ready plan");
     drivers.NvidiaExportReviewed = true;
     drivers.NvidiaProfileApproved = true;
     drivers.NvidiaBenchmarkReady = true;
     await drivers.ApplyNvidiaProfileCommand.ExecuteAsync(null);
-    Check(drivers.NvidiaActionTitle == "Apply not confirmed" && !drivers.CanRestoreNvidiaProfile,
+    Check(drivers.NvidiaActionTitle == "Couldn't confirm apply" && !drivers.CanRestoreNvidiaProfile,
         "A missing NVIDIA apply response cannot claim completion or invent restore evidence");
     await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
     Check(App.Live.LastNvidiaRestoreRecovery is null,
@@ -1209,14 +1209,14 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         });
         App.Live.NvidiaApplyError = "Controlled NVIDIA import failure";
         await drivers.ApplyNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Apply not confirmed" && drivers.CanRestoreNvidiaProfile,
+        Check(drivers.NvidiaActionTitle == "Couldn't confirm apply" && drivers.CanRestoreNvidiaProfile,
             "A failed NVIDIA import retains its exact verified pre-import export without claiming apply success");
 
         App.Live.NvidiaRestoreText = null;
         App.Live.NvidiaRestoreError = null;
         App.Live.LastError = "Controlled NVIDIA restore failure";
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Restore not confirmed" && drivers.CanRestoreNvidiaProfile
+        Check(drivers.NvidiaActionTitle == "Couldn't confirm undo" && drivers.CanRestoreNvidiaProfile
                 && App.Live.LastNvidiaRestoreRecovery == recovery,
             "A missing NVIDIA restore response preserves and requests the exact retained artifact");
 
@@ -1233,7 +1233,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
             summary = new { blockingGateCount = 1, exportAttempted = false, importAttempted = true, importCompleted = true },
         });
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Restore not confirmed" && drivers.CanRestoreNvidiaProfile,
+        Check(drivers.NvidiaActionTitle == "Couldn't confirm undo" && drivers.CanRestoreNvidiaProfile,
             "A nominal NVIDIA restore success with a blocking gate cannot clear recovery");
 
         App.Live.NvidiaRestoreText = JsonSerializer.Serialize(new
@@ -1251,7 +1251,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         App.Live.ClearNvidiaRecoveryOnRestore = true;
         App.Live.LastError = null;
         await drivers.RestoreNvidiaProfileCommand.ExecuteAsync(null);
-        Check(drivers.NvidiaActionTitle == "Profile restored" && !drivers.CanRestoreNvidiaProfile,
+        Check(drivers.NvidiaActionTitle == "Profile undone" && !drivers.CanRestoreNvidiaProfile,
             "A confirmed identity-bound NVIDIA restore clears the retained artifact");
     }
     finally { Directory.Delete(nvidiaRoot, true); }
@@ -1259,27 +1259,27 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     App.Live.LastError = "Controlled stutter response failure";
     var monitoring = new MonitoringViewModel();
     await monitoring.CheckStutterPlanCommand.ExecuteAsync(null);
-    Check(monitoring.StutterActionTitle == "Settings review not confirmed" && monitoring.StutterActionDetail.Contains("Controlled stutter response failure", StringComparison.Ordinal),
+    Check(monitoring.StutterActionTitle == "Couldn't review settings" && monitoring.StutterActionDetail.Contains("Controlled stutter response failure", StringComparison.Ordinal),
         "A missing timer and cache preview cannot claim settings were reviewed");
     monitoring.LatencySessionApproved = true;
     await monitoring.RunTimerSessionCommand.ExecuteAsync(null);
-    Check(monitoring.StutterActionTitle == "Latency session not confirmed",
+    Check(monitoring.StutterActionTitle == "Timer test didn't finish",
         "A missing timer response cannot claim the latency session finished");
     monitoring.ShaderCacheApproved = true;
     await monitoring.PrepareShaderCacheCommand.ExecuteAsync(null);
-    Check(monitoring.StutterActionTitle == "Cache cleanup not confirmed" && !monitoring.ShaderRestoreAvailable,
+    Check(monitoring.StutterActionTitle == "Couldn't review shader cache" && !monitoring.ShaderRestoreAvailable,
         "A missing cache response cannot claim a cleanup check or create restore evidence");
 
     App.Live.OperationError = "Controlled command exit failure";
     App.Live.NvidiaProbeText = "{}";
     await drivers.CheckNvidiaToolCommand.ExecuteAsync(null);
-    Check(drivers.NvidiaActionTitle == "Tool check not confirmed", "NVIDIA output cannot override a command failure");
+    Check(drivers.NvidiaActionTitle == "Couldn't check NVIDIA tool", "NVIDIA output cannot override a command failure");
     App.Live.TimerText = "{}";
     await monitoring.RunTimerSessionCommand.ExecuteAsync(null);
-    Check(monitoring.StutterActionTitle == "Latency session not confirmed", "Timer output cannot override a command failure");
+    Check(monitoring.StutterActionTitle == "Timer test didn't finish", "Timer output cannot override a command failure");
     App.Live.ShaderText = "{}";
     await monitoring.PrepareShaderCacheCommand.ExecuteAsync(null);
-    Check(monitoring.StutterActionTitle == "Cache cleanup not confirmed", "Cache output cannot override a command failure");
+    Check(monitoring.StutterActionTitle == "Couldn't review shader cache", "Cache output cannot override a command failure");
     App.Live.OperationError = null;
 
     var shaderRollback = Path.Combine(Path.GetTempPath(), "shader-rollback-" + Guid.NewGuid().ToString("N") + ".json");
@@ -1306,7 +1306,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         App.Live.ShaderRestoreText = null;
         App.Live.LastError = "Controlled shader restore failure";
         await monitoring.RestoreShaderCacheCommand.ExecuteAsync(null);
-        Check(monitoring.ShaderRestoreAvailable && monitoring.StutterActionTitle == "Cache restore not confirmed",
+        Check(monitoring.ShaderRestoreAvailable && monitoring.StutterActionTitle == "Couldn't confirm undo",
             "A missing shader restore response preserves the current rollback without claiming completion");
     }
     finally { File.Delete(shaderRollback); File.Delete(shaderBackup); }
@@ -1320,7 +1320,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     App.Live.LastError = "Controlled route failure";
     App.Live.OfficialPreview = _ => Task.FromResult<OfficialUninstallPreview?>(null);
     await cleanup.PreviewRemovalCommand.ExecuteAsync(null);
-    Check(!cleanup.RemovalPathReviewed && cleanup.OfficialPreviewState == "Couldn't check this app's uninstaller. Try again, or use Remove apps.",
+    Check(!cleanup.RemovalPathReviewed && cleanup.OfficialPreviewState == "Couldn't check this app's uninstaller. Try again, or use the Apps tab.",
         "A null removal-route response stays unavailable and says what to do instead of the raw error");
 
     const string reviewedLine = "\"C:\\Windows\\system32\\msiexec.exe\" /x {11111111-2222-3333-4444-555555555555} /norestart";
@@ -1339,8 +1339,8 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
         command.AppId = appA.AppId;
         await cleanup.PreviewRemovalCommand.ExecuteAsync(null);
     }
-    bool RouteBlocked() => !cleanup.RemovalPathReviewed && !cleanup.CanReviewRemovalAction && cleanup.PrimaryRemovalButtonLabel == "Use Remove apps"
-        && cleanup.ApplyApprovalSummary == "Can't run this app's uninstaller here. Use Remove apps to remove it.";
+    bool RouteBlocked() => !cleanup.RemovalPathReviewed && !cleanup.CanReviewRemovalAction && cleanup.PrimaryRemovalButtonLabel == "Use Apps tab"
+        && cleanup.ApplyApprovalSummary == "Can't run this app's uninstaller here. Use the Apps tab to remove it.";
     const string goneLine = "\"C:\\Program Files\\Gone\\uninstall.exe\" /S";
     await CheckRoute(new UninstallCommand { CommandType = "registry-uninstall-string", RawCommand = goneLine, CommandLine = goneLine, ExecutableSha256 = null, ExecutableState = "missing" });
     Check(RouteBlocked() && cleanup.OfficialPreviewState.Contains("uninstaller file is missing", StringComparison.Ordinal), "A remover whose file is missing is blocked and says the file is missing");
@@ -1349,11 +1349,11 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     await cleanup.PreviewRemovalCommand.ExecuteAsync(null);
     Check(routeCalls == 0 && RouteBlocked(), "A blocked route cannot be re-run from the same button");
     await CheckRoute(new UninstallCommand { CommandType = "registry-uninstall-string", RawCommand = goneLine, CommandLine = goneLine, ExecutableSha256 = null, ExecutableState = "unreadable" });
-    Check(RouteBlocked() && cleanup.OfficialPreviewState.Contains("uninstaller file can't be read", StringComparison.Ordinal), "A remover file that exists but can't be read says so instead of calling it missing");
+    Check(RouteBlocked() && cleanup.OfficialPreviewState.Contains("uninstaller file", StringComparison.Ordinal) && cleanup.OfficialPreviewState.StartsWith("Couldn't read", StringComparison.Ordinal), "A remover file that exists but can't be read says so instead of calling it missing");
     await CheckRoute(new UninstallCommand { CommandType = "registry-uninstall-string", RawCommand = "uninstall.exe /S", CommandLine = null });
     Check(RouteBlocked() && cleanup.OfficialPreviewState.Contains("doesn't point to one exact file", StringComparison.Ordinal), "A vendor remover that cannot be resolved to one file is blocked and says why");
     await CheckRoute(new UninstallCommand { CommandType = "appx-package-removal-preview", RawCommand = "Remove-AppxPackage -User 'S-1-5-21-1' -Package 'Vendor.App_1.0.0.0_x64__abc' -ErrorAction Stop", CommandLine = null });
-    Check(RouteBlocked() && cleanup.OfficialPreviewState == "Use Remove apps to remove this app.", "A Store app in Leftover cleanup points to Remove apps instead of offering a removal that cannot run");
+    Check(RouteBlocked() && cleanup.OfficialPreviewState == "Use the Apps tab to remove this app.", "A Store app in Leftovers points to the Apps tab instead of offering a removal that cannot run");
     cleanup.SelectedApp = appB;
     cleanup.SelectedApp = appA;
     Check(cleanup.CanReviewRemovalAction && !cleanup.RemovalRouteBlocked, "Picking the app again unlocks the route check");
@@ -1664,7 +1664,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
                 var page = new UninstallCleanupViewModel();
                 await page.InitializeAsync();
                 var gone = page.Apps.FirstOrDefault(item => item.AppId == "app-gone");
-                Check(gone is { Removed: true, FriendlyName: "Gone App", SecondaryLabel: "Removed. Its cleanup can be restored." } && page.Apps.Count(item => item.Removed) == 1,
+                Check(gone is { Removed: true, FriendlyName: "Gone App", SecondaryLabel: "Removed. Its cleanup can be undone." } && page.Apps.Count(item => item.Removed) == 1,
                     "An app that cleanup removed stays in the list with its saved restore after reopening, and installed apps never show as removed");
                 page.SelectedApp = gone;
                 Check(page.CanRestoreCleanup && !page.CanReviewRemoval && !page.CanScan && page.ApplyApprovalSummary.StartsWith("This app is already removed", StringComparison.Ordinal),
@@ -1681,7 +1681,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
                 await unread.InitializeAsync();
                 var savedB = unread.Apps.FirstOrDefault(item => item.AppId == appB.AppId);
                 Check(unread.IsReady && unread.InventoryNotice.StartsWith("We couldn't read your installed apps", StringComparison.Ordinal) && unread.StaleNotice.Length == 0
-                        && savedB is { Removed: true, RemovalUnconfirmed: true, SecondaryLabel: "Its saved cleanup can be restored." },
+                        && savedB is { Removed: true, RemovalUnconfirmed: true, SecondaryLabel: "Its cleanup can be undone." },
                     "A saved cleanup can still be restored when the installed apps list can't be read, and the page says the list is missing" + " | got: " + unread.ErrorMessage + " " + unread.InventoryNotice);
                 unread.SelectedApp = savedB;
                 var scanCalls = 0;
@@ -1698,7 +1698,7 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
                 App.Live.InstalledApps = new InstalledAppInventory { Apps = [appA], Complete = false };
                 var partial = new UninstallCleanupViewModel();
                 await partial.InitializeAsync();
-                Check(partial.IsReady && partial.Apps.FirstOrDefault(item => item.AppId == appB.AppId) is { Removed: true, RemovalUnconfirmed: true, SecondaryLabel: "Its saved cleanup can be restored." },
+                Check(partial.IsReady && partial.Apps.FirstOrDefault(item => item.AppId == appB.AppId) is { Removed: true, RemovalUnconfirmed: true, SecondaryLabel: "Its cleanup can be undone." },
                     "An app missing from a partly read installed apps list is never shown as removed");
                 App.Live.InstalledApps = null;
                 App.Live.CleanupRunsRoot = null;

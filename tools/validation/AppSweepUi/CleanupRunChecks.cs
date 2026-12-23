@@ -142,7 +142,7 @@ static class CleanupRunChecks
                 if (model.ScanBusy || !model.CanScanAction || model.CleanupExecutionState != stateB || model.CleanupRestoreAvailable)
                     return "picked app after finish: busy=" + model.ScanBusy + " scan=" + model.CanScanAction + " state=" + model.CleanupExecutionState + " restore=" + model.CleanupRestoreAvailable;
                 model.SelectedApp = appA;
-                if (model.CleanupExecutionState != "Done: 2 items removed." || model.CleanupExecutionDetail != "Restore can put them back." || !model.CanRestoreCleanupAction)
+                if (model.CleanupExecutionState != "Done: 2 items removed." || model.CleanupExecutionDetail != "Undo can put them back." || !model.CanRestoreCleanupAction)
                     return "own app: " + model.CleanupExecutionState + " / " + model.CleanupExecutionDetail + " restore=" + model.CanRestoreCleanupAction;
                 model.SelectedApp = appB;
                 model.SelectedApp = appA;
@@ -170,7 +170,7 @@ static class CleanupRunChecks
                 if (model.ScanBusy || model.CleanupExecutionState == "Couldn't confirm the removal.")
                     return "picked app: busy=" + model.ScanBusy + " detail=" + model.CleanupExecutionDetail;
                 model.SelectedApp = appA;
-                return model.CleanupExecutionState == "Couldn't confirm the removal." && model.CleanupExecutionDetail == "If Restore is offered, use it before you try again."
+                return model.CleanupExecutionState == "Couldn't confirm the removal." && model.CleanupExecutionDetail == "If Undo is available, use it before trying again."
                     ? null : "own app: " + model.CleanupExecutionState + " / " + model.CleanupExecutionDetail;
             });
 
@@ -192,7 +192,7 @@ static class CleanupRunChecks
                 if (failure is not null) return failure;
                 if (model.ScanBusy || model.CleanupExecutionState.StartsWith("Restore complete", StringComparison.Ordinal)) return "picked app: " + model.CleanupExecutionState;
                 model.SelectedApp = appA;
-                return model.CleanupExecutionState == "Restore complete: 1 item put back." && !model.CleanupRestoreAvailable
+                return model.CleanupExecutionState == "Undo complete: 1 item put back." && !model.CleanupRestoreAvailable
                     ? null : "own app: " + model.CleanupExecutionState + " restore=" + model.CleanupRestoreAvailable;
             });
 
@@ -262,7 +262,7 @@ static class CleanupRunChecks
                 var kept = new[] { new { target = @"C:\Fixture\Editor\kept.txt" } };
                 const string left = " Left in place because it changed after its backup, a link is in the way, or it couldn't be checked: C:\\Fixture\\Editor\\kept.txt.";
                 var wrong = new List<string>();
-                foreach (var (status, deleted, expected) in new[] { ("success", 0, "Done: 1 item partly removed.|Restore can put them back." + left), ("success", 1, "Done: 1 item removed and 1 partly removed.|Restore can put them back." + left), ("partial", 0, "Removal stopped partway.|1 item partly removed. ") })
+                foreach (var (status, deleted, expected) in new[] { ("success", 0, "Done: 1 item partly removed.|Undo can put them back." + left), ("success", 1, "Done: 1 item removed and 1 partly removed.|Undo can put them back." + left), ("partial", 0, "Removal stopped partway.|1 item partly removed. ") })
                 {
                     var (model, remover, _, run) = StartApply(appA);
                     remover.SetResult(Applied(appA.AppId!, Rollback(appA.AppId!), status, deleted, kept, partly: 1));
@@ -319,7 +319,7 @@ static class CleanupRunChecks
                 live.CleanupRunsRoot = runs;
                 model.SelectedApp = appB;
                 for (var wait = 0; wait < 100 && !model.CleanupRestoreAvailable; wait++) await Task.Delay(20);
-                var failure = Locked(model) ?? (model.CleanupRestoreAvailable && model.CleanupExecutionState == "An earlier cleanup of this app can be restored."
+                var failure = Locked(model) ?? (model.CleanupRestoreAvailable && model.CleanupExecutionState == "An earlier cleanup of this app can be undone."
                     ? null : "restore=" + model.CleanupRestoreAvailable + " state=" + model.CleanupExecutionState);
                 remover.SetResult(null);
                 await run;
@@ -355,7 +355,7 @@ static class CleanupRunChecks
                 if (row is null || ReferenceEquals(row, saved)) return (row is null ? "after reload: " : "list did not reload: ") + Listed(model);
                 if (row.SecondaryLabel != "Finished while you were away. Pick it to see the result.") return "result-only row subtitle: " + row.SecondaryLabel;
                 model.SelectedApp = row;
-                var failure = Idle(model) ?? (model.CleanupExecutionState == "Restore complete: 1 item put back." && !model.CleanupRestoreAvailable
+                var failure = Idle(model) ?? (model.CleanupExecutionState == "Undo complete: 1 item put back." && !model.CleanupRestoreAvailable
                     ? null : "own app: " + model.CleanupExecutionState + " restore=" + model.CleanupRestoreAvailable);
                 if (failure is not null) return failure;
                 model.SelectedApp = null;
@@ -421,7 +421,7 @@ static class CleanupRunChecks
                 finally { live.CleanupRecoveryDelay = TimeSpan.Zero; }
             });
 
-            await Scenario("Leftover cleanup shows plain words, keeps raw errors in the app log and asks once before it removes an app", async () =>
+            await Scenario("Leftovers shows plain words, keeps raw errors in the app log and asks once before it removes an app", async () =>
             {
                 var logged = new List<string>();
                 var observer = AppLog.Observer;
@@ -583,6 +583,6 @@ static class CleanupRunChecks
             (live.CleanupApply, live.CleanupRestore, live.LeftoverScan, live.CleanupRecoveryPath, live.LastError, live.OperationError, live.CleanupRunsRoot, live.InstalledApps) = saved;
             Directory.Delete(root, true);
         }
-        check(failures.Count == 0, "Leftover cleanup run checks (" + failures.Count + " failed: " + string.Join("; ", failures) + ")");
+        check(failures.Count == 0, "Leftovers run checks (" + failures.Count + " failed: " + string.Join("; ", failures) + ")");
     }
 }

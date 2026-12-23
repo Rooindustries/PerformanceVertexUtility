@@ -122,7 +122,6 @@ public partial class BulkRemovalViewModel : ObservableObject
     public bool CanCancelCleanup => _cleanupRunning && _cleanupObserved;
     public bool CanCancelScan => _scanCancellation is not null;
     public bool UndoesKeys => SelectedCleanupHistory is { CanRestore: true, HasKeys: true };
-    public bool HasSelectedKeys => Leftovers.Any(item => item.Selected && item.Item.Kind == "registryKey");
     public bool HasCleanupHistory => CleanupHistory.Count > 0;
     partial void OnBusyChanged(bool value) => RefreshCommands();
     partial void OnDependenciesReviewedChanged(bool value) => RefreshCommands();
@@ -587,6 +586,6 @@ public partial class BulkRemovalViewModel : ObservableObject
     private void Log(string detail) { if (!string.IsNullOrWhiteSpace(detail) && _logged.Add(detail)) AppLog.Write(nameof(BulkRemovalViewModel), detail); }
     private void RefreshCommands()
     {
-        foreach (var property in new[] { nameof(CanSelect), nameof(NoMatches), nameof(CanPreview), nameof(CanApply), nameof(CanCancel), nameof(CanReconcile), nameof(CanStartOver), nameof(CanScanFiles), nameof(CanPreviewFiles), nameof(CanApplyFiles), nameof(CanRestoreFiles), nameof(UndoesKeys), nameof(CanRestoreLegacyFiles), nameof(CanCancelCleanup), nameof(CanCancelScan), nameof(HasSelectedKeys), nameof(HasCleanupHistory) }) OnPropertyChanged(property);
+        foreach (var property in new[] { nameof(CanSelect), nameof(NoMatches), nameof(CanPreview), nameof(CanApply), nameof(CanCancel), nameof(CanReconcile), nameof(CanStartOver), nameof(CanScanFiles), nameof(CanPreviewFiles), nameof(CanApplyFiles), nameof(CanRestoreFiles), nameof(UndoesKeys), nameof(CanRestoreLegacyFiles), nameof(CanCancelCleanup), nameof(CanCancelScan), nameof(HasCleanupHistory) }) OnPropertyChanged(property);
     }
 }
