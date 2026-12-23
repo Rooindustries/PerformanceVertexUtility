@@ -31,6 +31,7 @@ public sealed partial class OptimizerService
         });
     private readonly SharedReads _tweakReads = new();
     private static readonly TimeSpan TweakStateAge = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan HomeStateAge = TimeSpan.FromSeconds(10);
     private readonly PreloadPriorities _backgroundTweakReads = new();
     private Task<T?> TweakReadAsync<T>(string key, TimeSpan maxAge, bool background, Func<Task<T>> read, Func<T, bool>? good = null) where T : class
         => _backgroundTweakReads.ReadAsync(key, background, priority =>
@@ -38,7 +39,7 @@ public sealed partial class OptimizerService
     public async Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false, bool background = false)
         => (await TweakReadAsync("catalog", fresh ? TimeSpan.Zero : TimeSpan.FromMinutes(30), background, () => RunCoreAsync<TweakCatalogResult>("tweak-catalog", new(), timeout: TimeSpan.FromMinutes(2))))!;
     public async Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false, bool background = false)
-        => (await TweakReadAsync("recovery", fresh ? TimeSpan.Zero : TweakStateAge, background, () => RunCoreAsync<TweakRecovery>("tweak-recovery", new(), timeout: TimeSpan.FromMinutes(2))))!;
+        => (await TweakReadAsync("recovery", fresh ? TimeSpan.Zero : background ? HomeStateAge : TweakStateAge, background, () => RunCoreAsync<TweakRecovery>("tweak-recovery", new(), timeout: TimeSpan.FromMinutes(2))))!;
     public event Action<TweakInspection, long>? WindowsTweaksPartial;
     private sealed record PartialTweaks(TweakInspection Inspection, long Generation);
     private PartialTweaks? _pendingTweaks;
@@ -95,7 +96,7 @@ public sealed partial class OptimizerService
         return await RunCoreAsync<System.Text.Json.JsonElement>("tweak-recover", new() { ["reviewHash"] = reviewHash, ["confirm"] = true, ["acceptEarlierVersion"] = earlier });
     }
     public async Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool background = false, bool streamed = true)
-        => (await TweakReadAsync("status", fresh ? TimeSpan.Zero : TweakStateAge, background, () => ReadStatusAsync(streamed), inspection => !TweakEngine.HasTransientErrors(inspection)))!;
+        => (await TweakReadAsync("status", fresh ? TimeSpan.Zero : background ? HomeStateAge : TweakStateAge, background, () => ReadStatusAsync(streamed), inspection => !TweakEngine.HasTransientErrors(inspection)))!;
     public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections)
     {
         var preview = await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = profileId, ["selections"] = selections }, timeout: TweakPreviewTimeout);

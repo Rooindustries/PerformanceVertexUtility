@@ -1,6 +1,7 @@
-param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges')][string]$Part='all')
+param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges','review')][string]$Part='all')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 Assert-RooIndustriesDisposableMachine
+. (Join-Path $PSScriptRoot 'WindowsReviewSteps.ps1')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 Add-Type @'
@@ -33,7 +34,11 @@ $groups=[ordered]@{'Clean up'=@('RemovalTab','LeftoversTab','StartupTab');'Hardw
 $hidden='LeftoversTab','StartupTab','TimerTab'
 $bars=@{'Clean up'='CleanupTabs';'Hardware'='HardwareTabs'}
 $script:failures=[Collections.Generic.List[string]]::new();$script:checked=0;$clock=[Diagnostics.Stopwatch]::StartNew()
-function Check([string]$What,[bool]$Passed){$script:checked++;if($Passed){Write-Output ("ok   {0,4:n0}s $What" -f $clock.Elapsed.TotalSeconds)}else{$script:failures.Add($What);Write-Output ("FAIL {0,4:n0}s $What" -f $clock.Elapsed.TotalSeconds)}}
+function Check([string]$What,[bool]$Passed){$script:checked++;if($Passed){Write-Output (("ok   {0,4:n0}s " -f $clock.Elapsed.TotalSeconds)+$What)}else{$script:failures.Add($What);Write-Output (("FAIL {0,4:n0}s " -f $clock.Elapsed.TotalSeconds)+$What)}}
+function Complete-Checks{
+    Write-Output "$($script:checked) checks, $($script:failures.Count) failed"
+    if($script:failures.Count){$script:failures;exit 1}
+}
 function Test-Soon([scriptblock]$Probe,[double]$Seconds=20){
     $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
     do{try{if(& $Probe){return $true}}catch [Windows.Automation.ElementNotAvailableException]{Write-Verbose 'The page changed while it was read.'};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
@@ -144,6 +149,8 @@ $before=$env:ROO_INDUSTRIES_INITIAL_NAV
 $textScale=(Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor
 Write-Output "Text size $(if($textScale){$textScale}else{100})%"
 try{
+    if($Part -in 'all','review'){Test-WindowsReview}
+    if($Part -eq 'review'){Complete-Checks;exit 0}
     if($Part -ne 'edges'){foreach($link in @(@('uninstall','Clean up','RemovalTab'),@('leftovers','Clean up','LeftoversTab'),@('startup','Clean up','StartupTab'),@('drivers','Hardware','GraphicsTab'),@('memory','Hardware','MemoryTab'),@('bios','Hardware','BiosTab'),@('monitoring','Hardware','TimerTab'))){
         Start-Window $link[0]
         Check "Opening the app at $($link[0]) shows $($link[1]) with its $($link[2])" (Test-Soon {Test-Tab $link[1] $link[2]})
@@ -217,7 +224,7 @@ try{
         Check "Home's preset button replaces an open file ownership review" ($owns -and (Test-Soon {Test-PresetReview} 60))
         Close-Review
         $name=Get-ProfileName
-        Check "That preset belongs to my-settings, not to the file's profile ($name)" ($name -ceq 'my-settings')
+        Check "That preset belongs to Windows settings, not to the file's profile ($name)" ($name -ceq 'Windows settings')
     }finally{[IO.File]::Delete($owned)}
     foreach($name in $plain){
         Open-Page $name
@@ -307,5 +314,4 @@ try{
     Stop-Window
     $env:ROO_INDUSTRIES_INITIAL_NAV=$before
 }
-Write-Output "$($script:checked) checks, $($script:failures.Count) failed"
-if($script:failures.Count){$script:failures;exit 1}
+Complete-Checks

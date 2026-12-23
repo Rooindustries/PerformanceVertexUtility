@@ -106,7 +106,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         if (windows is null) Row("Windows", Unchecked(_windowsRefusal), state: "medium");
         else if (windows.Pending is not null) Row("Windows", restart ? "Restart your PC, then select Review recovery in Windows" : "A change didn't finish · select Review recovery in Windows", UndoKind.OpenWindowsRecovery, state: "medium");
         foreach (var profile in windows?.State?.Profiles ?? [])
-            Row(ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings"),
+            Row(WindowsTweakPresentation.ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings"),
                 windows!.Pending is null ? UndoKind.OpenWindowsProfile : UndoKind.None, profile.Id);
 
         if (bios != false) Row("BIOS", bios == true ? "BIOS settings changed" : CouldNotCheck, UndoKind.OpenBios, state: bios == true ? "safe" : "medium");
@@ -268,7 +268,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             var changes = entry.Changes.Length + (entry.Controls?.Length ?? 0);
             var active = windows!.State!.Profiles.FirstOrDefault(profile => profile.Id == entry.ProfileId);
             HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", "Windows",
-                ProfileName(entry.ProfileId, active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before)) + " · " + changes + (changes == 1 ? " change" : " changes"),
+                WindowsTweakPresentation.ProfileName(entry.ProfileId, active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before)) + " · " + changes + (changes == 1 ? " change" : " changes"),
                 active is not null ? "Undo in Windows" : Nothing, "neutral"));
         }
         OnPropertyChanged(nameof(HasHistory));
@@ -292,15 +292,6 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             + (GameSessionDisplay.NeedsRestart(state) ? " · restart the game to clear its launch priorities" : "");
         return status.HostRunning == false ? state.Status == "recoveryRequired" ? "Didn't finish undoing" : GameSessionDisplay.StoppedEarly
             : GameSessionDisplay.Unresponsive(status) ? GameSessionDisplay.NotResponding : GameSessionDisplay.BoostOn;
-    }
-
-    private static string ProfileName(string id, IEnumerable<TweakControlRead>? targets)
-    {
-        var file = targets?.FirstOrDefault(target => target.Address.Kind == "file-ownership")?.Address.Target;
-        if (file is not null) return "File ownership: " + Path.GetFileName(file.StartsWith("selected:", StringComparison.Ordinal) ? file[9..] : file);
-        if (id.StartsWith("file-permissions-", StringComparison.Ordinal)) return "File ownership";
-        if (id.StartsWith("restore-point-", StringComparison.Ordinal)) return "Restore point limit";
-        return id;
     }
 
     private static string DisplayName(SessionChangedItem item)

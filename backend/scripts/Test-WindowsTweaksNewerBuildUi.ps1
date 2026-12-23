@@ -101,7 +101,7 @@ function Submit-Review([string]$OpenId,[string]$What){
     Invoke-Element (Wait-Until {Find-Id 'WindowsTweaksApply'} 'Apply') -Seconds 120
     Wait-Until {
         $text=Get-Status
-        $finished=$text -in 'Windows settings saved','Profile saved'
+        $finished=$text -in 'Windows settings saved','Windows settings undone','Profile saved'
         if($finished -or $text -match 'failed|attention|not confirmed|Couldn'){$text}
     } ('Apply of '+$What) 180
 }
@@ -298,7 +298,7 @@ try {
         $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
         Check ($mode -eq 2) 'The preset writes its values'
         $status=Undo-All 'the preset'
-        Check ($status -eq 'Windows settings saved') ('Undo of the preset finishes'+$on+': '+$status)
+        Check ($status -eq 'Windows settings undone') ('Undo of the preset finishes'+$on+': '+$status)
         $mode=Read-FixtureValue '\System\GameConfigStore' 'GameDVR_FSEBehaviorMode'
         Check ($null -eq $mode) 'Undo removes the preset values'
     }
@@ -338,7 +338,7 @@ try {
         $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
         Check ($newer -eq 1) 'The imported switch writes its value'
         $status=Undo-All 'the custom switch'
-        Check ($status -eq 'Windows settings saved') ('Undo of the imported switch finishes'+$on+': '+$status)
+        Check ($status -eq 'Windows settings undone') ('Undo of the imported switch finishes'+$on+': '+$status)
         $newer=Read-FixtureValue '\Software\RooIndustriesNewerBuildUi' 'Newer'
         Check ($null -eq $newer) 'Undo removes the imported value'
     }

@@ -1,0 +1,70 @@
+﻿function Get-Value([string]$Path,[string]$Name){$key=Microsoft.PowerShell.Management\Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue;if($key){$key.GetValue($Name,$null,'DoNotExpandEnvironmentNames')}}
+function Set-Value([string]$Path,[string]$Name,$Value,[string]$Type){
+    if($null -eq $Value){Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue;return}
+    if(-not (Test-Path -LiteralPath $Path)){[void](New-Item -Path $Path -Force)}
+    Set-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -Type $Type
+}
+function Invoke-Id([string]$Id){(Find $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Get-FocusId{$A::FocusedElement.Current.AutomationId}
+function Test-Ready{$found=Find 'WindowsTweaksRefresh';$found -and $found.Current.IsEnabled}
+function Set-Search([string]$Text){(Find 'WindowsTweaksSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Text)}
+function Get-Switch([string]$Id){[void](Test-Soon {Find "$Id.select"});Find "$Id.select"}
+function Get-ReviewNames{
+    $list=@($script:window.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ListItem))|Where-Object {-not $_.Current.IsOffscreen})
+    @($list|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '→|WindowsChangeRow'})
+}
+function Confirm-Review{
+    (Find 'WindowsTweaksApproval').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    [void](Test-Soon {(Find 'WindowsTweaksApply').Current.IsEnabled});Invoke-Id 'WindowsTweaksApply'
+    [void](Test-Soon {-not (Find-Back) -and (Test-Ready) -and (Get-Status) -match '^(Windows settings|Profile saved|Saved choices|Couldn)'} 120)
+    Get-Status
+}
+function Test-WindowsReview{
+    $rate='windows.670228df8894e32e';$windowed='windows.2d6f1c41f1387e03'
+    $graphics='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';$field='DirectXUserGlobalSettings'
+    $guard='HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'
+    $kept=Get-Value $graphics $field;$keptGuard=Get-Value $guard 'WasEnabledBy';$hadGuard=Test-Path -LiteralPath $guard
+    $off='VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;'
+    try{
+        Set-Value $graphics $field $off 'String';Set-Value $guard 'WasEnabledBy' 1 'DWord'
+        Start-Window 'dashboard'
+        [void](Wait-Preset);[void](Test-Soon {(Find 'HomePreset').Current.Name -match '\d'} 120)
+        $shown=(Find 'HomePreset').Current.Name;$count=[int]($shown -replace '\D')
+        Set-Value $guard 'WasEnabledBy' 0 'DWord'
+        Start-Sleep -Seconds 12
+        Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60);Open-Page 'Home'
+        $new=Test-Soon {[int]((Find 'HomePreset').Current.Name -replace '\D') -eq $count-1} 30
+        Check "Home counts again on the next visit after a change outside the app ($shown, then $((Find 'HomePreset').Current.Name))" $new
+        Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
+        Set-Search 'variable refresh rate';$first=Get-Switch $rate
+        $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
+        while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($row)}
+        Check "A screen reader reads a setting's row by its name ($($row.Current.Name))" ($row.Current.Name -and $row.Current.Name -notlike '*WindowsTweakRow*')
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);$box=$first.Current.BoundingRectangle
+        [void][NavigationWindow]::SetCursorPos([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2)+3);Start-Sleep -Milliseconds 300
+        [void][NavigationWindow]::SetCursorPos([int]($box.Left+$box.Width/2),[int]($box.Top+$box.Height/2))
+        $note=Test-Soon {@($A::RootElement.FindAll($TS::Children,(New-Is $A::ProcessIdProperty $script:process.Id))|Where-Object {$_.FindFirst($TS::Subtree,(New-Is $A::ControlTypeProperty $CT::ToolTip))}).Count} 4
+        Check "A setting's switch shows no developer note" (-not $note)
+        $toggle=[Windows.Automation.TogglePattern]::Pattern
+        $first.GetCurrentPattern($toggle).Toggle();[void](Test-Soon {(Find 'WindowsTweaksClear').Current.IsEnabled})
+        (Find 'WindowsTweaksClear').SetFocus();[void](Test-Soon {(Get-FocusId) -eq 'WindowsTweaksClear'} 5)
+        [Windows.Forms.SendKeys]::SendWait(' ');[void](Test-Soon {-not (Find 'WindowsTweaksClear').Current.IsEnabled});Start-Sleep -Milliseconds 600
+        $focus=$A::FocusedElement;$at=$focus;$walker=[Windows.Automation.TreeWalker]::ControlViewWalker
+        while($at -and $at.Current.AutomationId -notlike 'WindowsTweaks*'){$at=$walker.GetParent($at)}
+        Check "After Clear the focus stays on the Windows page ($($focus.Current.Name))" ([bool]$at)
+        foreach($pick in @($rate,'variable refresh rate'),@($windowed,'windowed game')){Set-Search $pick[1];(Get-Switch $pick[0]).GetCurrentPattern($toggle).Toggle();Start-Sleep -Milliseconds 300}
+        Set-Search '';Invoke-Id 'WindowsTweaksPreview';[void](Test-Soon {Find-Back} 60)
+        $lines=Get-ReviewNames;$status=Get-Status
+        Check "The review lists both settings of one registry value ($status; $($lines -join ' | '))" ($status -eq '2 changes ready to review' -and $lines.Count -eq 2 -and @($lines -match ': Off → On$').Count -eq 2)
+        $done=Confirm-Review;$applied=Get-Value $graphics $field
+        Check "Apply turns both on ($done; $off then $applied)" ($done -eq 'Windows settings saved' -and $applied -eq $off.Replace('=0','=1'))
+        Invoke-Id 'WindowsTweaksRestore';[void](Test-Soon {Find-Back} 60);$lines=Get-ReviewNames;$status=Get-Status
+        Check "The undo review lists both ($status; $($lines -join ' | '))" ($status -eq '2 changes ready to review' -and @($lines -match ': On → Off$').Count -eq 2)
+        $done=Confirm-Review;$undone=Get-Value $graphics $field
+        Check "Undo puts the value back and says so ($done; $undone)" ($done -eq 'Windows settings undone' -and $undone -eq $off)
+        Stop-Window
+    }finally{
+        Set-Value $graphics $field $kept 'String';Set-Value $guard 'WasEnabledBy' $keptGuard 'DWord'
+        if(-not $hadGuard -and (Test-Path -LiteralPath $guard)){Remove-Item -LiteralPath $guard}
+    }
+}

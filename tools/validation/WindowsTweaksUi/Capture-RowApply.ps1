@@ -224,8 +224,8 @@ try{
   $approval.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
   foreach($value in $values){Mark $entries[(AddressKey $value.address)] $seeded[(AddressKey $value.address)].state};SaveJournal $record
   (ById $window 'WindowsTweaksApply').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  $undone=WaitFor {$text=Status $window;if($text -in 'Windows settings saved','Profile saved','Saved choices removed' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like "Couldn't *" -or $text -like '*failed*'){$text}} 180 'Undo to finish'
-  Check ($undone -eq 'Windows settings saved') ('Undo finishes with Windows settings saved, saw: '+$undone)
+  $undone=WaitFor {$text=Status $window;if($text -in 'Windows settings undone','Saved choices removed' -or $text -like '*attention*' -or $text -like '*not confirmed*' -or $text -like "Couldn't *" -or $text -like '*failed*'){$text}} 180 'Undo to finish'
+  Check ($undone -eq 'Windows settings undone') ('Undo finishes with Windows settings undone, saw: '+$undone)
   $restoredCurrent=WaitFor {$value=Current $window;if($value -ceq $before){$value}} 60 ('the row to read '+$before+' again')
   Start-Sleep -Milliseconds 800
   $evidence.undone=[ordered]@{status=$undone;detail=(ById $window 'WindowsTweaksDetail').Current.Name;current=$restoredCurrent;undoAvailable=(ById $window 'WindowsTweaksRestore').Current.IsEnabled;texts=@(Texts (RowItem $window))}
