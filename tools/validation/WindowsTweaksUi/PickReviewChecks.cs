@@ -1,0 +1,145 @@
+using RooIndustries.OptimizationSuite;
+using RooIndustries.OptimizationSuite.Services;
+using RooIndustries.OptimizationSuite.ViewModels;
+using RooIndustries.Optimizer;
+
+static class PickReviewChecks
+{
+    public static async Task Run(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var fixture = new Fixture(Path.Combine(root, "pick-review"), catalog) { Missing = false }.WithProtectionControls(); App.Operations = fixture;
+        var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
+        WindowsTweakRow Row(string id) => model.Rows.Single(row => row.Id == id);
+        async Task<string> Warning(params (string Id, string Option)[] picks)
+        {
+            model.ClearSelectionCommand.Execute(null);
+            foreach (var (id, option) in picks) { var row = Row(id); row.Selected = row.Choices.Single(choice => choice.Id.Length > 0 && row.Definition.Options.Single(item => item.Id == choice.Id).Name == option); }
+            await model.ReviewCommand.ExecuteAsync(null); var warning = model.HasReview ? model.SecurityWarning : "no review: " + model.Status + " " + model.Detail;
+            model.CloseReviewCommand.Execute(null); return warning;
+        }
+        const string less = ". Windows is less protected. Undo puts it all back";
+        const string hypervisor = "windows.f621c6877f2af1d1", guard = "windows.6eec44b714e4d017", smartScreen = "windows.2bed5dfc";
+        string Full(string start) => catalog.Settings.Single(setting => setting.Id.StartsWith(start, StringComparison.Ordinal)).Id;
+        foreach (var (id, option, expected) in new[]
+        {
+            (Full(smartScreen), "Off", "Turns off SmartScreen for apps and files" + less),
+            (Full("windows.53f9e4a9"), "Off (0)", "Turns off User Account Control" + less),
+            (Full("windows.209394b3"), "Off (0)", "Turns off the Vulnerable Driver Blocklist" + less),
+            (guard, "Disabled", "Turns off Control Flow Guard" + less),
+            (Full("windows.72fcf05d"), "On (1)", "Turns off access to Windows Update" + less),
+            (Full("windows.b3078176"), "2033-01-01T00:00:00Z", "Turns off Windows updates until 2033" + less),
+            (Full("windows.ca210708"), "Off (0)", "Turns off the block on remote connections to this PC" + less),
+            (Full("windows.75800f"), "On (1)", "Turns off automatic maintenance, which includes malware scans" + less),
+            (Full("windows.65a494ab"), "Stopped", "Turns off the Windows Update service" + less),
+            (Full("windows.baef2bd5"), "Block listed addresses", "Turns off connections to the listed Windows Update addresses" + less),
+            (hypervisor, "Off", "Turns off the Windows hypervisor. Windows is less protected, and Hyper-V, WSL 2, Windows Sandbox and Docker stop working. Undo puts it all back"),
+        })
+        {
+            var warning = await Warning((id, option));
+            check(warning == expected + (Row(id).NeedsRestart ? " after a restart." : "."), "One pick that lowers security says what it turns off in its review: " + warning);
+        }
+        var both = await Warning((Full(smartScreen), "Off"), (Full("windows.53f9e4a9"), "Off (0)"));
+        check(both.StartsWith("Turns off SmartScreen for apps and files and User Account Control" + less, StringComparison.Ordinal), "Several picks that lower security share one warning: " + both);
+        check(await Warning(("explorer.file-extensions", Row("explorer.file-extensions").Definition.Options[0].Name)) == "", "A pick that keeps every protection shows no warning");
+        foreach (var (id, option) in new[] { ("windows.dadbb9f2", "Off (0)"), ("windows.adc94ec3", "Off (0)"), ("windows.28146ee0", "Disabled") })
+        {
+            var warning = await Warning((Full(id), option));
+            check(warning == "", "Turning off a protection that was never on shows no warning: " + Row(Full(id)).Name + " " + warning);
+        }
+        var named = catalog.Settings.Where(setting => WindowsTweakPresentation.Protections([setting.Id]).Length > 0).ToArray();
+        check(named.Length == 68 && named.All(setting => setting.Options.Count(option => WindowsTweakPresentation.Weakens(setting.Id, option.Id)) == (setting.Id is "windows.adc94ec3386b09e3" or "windows.dadbb9f2b31a9392" ? 2 : 1)), "Every setting named in the warning still has the choice that lowers security: " + named.Length);
+
+        model.ClearSelectionCommand.Execute(null); var profile = model.ProfileId;
+        check(model.CanShowFpsPreset, "The preset's changes can be reviewed after a clean load");
+        model.ProfileId = " "; await model.ShowFpsPresetCommand.ExecuteAsync(null);
+        check(!model.CanShowFpsPreset && !model.HasReview && model.SelectionText == "No changes picked", "Without a profile name the preset's changes cannot be opened or picked");
+        model.ProfileId = profile; fixture.FailRead = true; await model.RefreshCommand.ExecuteAsync(null); await model.ShowFpsPresetCommand.ExecuteAsync(null);
+        check(!model.CanShowFpsPreset && !model.HasReview && model.Rows.All(row => row.Selected.Id.Length == 0), "After a failed load the preset's changes cannot be opened or picked");
+        fixture.FailRead = false; await model.RefreshCommand.ExecuteAsync(null);
+        check(model.CanShowFpsPreset, "The preset's changes can be reviewed again after the next clean load");
+
+        model.SelectedSection = model.Sections.Single(section => section.Id == "devices"); model.Source = model.Rows[0].Definition.Sources[0].Product;
+        model.ShowAdvanced = false;
+        check(model.Source == "All sources" && model.Category == "All groups" && model.ShownSections.All(section => section.Id != "devices") && model.SelectedSection == model.ShownSections[0] && model.ShownSections[^1] == model.AllSettings && model.Rows.Count > 0,
+            "Turning advanced off clears its filters and leaves a category that has nothing to show");
+        foreach (var section in model.ShownSections.ToArray())
+        {
+            model.SelectedSection = section; var titles = model.Rows.Where(row => !row.IsNetwork).Select(row => row.Title).ToArray();
+            if (model.Rows.Count == 0 || !titles.SequenceEqual(titles.Order(StringComparer.OrdinalIgnoreCase))) check(false, section.Name + " is empty or out of order: " + string.Join(", ", titles.Take(8)));
+        }
+        check(true, "Every category in the simple view has settings, in the order of the titles shown");
+        model.ShowAdvanced = true;
+        check(model.ShownSections.SequenceEqual(model.Sections), "Show advanced brings every category back in its place");
+
+        model.SelectedSection = model.AllSettings;
+        foreach (var id in new[] { "windows.8e26b01782e8e151", "windows.4712976559ce2855" })
+        {
+            var row = Row(id); var on = row.Definition.Options.Single(option => option.Name == "On (1)").Id;
+            check(row.Action.Name == "Off (0)" && !row.ToggleOn && row.Title.StartsWith("Turn off ", StringComparison.Ordinal), row.Name + " offers to turn off what Windows does by default: " + row.Title);
+            row.Observe(new(row.Id, row.Name, true, [on], [], null, row.Definition.Options.Select(option => option.Id).ToArray()));
+            check(!row.ToggleOn && row.Action.Name == "Off (0)", row.Name + " stays off when Windows' default is written out");
+        }
+
+        await Outside(root, catalog, check);
+        await Interrupted(root, catalog, check);
+
+        var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
+        var drift = new WindowsTweakRow(drifted, catalog.Settings.ToDictionary(setting => setting.Id), _ => { }); drift.ShowDetails = false;
+        var title = drift.Title; var applied = drift.Action; var reset = drift.ActionChoices.Single(choice => choice != applied);
+        drift.Observe(new(drifted.Id, drifted.Name, true, [applied.Id], [], null, drifted.Options.Select(option => option.Id).ToArray()));
+        drift.Load(reset);
+        check(drift.Title == title && !drift.ToggleOn && drift.StateLabel == "Will turn off", "A setting changed outside the app after it was turned off keeps its title and shows that it will turn off: " + drift.Title + " " + drift.StateLabel);
+        drift.ToggleOn = true;
+        check(drift.ToggleOn && !drift.HasPendingChange && drift.Title == title, "Turning that setting back on keeps what Windows has");
+    }
+    private static async Task Interrupted(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var kept = App.Operations; var fixture = new Fixture(Path.Combine(root, "pick-interrupted"), catalog) { Missing = false }; App.Operations = fixture;
+        var setting = catalog.Settings.Single(item => item.Id.StartsWith("windows.7d8fcb29", StringComparison.Ordinal));
+        var registry = catalog.Settings.Single(item => item.Id.StartsWith("windows.53f9e4a9", StringComparison.Ordinal));
+        async Task<string> Warning(string before, string after, int attempted)
+        {
+            var from = setting.Options.Single(option => option.Name == before).Controls!.Single(); var to = setting.Options.Single(option => option.Name == after).Controls!.Single();
+            var plan = fixture.Engine.Preview("interrupted", [new(registry.Id, registry.Options[0].Id)]) with
+            {
+                Controls = new ControlPlan([], [new(new TweakControlRead(from.Address, "interrupted", "interrupted", from.Value), to.Value)], []),
+            };
+            fixture.Recovery = new(null, new ControlJournal(plan, "interrupted", attempted), "interrupted");
+            var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null); model.ReviewRecoveryCommand.Execute(null);
+            check(model.HasReview && model.Status == "Review the interrupted change", "The interrupted change can be reviewed: " + model.Status);
+            return model.SecurityWarning;
+        }
+        var lowered = await Warning("Stopped", "Running", 1);
+        check(lowered == "Turns off the Update Orchestrator service. Windows is less protected.", "Undoing an interrupted change warns when it writes back a value that lowers security: " + lowered);
+        check(await Warning("Running", "Stopped", 1) == "", "Undoing an interrupted change that lowered security doesn't warn");
+        check(await Warning("Stopped", "Running", 0) == "", "A change that never started isn't part of the warning");
+        App.Operations = kept;
+    }
+    private static async Task Outside(string root, TweakCatalog catalog, Action<bool, string> check)
+    {
+        var kept = App.Operations; var folder = Path.Combine(root, "pick-outside"); var fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture;
+        var control = catalog.Settings.Single(setting => setting.Id.StartsWith("windows.53f9e4a9", StringComparison.Ordinal)); var address = control.Options[0].Changes[0].Address;
+        void Set(uint value)
+        {
+            var path = Path.Combine(folder, "windows.json"); var data = OperationFiles.Read<TweakFixture>(path); var parts = address.KeyPath.Split('\\');
+            for (var count = 1; count <= parts.Length; count++) { var key = @"\REGISTRY\MACHINE\" + string.Join('\\', parts.Take(count)); data.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", [])); }
+            data.Keys[(@"\REGISTRY\MACHINE\" + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, 4, BitConverter.GetBytes(value)); OperationFiles.Write(path, data);
+        }
+        async Task<WindowsTweaksViewModel> Open() { var opened = Fixture.OpenPage(); await opened.RefreshCommand.ExecuteAsync(null); return opened; }
+        void Pick(WindowsTweaksViewModel page, string id, string option) { var row = page.Rows.Single(item => item.Id == id); row.Selected = row.Choices.Single(choice => row.Definition.Options.Any(item => item.Id == choice.Id && item.Name == option)); }
+        async Task Apply(WindowsTweaksViewModel page) { var before = fixture.Applies; page.Approved = true; await page.ApplyCommand.ExecuteAsync(null); if (fixture.Applies != before + 1) check(false, "The fixture change was applied: " + page.Status + " " + page.Detail); }
+        Set(1); var model = await Open(); Pick(model, control.Id, "Off (0)"); await model.ReviewCommand.ExecuteAsync(null); await Apply(model);
+        Set(1); Pick(model, "explorer.file-extensions", "Show"); await model.ReviewCommand.ExecuteAsync(null);
+        check(model.SecurityWarning.StartsWith("Turns off User Account Control. ", StringComparison.Ordinal), "A protection turned back on outside the app is named when another change turns it off again: " + model.SecurityWarning);
+        model.CloseReviewCommand.Execute(null); await model.ReviewRestoreCommand.ExecuteAsync(null);
+        check(model.HasReview && model.SecurityWarning == "", "Undoing a choice that lowered security shows no warning: " + model.SecurityWarning);
+        model.CloseReviewCommand.Execute(null);
+
+        folder = Path.Combine(root, "pick-outside-off"); fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture;
+        Set(0); model = await Open(); Pick(model, control.Id, "On (1)"); await model.ReviewCommand.ExecuteAsync(null);
+        check(model.HasReview && model.SecurityWarning == "", "Turning a protection on shows no warning: " + model.SecurityWarning);
+        await Apply(model); await model.ReviewRestoreCommand.ExecuteAsync(null);
+        check(model.SecurityWarning == "Turns off User Account Control. Windows is less protected.", "Undoing a choice that raised security names what goes off again and offers no undo of its own: " + model.SecurityWarning);
+        App.Operations = kept;
+    }
+}

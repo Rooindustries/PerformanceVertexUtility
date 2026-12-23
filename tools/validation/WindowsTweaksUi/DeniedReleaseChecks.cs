@@ -65,12 +65,12 @@ static class DeniedReleaseChecks
             };
             if (controls) fixture.ControlReadError = target => target == service ? Failure() : null;
             else if (scenario != "unknown-option") fixture.RegistryReadError = target => target == address ? Failure() : null;
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
             var oldRow = model.Rows.Single(row => row.Id == definition.Id); oldRow.Selected = oldRow.Choices[0];
             var other = model.Rows.Single(row => row.Id == extensions.Id); other.Selected = other.Choices.Single(choice => choice.Id == (knownChanged ? "hide" : "show"));
             var before = OperationFiles.HashFile(path);
             await model.ReviewCommand.ExecuteAsync(null);
-            if (gone) check(model.ApplyLabel == "3. Apply" && model.Changes.Count == 1 && model.Changes[0].Name == extensions.Name, "A partial edit keeps the gone adapter and reviews only the other change during " + scenario);
+            if (gone) check(model.ApplyLabel == "Apply changes" && model.Changes.Count == 1 && model.Changes[0].Name == extensions.Name, "A partial edit keeps the gone adapter and reviews only the other change during " + scenario);
             else check(model.ApplyLabel == "Save choices" && model.Changes.Count == 0, "A partial edit refuses automatic release during " + scenario);
             model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             bool KeepsAdapter(TweakSelection[] selections) { var state = fixture.Windows.ReadState()!; return state.Profiles.Single().Selections.OrderBy(item => item.SettingId).SequenceEqual(selections.OrderBy(item => item.SettingId)) && state.Controls!.Single().Original.Address == service; }

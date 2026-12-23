@@ -1,0 +1,536 @@
+{
+  "families": {
+    "defender": "Windows Defender|^defender:|\\\\MRT\\\\|service:(WinDefend|WdNisSvc|Sense|wscsvc|SecurityHealthService):|Windows Security Health|\\\\Services\\\\(WinDefend|WdNisSvc|WdFilter|WdBoot|Sense|wscsvc|SecurityHealthService)\\\\Start$|\\\\Schedule\\\\Maintenance\\\\",
+    "smartscreen": "SmartScreen|PhishingFilter|\\\\AppHost\\\\",
+    "browser": "SafeBrowsing|Typosquatting|DnsOverHttps|SiteSafety|PasswordManager|PasswordMonitor|SecureNetwork|ExtensionInstall|TrackingPrevention",
+    "firewall": "^firewall|service:(MpsSvc|BFE):|WindowsFirewall|\\\\Services\\\\(MpsSvc|BFE)\\\\Start$",
+    "uac": "CurrentVersion\\\\Policies\\\\System\\\\",
+    "updates": "WindowsUpdate|DriverSearching|DeliveryOptimization|UpdateOrchestrator|\\\\Update(Policy)?\\\\|service:(wuauserv|UsoSvc|BITS|WaaSMedicSvc|DoSvc|CryptSvc|TrustedInstaller):|Device Metadata|PreviewBuilds|PCHC",
+    "bitlocker": "\\\\FVE\\\\|BitLocker|service:BDESVC:",
+    "virtualization": "DeviceGuard|CredentialGuard|LsaCfg|HypervisorEnforced|SystemGuard|hypervisor|Hyper-V|VirtualMachinePlatform|DmaGuard|IOMMU|service:(vmic|HvHost|vmcompute|vmms)",
+    "kernel": "^mitigations:|FeatureSettings|CI\\\\Config|DriverSigning|boot-configuration|\\\\kernel\\\\|Session Manager\\\\(Mitigation|DisableWpbt)",
+    "sign-in": "Winlogon|Control\\\\Lsa|Biometrics|CredUI|NoLockScreen|PasswordLess|Policies\\\\Microsoft\\\\Windows\\\\System\\\\|SettingSync\\\\Groups\\\\Credentials|PasswordReveal|SoftwareProtection",
+    "remote": "Terminal Serv|Remote Assistance|WinRM|service:(TermService|RemoteRegistry|WinRM)",
+    "scripts": "PowerShell|Windows Script Host|ExecutionPolicy",
+    "hosts": "^hosts",
+    "file sharing": "SMB1|mrxsmb10"
+  },
+  "names": {
+    "Memory Integrity": [
+      "CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity\\Enabled",
+      "Policies\\Microsoft\\Windows\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity\\Enabled"
+    ],
+    "VBS": [
+      "CurrentControlSet\\Control\\DeviceGuard\\EnableVirtualizationBasedSecurity",
+      "Policies\\Microsoft\\Windows\\DeviceGuard\\EnableVirtualizationBasedSecurity"
+    ],
+    "VBS for Hyper-V": [
+      "CurrentControlSet\\Control\\DeviceGuard\\HyperVVirtualizationBasedSecurityOptout"
+    ],
+    "the VBS hardware requirement": [
+      "CurrentControlSet\\Control\\DeviceGuard\\RequirePlatformSecurityFeatures",
+      "Policies\\Microsoft\\Windows\\DeviceGuard\\RequirePlatformSecurityFeatures"
+    ],
+    "Credential Guard": [
+      "CurrentControlSet\\Control\\DeviceGuard\\LsaCfgFlags",
+      "CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\CredentialGuard\\Enabled",
+      "CurrentControlSet\\Control\\Lsa\\LsaCfgFlags",
+      "Policies\\Microsoft\\Windows\\DeviceGuard\\LsaCfgFlags",
+      "Policies\\Microsoft\\Windows\\DeviceGuard\\Scenarios\\CredentialGuard\\Enabled"
+    ],
+    "Secure Launch": [
+      "CurrentControlSet\\Control\\DeviceGuard\\ConfigureSystemGuardLaunch",
+      "CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\SystemGuard\\Enabled"
+    ],
+    "the Windows hypervisor": [
+      "boot-configuration:current:hypervisorlaunchtype"
+    ],
+    "Spectre and Meltdown protections": [
+      "CurrentControlSet\\Control\\Session Manager\\Memory Management\\FeatureSettingsOverride"
+    ],
+    "Control Flow Guard": [
+      "mitigations:system:policy:Cfg.Enable"
+    ],
+    "graphics memory isolation (IOMMU)": [
+      "CurrentControlSet\\Control\\GraphicsDrivers\\IOMMUFlags"
+    ],
+    "memory randomization": [
+      "mitigations:system:policy:Aslr.BottomUp"
+    ],
+    "wider memory randomization for 64-bit programs": [
+      "mitigations:system:policy:Aslr.HighEntropy"
+    ],
+    "crash handler checks": [
+      "mitigations:system:policy:Sehop.Enable"
+    ],
+    "the Vulnerable Driver Blocklist": [
+      "CurrentControlSet\\Control\\CI\\Config\\VulnerableDriverBlocklistEnable"
+    ],
+    "SmartScreen for apps and files": [
+      "Microsoft\\Windows\\CurrentVersion\\Explorer\\SmartScreenEnabled",
+      "Microsoft\\Windows\\System\\EnableSmartScreen"
+    ],
+    "SmartScreen in Microsoft Edge": [
+      "Microsoft\\Edge\\SmartScreenEnabled"
+    ],
+    "SmartScreen in the old Microsoft Edge": [
+      "Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\microsoft.microsoftedge_8wekyb3d8bbwe\\MicrosoftEdge\\PhishingFilter\\EnabledV9"
+    ],
+    "website typo protection in Microsoft Edge": [
+      "Microsoft\\Edge\\TyposquattingCheckerEnabled"
+    ],
+    "User Account Control": [
+      "Microsoft\\Windows\\CurrentVersion\\Policies\\System\\EnableLUA"
+    ],
+    "User Account Control prompts for administrators": [
+      "Microsoft\\Windows\\CurrentVersion\\Policies\\System\\ConsentPromptBehaviorAdmin"
+    ],
+    "the secure screen behind User Account Control prompts": [
+      "Microsoft\\Windows\\CurrentVersion\\Policies\\System\\PromptOnSecureDesktop"
+    ],
+    "Microsoft Defender on older Windows versions": [
+      "Microsoft\\Windows Defender\\DisableAntiSpyware"
+    ],
+    "cloud protection in Microsoft Defender": [
+      "Microsoft\\Windows Defender\\Spynet\\SpyNetReporting"
+    ],
+    "Windows Firewall on work networks": [
+      "firewall-profile:Domain:enabled"
+    ],
+    "Windows Firewall on private networks": [
+      "firewall-profile:Private:enabled"
+    ],
+    "Windows Firewall on public networks": [
+      "firewall-profile:Public:enabled"
+    ],
+    "automatic Windows updates": [
+      "Microsoft\\Windows\\WindowsUpdate\\AU\\NoAutoUpdate",
+      "service:UsoSvc:startup",
+      "service:wuauserv:startup"
+    ],
+    "monthly Windows updates until 2033": [
+      "Microsoft\\WindowsUpdate\\UX\\Settings\\PauseQualityUpdatesEndTime"
+    ],
+    "Windows updates until 2033": [
+      "Microsoft\\WindowsUpdate\\UX\\Settings\\PauseUpdatesExpiryTime"
+    ],
+    "access to Windows Update": [
+      "Microsoft\\Windows\\WindowsUpdate\\DisableWindowsUpdateAccess"
+    ],
+    "the Windows Update service": [
+      "service:wuauserv:running"
+    ],
+    "connections to the listed Windows Update addresses": [
+      "firewall-blocklist:RooIndustries-Block-3ecc66299cc842f0:rule"
+    ],
+    "the block on remote connections to this PC": [
+      "CurrentControlSet\\Control\\Terminal Server\\fDenyTSConnections"
+    ],
+    "SmartScreen web checks for Microsoft Store apps": [
+      "Microsoft\\Windows\\CurrentVersion\\AppHost\\EnableWebContentEvaluation"
+    ],
+    "the first warning about Remote Desktop files": [
+      "Microsoft\\Terminal Server Client\\RdpLaunchConsentAccepted"
+    ],
+    "the newer warnings about Remote Desktop files": [
+      "Microsoft\\Windows NT\\Terminal Services\\Client\\RedirectionWarningDialogVersion"
+    ],
+    "the Update Orchestrator service": [
+      "service:UsoSvc:running"
+    ],
+    "background downloads for Windows Update (BITS)": [
+      "service:BITS:running",
+      "service:BITS:startup"
+    ],
+    "the scheduled start of Windows Update": [
+      "Microsoft\\Windows\\WindowsUpdate\\Scheduled Start:enabled"
+    ],
+    "automatic sample sending in Microsoft Defender": [
+      "Microsoft\\Windows Defender\\Spynet\\SubmitSamplesConsent",
+      "defender:system:SubmitSamplesConsent"
+    ],
+    "updates for other Microsoft products": [
+      "Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Services\\7971f918-a847-4430-9279-4a52d1efe18d\\RegisteredWithAU"
+    ],
+    "automatic installation of Windows updates": [
+      "Microsoft\\Windows\\WindowsUpdate\\AU\\AUOptions"
+    ],
+    "new Windows versions until 2033": [
+      "Microsoft\\WindowsUpdate\\UX\\Settings\\PauseFeatureUpdatesEndTime"
+    ],
+    "automatic updates for Microsoft Store apps": [
+      "Microsoft\\Windows\\CurrentVersion\\WindowsStore\\WindowsUpdate\\AutoDownload"
+    ],
+    "encrypted DNS in Microsoft Edge": [
+      "Microsoft\\Edge\\DnsOverHttpsMode"
+    ],
+    "the check for misused system handles": [
+      "mitigations:system:policy:StrictHandle.Enable"
+    ],
+    "the block on old-style add-ins": [
+      "mitigations:system:policy:ExtensionPoint.DisableExtensionPoints"
+    ],
+    "mandatory memory randomization": [
+      "mitigations:system:policy:Aslr.ForceRelocateImages"
+    ],
+    "the block on jumps into shared functions a program never asked for": [
+      "mitigations:system:policy:Cfg.SuppressExports"
+    ],
+    "the block on code created while programs run": [
+      "mitigations:system:policy:DynamicCode.BlockDynamicCode"
+    ],
+    "the block on program files from network shares": [
+      "mitigations:system:policy:ImageLoad.BlockRemoteImageLoads"
+    ],
+    "automatic maintenance, which includes malware scans": [
+      "Schedule\\Maintenance\\MaintenanceDisabled"
+    ]
+  },
+  "notProtections": [
+    {
+      "reason": "SmartScreen itself stays on: the first only removes a leftover debugger entry, the second keeps the warning on",
+      "settings": [
+        "windows.a71ca3e5541cb544",
+        "windows.7d1ed6f8e55d8ea3"
+      ]
+    },
+    {
+      "reason": "Only the site details in Edge's page information window",
+      "settings": [
+        "windows.00c26b935df2a291",
+        "windows.d5d8c22d547e8d7e"
+      ]
+    },
+    {
+      "reason": "Only extra reports: Safe Browsing keeps checking pages and downloads",
+      "settings": [
+        "windows.4b3cbe4de1386404"
+      ]
+    },
+    {
+      "reason": "An optional VPN, not a protection Windows or Edge turns on by itself",
+      "settings": [
+        "windows.b550bb7319b8b418",
+        "windows.bab173e50c956331"
+      ]
+    },
+    {
+      "reason": "Blocks an Edge extension, which is stricter",
+      "settings": [
+        "windows.16d7e93acb51a80d"
+      ]
+    },
+    {
+      "reason": "Only where passwords are saved or synced; how you sign in doesn't change",
+      "settings": [
+        "windows.2632d6968d10c632",
+        "windows.f98cc25908828a2b",
+        "windows.e2faf6a5bc7f7fbf"
+      ]
+    },
+    {
+      "reason": "Only reports to Microsoft about malware that was found; the removal tool still runs",
+      "settings": [
+        "windows.bdb2fcaa93d521b5"
+      ]
+    },
+    {
+      "reason": "Blocks connections, which is stricter. Neither list shares an address with the Windows Update list",
+      "settings": [
+        "windows.b2fe821a671c7c5d",
+        "windows.c0ec8f1b47c9b3a1"
+      ]
+    },
+    {
+      "reason": "Only turns the firewall service on",
+      "settings": [
+        "windows.428835245afe32a9",
+        "windows.f373a904cea14365"
+      ]
+    },
+    {
+      "reason": "Only Adobe's license servers",
+      "settings": [
+        "windows.d5ece40cbef88271"
+      ]
+    },
+    {
+      "reason": "Only lets computer makers' programs run from the firmware; turning it off is stricter",
+      "settings": [
+        "windows.d321f50cec571b04"
+      ]
+    },
+    {
+      "reason": "Only says which bits of the Spectre and Meltdown value count; the value itself is on the list",
+      "settings": [
+        "windows.f5bf7a12d3552d6f"
+      ]
+    },
+    {
+      "reason": "Only timers",
+      "settings": [
+        "windows.f1a56afdb6eea613",
+        "windows.487406904cd4e971"
+      ]
+    },
+    {
+      "reason": "Can only turn the protection on",
+      "settings": [
+        "windows.05719d3bbe469a81"
+      ]
+    },
+    {
+      "reason": "Only logging: nothing is blocked with it on",
+      "settings": [
+        "windows.4f67b523391fa90d",
+        "windows.503faa10463becc1",
+        "windows.8888baaf939cd57c"
+      ]
+    },
+    {
+      "reason": "An exception for older programs; turning it off is stricter",
+      "settings": [
+        "windows.ce1a1856ab034ce4"
+      ]
+    },
+    {
+      "reason": "Turning it off is stricter",
+      "settings": [
+        "windows.415ba36c2179d998",
+        "windows.ef71ce44f921c073",
+        "windows.e07ab726e81b26fd"
+      ]
+    },
+    {
+      "reason": "Only usage data from PowerShell",
+      "settings": [
+        "windows.c3ff4641d275bd79"
+      ]
+    },
+    {
+      "reason": "Signing in still asks for the PIN or password",
+      "settings": [
+        "windows.8dfda53eb7862ba5",
+        "windows.389efb50bc4b96f7"
+      ]
+    },
+    {
+      "reason": "Only looks or messages on the sign-in screen",
+      "settings": [
+        "windows.5abdb03e30b7ebc9",
+        "windows.c600bcf7814d4fa0"
+      ]
+    },
+    {
+      "reason": "Only the clipboard, activity history or phone linking, stored under the same key",
+      "settings": [
+        "windows.a781611c16e5f9a3",
+        "windows.f1a2171d9872b185",
+        "windows.a57c4c1f9946a175",
+        "privacy.activity-feed",
+        "privacy.activity-publishing",
+        "privacy.activity-upload"
+      ]
+    },
+    {
+      "reason": "Only drivers, device pictures and maker apps; Windows' own security updates still arrive",
+      "settings": [
+        "windows.7ef93bb6784cada0",
+        "windows.de49cf9b77004f03",
+        "windows.190ec8140565cdbe",
+        "windows.4a788482e013cb6a",
+        "windows.b6502620eeb0dc2f",
+        "windows.481ea88a0a9d986a",
+        "windows.a42338997dc856a9",
+        "windows.d33d9e62cf06c4ab",
+        "windows.6d5218c2f3c4b252",
+        "windows.953a30d8b6c2c8a5"
+      ]
+    },
+    {
+      "reason": "Only delays new Windows versions; monthly security updates still arrive",
+      "settings": [
+        "windows.cd3a5c8c22ddf9f4",
+        "windows.4adc092144059c89",
+        "windows.bdfb246641247eca",
+        "windows.70e9af4619936877",
+        "windows.583497ca75548150",
+        "windows.3485f5f04d4517e9"
+      ]
+    },
+    {
+      "reason": "Only the start of a pause or its longest length; the end dates that pause updates are on the list",
+      "settings": [
+        "windows.07ce36f4c739e760",
+        "windows.5120499998cf3635",
+        "windows.bd78ca0b9b86c256",
+        "windows.fdc1e005c788730e"
+      ]
+    },
+    {
+      "reason": "Only when Windows restarts or wakes; updates still install",
+      "settings": [
+        "windows.a550d8f52be3bc63",
+        "windows.d6ff5322b126fdac",
+        "windows.e9532baa5070c199",
+        "windows.2a1931b173ebdd03",
+        "windows.688e74d55d4d1c6a"
+      ]
+    },
+    {
+      "reason": "Only notifications, icons or links",
+      "settings": [
+        "windows.47547b7aa50a1068",
+        "windows.227d16767c511a3f",
+        "windows.f79843a4002353db",
+        "windows.7a260b5a14f039b4",
+        "windows.740bca53ad424a02"
+      ]
+    },
+    {
+      "reason": "Only optional or preview updates",
+      "settings": [
+        "windows.5379ec11938b3fbb",
+        "windows.7d53c771d00d0e0c",
+        "windows.8183f0272ad775b9",
+        "windows.a2ce55a371665d20"
+      ]
+    },
+    {
+      "reason": "Only removes a value and brings back Windows' own update behavior",
+      "settings": [
+        "windows.bdc41efe78544606"
+      ]
+    },
+    {
+      "reason": "Only where updates are downloaded from",
+      "settings": [
+        "windows.0704072cf44450b6",
+        "windows.67abb85af8c72539",
+        "windows.8ae84d84732b8516"
+      ]
+    },
+    {
+      "reason": "Only the automatic installation of Outlook, Dev Home or PC Health Check",
+      "settings": [
+        "windows.2aa35b0763b8ab21",
+        "windows.530f71b023bac5c5",
+        "windows.f635b875351ae484",
+        "windows.69db91a7c17867c9"
+      ]
+    },
+    {
+      "reason": "The service still starts, a little later",
+      "settings": [
+        "windows.c2df703d691ec68f"
+      ]
+    },
+    {
+      "reason": "Only a note of who turned Memory Integrity on",
+      "settings": [
+        "windows.4507a73b6ce058e6"
+      ]
+    },
+    {
+      "reason": "Only connect a virtual machine to its host; they protect nothing on this PC",
+      "settings": [
+        "windows.761eed6ebaa354b3",
+        "windows.1dfb3cf46d512707",
+        "windows.c0a667fd464232a3",
+        "windows.842b1a2480afda71",
+        "windows.9cca7e2e95c39760",
+        "windows.76b88022d89dd2ad",
+        "windows.e2773303ac5de106",
+        "windows.2550745edbefe4ef",
+        "windows.b66a10a8f8aad7d0",
+        "windows.addec3dbb142146b",
+        "windows.7075204d5887e828",
+        "windows.77d94c7def15f721",
+        "windows.ee5ac5278ec1fb4e",
+        "windows.df0b31d3bbec7a1f",
+        "windows.d798bfa9c726ba9d",
+        "windows.bd7fff9ee3f55610",
+        "windows.20bf5f3158393740",
+        "windows.240e8370d208d6a5"
+      ]
+    },
+    {
+      "reason": "Optional Windows features for virtual machines, off unless you add them",
+      "settings": [
+        "windows.f9609ebfa4139feb",
+        "windows.b8f4643cc27fe53f",
+        "windows.60368eefd3240936"
+      ]
+    }
+  ],
+  "normalPc": {
+    "windows.a37f2d7904b12d56": { "reads": null, "off": [0] },
+    "windows.ebcb7d7c938e041a": { "reads": null, "off": [0] },
+    "windows.1a312f189b5815d5": { "reads": null, "off": [1] },
+    "windows.22bf56124768d4a0": { "reads": null, "off": [0] },
+    "windows.828d4b1f887bfaad": { "reads": null, "off": [0] },
+    "windows.ebdd8782dfaaa8f9": { "reads": null, "off": [0] },
+    "windows.f6deda9293f22576": { "reads": null, "off": [0] },
+    "windows.d47c42ef436fb54a": { "reads": null, "off": [0] },
+    "windows.bd24cb899aeebe80": { "reads": null, "off": [0] },
+    "windows.f621c6877f2af1d1": { "reads": 1, "off": [0] },
+    "windows.0c2df5b4c9887da8": { "reads": null, "off": [3] },
+    "windows.6eec44b714e4d017": { "reads": "NOTSET", "off": ["OFF"] },
+    "windows.dadbb9f2b31a9392": { "reads": null, "warnsFrom": 1, "off": [null, 0] },
+    "windows.eebc9f3fde48834c": { "reads": "NOTSET", "off": ["OFF"] },
+    "windows.feed5b43081ccd87": { "reads": "NOTSET", "off": ["OFF"] },
+    "windows.ff7c1955e9c48cfa": { "reads": "NOTSET", "off": ["OFF"] },
+    "windows.209394b3339a463a": { "reads": 1, "off": [0] },
+    "windows.2bed5dfcc012b1f5": { "reads": null, "off": [0] },
+    "windows.8770c13a482bd972": { "reads": null, "off": ["Off"] },
+    "windows.3c421799a5643233": { "reads": null, "off": [0] },
+    "windows.2c56cc57717e19c9": { "reads": null, "off": [0] },
+    "windows.0e29582612b9ff5d": { "reads": null, "off": [0] },
+    "windows.3c49771ddf437bdd": { "reads": null, "off": [0] },
+    "windows.193cbbce6c82b9b6": { "reads": null, "off": [0] },
+    "windows.c64a4368b6d3a0f4": { "reads": null, "off": [0] },
+    "windows.53f9e4a99f6dcaac": { "reads": 1, "off": [0] },
+    "windows.03ccdfd10dd6bbc6": { "reads": 5, "off": [0] },
+    "windows.bcf993da8ddf0da3": { "reads": 1, "off": [0] },
+    "windows.6b9cebfef5eca2fa": { "reads": null, "off": [1] },
+    "windows.bb5569870c963eee": { "reads": null, "off": [0] },
+    "windows.e1226e6265b7dfce": { "reads": "True", "off": ["False"] },
+    "windows.dbbbac27259f4d9c": { "reads": "True", "off": ["False"] },
+    "windows.2a7d3beec5a82a37": { "reads": "True", "off": ["False"] },
+    "windows.11f32cc92c4077e9": { "reads": null, "off": [1] },
+    "windows.aebfce7259b9cf2b": { "reads": 2, "off": [4] },
+    "windows.2a9bde13ddb649f3": { "reads": 3, "off": [4] },
+    "windows.f310d2c0307c90b8": { "reads": null, "off": ["2033-01-01T00:00:00Z"] },
+    "windows.b30781766994f66e": { "reads": null, "off": ["2033-01-01T00:00:00Z"] },
+    "windows.72fcf05d8d3eb1d2": { "reads": null, "off": [1] },
+    "windows.65a494abd30751df": { "reads": false, "warnsFrom": true, "off": [false] },
+    "windows.baef2bd52b7956ed": { "reads": {"enabled": false, "addresses": []}, "off": [{"enabled": true}] },
+    "windows.ca21070803421d26": { "reads": 1, "off": [0] },
+    "windows.5d7add5cbb495d27": { "reads": null, "off": [0] },
+    "windows.e9102b9b50352aad": { "reads": null, "off": [1] },
+    "windows.f69bc8602fbe13ca": { "reads": null, "off": [1] },
+    "windows.7d8fcb29bd58e61a": { "reads": true, "off": [false] },
+    "windows.bdee78b3d81a9425": { "reads": 3, "off": [4] },
+    "windows.8522dcf3c460532d": { "reads": false, "warnsFrom": true, "off": [false] },
+    "windows.f1edfabad5ece1fa": { "reads": true, "off": [false] },
+    "windows.171a004ed11767da": { "reads": 1, "off": [2] },
+    "windows.f869659084b9cfa8": { "reads": null, "off": [2] },
+    "windows.adc94ec3386b09e3": { "reads": null, "warnsFrom": 1, "off": [null, 0] },
+    "windows.a14cd3ba30a7851b": { "reads": null, "off": [2] },
+    "windows.9ab8a7d6d516ec18": { "reads": null, "off": ["2033-01-01T00:00:00Z"] },
+    "windows.89bbc1696582864f": { "reads": null, "off": [2] },
+    "windows.c54200c456d6fc40": { "reads": null, "off": ["off"] },
+    "windows.28146ee0c1c01a41": { "reads": "NOTSET", "warnsFrom": "ON", "off": ["NOTSET", "OFF"] },
+    "windows.425c7c122debad41": { "reads": "NOTSET", "warnsFrom": "ON", "off": ["NOTSET", "OFF"] },
+    "windows.4e370476ec7da1d5": { "reads": "NOTSET", "warnsFrom": "ON", "off": ["NOTSET", "OFF"] },
+    "windows.edfcc4d1ab758ab8": { "reads": "OFF", "warnsFrom": "ON", "off": ["NOTSET", "OFF"] },
+    "windows.f906140db3b12805": { "reads": "NOTSET", "warnsFrom": "ON", "off": ["NOTSET", "OFF"] },
+    "windows.fb2a5a0a4f1642de": { "reads": "NOTSET", "warnsFrom": "ON", "off": ["NOTSET", "OFF"] },
+    "windows.75800f3d9de3671e": { "reads": null, "off": [1] },
+    "windows.1d01b65657d5e690": { "reads": null, "warnsFrom": 1, "off": [null, 0] },
+    "windows.ae43ec1ad4d18806": { "reads": null, "warnsFrom": 1, "off": [null, 0] },
+    "windows.fc77ad1ae7fd45fa": { "reads": null, "warnsFrom": 1, "off": [null, 0] },
+    "windows.b10f431287eb9ff8": { "reads": null, "warnsFrom": 1, "off": [null, 0] },
+    "windows.3d74ed5a692c3882": { "reads": null, "warnsFrom": 1, "off": [null, 0] }
+  }
+}

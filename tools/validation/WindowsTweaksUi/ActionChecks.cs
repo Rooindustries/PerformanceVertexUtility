@@ -3,6 +3,7 @@ using RooIndustries.Optimizer;
 
 static class ActionChecks
 {
+    internal static bool WindowsDefault(string name) => name is "Remove this override" or "Windows default" or "Use Windows default" or "Not configured" or "source-default" or "Return to previous plan" or "Remove boot override";
     public static void Run(TweakCatalog catalog, Action<bool, string> check)
     {
         var definitions = catalog.Settings.ToDictionary(setting => setting.Id);
@@ -95,15 +96,14 @@ static class ActionChecks
         observed.PropertyChanged += (_, args) => notifications.Add(args.PropertyName ?? "");
         observed.Name = "Live service title";
         check(observed.DetailsAccessibleName == "Live service title details" && observed.ActionAccessibleName == "Change Live service title to"
-            && observed.SelectionAccessibleName == "Select Live service title for review" && observed.CurrentAccessibleName == "Live service title: current value Unknown value"
-            && new[] { "DetailsAccessibleName", "ActionAccessibleName", "SelectionAccessibleName", "CurrentAccessibleName" }.All(notifications.Contains),
+            && observed.SelectionAccessibleName == observed.Title && observed.Title.Contains("ive service title", StringComparison.Ordinal) && observed.CurrentAccessibleName == "Live service title: current value Unknown value"
+            && new[] { "Title", "DetailsAccessibleName", "ActionAccessibleName", "SelectionAccessibleName", "CurrentAccessibleName" }.All(notifications.Contains),
             "Live titles update distinct details, pending-value, selection, and current-state accessibility names");
         observed.Selected = observed.Choices[0];
         observed.Observe(null);
         check(observed.Current == "Not read" && !observed.ToggleOn && observed.Selected.Id.Length == 0,
             "A missing observation remains unknown without selecting a change");
 
-        static bool WindowsDefault(string name) => name is "Remove this override" or "Windows default" or "Use Windows default" or "Not configured" or "source-default" or "Return to previous plan" or "Remove boot override";
         var misread = new List<string>();
         var stockMisread = new List<string>();
         foreach (var definition in catalog.Settings)
@@ -113,10 +113,12 @@ static class ActionChecks
             {
                 var row = Row(definition.Id); var starting = row.Action.Id;
                 row.Observe(new(definition.Id, definition.Name, true, [option.Id], [], null, definition.Options.Select(item => item.Id).ToArray()));
-                var applied = !resets.Contains(option.Id) && (resets.Count > 0 || option.Id == starting);
+                var onlyResets = resets.Count == definition.Options.Length;
+                var applied = onlyResets || !resets.Contains(option.Id) && !(option.Name == "On (1)" && definition.Id is ("windows.8e26b01782e8e151" or "windows.4712976559ce2855")) && (resets.Count > 0 || option.Id == starting);
                 if (row.IsApplied != applied || row.ToggleOn != applied || row.HasPendingChange || row.Action.Id != (applied ? option.Id : starting)) { (resets.Count > 0 ? misread : stockMisread).Add(definition.Id + " " + option.Id); continue; }
                 if (!applied || resets.Count == 0) continue;
                 row.ToggleOn = false;
+                if (onlyResets) { if (!row.ToggleOn || row.HasPendingChange || !row.ChoiceStatus.StartsWith("Already on", StringComparison.Ordinal)) misread.Add(definition.Id + " " + option.Id + " off"); continue; }
                 if (!resets.Contains(row.Selected.Id) || row.StateLabel != "Will turn off" || row.Action.Id != option.Id) misread.Add(definition.Id + " " + option.Id + " off");
             }
         }

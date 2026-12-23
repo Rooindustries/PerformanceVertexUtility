@@ -129,7 +129,7 @@ static class OfferSnapshotChecks
         async Task<Dictionary<string, Seen>> Offer(Inputs input, HashSet<string> rows)
         {
             App.Operations = Use(input);
-            var model = new WindowsTweaksViewModel();
+            var model = Fixture.OpenPage();
             await model.RefreshCommand.ExecuteAsync(null);
             model.ShowAdvanced = false;
             var basic = model.Rows.ToArray().ToDictionary(row => row.Id, row => rows.Contains(row.Id) ? Toggle(row) : null);

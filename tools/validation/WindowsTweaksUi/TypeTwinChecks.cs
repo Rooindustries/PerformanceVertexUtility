@@ -23,7 +23,7 @@ static class TypeTwinChecks
             var fixture = new Fixture(Path.Combine(root, "twins-" + settingId), catalog with { Settings = [setting], Presets = [], Incompatible = null }) { Missing = false };
             var plan = fixture.Engine.Preview("my-settings", [new(settingId, olderId)]);
             var file = Path.Combine(root, plan.OperationId + ".json"); OperationFiles.Write(file, plan); fixture.Engine.Apply(file, OperationFiles.HashFile(file));
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
             var row = model.Rows.Single(item => item.Id == settingId);
             var picked = setting.Options.Single(option => option.Id == row.Selected.Id);
             check(Writes(picked).StartsWith("REG_SZ ", StringComparison.Ordinal) && Writes(picked).EndsWith(" " + Writes(older).Split(' ')[^1], StringComparison.Ordinal),

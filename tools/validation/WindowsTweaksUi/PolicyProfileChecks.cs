@@ -28,7 +28,7 @@ static class PolicyProfileChecks
             var old = subset with { Settings = subset.Settings.Select(setting => setting.Id == consumer.Id ? setting with { Options = setting.Options.Select(option => option with { Availability = [new(10240, 26200, ["*"])] }).ToArray() } : setting).ToArray() };
             var oldEngine = new TweakEngine(old, fixture.Windows); var plan = oldEngine.Preview("my-settings", [blocked]);
             var reviewPath = Path.Combine(directory, "old-review.json"); OperationFiles.Write(reviewPath, plan); oldEngine.Apply(reviewPath, OperationFiles.HashFile(reviewPath));
-            App.Operations = fixture; var model = new WindowsTweaksViewModel(); await model.RefreshCommand.ExecuteAsync(null);
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
             var row = model.Rows.Single(item => item.Id == consumer.Id);
             check(!row.CanApplyChoice(blocked.OptionId) && row.AppliedChoice is null && row.Current == "Custom value: 1", "Pro 26100 shows an old blocked override as a custom value rather than an applicable current choice");
             if (partial)
