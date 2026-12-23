@@ -115,7 +115,7 @@ function Work([string]$short){
  Nav 'Clean up';Tab 'RemovalTab'
  $list=WaitFor {$l=ById 'RemovalApps';if($l -and $l.Current.IsEnabled -and @($l.FindAll($TS::Children,(Of $CT::ListItem))).Count -ge 2){$l}} 240 'installed apps'
  foreach($item in @($list.FindAll($TS::Children,(Of $CT::ListItem)))[0..1]){(Pattern $item ([Windows.Automation.SelectionItemPattern])).AddToSelection();Start-Sleep -Milliseconds 300}
- Press 'RemovalPreview';WaitFor {(Text 'RemovalSelection') -match 'in this plan'} 120 'removal review'|Out-Null
+ Press 'RemovalPreview';WaitFor {(Text 'RemovalSelection') -match ' to remove$'} 120 'removal review'|Out-Null
  $script:removal=Removal
 
  Nav 'Windows';$search=WaitFor {$s=ById 'WindowsTweaksSearch';if($s -and $s.Current.IsEnabled){$s}} 300 'tweak search'
