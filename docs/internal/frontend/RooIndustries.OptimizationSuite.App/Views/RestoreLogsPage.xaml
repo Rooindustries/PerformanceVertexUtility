@@ -27,7 +27,7 @@
                         </Grid.ColumnDefinitions>
                         <Image Grid.Column="0" Source="ms-appx:///Assets/Icons/history.svg" Style="{StaticResource PageHeaderIconStyle}" />
                         <StackPanel Grid.Column="1" Spacing="7">
-                            <TextBlock Text="Undo changes" FontSize="22" FontWeight="SemiBold"
+                            <TextBlock Text="Undo" AutomationProperties.HeadingLevel="Level1" FontSize="22" FontWeight="SemiBold"
                                        Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
@@ -47,7 +47,7 @@
 
                 <Border Style="{StaticResource FocalPanelBorderStyle}">
                     <StackPanel Spacing="10">
-                        <StackPanel Orientation="Horizontal" Spacing="10"><Button Content="Open Games" Click="OpenProcessControl"/><Button Content="Open Windows tweaks" Click="OpenWindowsSettings"/><Button Content="Open BIOS backups" Click="OpenBiosBackups" AutomationProperties.AutomationId="OpenBiosBackups"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="10"><Button Content="Open Games" Click="OpenProcessControl"/><Button Content="Open Windows" Click="OpenWindowsSettings"/><Button Content="Open BIOS backups" Click="OpenBiosBackups" AutomationProperties.AutomationId="OpenBiosBackups"/></StackPanel>
                         <TextBlock Text="What you can undo" Style="{StaticResource PanelLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesAccentBrush}" />
                         <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0"
                                   ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled"
@@ -67,7 +67,7 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <TextBlock Text="Undo Windows changes in Windows tweaks, and game or app changes in Games."
+                        <TextBlock Text="Undo Windows changes on the Windows page, and game or app changes in Games."
                                    FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                     </StackPanel>
                 </Border>

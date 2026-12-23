@@ -75,7 +75,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             || games.Any(game => game.Worker.HostRunning is null);
 
         var restart = windows?.Pending is { Phase: "awaiting-restart" } pending && windows.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
-        RestoreHeadline = restart ? "A Windows feature change needs a restart. After you restart, press Review recovery in Windows tweaks to finish it." : windows?.Pending is not null ? "A Windows change didn't finish. Press Review recovery in Windows tweaks." : restorable
+        RestoreHeadline = restart ? "A Windows feature change needs a restart. After you restart, press Review recovery on the Windows page to finish it." : windows?.Pending is not null ? "A Windows change didn't finish. Press Review recovery on the Windows page." : restorable
             ? "You've got changes you can undo. Each row tells you where."
             : unavailable ? _refusal ?? "Couldn't check everything. Open this page again to retry."
                 : Nothing + ".";
@@ -106,10 +106,10 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             rulesState switch { "running" => signIn == "yes" ? "safe" : "medium", "paused" or "off" when leftoverApps == 0 && rules!.Worker.HostRunning is not null => "neutral", _ => "medium" }));
 
         var profiles = windows?.State?.Profiles.Length ?? 0;
-        RestoreRows.Add(new StatusLine("Windows tweaks", windows is null ? Unchecked(_windowsRefusal) : windows.Pending is not null ? restart ? "Restart your PC, then press Review recovery in Windows tweaks" : "A change didn't finish · press Review recovery in Windows tweaks" :
+        RestoreRows.Add(new StatusLine("Windows", windows is null ? Unchecked(_windowsRefusal) : windows.Pending is not null ? restart ? "Restart your PC, then press Review recovery on the Windows page" : "A change didn't finish · press Review recovery on the Windows page" :
             profiles > 0 ? profiles + (profiles == 1 ? " profile to undo" : " profiles to undo") : Nothing, windows is null || windows.Pending is not null ? "medium" : profiles > 0 ? "safe" : "neutral"));
         foreach (var profile in windows?.State?.Profiles ?? [])
-            RestoreRows.Add(new StatusLine(ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), profile.Selections.Length + (profile.Selections.Length == 1 ? " setting · undo it in Windows tweaks" : " settings · undo them in Windows tweaks"), "safe"));
+            RestoreRows.Add(new StatusLine(ProfileName(profile.Id, profile.Controls?.Select(claim => claim.Target)), profile.Selections.Length + (profile.Selections.Length == 1 ? " setting · undo it on the Windows page" : " settings · undo them on the Windows page"), "safe"));
         foreach (var game in games.Where(game => game.Worker.State is not null || !GameSessionDisplay.Restored(game.Worker)))
             RestoreRows.Add(new StatusLine(game.Worker.State is { } state ? GameName(state) : "Game session",
                 SessionText(game.Worker), GameSessionDisplay.Restored(game.Worker) ? "neutral" : "medium"));
@@ -173,9 +173,9 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         {
             var changes = entry.Changes.Length + (entry.Controls?.Length ?? 0);
             var active = windows!.State!.Profiles.FirstOrDefault(profile => profile.Id == entry.ProfileId);
-            HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows tweaks", "neutral", "Windows",
+            HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", "Windows",
                 ProfileName(entry.ProfileId, active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before)) + " · " + changes + (changes == 1 ? " change" : " changes"),
-                active is not null ? "Undo in Windows tweaks" : Nothing, "neutral"));
+                active is not null ? "Undo on the Windows page" : Nothing, "neutral"));
         }
         OnPropertyChanged(nameof(HasHistory));
     }

@@ -37,6 +37,7 @@ function Test-Soon([scriptblock]$Probe,[double]$Seconds=20){
 function New-Is($Property,$Value){[Windows.Automation.PropertyCondition]::new($Property,$Value)}
 function Find([string]$Id){$script:window.FindFirst($TS::Descendants,(New-Is $A::AutomationIdProperty $Id))}
 function Find-Kind($Root,$Kind){@($Root.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $Kind)))}
+function Test-Title([string]$Name){@($script:window.FindAll($TS::Descendants,(New-Is $A::HeadingLevelProperty ([Windows.Automation.AutomationHeadingLevel]::Level1)))|Where-Object {-not $_.Current.IsOffscreen -and $_.Current.Name -ceq $Name}).Count -eq 1}
 function Test-Shown([string]$Id){$found=Find $Id;[bool]($found -and -not $found.Current.IsOffscreen)}
 function Get-Item([string]$Name){(Find 'Nav').FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new((New-Is $A::NameProperty $Name),(New-Is $A::ControlTypeProperty $CT::ListItem)))}
 function Select-Element($Element){$Element.GetCurrentPattern($selection).Select()}
@@ -88,9 +89,14 @@ $before=$env:ROO_INDUSTRIES_INITIAL_NAV
 $textScale=(Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor
 Write-Output "Text size $(if($textScale){$textScale}else{100})%"
 try{
-    if($Part -ne 'edges'){foreach($link in @(@('startup','Clean up','StartupTab'),@('monitoring','Hardware','TimerTab'))){
+    if($Part -ne 'edges'){foreach($link in @(@('uninstall','Clean up','RemovalTab'),@('leftovers','Clean up','LeftoversTab'),@('startup','Clean up','StartupTab'),@('drivers','Hardware','GraphicsTab'),@('memory','Hardware','MemoryTab'),@('bios','Hardware','BiosTab'),@('monitoring','Hardware','TimerTab'))){
         Start-Window $link[0]
         Check "Opening the app at $($link[0]) shows $($link[1]) with its $($link[2])" (Test-Soon {Test-Tab $link[1] $link[2]})
+        Stop-Window
+    }
+    foreach($link in @(@('windows','Windows'),@('profiles','Games'),@('tools','Tools'),@('restore','Undo'),@('bug','Report a bug'),@('settings','Settings'))){
+        Start-Window $link[0]
+        Check "Opening the app at $($link[0]) shows $($link[1])" (Test-Soon {Test-Plain $link[1]})
         Stop-Window
     }}
     Start-Window 'dashboard'
@@ -106,6 +112,7 @@ try{
         Check "$group keeps its advanced tabs hidden until Show advanced is ticked" (Test-Soon {-not @($groups[$group]|Where-Object {(Test-Shown $_) -eq ($_ -in $hidden)})} 5)
         Set-Advanced $true
         Check "Show advanced shows every $group tab" (Test-Soon {-not @($groups[$group]|Where-Object {-not (Test-Shown $_)})} 5)
+        Check "$group has its menu name as the page title" (Test-Soon {Test-Title $group})
         Check "$group is a level 1 heading" ((Find 'TabsTitle').GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1)
         $spoken=@($groups[$group]|ForEach-Object {(Find $_).Current.LocalizedControlType}|Sort-Object -Unique) -join ', '
         Check "Narrator calls each $group tab a tab ($spoken)" ($spoken -ceq 'tab')
@@ -127,6 +134,7 @@ try{
     foreach($name in $plain){
         Open-Page $name
         Check "$name has no tabs from another page" (Test-Soon {Test-Plain $name})
+        if($name -ne 'Home'){Check "$name has its menu name as the page title" (Test-Soon {Test-Title $name})}
     }
     foreach($group in $groups.Keys){foreach($name in $plain){
         Open-Page $group;Select-Element (Find $groups[$group][0]);Open-Page $name

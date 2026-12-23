@@ -58,7 +58,7 @@ no "Run anyway" button. The beta can't run while it's on.
 
 5. Games, background apps and memory
 ------------------------------------
-- Games & processes > Processes changes a running app's priorities and CPU
+- Games > Processes changes a running app's priorities and CPU
   cores. Games with anti-cheat (for example Call of Duty) don't let other apps
   change them while they run. The app tells you which settings are blocked.
   For those games use the Games tab: set it up while the game is closed, press

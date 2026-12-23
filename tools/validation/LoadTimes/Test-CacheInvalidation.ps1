@@ -67,7 +67,7 @@ function Open-TransparencyRegistry {
     if (-not $writable) { throw 'Transparency registry key unavailable; retained' }
     $writable
 }
-function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $CheckProfile -and $texts[$i + 1] -match 'settings? · undo (it|them) in Windows tweaks$') { return $true } }; return $false }
+function Has-Profile([string[]]$texts) { for ($i = 0; $i -lt $texts.Count - 1; $i++) { if ($texts[$i] -ceq $CheckProfile -and $texts[$i + 1] -match 'settings? · undo (it|them) on the Windows page$') { return $true } }; return $false }
 function Undo-Profiles { Nav 'Undo'; WaitFor { $t = @(Texts); if (($t -contains 'What you can undo') -and ($t -notcontains 'Checking what you can undo')) { $t } } 60 'Undo page' }
 function Find-Row {
     $search = WaitFor { ById 'WindowsTweaksSearch' } 30 'search box'

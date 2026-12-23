@@ -24,8 +24,6 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
     }
     private void OpenBiosBackups(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
-        var frame = Frame;
-        if (App.MainWindow is MainWindow window) window.SelectNav("tools");
-        frame.Navigate(typeof(FirmwarePage));
+        if (App.MainWindow is MainWindow window) window.SelectNav("bios");
     }
 }

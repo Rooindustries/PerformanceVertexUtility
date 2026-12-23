@@ -81,7 +81,7 @@
       "summary": "Memory Integrity (Core isolation) and the security features that go with it protect your PC but can lower FPS in some games.",
       "steps": [
         "Check it in Windows Security > Device security > Core isolation details.",
-        "The FPS preset on the Windows tweaks page explains the trade-off and can turn these features off. Read its warnings before you use it.",
+        "The FPS preset on the Windows page explains the trade-off and can turn these features off. Read its warnings before you use it.",
         "Some anti-cheat systems check these settings. If a game won't start afterwards, undo the preset."
       ],
       "note": "Don't turn these off on a PC you use for banking, work or school."
