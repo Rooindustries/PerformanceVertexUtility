@@ -11,6 +11,8 @@ public static class RooIndustriesPagesUi {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 }
 '@
 [void][RooIndustriesPagesUi]::SetProcessDPIAware()
@@ -99,6 +101,47 @@ function Test-Columns([string]$What,$List,[switch]$LastRight){
     }
     if($LastRight){Assert-Edge "$What last column right" @($rows|ForEach-Object {$_[-1].Right}) 2}
 }
+function Invoke-Element($Element){$Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+function Start-HeldReview([string]$Id){
+    Open-Page 'Timer & cache';Wait-For {(Find $Id) -and (Find $Id).Current.IsEnabled} $Id 120|Out-Null
+    Invoke-Element (Find $Id)
+    $script=Wait-For {Get-CimInstance Win32_Process -Filter "ParentProcessId=$($script:process.Id) AND Name='powershell.exe'"|Where-Object CommandLine -Like '*Preview-StutterOptimization.ps1*'|Select-Object -First 1} "the $Id script" 20
+    $held=Get-Process -Id $script.ProcessId
+    if([RooIndustriesPagesUi]::NtSuspendProcess($held.Handle) -ne 0){throw "The $Id script could not be held."}
+    $held
+}
+function Complete-HeldReview($Held){
+    if([RooIndustriesPagesUi]::NtResumeProcess($Held.Handle) -ne 0){throw 'The held review could not be resumed.'}
+    if(-not $Held.WaitForExit(40000)){throw 'The held review did not finish.'}
+    Start-Sleep -Seconds 3
+}
+function Test-LeaveReview{
+    foreach($case in @{Id='TimerReview';Title='Run the timer test?'},@{Id='ShaderReview';Title='Check the shader cache?'}){
+        $held=Start-HeldReview $case.Id
+        try{Open-Page 'Tools';Wait-For {Find 'RefreshTools'} 'the Tools page'|Out-Null}finally{Complete-HeldReview $held}
+        $asked=@(Find-Name $case.Title).Count
+        Assert-True "Leaving during $($case.Id) asks nothing over another page" (-not $asked)
+        if($asked){Invoke-Element @(Find-Name 'Cancel' $CT::Button)[0];Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null}
+        Open-Page 'Remove apps';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
+        if(-not (Find 'RemovalApply')){
+            (Find-Kind (Find 'RemovalApps') $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).AddToSelection()
+            Invoke-Element (Wait-For {$found=Find 'RemovalPreview';if($found -and $found.Current.IsEnabled){$found}} 'the removal review button')
+        }
+        Wait-For {(Find 'RemovalApply') -and (Find 'RemovalApply').Current.IsEnabled} 'the reviewed removal' 120|Out-Null
+        $held=Start-HeldReview $case.Id
+        try{
+            Open-Page 'Remove apps'
+            Invoke-Element (Wait-For {$found=Find 'RemovalApply';if($found -and $found.Current.IsEnabled){$found}} 'the reviewed removal')
+            Wait-For {@(Find-Name 'Cancel' $CT::Button).Count} 'the removal question'|Out-Null
+        }finally{Complete-HeldReview $held}
+        Assert-True "The app stays open when $($case.Id) ends behind the removal question" (-not $script:process.HasExited)
+        if($script:process.HasExited){return}
+        Assert-True "$($case.Id) asks nothing over the removal question" (-not @(Find-Name $case.Title).Count)
+        Invoke-Element @(Find-Name 'Cancel' $CT::Button)[0];Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the removal question to close'|Out-Null
+        Open-Page 'Timer & cache';Wait-For {(Find $case.Id) -and (Find $case.Id).Current.IsEnabled} $case.Id|Out-Null
+        Assert-True "Nothing ran after leaving during $($case.Id)" (-not (Find 'StutterStatus'))
+    }
+}
 function Test-Pages([int]$Width){
     $left=@();$right=@()
     Open-Page 'Remove apps';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
@@ -123,6 +166,10 @@ function Test-Pages([int]$Width){
     $left+=(Get-Box (Find-Name 'This PC')).Left;$left+=(Get-Box (Find-Name 'Network')).Left;$right+=(Get-Box (Find 'DriversRefresh')).Right
     Assert-Edge "Hardware labels at $Width" @(Get-Boxes @((Find-Name 'System'),(Find-Name 'Processor'),(Find-Name 'Graphics'))|ForEach-Object Left) 3
     Open-Page 'Memory';$memory=Get-Box (Wait-For {Find-Name 'Memory usage'} 'the memory details' 120);$left+=$memory.Left;$right+=$memory.Right
+    $tools=@(Get-Boxes @((Find-Name 'LatencyMon'),(Find-Name 'HWiNFO'),(Find-Name 'UnparkCPU'))|ForEach-Object Left)
+    $details=@(Get-Boxes @((Find-Name 'Find drivers that cause stutter and crackling audio.'),(Find-Name 'See temperatures, clock speeds and fan speeds.'),(Find-Name 'See which CPU cores Windows puts to sleep, and wake them up.'))|ForEach-Object Left)
+    Assert-True "Memory at $Width says what each tool does" ($details.Count -eq 3)
+    Assert-Edge "Memory tool text at $Width" ($tools+$details) 6
     Open-Page 'Timer & cache';$left+=(Get-Box (Wait-For {Find-Name 'Timer test'} 'the timer page' 120)).Left
     $buttons=Get-Boxes @((Find 'TimerReview'),(Find 'ShaderReview'));Assert-Edge "Timer buttons at $Width left" @($buttons|ForEach-Object Left) 2;$right+=@($buttons|ForEach-Object Right)
     Assert-True "Undo at $Width is hidden with nothing to undo" (-not (Find 'ShaderUndo'))
@@ -146,6 +193,9 @@ function Test-Pages([int]$Width){
     (Find 'OpenFirmware').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();Wait-For {Find 'FirmwareExperimental'} 'the BIOS page'|Out-Null
     Wait-For {-not @(Find-Name ('Reading motherboard details'+[char]0x2026)).Count} 'the motherboard details' 60|Out-Null
     Assert-True "BIOS at $Width shows no script error" (-not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -match 'inspection exited|null-valued'}).Count)
+    $load=Wait-For {$found=Find 'LoadFirmwareSettings';if($found -and $found.Current.Name -eq 'Download tool and load BIOS'){$found}} 'the BIOS download button'
+    $unread=@(Find-Name "Couldn't read your motherboard details").Count -gt 0
+    Assert-True "BIOS at $Width offers the download only when the motherboard was read" ($load.Current.IsEnabled -ne $unread)
     Open-Page 'Report a bug';$left+=(Get-Box (Wait-For {Find-Name 'Your PC'} 'the bug report')).Left
     Open-Settings;$left+=(Get-Box (Find-Name 'Settings')).Left;$left+=(Get-Box (Find-Name 'Theme')).Left
     $switches=Get-Boxes @((Find 'SimpleModeToggle'),(Find 'EffectsToggle'),(Find 'AutomaticUpdatesToggle'),(Find 'ThemePicker'))
@@ -163,6 +213,7 @@ try{
     [IO.File]::WriteAllText($settings,'{"simpleMode":"0"}',[Text.UTF8Encoding]::new($false))
     Start-App 'uninstall'
     foreach($size in @(1366,768),@(760,768)){Set-Size $size[0] $size[1];Test-Pages $size[0]}
+    Test-LeaveReview
 }finally{
     Stop-App
     $env:ROO_INDUSTRIES_INITIAL_NAV=$nav
