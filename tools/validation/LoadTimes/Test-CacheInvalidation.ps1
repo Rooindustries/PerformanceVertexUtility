@@ -213,7 +213,6 @@ function Start-CacheProbe([int]$Seconds) {
     $process | Add-Member -MemberType NoteProperty -Name OwnershipReceipt -Value $script:ProbeReceipts[$script:ProbeReceipts.Count - 1]
     $process
 }
-$script:RuleTest = $false
 $script:GovernorRule = $false
 $ruleName = 'roo-industries-cache-check rule'
 try {
@@ -381,7 +380,6 @@ finally {
         } catch { Log ('cleanup: could not delete the governor test rule: ' + $_.Exception.Message) }
         if ($script:GovernorRule) { Log "CLEANUP NEEDED: delete the governor rule '$ruleName' in Games > Running apps" }
     }
-    if ($script:RuleTest -and $script:GovernorRule) {Log 'CLEANUP NEEDED: rule cleanup failed; retained the rules and recovery state for the owner.'}
     if ($null -ne $script:RegistryBefore) {
         try {
             $current = Assert-OwnedRegistryFieldCurrent $script:RegistryBefore

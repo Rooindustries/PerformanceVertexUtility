@@ -468,14 +468,14 @@ try {
         Nav 'Games'; Start-Sleep 1; Select-Tab 'ProcessesTab'
         Invoke-Element (WaitFor { ById 'ProcessRefresh' } 60 'ProcessRefresh') -Page 'Games > Running apps' -Seconds 60; Start-Sleep 2
         Pick 'ProcessPicker' '*RooIndustriesMigrationProbe*'
-        Process-Status '^Controls for' 60 'probe controls' | Out-Null
+        Process-Status '^(Controls|Settings) for' 60 'probe controls' | Out-Null
         Pick 'cpuPriority' 'Below normal'
         Invoke-Element (WaitFor { ById 'ProcessPreview' } 30 'ProcessPreview') -Page 'Games > Running apps' -Seconds 30
-        Process-Status '^Review the requested controls' 60 'process review' | Out-Null
+        Process-Status '^Review (the requested controls|these changes)\.' 60 'process review' | Out-Null
         Set-Expanded (WaitFor { ById 'ProcessSavedRules' } 10 'saved rules') $true; Start-Sleep 1
         Set-Text (WaitFor { ById 'ProcessRuleName' } 10 'rule name') $RuleName; Start-Sleep 1
         Invoke-Element (WaitFor { ById 'ProcessSaveRule' } 30 'ProcessSaveRule') -Page 'Games > Running apps' -Seconds 30
-        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. The governor is paused|Saved rules need attention)' 180 'rule save'
+        $saved = Process-Status '^(Rule saved and (on|enabled)\.|Rule saved\. (The governor is|App rules are) paused|Saved rules need attention)' 180 'rule save'
         Check ($saved -match '^Rule saved') 'the earlier version saved the governor rule' ($saved + ' :: ' + (ById 'ProcessDetail').Current.Name)
         $enforced = $null; try { $enforced = WaitFor { if ((Probe-Priority $probeId) -eq 'BelowNormal') { $true } } 240 'rule enforced' } catch {}
         Check ([bool]$enforced) 'the earlier version enforces the rule on the probe' ('priority=' + (Probe-Priority $probeId))
