@@ -47,6 +47,12 @@ public sealed class ProcessJob : IDisposable
     {
         try { return OwnRead(process.SafeHandle); }
         catch (Win32Exception) when (process.HasExited) { return null; }
+        catch (Exception error)
+        {
+            try { process.Kill(entireProcessTree: true); process.WaitForExit(5000); }
+            catch (Exception stop) { throw new AggregateException(error, stop); }
+            throw;
+        }
     }
     public static ProcessJob? Open(string operationId)
     {

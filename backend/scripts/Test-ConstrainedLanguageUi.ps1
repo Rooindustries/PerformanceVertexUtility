@@ -19,6 +19,7 @@ $data=Join-Path $work 'data'
 $markerKey='Software\RooIndustriesConstrainedFixture-'+[guid]::NewGuid().ToString('N')
 $sentence='Windows locks down PowerShell on this PC (Constrained Language mode), so this can''t run here. Nothing was changed.'
 $app=$null
+$undeleted=$null
 $keptChoices='unread'
 $failures=[Collections.Generic.List[string]]::new()
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -1200,14 +1201,16 @@ try {
         $read=$null
         try{
             Set-LanguageMode 'FullLanguage'
-            Open-App 'uninstall'
+            $open=$true
             $deadline=[DateTime]::UtcNow.AddSeconds(240)
             while(-not $read){
-                if([DateTime]::UtcNow -gt $deadline){throw ('The app did not read the installed apps. '+(Get-Screen))}
-                $read=Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,[DateTime]::MinValue)}|Select-Object -First 1
+                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held. '+(Get-Screen))}
+                if($open){Open-App 'uninstall'}
+                $found=Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,[DateTime]::MinValue)}|Select-Object -First 1
+                try{if($found -and [RooIndustriesChildEnvironment]::NtSuspendProcess($found.Handle) -eq 0 -and -not $found.HasExited){$read=$found}}catch{}
+                $open=$found -and -not $read
                 Start-Sleep -Milliseconds 20
             }
-            if([RooIndustriesChildEnvironment]::NtSuspendProcess($read.Handle) -ne 0 -or $read.HasExited){throw 'The read script could not be held'}
             Close-App
         } finally {
             try{if($problem=Stop-RooIndustriesTestProcess $read){throw $problem}}
@@ -1224,7 +1227,9 @@ try {
         try {
             [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
         } finally {
-            if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
+            try{if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}}
+            catch{$undeleted='The work folder could not be deleted: '+$_.Exception.Message;Write-Output ('FAIL '+$undeleted)}
         }
     }
 }
+if($undeleted){throw $undeleted}

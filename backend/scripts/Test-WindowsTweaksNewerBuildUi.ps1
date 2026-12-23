@@ -361,7 +361,8 @@ try {
             Remove-FixtureMarkers
             [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree($markerKey,$false)
         } finally {
-            if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}
+            try{if(Test-Path -LiteralPath $work){Remove-Item -LiteralPath $work -Recurse -Force}}
+            catch{Check $false ('The work folder is deleted: '+$_.Exception.Message)}
         }
     }
 }
