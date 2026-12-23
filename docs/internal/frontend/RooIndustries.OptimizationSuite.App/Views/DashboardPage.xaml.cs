@@ -9,7 +9,8 @@ namespace RooIndustries.OptimizationSuite.Views;
 
 public sealed partial class DashboardPage : Page, IRevalidatingPage
 {
-    private static readonly double TextScale = new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
+    private double TextScale => _uiSettings.TextScaleFactor;
     public System.Threading.Tasks.Task RevalidateAsync() => ViewModel.RevalidateAsync();
     public DashboardViewModel ViewModel { get; } = new();
     public DashboardPage()
