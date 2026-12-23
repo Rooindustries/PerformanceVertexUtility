@@ -431,6 +431,34 @@ try {
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
     $operations=Join-Path $data 'operations'
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+    Test-Arm 'Under a Windows script policy only a script the policy blocks is refused' {
+        $mode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+        $trusted=Join-Path $work 'policy\System32'
+        New-Item -ItemType Directory -Force -Path $trusted|Out-Null
+        foreach($file in 'native\Optimizer.Core\Invoke-RooIndustriesScript.ps1','scripts\FullLanguage.Common.ps1'){Copy-Item -LiteralPath (Join-Path $root ('backend\'+$file)) -Destination $trusted}
+        $wrapper=Join-Path $trusted 'Invoke-RooIndustriesScript.ps1'
+        $scripts=[ordered]@{allowed=(Join-Path $trusted 'action.ps1');blocked=(Join-Path $work 'policy\blocked.ps1');unreadable=(Join-Path $work 'policy\held.ps1')}
+        foreach($path in $scripts.Values){[IO.File]::WriteAllText($path,"'the action ran'")}
+        $held=[IO.File]::Open($scripts.unreadable,'Open','Read','None')
+        $seen=[ordered]@{}
+        try{
+            Remove-Item Env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
+            $ErrorActionPreference='Continue'
+            foreach($name in $scripts.Keys){
+                $env:ROO_INDUSTRIES_VALUE_COUNT='1';$env:ROO_INDUSTRIES_VALUE_0=$scripts[$name]
+                $reply=(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $wrapper 2>&1|ForEach-Object {[string]$_}) -join ' '
+                $seen[$name]=if($reply.Contains('FULL_LANGUAGE_REQUIRED')){'refused'}elseif($LASTEXITCODE -eq 0 -and $reply -ceq 'the action ran'){'ran'}else{'failed'}
+            }
+        }finally{
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$null,'Machine')
+            $held.Dispose()
+            Remove-Item Env:ROO_INDUSTRIES_VALUE_COUNT,Env:ROO_INDUSTRIES_VALUE_0 -ErrorAction SilentlyContinue
+            $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=$mode
+        }
+        $result=($seen.Keys|ForEach-Object {$_+' '+$seen[$_]}) -join ', '
+        if($result -cne 'allowed ran, blocked refused, unreadable failed'){throw $result}
+    }
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
         $script:message=''
