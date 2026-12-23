@@ -15,6 +15,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         ViewModel.SaveFailed += () => DispatcherQueue.TryEnqueue(() =>
         {
             RefreshAppearance();
@@ -32,6 +33,7 @@ public sealed partial class SettingsPage : Page
         {
             App.Updates.Changed -= RefreshUpdates;
             App.Theme.ThemeChanged -= RefreshAppearance;
+            ViewModel.OutOfDateNotice = "";
         };
     }
 

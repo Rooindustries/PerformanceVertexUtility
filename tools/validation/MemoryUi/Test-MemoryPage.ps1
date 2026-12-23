@@ -184,7 +184,8 @@ try{
  Check ([bool]$partial) 'when only the app list fails the page loads and says so'
  Check (HasText "Couldn't see which apps use the most RAM right now.") 'the app list note is plain'
  $again=ById 'MemoryTopRetry'
- Check (Visible $again) 'the app list note offers Try again'
+ if($again){$again.SetFocus()}
+ Check ([bool](WaitFor {Visible $again} 5)) 'the app list note offers Try again'
  Check (-not (@($rawParts|Where-Object {(@(Shown) -join ' | ').Contains($_)}).Count)) 'the app list note keeps the raw backend error off the screen'
  Scan 'when the app list fails'
  Shot 'memory-partial'
@@ -192,7 +193,8 @@ try{
  Mend $classification
  if(Visible $again){$again.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
  else{
-  foreach($name in @('Home','Memory')){$item=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30;$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep 2}
+  foreach($name in @('Home','Hardware')){$item=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 30;$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep 2}
+  $tab=WaitFor {ById 'MemoryTab'} 30;$tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep 2
  }
  $full=WaitFor {if((Loaded) -and -not @(Shown|Where-Object {$_ -like "Couldn't see which apps*" -or $_ -like 'Memory by process is unavailable*'}).Count -and -not (Visible (ById 'MemoryTopRetry'))){$true}} 120
  Check ([bool]$full) 'after the reads work again the full page loads'

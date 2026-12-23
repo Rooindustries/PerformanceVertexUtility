@@ -20,37 +20,17 @@ public sealed partial class UninstallCleanupPage : Page, IRevalidatingPage
         ApplyLayout();
         ViewModel.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(ViewModel.HasSelection)) ApplyLayout(); };
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
-        Loaded += async (_, _) =>
-        {
-            App.Theme.SimpleModeChanged += ApplySimpleMode;
-            ApplySimpleMode();
-            await ViewModel.InitializeAsync();
-        };
-        Unloaded += (_, _) => App.Theme.SimpleModeChanged -= ApplySimpleMode;
+        Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
 
-    private void ApplySimpleMode()
-    {
-        LeftoversTab.Visibility = App.Theme.SimpleMode ? Visibility.Collapsed : Visibility.Visible;
-        if (App.Theme.SimpleMode) ShowSection(false);
-    }
-
-    public void ShowTab(string tab)
-    {
-        CleanupTabs.Visibility = Visibility.Collapsed;
-        ShowSection(tab == "leftovers");
-    }
+    public void ShowTab(string tab) => ShowSection(tab == "leftovers");
 
     public void ShowGroup(string group) { ShowSection(false); BulkRemoval.ViewModel.ShowGroup(group); }
-
-    private void Tab_Changed(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => ShowSection(ReferenceEquals(sender.SelectedItem, LeftoversTab));
 
     private void ShowSection(bool leftovers)
     {
         MasterDetail.Visibility = leftovers ? Visibility.Visible : Visibility.Collapsed;
         BulkRemoval.Visibility = leftovers ? Visibility.Collapsed : Visibility.Visible;
-        var tab = leftovers ? LeftoversTab : RemovalTab;
-        if (!ReferenceEquals(CleanupTabs.SelectedItem, tab)) CleanupTabs.SelectedItem = tab;
     }
 
     private void AppsList_ItemClick(object sender, ItemClickEventArgs e)

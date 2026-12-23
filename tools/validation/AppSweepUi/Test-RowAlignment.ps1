@@ -34,7 +34,7 @@ function Choose([string]$Id,[string]$Like){
   if($item){
    try{$item.GetCurrentPattern([Windows.Automation.VirtualizedItemPattern]::Pattern).Realize()}catch{};Start-Sleep -Milliseconds 150
    $shown=@($box.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem))|Where-Object {$_.Current.Name -like $Like})[0];if($shown){$item=$shown}
-   try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{try{$item.SetFocus();Start-Sleep -Milliseconds 200;[Windows.Forms.SendKeys]::SendWait('{ENTER}')}catch{}}
+   try{$item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{try{$item.SetFocus();Start-Sleep -Milliseconds 200;if($item.Current.HasKeyboardFocus){[Windows.Forms.SendKeys]::SendWait('{ENTER}')}}catch{}}
    Start-Sleep -Milliseconds 200;try{$expand.Collapse()}catch{}
    if(@($box.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()|Where-Object {$_.Current.Name -like $Like}).Count){return}
   }
@@ -72,7 +72,7 @@ function Measure-Rows([string]$Page,[string]$Title,[string]$State,[string]$Actio
  }
 }
 function Remove-Seed{if($script:seeded){[IO.File]::Delete($pointer);[IO.File]::Delete($saved);$script:seeded=$false}}
-function Undo-Rows{Remove-Seed;Open 'Games' 'GamesTab';Open 'Undo changes' '';Start-Sleep -Seconds 3;$script:empty=0;WaitFor {$row=All 'UndoRow'|Select-Object -First 1;if(-not$row){(++$script:empty) -ge 10}else{$script:empty=0;if($row.Current.IsEnabled){Invoke-Element $row 'UndoRow'};Start-Sleep -Milliseconds 500}} 120 'every undone row to leave the list'|Out-Null}
+function Undo-Rows{Remove-Seed;Open 'Games' 'GamesTab';Open 'Undo' '';Start-Sleep -Seconds 3;$script:empty=0;WaitFor {$row=All 'UndoRow'|Select-Object -First 1;if(-not$row){(++$script:empty) -ge 10}else{$script:empty=0;if($row.Current.IsEnabled){Invoke-Element $row 'UndoRow'};Start-Sleep -Milliseconds 500}} 120 'every undone row to leave the list'|Out-Null}
 try{
  if(@(Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue).Count){throw 'The app is already open; this check does not take over another window.'}
  [IO.Directory]::CreateDirectory($fixtures)|Out-Null
@@ -81,7 +81,7 @@ try{
  foreach($name in $names[1..4]){[IO.File]::Copy((Join-Path $fixtures 'Kart.exe'),(Join-Path $fixtures ($name+'.exe')))}
  foreach($name in $names[3..4]){$owned.Add((Start-Process (Join-Path $fixtures ($name+'.exe')) -WindowStyle Hidden -PassThru))}
  $process=Start-Process $App -PassThru;$owned.Add($process)
- $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$process.Id))} 90 'the app window'
+ $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$process.Id),[Windows.Automation.PropertyCondition]::new($A::IsWindowPatternAvailableProperty,$true)))} 90 'the app window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  Open 'Games' 'GameSessionRefresh'
  Boost 'SampleGame' 'SampleLauncher';Press 'GameSessionStop';Ready 'GameSessionNew' 90|Out-Null
@@ -95,7 +95,7 @@ try{
  Press 'ProcessesTab';Review-Change $names[0];Press 'ProcessApply';Ready 'ProcessRestore'|Out-Null
  if([IO.File]::Exists($pointer)){throw ('Earlier CPU settings are already saved: '+$pointer)}
  $seeded=$true;[IO.File]::WriteAllText($saved,'{}');[IO.File]::WriteAllText($pointer,$saved)
- Open 'Undo changes' 'UndoRow'
+ Open 'Undo' 'UndoRow'
  WaitFor {(All 'UndoRowTitle').Count -ge 3} 30 'three things to undo'|Out-Null
  Measure-Rows 'Undo' 'UndoRowTitle' 'UndoRowState' 'UndoRow'
  $wide=@($evidence.measured|Where-Object {$_.width -eq 1366 -and $_.columns.state.Count}|ForEach-Object {$_.columns.state[0].left})

@@ -17,8 +17,7 @@
             IsPaneToggleButtonVisible="{x:Bind ShowMenuButton(Nav.DisplayMode, Nav.IsPaneOpen), Mode=OneWay}"
             PaneDisplayMode="Auto"
             ExpandedModeThresholdWidth="1100" CompactModeThresholdWidth="720"
-            SelectionChanged="Nav_SelectionChanged"
-            ItemInvoked="Nav_ItemInvoked">
+            SelectionChanged="Nav_SelectionChanged">
 
             <NavigationView.Resources>
                 <StaticResource x:Key="FocusVisualPrimaryBrush" ResourceKey="RooIndustriesFocusVisualBrush" />
@@ -41,19 +40,13 @@
             </NavigationView.PaneHeader>
 
             <NavigationView.MenuItems>
-                <NavigationViewItemHeader Content="YOUR PC" />
                 <NavigationViewItem Content="Home" Tag="dashboard" IsSelected="True" />
+                <NavigationViewItem Content="Windows" Tag="windows" />
                 <NavigationViewItem Content="Games" Tag="profiles" />
-                <NavigationViewItem Content="Remove apps" Tag="uninstall" />
-                <NavigationViewItemHeader Content="SPEED UP" />
-                <NavigationViewItem x:Name="NavStartup" Content="Startup &amp; services" Tag="startup" />
-                <NavigationViewItem Content="Graphics drivers" Tag="drivers" />
-                <NavigationViewItem x:Name="NavMemory" Content="Memory" Tag="memory" />
-                <NavigationViewItem Content="Windows tweaks" Tag="windows" />
-                <NavigationViewItem x:Name="NavTimer" Content="Timer &amp; cache" Tag="monitoring" />
-                <NavigationViewItemHeader Content="MORE" />
+                <NavigationViewItem Content="Clean up" Tag="cleanup" />
+                <NavigationViewItem Content="Hardware" Tag="hardware" />
                 <NavigationViewItem Content="Tools" Tag="tools" />
-                <NavigationViewItem Content="Undo changes" Tag="restore" />
+                <NavigationViewItem Content="Undo" Tag="restore" />
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
@@ -63,15 +56,39 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <InfoBar x:Name="UpdateBanner" Grid.Row="0" IsOpen="False" IsClosable="False" Severity="Informational" AutomationProperties.AutomationId="UpdateBanner">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="UpdateBannerInstall" Content="Install now" Click="UpdateInstall_Click" AutomationProperties.AutomationId="UpdateBannerInstall" />
+                        <Button x:Name="UpdateBannerInstall" Content="Install update" Click="UpdateInstall_Click" AutomationProperties.AutomationId="UpdateBannerInstall" />
                         <Button Content="Later" Click="UpdateLater_Click" AutomationProperties.AutomationId="UpdateLaterButton" />
                     </StackPanel>
                 </InfoBar>
-                <Frame x:Name="ContentFrame" Grid.Row="1" />
+                <Grid x:Name="TabsHeader" Grid.Row="1" Padding="32,24,32,0" ColumnSpacing="16" RowSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock x:Name="TabsTitle" Style="{StaticResource PageTitleTextBlockStyle}" VerticalAlignment="Center" />
+                    <SelectorBar x:Name="CleanUpTabs" Tag="cleanup" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource PageTabsStyle}" SelectionChanged="Tabs_SelectionChanged" AutomationProperties.AutomationId="CleanupTabs" AutomationProperties.Name="Clean up">
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" Text="Apps" Tag="uninstall" AutomationProperties.AutomationId="RemovalTab" />
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" x:Name="LeftoversTab" Text="Leftovers" Tag="leftovers" AutomationProperties.AutomationId="LeftoversTab" />
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" x:Name="StartupTab" Text="Startup &amp; services" Tag="startup" AutomationProperties.AutomationId="StartupTab" />
+                    </SelectorBar>
+                    <SelectorBar x:Name="HardwareTabs" Tag="hardware" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource PageTabsStyle}" SelectionChanged="Tabs_SelectionChanged" AutomationProperties.AutomationId="HardwareTabs" AutomationProperties.Name="Hardware">
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" Text="Graphics" Tag="drivers" AutomationProperties.AutomationId="GraphicsTab" />
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" Text="Memory" Tag="memory" AutomationProperties.AutomationId="MemoryTab" />
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" Text="BIOS" Tag="bios" AutomationProperties.AutomationId="BiosTab" />
+                        <SelectorBarItem AutomationProperties.AutomationControlType="TabItem" AutomationProperties.LocalizedControlType="tab" x:Name="TimerTab" Text="Timer &amp; cache" Tag="monitoring" AutomationProperties.AutomationId="TimerTab" />
+                    </SelectorBar>
+                    <CheckBox x:Name="ShowAdvancedTabs" Grid.Column="1" Content="Show advanced" MinWidth="0" Click="ShowAdvancedTabs_Click" AutomationProperties.AutomationId="ShowAdvancedTabs" />
+                </Grid>
+                <Frame x:Name="ContentFrame" Grid.Row="2" />
             </Grid>
         </NavigationView>
     </Grid>

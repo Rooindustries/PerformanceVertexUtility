@@ -16,13 +16,11 @@
                     <ColumnDefinition Width="90" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="3">
-                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20"
-                               Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{x:Bind SecondaryLabel}" FontSize="11" LineHeight="16"
-                               Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SecondaryLabel}" Style="{ThemeResource RowMutedTextStyle}" FontSize="11" LineHeight="16" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17" TextAlignment="Right"
-                           VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                           VerticalAlignment="Center" Style="{ThemeResource RowMutedTextStyle}" />
             </Grid>
         </DataTemplate>
 
@@ -43,7 +41,7 @@
         </DataTemplate>
     </Page.Resources>
 
-    <Grid x:Name="CleanupRoot" Padding="{StaticResource RooIndustriesPageMargin}">
+    <Grid Padding="{StaticResource RooIndustriesPageMargin}">
 
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12"
                     Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
@@ -62,7 +60,7 @@
             </StackPanel>
         </Border>
 
-        <Grid x:Name="CleanupContent" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+        <Grid Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -72,14 +70,10 @@
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" Margin="0,0,0,12" />
                 <TextBlock Text="{x:Bind ViewModel.StaleNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.StaleNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="RemoveAppsStaleNotice" Margin="0,0,0,12" />
             </StackPanel>
-            <SelectorBar x:Name="CleanupTabs" Grid.Row="1" Margin="0,0,0,12" Style="{StaticResource PageTabsStyle}" SelectionChanged="Tab_Changed" AutomationProperties.Name="Clean up sections" AutomationProperties.AutomationId="CleanupTabs">
-                <SelectorBarItem x:Name="RemovalTab" Text="Apps" AutomationProperties.AutomationId="RemovalTab" />
-                <SelectorBarItem x:Name="LeftoversTab" Text="Leftovers" AutomationProperties.AutomationId="LeftoversTab" />
-            </SelectorBar>
             <views:BulkRemovalPanel x:Name="BulkRemoval" Grid.Row="2" />
             <Grid x:Name="MasterDetail" Grid.Row="2" Visibility="Collapsed" ColumnSpacing="24" RowSpacing="12" SizeChanged="MasterDetail_SizeChanged">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="ListColumn" Width="1*" />
+                    <ColumnDefinition Width="1*" />
                     <ColumnDefinition x:Name="DetailColumn" Width="1.05*" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
@@ -100,14 +94,14 @@
                             </Grid.RowDefinitions>
                             <TextBlock Text="Installed apps" Style="{StaticResource SectionHeaderTextBlockStyle}" Margin="0,0,0,8" />
                             <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.InventoryNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Padding="0,0,0,8" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.InventoryNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="AppsCleanupInventoryNotice" />
-                            <ListView x:Name="AppsList" Grid.Row="2" Margin="-12,0,0,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
+                            <ListView Grid.Row="2" Margin="-12,0,0,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
                                       AutomationProperties.AutomationId="AppsCleanupInstalledAppsList"
                                       IsItemClickEnabled="True" ItemClick="AppsList_ItemClick"
                                       SelectedItem="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}"
                                       ItemTemplate="{StaticResource AppItemTemplate}"
                                       Background="Transparent" Padding="0">
                                 <ListView.ItemContainerStyle>
-                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource SelectableListViewItemStyle}">
                                         <Setter Property="Padding" Value="12,0,4,0" />
                                         <Setter Property="Margin" Value="0,0,-4,0" />
                                     </Style>

@@ -36,7 +36,7 @@ function SimpleMode([bool]$On){
  Nav 'Settings'
  $toggle=(WaitFor {ById $script:window 'SimpleModeToggle'} 30 'the Advanced options switch').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
  if(($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) -ne $On){$toggle.Toggle();Start-Sleep -Seconds 1}
- Nav 'Remove apps'
+ Nav 'Clean up'
 }
 function Busy{(Texts $script:window|Where-Object {$_ -match '^(Checking|Looking for|Scanning)'}).Count -gt 0}
 function Invoke([string]$Id){
@@ -72,7 +72,7 @@ try{
  if(-not$exe.Count){throw 'The app test build produced no executable.'}
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='uninstall'
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalTab')){$w}} 180 'the Remove apps page'
+ $script:window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and (ById $w 'RemovalSearch')){$w}} 180 'the Remove apps page'
  $script:hwnd=[IntPtr]::new([long]$script:window.Current.NativeWindowHandle)
  [RooIndustriesRemoveAppsCapture]::SetWindowPos($script:hwnd,[IntPtr]::Zero,40,40,1440,940,0x0040)|Out-Null
  if(-not (Shown (ById $script:window 'LeftoversTab'))){$simpleWasOn=$true;$evidence.simpleModeChanged=$true;SimpleMode $false}

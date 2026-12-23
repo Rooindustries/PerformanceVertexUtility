@@ -444,7 +444,7 @@ public partial class ProcessControlsViewModel : ObservableObject
         _finishing = problem is OperationStillFinishingException;
         RestoreAvailable = problem is not null || state is { Status: not ("restored" or "expired") };
         if (!RestoreAvailable) return;
-        (Status, Detail) = problem is null ? ("An earlier change can be undone.", "Select Undo before making another one-time change. Saved rules work separately.")
+        (Status, Detail) = problem is null ? ("Undo the earlier change before you make another.", "")
             : _finishing ? ("An earlier change can be undone.", OperationFiles.Finishing) : ("Saved controls need attention.", problem.Message);
     }
 

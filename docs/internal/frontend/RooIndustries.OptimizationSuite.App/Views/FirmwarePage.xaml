@@ -27,7 +27,6 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel Spacing="3">
-            <Button Content="Back to Hardware" Click="Back" x:Name="BackButton" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,0,0,8" AutomationProperties.AutomationId="FirmwareBack" />
             <TextBlock Text="{x:Bind ViewModel.Board, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" />
             <TextBlock Text="{x:Bind ViewModel.Bios, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
             <InfoBar HighContrastAdjustment="None" IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimental" Message="A wrong BIOS setting can stop your PC from starting. Before you apply changes, make sure you know how to reset the BIOS on your motherboard." Margin="0,8,0,0" AutomationProperties.AutomationId="FirmwareExperimental" />
@@ -98,7 +97,7 @@
                     <TextBlock Grid.Column="2" Text="New value" Style="{StaticResource PanelLabelTextBlockStyle}" />
                 </Grid>
                 <ListView Grid.Row="2" ItemsSource="{x:Bind ViewModel.Settings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}" />
-                <Expander Grid.Row="3" Header="{x:Bind ViewModel.ExperimentalSummary, Mode=OneWay}" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasExperimentalSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="FirmwareExperimental">
+                <Expander Grid.Row="3" Header="{x:Bind ViewModel.ExperimentalSummary, Mode=OneWay}" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasExperimentalSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="FirmwareExperimentalSettings">
                     <StackPanel Spacing="8">
                         <TextBlock Text="These settings were refused, did not change, change other settings as a side effect, or were too risky to test. They are kept out of the main list." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                         <CheckBox Content="Let me try these anyway" IsChecked="{x:Bind ViewModel.AllowExperimentalEdits, Mode=TwoWay}" AutomationProperties.AutomationId="FirmwareExperimentalOptIn" />

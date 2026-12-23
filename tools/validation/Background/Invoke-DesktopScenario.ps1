@@ -56,7 +56,7 @@ try {
  [RooIndustriesBackgroundUi]::SetForegroundWindow([IntPtr]::new($window.Current.NativeWindowHandle))|Out-Null
  try{$window.SetFocus()}catch{}
  if(ById 'UpdateLaterButton'){InvokeId 'UpdateLaterButton'}
- WaitFor {@(Texts) -contains 'Start here'} 90 'Home'|Out-Null
+ WaitFor {@(Texts) -contains 'Do next'} 90 'Home'|Out-Null
  switch($Scenario){
   'priority' {
    Nav 'Games';InvokeId 'ProcessesTab';WaitFor {ById 'ProcessPicker'} 90 'process panel'|Out-Null
@@ -101,7 +101,7 @@ try {
    Nav 'Settings';WaitFor {ById 'SimpleModeToggle'} 45 'simple mode'|Out-Null
    if([string](ById 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Expected simple mode enabled'}
    $guides=Get-Content -Raw (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\Assets\Guides\memory-guides.json')|ConvertFrom-Json
-   Nav 'Memory';WaitFor {ByName $guides.title} 90 'memory guides'|Out-Null
+   Nav 'Hardware';InvokeId 'MemoryTab';WaitFor {ByName $guides.title} 90 'memory guides'|Out-Null
    $titles=@($guides.guides|ForEach-Object {$_.title})
    $found=@($titles|Where-Object {ByName $_});Save 'guides.json' @{expected=$titles;found=$found};if($titles.Count -ne 7 -or $found.Count -ne 7){throw 'All seven guides are not exposed'}
    Activate (ByName $titles[0]);Start-Sleep 1;Shot 'guide-expanded'
@@ -165,7 +165,7 @@ try {
    Shot 'invalid-pointer-archived'
    $notice=ById 'ProcessRecoveryNotice';$close=$notice.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Button));Activate $close
    WaitFor {-not(ByName $message)} 20 'notice dismissed'|Out-Null
-   Nav 'Home';WaitFor {@(Texts) -contains 'Start here'} 45 'Home'|Out-Null;Nav 'Games';InvokeId 'BackgroundTab';Start-Sleep 3
+   Nav 'Home';WaitFor {@(Texts) -contains 'Do next'} 45 'Home'|Out-Null;Nav 'Games';InvokeId 'BackgroundTab';Start-Sleep 3
    if(ByName $message){throw 'The archived-pointer notice repeated after dismissal'}
    Save 'notice-once.json' @{message=$message;dismissed=$true;repeated=$false;applyEnabled=(Button 'Apply changes').Current.IsEnabled}
    Shot 'notice-dismissed'
@@ -174,7 +174,7 @@ try {
    if(-not$ServiceRunningId){$ServiceRunningId='windows.4e3841a2d61ce3f9'}
    $choicesPath=Join-Path (Get-RooIndustriesLocalDataRoot) 'settings\windows-choices.json';if(Test-Path $choicesPath){$choicesBytes=[IO.File]::ReadAllBytes($choicesPath)}
    $serviceBefore=@(Get-CimInstance Win32_Service -Filter "Name LIKE 'PrintWorkflowUserSvc%'"|Select-Object Name,State,StartMode,ProcessId);Save 'service-before.json' $serviceBefore
-   Nav 'Windows tweaks';WaitFor {(ById 'WindowsTweaksRefresh').Current.IsEnabled} 180 'Windows settings loaded'|Out-Null
+   Nav 'Windows';WaitFor {(ById 'WindowsTweaksRefresh').Current.IsEnabled} 180 'Windows settings loaded'|Out-Null
    $advanced=ByName 'Show advanced';$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
    SetValue 'WindowsTweaksSearch' 'PrintWorkflow';WaitFor {ById ($ServiceRunningId+'.select')} 45 'Print Workflow rows'|Out-Null;Shot 'service-availability'
    if(-not(@(Texts) -match "Windows doesn't let administrators change the startup.*printworkflowusersvc")){throw 'Startup refusal reason is missing'}

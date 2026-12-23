@@ -120,6 +120,14 @@
             <SolidColorBrush x:Key="FocusStrokeColorInnerBrush" Color="Transparent" />
             <SolidColorBrush x:Key="SystemControlFocusVisualSecondaryBrush" Color="Transparent" />
             <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+            <Style x:Key="RowMutedTextStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+                <Setter Property="Foreground" Value="{StaticResource RooIndustriesTextMutedBrush}" />
+            </Style>
+            <Style x:Key="RowAccentTextStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+                <Setter Property="Foreground" Value="{StaticResource RooIndustriesAccentBrush}" />
+            </Style>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
             <StaticResource x:Key="ButtonBackground" ResourceKey="RooIndustriesSecondaryButtonBrush" />
@@ -128,10 +136,18 @@
             <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="RooIndustriesDisabledCtaBrush" />
             <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="RooIndustriesButtonHoverBrush" />
             <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="RooIndustriesNavCtaHoverBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="RooIndustriesOnCtaBrush" />
             <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceElevatedBrush" />
             <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
             <SolidColorBrush x:Key="InfoBarWarningSeverityIconBackground" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="InfoBarWarningSeverityIconForeground" Color="{ThemeResource SystemColorWindowColor}" />
+            <Style x:Key="RowMutedTextStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+            </Style>
+            <Style x:Key="RowAccentTextStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
+            </Style>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
@@ -167,6 +183,7 @@
     </Style>
 
     <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Setter Property="HighContrastAdjustment" Value="None" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="MinHeight" Value="36" />
         <Setter Property="Padding" Value="16,7" />
@@ -196,12 +213,24 @@
         <Setter Property="Margin" Value="0,0,24,0" />
     </Style>
 
+    <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+        <Setter Property="HighContrastAdjustment" Value="None" />
+    </Style>
+
+    <Style TargetType="NavigationViewItem">
+        <Setter Property="HighContrastAdjustment" Value="None" />
+    </Style>
+
     <Style x:Key="StretchListViewItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="Padding" Value="4,0" />
         <Setter Property="Margin" Value="-4,0" />
         <Setter Property="MinHeight" Value="0" />
+    </Style>
+
+    <Style x:Key="SelectableListViewItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+        <Setter Property="HighContrastAdjustment" Value="None" />
     </Style>
 
     <Style x:Key="PageTitleTextBlockStyle" TargetType="TextBlock">
@@ -231,13 +260,6 @@
         <Setter Property="TextWrapping" Value="Wrap" />
         <Setter Property="Foreground" Value="{StaticResource RooIndustriesTextPrimaryBrush}" />
         <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
-    </Style>
-
-    <Style x:Key="MetricValueTextBlockStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="26" />
-        <Setter Property="FontWeight" Value="Bold" />
-        <Setter Property="LineHeight" Value="32" />
     </Style>
 
     <Style x:Key="MetricLabelTextBlockStyle" TargetType="TextBlock">

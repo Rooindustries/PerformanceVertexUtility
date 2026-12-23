@@ -42,7 +42,6 @@ using System.Text;
 public static class RooIndustriesChildEnvironment {
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr[] info, int length, out int written);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, IntPtr size, out IntPtr read);
-    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     static byte[] Read(IntPtr process, IntPtr address, long size) {
         byte[] buffer = new byte[size];
         IntPtr read;
@@ -326,10 +325,10 @@ function Switch-Constrained{
     $script:shown=@()
     $script:step=0
     Wait-Until {
-        if($script:step -eq 0 -and (Select-Page 'Undo changes')){$script:step=1}
+        if($script:step -eq 0 -and (Select-Page 'Undo')){$script:step=1}
         $script:shown=@(Get-Texts)
         $script:step -eq 1 -and $script:shown -ccontains $sentence
-    } {'The switch to Constrained Language was not seen. Undo changes shows: '+($script:shown -join ' | ')}
+    } {'The switch to Constrained Language was not seen. Undo shows: '+($script:shown -join ' | ')}
     $script:step=0
     Wait-Until {
         if($script:step -eq 0 -and (Select-Page $script:page)){$script:step=1}
@@ -520,20 +519,14 @@ try {
         } {'Pressed: '+$script:pressed+' || banner: '+($script:banner -join ' | ')}
     }
     Test-Arm 'The BIOS page reads the motherboard, is refused first and says why' {
-        Open-App 'tools'
-        $script:opened=$false
+        Open-App 'bios'
         $script:message=''
         $script:shown=@()
         Wait-Until {
-            if(-not $script:opened){
-                $open=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'OpenFirmware'))
-                $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                $script:opened=$true
-            }
             $script:message=Get-Name 'FirmwareMessage'
             $script:shown=Get-Texts
             $script:message -ceq $sentence
-        } {'Opened: '+$script:opened+' || message: '+$script:message+' || shown: '+($script:shown -join ' | ')}
+        } {'Message: '+$script:message+' || shown: '+($script:shown -join ' | ')}
         $raw=@($script:shown|Where-Object {$_ -like '*FULL_LANGUAGE_REQUIRED*' -or $_ -like '*Firmware inspection exited*'})
         if($raw.Count){throw ('Shown: '+($script:shown -join ' | '))}
     }
@@ -573,7 +566,7 @@ try {
             $env:ROO_INDUSTRIES_TEST_DATA_ROOT=$freshData
             Set-LanguageMode 'FullLanguage'
             Select-Setting
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $preview=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksPreview'))
                 $preview -and $preview.Current.IsEnabled
             }
@@ -768,7 +761,7 @@ try {
                 $restore -and $restore.Current.IsEnabled
             }
             Wait-Until $ready {'The saved cleanup was not offered. || shown: '+((Get-Texts) -join ' | ')}
-            Switch-Constrained 'Remove apps' $ready
+            Switch-Constrained 'Clean up' $ready
             $before=Get-Contents @($folder,$removal)
             $script:clicked=$false
             $script:status=''
@@ -833,11 +826,10 @@ try {
         $firmware=Join-Path $data 'firmware'
         $start=Get-Tree $firmware
         try{
-            Open-App 'tools'
-            $script:step=0
+            Open-App 'bios'
+            $script:step=1
             $script:message=''
             $waited=Wait-Result {
-                if($script:step -eq 0 -and (Invoke-ById 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
                 $busy=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'FirmwareBusy'))
                 $script:step -eq 1 -and $script:message -ceq $sentence -and (-not $busy -or $busy.Current.IsOffscreen)
@@ -864,7 +856,7 @@ try {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $script:clicked -and $approval -and $approval.Current.IsEnabled
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
@@ -916,7 +908,7 @@ try {
             } {'Clicked: '+$script:clicked+' || status: '+(Get-Name 'WindowsTweaksStatus')+' || detail: '+(Get-Name 'WindowsTweaksDetail')}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='my-settings';selections=@(@{settingId='windows.2c463a1ebb8644e1';optionId='choice-696e67767182f287'});outputPath=$scripted}
             Invoke-Host 'tweak-apply' @{fixturePath=$fixture;previewPath=$scripted;reviewHash=(Get-Sha $scripted)}
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
@@ -963,7 +955,7 @@ try {
             $reviewed=@(Get-ChildItem -LiteralPath $operations -Directory -Filter 'windows-settings-*'|Where-Object {$start -notcontains ($_.FullName+'=')}|ForEach-Object {Join-Path $_.FullName 'preview.json'}|Where-Object {Test-Path -LiteralPath $_})
             if($reviewed.Count -ne 1){throw ('The review file was not found once: '+($reviewed -join ' | '))}
             [IO.File]::AppendAllText($reviewed[0],' ')
-            Switch-Constrained 'Windows tweaks' {
+            Switch-Constrained 'Windows' {
                 $approval=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'WindowsTweaksApproval'))
                 $approval -and $approval.Current.IsEnabled
             }
@@ -1144,7 +1136,7 @@ try {
                 if(-not $simple){return $false}
                 $toggle=$simple.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
                 if($toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
-                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On -and (Select-Page 'Remove apps')
+                $toggle.Current.ToggleState -eq [Windows.Automation.ToggleState]::On -and (Select-Page 'Clean up')
             } {'Advanced options did not turn on. || shown: '+((Get-Texts) -join ' | ')}
             $ready={
                 $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'AppsCleanupRestoreFromBackupButton'))
@@ -1164,7 +1156,7 @@ try {
                 }
                 $script:step -eq 3 -and (& $ready)
             } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
-            Switch-Constrained 'Remove apps' $ready
+            Switch-Constrained 'Clean up' $ready
             $before=Get-Tree $run
             $states=@('Undo failed.','Couldn''t confirm undo.')
             $script:clicked=$false
@@ -1197,25 +1189,30 @@ try {
         }
     }
     Test-Arm 'A read script the app started ends with the app, even when it could not finish by itself' {
-        $entry='ROO_INDUSTRIES_VALUE_0='+(Join-Path $appRoot 'backend\scripts\Get-InstalledAppInventory.ps1')
+        $inventory=Join-Path $appRoot 'backend\scripts\Get-InstalledAppInventory.ps1'
+        $started=Join-Path $appRoot 'backend\scripts\started-read.txt'
         $read=$null
         try{
             Set-LanguageMode 'FullLanguage'
-            $open=$true
-            $why='it was never seen'
+            [IO.File]::WriteAllText($inventory,'$file=Join-Path $PSScriptRoot ''started-read.txt'';[IO.File]::WriteAllText($file+''.next'',$PID);[IO.File]::Move($file+''.next'',$file);while([IO.File]::Exists($file)){[Threading.Thread]::Sleep(100)}')
             $deadline=[DateTime]::UtcNow.AddSeconds(240)
-            while(-not $read){
-                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held: '+$why+'. '+(Get-Screen))}
-                if($open){Open-App 'uninstall'}
-                $found=Get-Process powershell -ErrorAction SilentlyContinue|Where-Object {[RooIndustriesChildEnvironment]::Has($_.Id,$script:app.Id,$entry,[DateTime]::MinValue)}|Select-Object -First 1
-                try{if($found){$paused=[RooIndustriesChildEnvironment]::NtSuspendProcess($found.Handle);$why='pausing returned '+$paused+', ended: '+$found.HasExited;if($paused -eq 0 -and -not $found.HasExited){$read=$found}}}catch{$why=$_.Exception.Message}
-                $open=$found -and -not $read
-                Start-Sleep -Milliseconds 20
+            while(-not $read -or $read.HasExited){
+                if([DateTime]::UtcNow -gt $deadline){throw ('The installed apps read could not be held. '+(Get-Screen))}
+                Close-App
+                Remove-Item -LiteralPath $started -Force -ErrorAction SilentlyContinue
+                Open-App 'uninstall'
+                $next=[DateTime]::UtcNow.AddSeconds(60)
+                while(-not (Test-Path -LiteralPath $started) -and [DateTime]::UtcNow -lt $next){Start-Sleep -Milliseconds 100}
+                $id=if(Test-Path -LiteralPath $started){[IO.File]::ReadAllText($started) -as [int]}
+                $read=if($id -and (Get-CimInstance Win32_Process -Filter "ProcessId=$id AND ParentProcessId=$($script:app.Id)")){Get-Process -Id $id -ErrorAction SilentlyContinue}
             }
             Close-App
         } finally {
             try{if($problem=Stop-RooIndustriesTestProcess $read){throw $problem}}
-            finally{try{Close-App}finally{Remove-Item -LiteralPath $languageFile -Force -ErrorAction SilentlyContinue}}
+            finally{try{Close-App}finally{
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Get-InstalledAppInventory.ps1') -Destination $inventory -Force
+                Remove-Item -LiteralPath $languageFile,$started -Force -ErrorAction SilentlyContinue
+            }}
         }
     }
     Close-App

@@ -114,7 +114,7 @@ try{
  [RooIndustriesRestoreKeptUi]::SetWindowPos($handle,[IntPtr]::new(-1),40,40,1360,960,0x40)|Out-Null
  [RooIndustriesRestoreKeptUi]::SetForegroundWindow($handle)|Out-Null
  if(ById 'UpdateLaterButton'){Activate (ById 'UpdateLaterButton')}
- WaitFor {@(Texts) -contains 'Start here'} 90 'Home'|Out-Null
+ WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 90 'Home'|Out-Null
  Nav 'Games';Activate (WaitFor {ById 'BackgroundTab'} 60 'Background limits tab')
  $restore=WaitFor {$b=Button 'Undo game priority';if($b -and $b.Current.IsEnabled){$b}} 90 'Undo game priority enabled'
  try{$restore.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView()}catch{}

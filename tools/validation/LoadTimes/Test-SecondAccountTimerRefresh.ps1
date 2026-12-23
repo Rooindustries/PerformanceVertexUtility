@@ -509,7 +509,7 @@ public static class SecondAccountNative {
                     Where-Object { $_.Current.NativeWindowHandle -ne 0 -and ($_.Current.Name -like 'Performance Vertex Utility*' -or $_.Current.Name -like 'Roo Industries*') })[0]
             } 60 ('UIA access to B main window for ' + $Name)
             $dashboard = WaitFor { $window.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                [Windows.Automation.PropertyCondition]::new($a::NameProperty, 'Start here')) } 60 ('B dashboard for ' + $Name)
+                [Windows.Automation.OrCondition]::new([Windows.Automation.PropertyCondition]::new($a::NameProperty, 'Start here'), [Windows.Automation.PropertyCondition]::new($a::NameProperty, 'Do next'))) } 60 ('B dashboard for ' + $Name)
             Save-Json ($Name + '-dashboard.json') ([ordered]@{
                 identity=$app.Identity;sid=$script:AccountSid;windowName=$window.Current.Name
                 windowHandle=$window.Current.NativeWindowHandle;dashboard=$dashboard.Current.Name

@@ -44,7 +44,7 @@ try {
  $profile.rules=@([pscustomobject]@{ruleId='fixture';enabled=$true;match=@{processNames=@($fixtures|ForEach-Object {$_.ProcessName+'.exe'})};action=@{actionType='setPriority';priorityClass='BelowNormal'}})
  [IO.File]::WriteAllText($profilePath,($profile|ConvertTo-Json -Depth 30),$utf8)
  $first=Start-Process (Join-Path $AppStage 'app\RooIndustries.OptimizationSuite.App.exe') -PassThru;$firstReceipt=New-OwnedProcess $first
- try{$window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$first.Id))} 120 'first app window';WaitFor {@(Texts) -contains 'Start here'} 90 'first Home'|Out-Null}finally{Stop-OwnedValidationApp $first $firstReceipt;$window=$null}
+ try{$window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$first.Id))} 120 'first app window';WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 90 'first Home'|Out-Null}finally{Stop-OwnedValidationApp $first $firstReceipt;$window=$null}
  $arguments=@((Join-Path $directory 'probe\ClientBoundary.dll'),'--recovery-slot','apply',(Join-Path $directory 'cut-apply.json'),$AppStage,$settings)|ForEach-Object {'"'+$_+'"'}
  $runner=Own (Start-Process $dotnet -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $directory 'cut-apply.log'))
  $launcher='*'+[WildcardPattern]::Escape((Join-Path $directory 'probe\Invoke-RooIndustriesScript.ps1'))+'*'
@@ -58,7 +58,7 @@ try {
  $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$app.Id))} 120 'app window'
  $handle=[IntPtr]::new($window.Current.NativeWindowHandle);[RooIndustriesInterruptedUi]::SetWindowPos($handle,[IntPtr]::new(-1),40,40,1440,960,0x40)|Out-Null;[RooIndustriesInterruptedUi]::SetForegroundWindow($handle)|Out-Null
  if(ById 'UpdateLaterButton'){Activate (ById 'UpdateLaterButton')}
- WaitFor {@(Texts) -contains 'Start here'} 90 'Home'|Out-Null
+ WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 90 'Home'|Out-Null
  if($Label -eq 'after'){
   $r=$window.Current.BoundingRectangle;$w=[int]$r.Width-([int]$r.Width%2);$h=[int]$r.Height-([int]$r.Height%2)
   $recorder=Own (Start-Process $Ffmpeg -ArgumentList @('-y','-f','gdigrab','-framerate','30','-offset_x',[int]$r.X,'-offset_y',[int]$r.Y,'-video_size',($w.ToString()+'x'+$h),'-draw_mouse','0','-i','desktop','-t','18','-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p',('"'+(Join-Path $directory 'restore-offer.mp4')+'"')) -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $directory 'ffmpeg.log'))

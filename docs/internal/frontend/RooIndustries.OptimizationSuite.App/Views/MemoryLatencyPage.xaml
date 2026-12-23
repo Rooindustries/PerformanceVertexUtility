@@ -67,10 +67,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="140" />
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                                <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                                <TextBlock Text="{x:Bind Detail}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                            </StackPanel>
+                                            <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                             <Button Grid.Column="1" Click="OpenTools" Tag="{x:Bind Title}" AutomationProperties.Name="{x:Bind ToolsButtonName}" HorizontalAlignment="Stretch" VerticalAlignment="Center" Padding="8,7">
                                                 <TextBlock Text="{x:Bind StateText}" TextWrapping="Wrap" TextAlignment="Center" />
                                             </Button>

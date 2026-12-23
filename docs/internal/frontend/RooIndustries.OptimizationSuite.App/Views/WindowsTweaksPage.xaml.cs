@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -41,6 +42,9 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         ViewModel.ShowAdvanced = !_simpleMode;
     }
     private DataTemplate RowTemplate(bool advanced) => (DataTemplate)Resources[advanced ? "AdvancedRowTemplate" : "SimpleRowTemplate"];
+    private void Section_PointerEntered(object sender, PointerRoutedEventArgs args) => SetPointerOver(sender, true);
+    private void Section_PointerExited(object sender, PointerRoutedEventArgs args) => SetPointerOver(sender, false);
+    private static void SetPointerOver(object row, bool over) { if (((FrameworkElement)row).DataContext is TweakSection section) section.IsPointerOver = over; }
     private Style PresetButtonStyle(bool picked) => (Style)Application.Current.Resources[picked ? "DefaultButtonStyle" : "AccentButtonStyle"];
     private bool HasText(string text) => text.Length > 0;
     private string SettingCount(int count) => count == 1 ? "1 setting" : count + " settings";

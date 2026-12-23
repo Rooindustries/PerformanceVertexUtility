@@ -164,7 +164,7 @@ lifecycle() {
   gi damage-rule damage-rule
   screen governor-damaged-rule Games
   gi remove-damaged-rule remove-damaged-rule
-  screen governor-undo-row 'Undo changes'
+  screen governor-undo-row 'Undo'
   giui app-cycle app-cycle
   reboot_wait
   gi new-probe-after-reboot new-probe

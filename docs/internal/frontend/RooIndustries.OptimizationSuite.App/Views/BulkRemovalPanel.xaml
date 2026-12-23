@@ -31,7 +31,7 @@
                     <TextBlock Text="No apps match this search." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.NoMatches, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalEmpty" />
                     <ListView x:Name="ApplicationList" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Multiple" SelectionChanged="SelectionChanged" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApps" ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem" BasedOn="{StaticResource StretchListViewItemStyle}">
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource SelectableListViewItemStyle}">
                                 <Setter Property="Padding" Value="16,0,4,0" />
                                 <Setter Property="Margin" Value="-10,0,-4,0" />
                             </Style>
@@ -39,8 +39,8 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:InstalledApp">
                                 <StackPanel Spacing="3" Padding="0,8">
-                                    <TextBlock Text="{x:Bind SelectionLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                    <TextBlock Text="{x:Bind SecondaryLabel}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                    <TextBlock Text="{x:Bind SelectionLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind SecondaryLabel}" Style="{ThemeResource RowMutedTextStyle}" FontSize="11" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListView.ItemTemplate>

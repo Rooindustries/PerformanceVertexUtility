@@ -7,7 +7,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\WindowsTweaksUi\SectionLayout.ps1')
 . (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
-$script:ClickPage='Windows tweaks'
+$script:ClickPage='Windows'
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -310,7 +310,7 @@ try {
         $fresh.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         $before=Get-Status
         Invoke-Element (Wait-Until {Find-Id 'PrimaryButton'} 'restore point confirmation') -Seconds 120
-        $status=Wait-Until {$text=Get-Status;if($text -ne $before -and $text -notlike 'Creating*'){$text}} 'the restore point' 120
+        $status=Wait-Until {$text=Get-Status;if($text -ne $before -and $text -notlike 'Creating*'){$text}} 'the restore point' 180
         Check ($status -eq 'Windows restore point verified') ('A fresh restore point is created'+$on+': '+$status)
         $frequency=Read-FixtureValue '\SystemRestore' 'SystemRestorePointCreationFrequency'
         Check ($null -eq $frequency) 'The creation-frequency policy is restored'

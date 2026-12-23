@@ -34,8 +34,7 @@ public sealed partial class RestoreLogsPage : Page, IRevalidatingPage
                 if (frame.Content is WindowsTweaksPage windows) await OpenReviewAsync(frame, windows, row);
                 break;
             case UndoKind.OpenBios:
-                (App.MainWindow as MainWindow)?.SelectNav("tools");
-                frame.Navigate(typeof(FirmwarePage));
+                (App.MainWindow as MainWindow)?.SelectNav("bios");
                 break;
             default:
                 await RowFocus.RunAsync(UndoList, row, StatusText, () => ViewModel.UndoAsync(row));

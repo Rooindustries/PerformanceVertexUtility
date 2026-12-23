@@ -83,8 +83,8 @@ function Open-Nav([string]$Name) {
     else { $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select() }
 }
 function Open-Firmware {
-    Open-Nav 'Tools'
-    Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page')
+    Open-Nav 'Hardware'
+    (Wait-For { Find-Id 'BiosTab' } 'the BIOS tab').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     [void](Wait-For { Find-Id 'FirmwareStep' } 'the BIOS page')
     [void](Wait-For { Test-Shown 'FirmwareExperimental' } 'the experimental warning')
 }
@@ -205,13 +205,12 @@ try {
 
     [void](Wait-For { -not (Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue) } 'another app window to close' 600)
     $env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT = $firmwareRoot
-    $env:ROO_INDUSTRIES_INITIAL_NAV = 'tools'
+    $env:ROO_INDUSTRIES_INITIAL_NAV = 'bios'
     $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
     Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
-    Invoke-Control (Wait-For { Find-Id 'OpenFirmware' } 'the Tools page' 90)
-    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First time*' } 'the SCEWIN package status' 60)
+    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First time*' } 'the SCEWIN package status' 150)
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 
@@ -261,8 +260,8 @@ try {
 
     Open-Nav 'Tools'
     $tools = $true
-    try { [void](Wait-For { Find-Id 'OpenFirmware' } 'the Tools page' 5) } catch { $tools = $false }
-    Add-Check 'The selected Tools item leads back to the tools list from the BIOS page' $tools
+    try { [void](Wait-For { (Find-Id 'ToolSearch') -and -not (Find-Id 'BiosTab') } 'the Tools page' 5) } catch { $tools = $false }
+    Add-Check 'The Tools item opens the tools list from the BIOS page, without the Hardware tabs' $tools
     Save-Shot '07-tools-item'
 
     if ($Label -eq 'after') {

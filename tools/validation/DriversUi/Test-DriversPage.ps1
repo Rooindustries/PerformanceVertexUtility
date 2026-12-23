@@ -79,8 +79,8 @@ try{
  [RooIndustriesDriversPage]::ShowWindow($script:hwnd,9)|Out-Null
  [RooIndustriesDriversPage]::SetWindowPos($script:hwnd,[IntPtr]::new(-1),0,0,1280,1000,0x0040)|Out-Null
 
- $nav=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Graphics drivers'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 60
- if(-not$nav){throw 'The Graphics drivers nav item never showed.'}
+ $nav=WaitFor {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Hardware'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 60
+ if(-not$nav){throw 'The Hardware menu item never showed.'}
  $nav.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
  $ready=WaitFor {if(Visible (ByText 'Processor')){'ready'}elseif((Visible (ById 'DriversRetry')) -or (Visible (ByText "Couldn't read your hardware")) -or (Visible (ByText "Can't read your hardware yet"))){'error panel'}} 120
  Check ($ready -eq 'ready') 'the Graphics drivers page loads its hardware panel' ([string]$ready)

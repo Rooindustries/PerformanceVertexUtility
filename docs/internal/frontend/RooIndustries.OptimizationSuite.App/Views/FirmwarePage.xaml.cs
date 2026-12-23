@@ -19,15 +19,10 @@ public sealed partial class FirmwarePage : Page
         FirmwareViewModel.WriteTestsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "firmware-write-tests.json") : null;
         InitializeComponent();
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
-        Loaded += async (_, _) =>
-        {
-            BackButton.Visibility = Frame?.BackStack.LastOrDefault()?.SourcePageType == typeof(ToolsDiagnosticsPage) ? Visibility.Visible : Visibility.Collapsed;
-            await ViewModel.InitializeAsync();
-        };
+        Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
     private int _visit;
     protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e) => _visit++;
-    private void Back(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(ToolsDiagnosticsPage));
     private async void StartOver(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanStartOver) return;

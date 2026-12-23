@@ -77,8 +77,8 @@ function Get-Value($Item) {
 function Get-Page {
     $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
     $page = $walker.GetParent((Wait-For { Find-Id 'ToolSearch' } 'the tool search box'))
-    while ($page -and -not ($page.FindFirst($scope::Descendants, (New-Id 'OpenFirmware')) -and $page.FindFirst($scope::Descendants, (New-Id 'RefreshTools')))) { $page = $walker.GetParent($page) }
-    if (-not $page) { throw 'No element holds both the Tools header and the tool list.' }
+    while ($page -and -not ($page.FindFirst($scope::Descendants, (New-Id 'RefreshTools')))) { $page = $walker.GetParent($page) }
+    if (-not $page) { throw 'No element holds both the tool search and the tool list.' }
     $page
 }
 function Get-Texts {

@@ -15,17 +15,26 @@ This runs the physical-memory display regressions and builds the backend helper
 and WinUI app. It does not launch the app or change system settings.
 `tools/scripts/Build-Frontend.ps1` remains available for builds alone.
 
+With the app closed, these open a built app in the signed-in desktop. The first
+checks the menu, tabs, Home and page edges; the second checks the columns inside
+each page. Neither applies a change. Both need a disposable test machine:
+
+```powershell
+./tools/validation/AppSweepUi/Test-NavigationUi.ps1 -App <path to the built .exe>
+./tools/validation/AppSweepUi/Invoke-PagesUi.ps1 -App <path to the built .exe>
+```
+
 ## Interface
 
-- **Overview:** physical memory, running processes, detected game, hardware, and shortcuts.
-- **Games & processes:** separate Games, Processes, and Background limits tabs.
-- **Installed apps:** application removal and leftover cleanup.
-- **Startup & services:** background-process inventory and startup information.
-- **Graphics drivers:** your hardware and where to get the newest graphics driver. The NVIDIA profiles section is hidden (`x:Load="False"`) until Profile Inspector ships with the installer.
-- **Memory:** physical RAM use, largest processes, and diagnostic tools.
-- **Timer & cache:** timer and shader-cache actions, with expandable performance readings.
-- **Tools:** official tool names, logos, search, categories, and BIOS settings.
-- **Backups & history:** saved settings and operation history.
+- **Home:** opens the FPS preset for review, shows your hardware and any running game, and links to the next steps.
+- **Games:** separate Boost a game, Running apps, and Background limits tabs.
+- **Clean up:** Apps, Leftovers, and Startup & services tabs. Leftovers and Startup & services show with advanced options.
+- **Hardware > Graphics:** your hardware and where to get the newest graphics driver. The NVIDIA profiles section is hidden (`x:Load="False"`) until Profile Inspector ships with the installer.
+- **Hardware > Memory:** physical RAM use, largest processes, and diagnostic tools.
+- **Hardware > BIOS (experimental):** BIOS settings you can review and change.
+- **Hardware > Timer & cache:** timer and shader-cache actions, with expandable performance readings. Shows with advanced options.
+- **Tools:** official tool names, logos, search, and categories.
+- **Undo:** saved settings and operation history.
 - **Settings:** appearance and app information.
 
 Navigation and app-owned icons use the packaged SVG files in `Assets/Icons`.

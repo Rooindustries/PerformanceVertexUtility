@@ -15,7 +15,7 @@ public static class AppLog
 
     public const string MissingFiles = "Some app files are missing. Extract the full app folder again, then reopen the app.";
     public const string Failed = "Something went wrong. Details were saved to the app log (Settings, Open logs folder).";
-    public const string TimedOut = "This took too long and was stopped. Try again. If you were changing something, check Undo changes first.";
+    public const string TimedOut = "This took too long and was stopped. Try again. If you were changing something, check Undo first.";
 
     private static readonly Lazy<BugRedactor> Redactor = new(BugRedactor.Current);
 
@@ -23,7 +23,7 @@ public static class AppLog
     public static string FilePath => Path.Combine(Folder, "app.log");
 
     public const string FullLanguageRequired = "Windows locks down PowerShell on this PC (Constrained Language mode), so this can't run here. Nothing was changed.";
-    public const string FullLanguageUnfinished = "Windows locks down PowerShell on this PC (Constrained Language mode), so this change may not be finished. It is still listed on Undo changes.";
+    public const string FullLanguageUnfinished = "Windows locks down PowerShell on this PC (Constrained Language mode), so this change may not be finished. It is still listed on Undo.";
 
     public static string? Refusal(string? detail)
     {

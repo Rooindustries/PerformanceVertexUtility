@@ -55,14 +55,12 @@ function Action([string]$Kind,[string]$Selector,$Element=$null,[double]$Value=0)
  Assert-HarnessHostLease;EnsureForeground
  $parent=$script:window;$patternName='';$target=$null
  switch($Kind){
-  'navigation' {if($Selector -notin 'Home','Games','Remove apps','Graphics drivers','Windows tweaks','Tools','Undo changes','Report a bug','Settings','Startup & services','Memory','Timer & cache'){throw 'Navigation is not allowed'};$parent=NavParent $Selector;$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
-  'tab' {if($Selector -notin 'GamesTab','ProcessesTab','BackgroundTab','RemovalTab','LeftoversTab'){throw 'Tab is not allowed'};$parent=FindId $(if($Selector -in 'RemovalTab','LeftoversTab'){'CleanupTabs'}else{'ProcessTabs'});$target=Unique $parent $Selector '';$patternName='SelectionItemPattern.Select'}
+  'navigation' {if($Selector -notin 'Home','Windows','Games','Clean up','Hardware','Tools','Undo','Report a bug','Settings'){throw 'Navigation is not allowed'};$parent=NavParent $Selector;$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
+  'tab' {if($Selector -notin 'GamesTab','ProcessesTab','BackgroundTab','RemovalTab','LeftoversTab','StartupTab','GraphicsTab','MemoryTab','BiosTab','TimerTab'){throw 'Tab is not allowed'};$parent=FindId $(if($Selector -in 'RemovalTab','LeftoversTab','StartupTab'){'CleanupTabs'}elseif($Selector -in 'GraphicsTab','MemoryTab','BiosTab','TimerTab'){'HardwareTabs'}else{'ProcessTabs'});$target=Unique $parent $Selector '';$patternName='SelectionItemPattern.Select'}
   'section' {$parent=FindId 'WindowsTweakSections';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
   'simple' {if($Selector -cne 'SimpleModeToggle'){throw 'Toggle is not allowed'};$target=FindId $Selector;$patternName='TogglePattern.Toggle'}
   'theme' {if($Selector -cne 'ThemePicker'){throw 'ComboBox is not allowed'};$target=FindId $Selector;$patternName='ExpandCollapsePattern.Expand'}
   'theme-choice' {if($Selector -notin 'Blue','Gold'){throw 'Theme is not allowed'};$parent=FindId 'ThemePicker';$target=Unique $parent '' $Selector $CT::ListItem;$patternName='SelectionItemPattern.Select'}
-  'firmware' {if($Selector -cne 'OpenFirmware'){throw 'Button is not allowed'};$target=FindId $Selector;$patternName='InvokePattern.Invoke'}
-  'back' {if($Selector -cne 'Back to Hardware'){throw 'Button is not allowed'};$target=Unique $parent '' $Selector $CT::Button;$patternName='InvokePattern.Invoke'}
   'scroll' {
    if(-not$Element -or ($Element.Current.ClassName -ne 'ScrollViewer' -and $Element.Current.AutomationId -notin 'WindowsTweaksList','RemovalApps','AppsCleanupInstalledAppsList')){throw 'Only a page ScrollViewer or its named list viewport may scroll'}
    $parent=[Windows.Automation.TreeWalker]::RawViewWalker.GetParent($Element)
@@ -142,13 +140,14 @@ function Sections{
 }
 function CapturePass([string]$value){
  $script:pass=$value;$script:screenNumber=0
- $pages=@('Home','Games','Remove apps')+$(if($value -ne 'A'){@('Startup & services')}else{@()})+@('Graphics drivers')+$(if(NavItem 'Memory' -Optional){@('Memory')}else{@()})+@('Windows tweaks')+$(if($value -ne 'A'){@('Timer & cache')}else{@()})+@('Tools','Undo changes','Report a bug','Settings')
+ $pages='Home','Windows','Games','Clean up','Hardware','Tools','Undo','Report a bug','Settings'
  foreach($name in $pages){
   Nav $name;$slug=$name.ToLowerInvariant().Replace(' & ','-').Replace(' ','-')
   if($name -eq 'Games'){foreach($tab in @(@('GamesTab','games'),@('ProcessesTab','processes'),@('BackgroundTab','background-apps'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
-  elseif($name -eq 'Remove apps'){foreach($tab in @(@('RemovalTab','remove-apps'),@('LeftoversTab','leftover-cleanup'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
-  elseif($name -eq 'Windows tweaks'){Sections}
-  else{CapturePage $slug;if($name -eq 'Tools'){Action firmware 'OpenFirmware';Start-Sleep -Seconds 3;CapturePage 'bios';Action back 'Back to Hardware';Start-Sleep -Seconds 2}}
+  elseif($name -eq 'Clean up'){foreach($tab in @(@('RemovalTab','remove-apps'),@('LeftoversTab','leftover-cleanup'),@('StartupTab','startup-services'))){if($tab[0] -eq 'RemovalTab' -and -not(FindId 'CleanupTabs' -Optional)){CapturePage $slug $tab[1]}elseif(Tab $tab[0]){CapturePage $slug $tab[1]}}}
+  elseif($name -eq 'Hardware'){foreach($tab in @(@('GraphicsTab','graphics-drivers'),@('MemoryTab','memory'),@('BiosTab','bios'),@('TimerTab','timer-cache'))){if(Tab $tab[0]){CapturePage $slug $tab[1]}}}
+  elseif($name -eq 'Windows'){Sections}
+  else{CapturePage $slug}
  }
 }
 $status='fail';$tourMovie=$null;$failure=$null

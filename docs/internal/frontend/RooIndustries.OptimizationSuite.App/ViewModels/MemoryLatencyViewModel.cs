@@ -106,14 +106,14 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
     private void BuildDiagnostics()
     {
         DiagnosticRows.Clear();
-        DiagnosticRows.Add(new("LatencyMon", "Find drivers that cause stutter and crackling audio.", "Open in Tools", "neutral"));
-        DiagnosticRows.Add(new("HWiNFO", "See temperatures, clock speeds and fan speeds.", "Open in Tools", "neutral"));
-        DiagnosticRows.Add(new("UnparkCPU", "See which CPU cores Windows puts to sleep, and wake them up.", "Open in Tools", "neutral"));
+        DiagnosticRows.Add(new("LatencyMon", "Open in Tools", "neutral"));
+        DiagnosticRows.Add(new("HWiNFO", "Open in Tools", "neutral"));
+        DiagnosticRows.Add(new("UnparkCPU", "Open in Tools", "neutral"));
     }
 
 }
 
-public sealed record DiagnosticRow(string Title, string Detail, string StateText, string State)
+public sealed record DiagnosticRow(string Title, string StateText, string State)
 {
     public override string ToString() => Title;
     public string ToolsButtonName => StateText + " for " + Title;

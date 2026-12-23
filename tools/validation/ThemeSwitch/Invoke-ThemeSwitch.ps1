@@ -26,7 +26,7 @@ $evidence=New-HarnessEvidenceDirectory $OutRoot 'theme'
 $checks=[Collections.Generic.List[object]]::new();$shots=[Collections.Generic.List[object]]::new();$hidden=[Collections.Generic.List[object]]::new()
 $private=@($env:USERPROFILE,$env:USERNAME,$env:COMPUTERNAME)|Where-Object {$_}
 $accents=[int[][]]@(@(0xD4AF37,0xF5C542,0xFFE9A0,0xB88708,0xDFBA5C),@(0x22D3EE,0x22B8D6,0x38BDF8,0x67E8F9,0x0284C7))
-$pages='Home','Games','Remove apps','Graphics drivers','Memory','Windows tweaks','Tools','Undo changes','Report a bug','Settings'
+$pages='Home','Windows','Games','Clean up','Hardware/GraphicsTab','Hardware/MemoryTab','Hardware/BiosTab','Tools','Undo','Report a bug','Settings'
 $accentKeys='SystemAccentColor','SystemAccentColorLight1','SystemAccentColorLight2','SystemAccentColorLight3','SystemAccentColorDark1','SystemAccentColorDark2','SystemAccentColorDark3'
 $accentValues=@{'black-gold'='#FFD4AF37','#FFD4AF37','#FFD4AF37','#FFF5C542','#FFB88708','#FF8F6906','#FF664B04';'roo-industries-blue'='#FF22D3EE','#FF22D3EE','#FF22D3EE','#FF67E8F9','#FF0284C7','#FF0369A1','#FF075985'}
 $themes=@([ordered]@{id='roo-industries-blue';name='Blue';short='blue'},[ordered]@{id='black-gold';name='Gold';short='gold'})
@@ -58,7 +58,7 @@ function Launch{
  $hwnd=Attach;WaitFor {Named (ById 'Nav') 'Home' $CT::ListItem} 120 'navigation'|Out-Null;$hwnd
 }
 function Close{if(Alive){$script:app.process.CloseMainWindow()|Out-Null;if(-not$script:app.process.WaitForExit(20000)){Stop-HarnessProcess $script:app}};$script:app=$null;$script:window=$null}
-function Nav([string]$name){$nav=WaitFor {ById 'Nav'} 60 'navigation';(Pattern (WaitFor {Named $nav $name $CT::ListItem} 30 ('nav '+$name)) ([Windows.Automation.SelectionItemPattern])).Select();Start-Sleep -Milliseconds 1500}
+function Nav([string]$name){$name,$tab=$name -split '/';$nav=WaitFor {ById 'Nav'} 60 'navigation';(Pattern (WaitFor {Named $nav $name $CT::ListItem} 30 ('nav '+$name)) ([Windows.Automation.SelectionItemPattern])).Select();Start-Sleep -Milliseconds 1500;if($tab){Tab $tab}}
 function Tab([string]$id){(Pattern (WaitFor {ById $id} 60 $id) ([Windows.Automation.SelectionItemPattern])).Select();Start-Sleep -Milliseconds 800}
 function Press([string]$id){(Pattern (WaitFor {$e=ById $id;if($e -and $e.Current.IsEnabled){$e}} 120 $id) ([Windows.Automation.InvokePattern])).Invoke()}
 function Choose([string]$id,[string]$like){Select-ComboChoice $script:window $id $like 120|Out-Null}
@@ -95,8 +95,8 @@ function Shot([string]$pass,[string]$page){
  $shots.Add([ordered]@{pass=$pass;page=$page;file=$file;sha256=Get-HarnessFileSha256 (Join-Path $evidence $file);masked=$mask.Count;gold=$counts[0];blue=$counts[1]})
 }
 function Pass([string]$pass){foreach($page in $pages){Nav $page;Start-Sleep -Milliseconds 1000;Shot $pass $page}}
-function Removal{Nav 'Remove apps';$list=WaitFor {ById 'RemovalApps'} 60 'app list';[ordered]@{picked=@((Pattern $list ([Windows.Automation.SelectionPattern])).Current.GetSelection()|ForEach-Object {Scrub ((@($_.FindAll($TS::Descendants,(Of $CT::Text))|ForEach-Object {$_.Current.Name})) -join ' | ')});review=Text 'RemovalSelection';apply=Text 'RemovalApply'}}
-function Tweaks{Nav 'Windows tweaks';$search=WaitFor {ById 'WindowsTweaksSearch'} 60 'tweak search';$pick=if($pickId){ById $pickId}else{$null};[ordered]@{search=(Pattern $search ([Windows.Automation.ValuePattern])).Current.Value;pick=$pickId;picked=$(if($pick){[string](Pattern $pick ([Windows.Automation.TogglePattern])).Current.ToggleState}else{'missing'})}}
+function Removal{Nav 'Clean up';$list=WaitFor {ById 'RemovalApps'} 60 'app list';[ordered]@{picked=@((Pattern $list ([Windows.Automation.SelectionPattern])).Current.GetSelection()|ForEach-Object {Scrub ((@($_.FindAll($TS::Descendants,(Of $CT::Text))|ForEach-Object {$_.Current.Name})) -join ' | ')});review=Text 'RemovalSelection';apply=Text 'RemovalApply'}}
+function Tweaks{Nav 'Windows';$search=WaitFor {ById 'WindowsTweaksSearch'} 60 'tweak search';$pick=if($pickId){ById $pickId}else{$null};[ordered]@{search=(Pattern $search ([Windows.Automation.ValuePattern])).Current.Value;pick=$pickId;picked=$(if($pick){[string](Pattern $pick ([Windows.Automation.TogglePattern])).Current.ToggleState}else{'missing'})}}
 function ProcessState{Nav 'Games';[ordered]@{status=Text 'ProcessStatus';review=Text 'ProcessReview';restore=$(if($e=ById 'ProcessRestore'){$e.Current.IsEnabled}else{$false})}}
 function Priority{[string](Get-Process -Id $fixture.Identity.pid).PriorityClass}
 function Same($before,$after){($before|ConvertTo-Json -Depth 5 -Compress) -ceq ($after|ConvertTo-Json -Depth 5 -Compress)}
@@ -112,16 +112,18 @@ function Kept([string]$when,$removal,$tweaks){
  $now=Tweaks;Check ('Windows tweaks keeps the search and the picked change '+$when) ((Same $tweaks $now) -and $now.picked -eq 'On') @{before=$tweaks;after=$now}
 }
 function Work([string]$short){
- Nav 'Remove apps';Tab 'RemovalTab'
+ Nav 'Clean up'
  $list=WaitFor {$l=ById 'RemovalApps';if($l -and $l.Current.IsEnabled -and @($l.FindAll($TS::Children,(Of $CT::ListItem))).Count -ge 2){$l}} 240 'installed apps'
  foreach($item in @($list.FindAll($TS::Children,(Of $CT::ListItem)))[0..1]){(Pattern $item ([Windows.Automation.SelectionItemPattern])).AddToSelection();Start-Sleep -Milliseconds 300}
  Press 'RemovalPreview';WaitFor {(Text 'RemovalSelection') -match ' to remove$'} 120 'removal review'|Out-Null
  $script:removal=Removal
 
- Nav 'Windows tweaks';$search=WaitFor {$s=ById 'WindowsTweaksSearch';if($s -and $s.Current.IsEnabled){$s}} 300 'tweak search'
+ Nav 'Windows';$search=WaitFor {$s=ById 'WindowsTweaksSearch';if($s -and $s.Current.IsEnabled){$s}} 300 'tweak search'
  (Pattern $search ([Windows.Automation.ValuePattern])).SetValue('Copilot');Start-Sleep -Seconds 2
  $toggle=WaitFor {@($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|Where-Object {$_.Current.AutomationId -like '*.select' -and $_.Current.IsEnabled -and [string](Pattern $_ ([Windows.Automation.TogglePattern])).Current.ToggleState -eq 'Off'})|Select-Object -First 1} 60 'a change to pick'
- $script:pickId=$toggle.Current.AutomationId;(Pattern $toggle ([Windows.Automation.TogglePattern])).Toggle();Start-Sleep -Milliseconds 800
+ $script:pickId=$toggle.Current.AutomationId
+ WaitFor {$state=Pattern (ById $pickId) ([Windows.Automation.TogglePattern]);if($state.Current.ToggleState -ne 'On'){$state.Toggle()};[string](Pattern (ById $pickId) ([Windows.Automation.TogglePattern])).Current.ToggleState -eq 'On'} 60 'the change to be picked'|Out-Null
+ Start-Sleep -Milliseconds 800
  $script:tweaks=Tweaks
 
  Nav 'Games';Tab 'ProcessesTab'

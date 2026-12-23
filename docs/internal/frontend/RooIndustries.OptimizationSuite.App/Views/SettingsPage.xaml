@@ -3,7 +3,7 @@
         <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" x:Name="SettingsScroller">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1100" /></Grid.ColumnDefinitions>
-            <StackPanel x:Name="SettingsContent" Spacing="18">
+            <StackPanel Spacing="18">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 <TextBlock Text="Settings" Style="{StaticResource PageTitleTextBlockStyle}" />
                 <Border Style="{StaticResource PanelBorderStyle}">

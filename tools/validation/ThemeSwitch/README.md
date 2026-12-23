@@ -18,8 +18,8 @@ The run opens the app once per theme, with that theme saved, so each theme is tr
 | --- | --- |
 | A switch closes the app (a theme adds a resource the previous one didn't have) | Every theme to every other theme and back, from a fresh start in each: the app stays open, and one check fails unless every one of these switches passed all of its checks |
 | The window is rebuilt and every page starts over | Same window handle after each switch |
-| Picks are lost | Remove apps keeps both picked apps; Windows tweaks keeps its search and picked change |
-| An open review is lost | Remove apps keeps its removal review |
+| Picks are lost | Clean up keeps both picked apps; Windows keeps its search and picked change |
+| An open review is lost | Clean up keeps its removal review |
 | A running change is hidden | The first switch of each session happens while a process change is paused in the helper; Games then shows its result with Undo after every switch, and Undo restores the fixture |
 | Stale colors | Every page is captured after each switch and compared with a fresh launch in the same theme: no accent pixels of the other theme may remain |
 | A theme keeps the other theme's Windows accent colors (checked boxes and other standard controls stay gold in Blue, or blue in Gold) | With test hooks the app writes its theme dictionary's own keys and values to `evidence/theme-keys.tsv` at startup and after every switch. All seven `SystemAccentColor*` keys must hold exactly the shown theme's colors, after every switch and after a restart with that theme saved |

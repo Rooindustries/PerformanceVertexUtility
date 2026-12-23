@@ -48,7 +48,7 @@ no "Run anyway" button. The beta can't run while it's on.
   advanced", open "Advanced tools" and use "Manage restore points".
 - Close your games before you apply tweaks.
 - Some tweaks need a restart. The app tells you when.
-- The BIOS settings page is experimental. A wrong BIOS setting can stop your PC
+- The BIOS tab is experimental. A wrong BIOS setting can stop your PC
   from starting, so learn how to reset the BIOS on your motherboard first.
 - If this PC has more than one operating system, check your boot order after
   you change BIOS settings. Some boards move another system to the front when
@@ -58,7 +58,7 @@ no "Run anyway" button. The beta can't run while it's on.
 
 5. Games, background apps and memory
 ------------------------------------
-- Games & processes > Processes changes a running app's priorities and CPU
+- Games > Processes changes a running app's priorities and CPU
   cores. Games with anti-cheat (for example Call of Duty) don't let other apps
   change them while they run. The app tells you which settings are blocked.
   For those games use the Games tab: set it up while the game is closed, press
@@ -141,7 +141,7 @@ person who gave you the beta.
 From this version on, the app updates itself. It checks for a new beta when
 it opens and every few hours after that, downloads it in the background and
 checks that it really comes from the developers. When it's ready, you see
-"Version ... is ready to install". Press Install now: the app closes, updates
+"Version ... is ready to install". Press Install update: the app closes, updates
 and opens again by itself, usually within a minute. You don't need to
 download or run a setup file again. You can also check by hand, or turn off
 automatic downloads, in Settings > Updates. The app never installs an update

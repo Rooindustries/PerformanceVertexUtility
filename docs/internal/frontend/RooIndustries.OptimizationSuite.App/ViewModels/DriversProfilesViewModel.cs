@@ -401,9 +401,9 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         }
     }
 
-    private static bool IsNvidia(GpuInfo g) => IsMaker(g, "NVIDIA");
+    internal static bool IsNvidia(GpuInfo g) => IsMaker(g, "NVIDIA");
 
-    private static bool IsAmd(GpuInfo g) => IsMaker(g, "AMD") || IsMaker(g, "Radeon");
+    internal static bool IsAmd(GpuInfo g) => IsMaker(g, "AMD") || IsMaker(g, "Radeon");
 
     private static bool IsMaker(GpuInfo g, string maker)
         => (g.Vendor?.Contains(maker, StringComparison.OrdinalIgnoreCase) ?? false)
@@ -436,7 +436,7 @@ public partial class DriversProfilesViewModel : PageViewModelBase
         return released is null ? "Driver " + version : "Driver " + version + " · " + released;
     }
 
-    private static string? NvidiaDriverVersion(string? windowsVersion)
+    internal static string? NvidiaDriverVersion(string? windowsVersion)
     {
         var parts = windowsVersion?.Trim().Split('.');
         if (parts is not { Length: 4 } || parts[3].Length != 4 || !parts.All(part => part.Length > 0 && part.All(char.IsAsciiDigit)))

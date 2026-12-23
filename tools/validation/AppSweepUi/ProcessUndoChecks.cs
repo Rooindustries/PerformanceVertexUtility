@@ -80,7 +80,7 @@ static class ProcessUndoChecks
             partly.Status = "needsReconciliation";
             OperationFiles.Write(active, partly);
             await page.CatchUpUndoAsync();
-            check(page.CanRestore && !page.CanEdit && page.Status == "An earlier change can be undone.", "An undo on the Undo page that left a setting stops the Processes page calling the change done | got: " + page.Status + " | " + page.Detail);
+            check(page.CanRestore && !page.CanEdit && page.Status == "Undo the earlier change before you make another." && page.Detail == "", "An undo on the Undo page that left a setting stops the Processes page calling the change done | got: " + page.Status + " | " + page.Detail);
             File.WriteAllBytes(active, record);
             var chosen = page.SelectedProcess;
             var restore = App.Operations.Restores!;
