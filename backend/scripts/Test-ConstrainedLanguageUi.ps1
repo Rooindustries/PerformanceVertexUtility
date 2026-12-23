@@ -7,6 +7,7 @@ $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 . (Join-Path $root 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
 . (Join-Path $root 'tools\validation\Shared\UiClick.Common.ps1')
+. (Join-Path $root 'tools\validation\ConstrainedRun.Common.ps1')
 if(-not $DotNetPath){
     $candidate=Join-Path $env:USERPROFILE '.dotnet/dotnet.exe'
     $DotNetPath=if(Test-Path $candidate){$candidate}else{(Get-Command dotnet.exe -ErrorAction Stop).Source}
@@ -406,7 +407,7 @@ function Select-Setting([string]$Setting='windows.d0b3259eb0b79e83',[string]$Fin
 $setNames=@('ROO_INDUSTRIES_TEST_DATA_ROOT','ROO_INDUSTRIES_TEST_REGISTRY_ROOT','MSBUILDDISABLENODEREUSE')
 $setNames+=@('DOTNET_CLI_USE_MSBUILD_SERVER','ROO_INDUSTRIES_BACKEND_ROOT','ROO_INDUSTRIES_INITIAL_NAV')
 $setNames+=@('ROO_INDUSTRIES_DOTNET_EXE','ROO_INDUSTRIES_TEST_LANGUAGE_MODE','ROO_INDUSTRIES_TEST_UPDATE_READY')
-$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE')
+$setNames+=@('ROO_INDUSTRIES_TEST_LANGUAGE_FILE','ROO_INDUSTRIES_TEST_TWEAK_FIXTURE','DOTNET_ROOT')
 $savedEnvironment=Save-RooIndustriesEnvironment $setNames
 try {
     Start-RooIndustriesFixtureGuard -MachineKeys @($markerKey) -Folders @($work)
@@ -432,11 +433,40 @@ try {
     if($LASTEXITCODE -ne 0){throw 'The app test build failed'}
     $env:ROO_INDUSTRIES_BACKEND_ROOT=$appRoot
     $env:ROO_INDUSTRIES_DOTNET_EXE=$DotNetPath
+    $env:DOTNET_ROOT=Split-Path $DotNetPath -Parent
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE='ConstrainedLanguage'
     $languageFile=Join-Path $work 'language-mode.txt'
     $env:ROO_INDUSTRIES_TEST_LANGUAGE_FILE=$languageFile
     $operations=Join-Path $data 'operations'
     $script:owner=[ordered]@{machine=$env:COMPUTERNAME;userSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+    Test-Arm 'Under a Windows script policy only a script the policy blocks is refused' {
+        $mode=$env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+        $trusted=Join-Path $work 'policy\System32'
+        New-Item -ItemType Directory -Force -Path $trusted|Out-Null
+        foreach($file in 'native\Optimizer.Core\Invoke-RooIndustriesScript.ps1','scripts\FullLanguage.Common.ps1'){Copy-Item -LiteralPath (Join-Path $root ('backend\'+$file)) -Destination $trusted}
+        $wrapper=Join-Path $trusted 'Invoke-RooIndustriesScript.ps1'
+        $scripts=[ordered]@{allowed=(Join-Path $trusted 'action.ps1');blocked=(Join-Path $work 'policy\blocked.ps1');unreadable=(Join-Path $work 'policy\held.ps1')}
+        foreach($path in $scripts.Values){[IO.File]::WriteAllText($path,"'the action ran'")}
+        $held=[IO.File]::Open($scripts.unreadable,'Open','Read','None')
+        $seen=[ordered]@{}
+        try{
+            Remove-Item Env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy','4','Machine')
+            $ErrorActionPreference='Continue'
+            foreach($name in $scripts.Keys){
+                $env:ROO_INDUSTRIES_VALUE_COUNT='1';$env:ROO_INDUSTRIES_VALUE_0=$scripts[$name]
+                $reply=(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $wrapper 2>&1|ForEach-Object {[string]$_}) -join ' '
+                $seen[$name]=if($reply.Contains('FULL_LANGUAGE_REQUIRED')){'refused'}elseif($LASTEXITCODE -eq 0 -and $reply -ceq 'the action ran'){'ran'}else{'failed'}
+            }
+        }finally{
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy',$null,'Machine')
+            $held.Dispose()
+            Remove-Item Env:ROO_INDUSTRIES_VALUE_COUNT,Env:ROO_INDUSTRIES_VALUE_0 -ErrorAction SilentlyContinue
+            $env:ROO_INDUSTRIES_TEST_LANGUAGE_MODE=$mode
+        }
+        $result=($seen.Keys|ForEach-Object {$_+' '+$seen[$_]}) -join ', '
+        if($result -cne 'allowed ran, blocked refused, unreadable failed'){throw $result}
+    }
     Test-Arm 'With the app''s PowerShell locked down, the dashboard says why' {
         Open-App 'dashboard'
         $script:message=''
@@ -1022,22 +1052,24 @@ try {
     Test-Arm 'A preset that keeps only the settings available here reports its scripted reads, and its Apply is refused under Constrained Language before the fixture changes' {
         $fixture=Join-Path $work 'preset-fixture.json'
         $preview=Join-Path $work 'preset-preview.json'
+        $body=Join-Path $work 'preset-apply.txt'
         try{
             Invoke-Host 'tweak-fixture-create' @{fixturePath=$fixture}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings'}
             if((ConvertFrom-Json $script:reply).data.scripted -ne $true){throw ('The preset review did not report its scripted reads: '+$script:reply)}
             Invoke-Host 'tweak-preview' @{fixturePath=$fixture;profileId='preset-check';presetId='oosu.ai-settings';outputPath=$preview}
             $before=Get-Sha $fixture
-            $quoted=@((Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1'),$preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
-            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';& $($quoted[0]) -Action Apply -PreviewPath $($quoted[1]) -ReviewHash $($quoted[2]) -FixturePath $($quoted[3]) -ConfirmApply"
+            $quoted=@($preview,(Get-Sha $preview),$fixture)|ForEach-Object {"'"+$_.Replace("'","''")+"'"}
+            $run=Get-ConstrainedRun (Join-Path $appRoot 'backend\scripts\Invoke-WindowsTweaks.ps1') "-Action Apply -PreviewPath $($quoted[0]) -ReviewHash $($quoted[1]) -FixturePath $($quoted[2]) -ConfirmApply" $body
+            $command="`$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage';"+$run
             $ErrorActionPreference='Continue'
-            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command $command 2>&1)|ForEach-Object {[string]$_}) -join ' | '
+            $output=(@(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))) 2>&1)|ForEach-Object {[string]$_}) -join ' | '
             $code=$LASTEXITCODE
             $ErrorActionPreference='Stop'
-            if($code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
+            if((Get-ConstrainedMode $body) -cne 'ConstrainedLanguage' -or $code -eq 0 -or $output -notlike '*FULL_LANGUAGE_REQUIRED*'){throw ('The preset Apply was not refused. Exit: '+$code+' || '+$output)}
             if((Get-Sha $fixture) -cne $before){throw 'The preset Apply changed the fixture under Constrained Language'}
         } finally {
-            Remove-Item -LiteralPath $fixture,$preview -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $fixture,$preview,$body,($body+'.mode') -Force -ErrorAction SilentlyContinue
         }
     }
     Test-Arm 'A Windows apply that fails in Full Language after the click keeps the requested choices, as before' {

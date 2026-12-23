@@ -23,8 +23,15 @@ public static class AppLog
     public static string FilePath => Path.Combine(Folder, "app.log");
 
     public const string FullLanguageRequired = "Windows locks down PowerShell on this PC (Constrained Language mode), so this can't run here. Nothing was changed.";
+    public const string FullLanguageUnfinished = "Windows locks down PowerShell on this PC (Constrained Language mode), so this change may not be finished. It is still listed on Undo changes.";
 
-    public static string? Refusal(string? detail) => detail is not null && (detail.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) || detail.Contains(FullLanguageRequired, StringComparison.Ordinal)) ? FullLanguageRequired : null;
+    public static string? Refusal(string? detail)
+    {
+        if (detail is null) return null;
+        if (detail.Contains(FullLanguageUnfinished, StringComparison.Ordinal)) return FullLanguageUnfinished;
+        if (!detail.Contains("FULL_LANGUAGE_REQUIRED", StringComparison.Ordinal) && !detail.Contains(FullLanguageRequired, StringComparison.Ordinal)) return null;
+        return detail.Contains("Recovery remains pending", StringComparison.Ordinal) || detail.Contains("Recovery still needs attention", StringComparison.Ordinal) ? FullLanguageUnfinished : FullLanguageRequired;
+    }
 
     public static string Explain(string source, string? detail, string fallback)
     {
