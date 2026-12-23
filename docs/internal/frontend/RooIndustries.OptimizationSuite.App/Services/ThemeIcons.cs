@@ -7,46 +7,35 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
-using Windows.UI.ViewManagement;
 
 namespace RooIndustries.OptimizationSuite.Services;
 
 public static class ThemeIcons
 {
-    private static readonly Dictionary<string, SvgImageSource> Shown = new();
-    private static readonly Dictionary<string, SvgImageSource> Grey = new();
-    private static readonly Dictionary<(string Name, bool Selected), SvgImageSource> Contrast = new();
-    private static readonly bool HighContrast = new AccessibilitySettings().HighContrast;
+    private enum Role { Accent, Selected, Idle }
+
+    private static readonly Dictionary<(string Name, Role Role), SvgImageSource> Issued = new();
 
     static ThemeIcons() => App.Theme.ThemeChanged += () =>
     {
-        foreach (var (name, icon) in Shown) icon.UriSource = Address(name);
+        foreach (var ((name, role), icon) in Issued) Draw(icon, name, role);
     };
 
-    public static ImageSource Accent(string name)
+    public static ImageSource Accent(string name) => Issue(name, Role.Accent);
+
+    public static ImageSource For(string name, bool selected) => Issue(name, selected ? Role.Selected : Role.Idle);
+
+    private static ImageSource Issue(string name, Role role)
     {
-        if (HighContrast) return SystemColored(name, selected: false);
-        if (!Shown.TryGetValue(name, out var icon)) Shown[name] = icon = new SvgImageSource(Address(name));
+        if (!Issued.TryGetValue((name, role), out var icon)) Draw(Issued[(name, role)] = icon = new SvgImageSource(), name, role);
         return icon;
     }
 
-    public static ImageSource Idle(string name)
+    private static void Draw(SvgImageSource icon, string name, Role role)
     {
-        if (!Grey.TryGetValue(name, out var icon)) Grey[name] = icon = new SvgImageSource(new Uri("ms-appx:///Assets/Icons/Idle/" + name + ".svg"));
-        return icon;
-    }
-
-    public static ImageSource For(string name, bool selected)
-        => HighContrast ? SystemColored(name, selected) : selected ? Accent(name) : Idle(name);
-
-    private static ImageSource SystemColored(string name, bool selected)
-    {
-        if (!Contrast.TryGetValue((name, selected), out var icon))
-        {
-            Contrast[(name, selected)] = icon = new SvgImageSource();
-            _ = DrawAsync(icon, name, (Color)Application.Current.Resources[selected ? "SystemColorHighlightTextColor" : "SystemColorWindowTextColor"]);
-        }
-        return icon;
+        icon.UriSource = null;
+        if (App.Theme.HighContrast) _ = DrawAsync(icon, name, (Color)Application.Current.Resources[role == Role.Selected ? "SystemColorHighlightTextColor" : "SystemColorWindowTextColor"]);
+        else icon.UriSource = new Uri("ms-appx:///Assets/Icons/" + (role == Role.Idle ? "Idle/" : App.Theme.CurrentThemeId == ThemeService.RooIndustriesBlue.Id ? "Blue/" : "") + name + ".svg");
     }
 
     private static async Task DrawAsync(SvgImageSource icon, string name, Color color)
@@ -56,7 +45,4 @@ public static class ThemeIcons
             .Replace("fill=\"#8E8E88\"", fill + " fill-opacity=\"0.65\"").Replace("fill=\"#E4E4DE\"", fill);
         await icon.SetSourceAsync(new MemoryStream(Encoding.UTF8.GetBytes(svg)).AsRandomAccessStream());
     }
-
-    private static Uri Address(string name)
-        => new("ms-appx:///Assets/Icons/" + (App.Theme.CurrentThemeId == ThemeService.RooIndustriesBlue.Id ? "Blue/" : "") + name + ".svg");
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using Windows.UI.ViewManagement;
 
 namespace RooIndustries.OptimizationSuite.Services;
 
@@ -21,6 +22,7 @@ public sealed class ThemeService
     private readonly SettingsStore _settings;
 
     public IReadOnlyList<ThemeOption> Options { get; } = new[] { RooIndustriesBlue, BlackoutGold };
+    public bool HighContrast { get; private set; }
     public string CurrentThemeId { get; private set; } = BlackoutGold.Id;
     public bool ReducedEffects { get; private set; }
 
@@ -43,8 +45,9 @@ public sealed class ThemeService
         CurrentThemeId = option.Id;
         ReducedEffects = _settings.Get(EffectsKey) == "1";
         SimpleMode = _settings.Get(SimpleModeKey) != "0";
+        HighContrast = new AccessibilitySettings().HighContrast;
         var live = LiveTheme();
-        if (option.Id != BlackoutGold.Id)
+        if (option.Id != BlackoutGold.Id || HighContrast)
         {
             Repaint(live, option);
         }
@@ -54,6 +57,15 @@ public sealed class ThemeService
         ThemeChanged?.Invoke();
         EffectsChanged?.Invoke();
         SimpleModeChanged?.Invoke();
+    }
+
+    public void RefreshContrast()
+    {
+        var before = HighContrast;
+        HighContrast = new AccessibilitySettings().HighContrast;
+        if (!before && !HighContrast) return;
+        Repaint(LiveTheme(), Options.First(o => o.Id == CurrentThemeId));
+        ThemeChanged?.Invoke();
     }
 
     public string? SetSimpleMode(bool simple)
@@ -135,7 +147,7 @@ public sealed class ThemeService
     }
 #endif
 
-    private static void Repaint(ResourceDictionary live, ThemeOption option)
+    private void Repaint(ResourceDictionary live, ThemeOption option)
     {
         var next = new ResourceDictionary { Source = new Uri(option.ResourceUri) };
         var liveKeys = live.Keys.ToHashSet();
@@ -155,6 +167,12 @@ public sealed class ThemeService
             next.Remove(key);
             live[key] = value;
         }
+
+        if (!HighContrast) return;
+        foreach (var (key, value) in new ResourceDictionary { Source = new Uri("ms-appx:///Resources/Theme.HighContrast.xaml") }.ToArray())
+        {
+            Copy(value, live[key]);
+        }
     }
 
     private static bool Copy(object source, object target)
@@ -164,6 +182,14 @@ public sealed class ThemeService
             case (SolidColorBrush from, SolidColorBrush to):
                 to.Color = from.Color;
                 to.Opacity = from.Opacity;
+                return true;
+            case (SolidColorBrush from, GradientBrush to):
+                to.Opacity = from.Opacity;
+                foreach (var stop in to.GradientStops) stop.Color = from.Color;
+                return true;
+            case (SolidColorBrush from, RadialGradientBrush to):
+                to.Opacity = from.Opacity;
+                foreach (var stop in to.GradientStops) stop.Color = from.Color;
                 return true;
             case (LinearGradientBrush from, LinearGradientBrush to):
                 to.StartPoint = from.StartPoint;

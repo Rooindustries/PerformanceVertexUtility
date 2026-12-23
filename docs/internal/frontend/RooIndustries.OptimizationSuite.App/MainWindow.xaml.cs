@@ -50,6 +50,8 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Page> _stalePages = new();
     private bool _closeWhenIdle;
     private bool _askingToClose;
+    private readonly Microsoft.UI.System.ThemeSettings _systemTheme;
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
     public MainWindow() : this("dashboard")
     {
@@ -57,6 +59,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(string navTag, string? ownershipPath = null)
     {
+        App.Theme.RefreshContrast();
         InitializeComponent();
         Title = "Performance Vertex Utility Beta";
         _pendingTag = _currentTag = PageMap.ContainsKey(navTag) ? navTag : "dashboard";
@@ -64,6 +67,10 @@ public sealed partial class MainWindow : Window
         ConfigureTitleBar();
         LogoImage.Source = BrandAssets.TryGetLogo();
         App.Theme.ThemeChanged += OnThemeChanged;
+        _systemTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
+        _systemTheme.Changed += OnSystemThemeChanged;
+        _uiSettings.TextScaleFactorChanged += OnTextScaleChanged;
+        FitMenuToText();
         App.Theme.EffectsChanged += ApplyEffects;
         App.Theme.SimpleModeChanged += ApplySimpleMode;
         DataGeneration.Settled += OnDataSettled;
@@ -137,6 +144,8 @@ public sealed partial class MainWindow : Window
         if (EarlierVersionConsent.Ask?.Target == (object)this) EarlierVersionConsent.Ask = null;
         MemoryRelief.Detach(this);
         App.Theme.ThemeChanged -= OnThemeChanged;
+        _systemTheme.Changed -= OnSystemThemeChanged;
+        _uiSettings.TextScaleFactorChanged -= OnTextScaleChanged;
         App.Theme.EffectsChanged -= ApplyEffects;
         App.Theme.SimpleModeChanged -= ApplySimpleMode;
         DataGeneration.Settled -= OnDataSettled;
@@ -205,7 +214,9 @@ public sealed partial class MainWindow : Window
             if (tabs.SelectedItem is not { Visibility: Visibility.Visible }) tabs.SelectedItem = tabs.Items[0];
     }
 
-    private double MenuWidth { get; } = 224 * Math.Min(1.4, new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+    private void OnTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) => DispatcherQueue.TryEnqueue(FitMenuToText);
+
+    private void FitMenuToText() => Nav.OpenPaneLength = 224 * Math.Min(1.4, _uiSettings.TextScaleFactor);
 
     private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
 
@@ -372,6 +383,8 @@ public sealed partial class MainWindow : Window
         }
         page.Loaded += Shown;
     }
+
+    private void OnSystemThemeChanged(Microsoft.UI.System.ThemeSettings sender, object args) => App.Theme.RefreshContrast();
 
     private void OnThemeChanged()
     {
