@@ -786,28 +786,24 @@ try {
             try{Close-App}finally{Remove-Made $operations $start}
         }
     }
-    Test-Arm 'The first BIOS setup is refused before anything is downloaded or saved' {
+    Test-Arm 'With the motherboard read refused, the first BIOS setup stays off, says why and saves nothing' {
         $packages=Join-Path $data 'firmware\packages'
         $firmware=Join-Path $data 'firmware'
         $start=Get-Tree $firmware
         try{
             Open-App 'tools'
             $script:step=0
-            $script:seen=0
             $script:message=''
             $waited=Wait-Result {
                 if($script:step -eq 0 -and (Invoke-ById 'OpenFirmware')){$script:step=1}
                 $script:message=Get-Name 'FirmwareMessage'
-                if($script:step -eq 1 -and $script:message -ceq $sentence){
-                    $script:seen=(Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count
-                    if(Invoke-ById 'LoadFirmwareSettings'){$script:step=2}
-                }
-                $loadable=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
-                $script:step -eq 2 -and ((Test-Path -LiteralPath $packages) -or ($loadable -and $loadable.Current.IsEnabled -and (Get-LogLines '*FULL_LANGUAGE_REQUIRED*').Count -gt $script:seen))
+                $busy=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'FirmwareBusy'))
+                $script:step -eq 1 -and $script:message -ceq $sentence -and (-not $busy -or $busy.Current.IsOffscreen)
             } {'Step: '+$script:step+' || message: '+$script:message}
             if(Test-Path -LiteralPath $packages){throw ('The setup saved files: '+(@(Get-ChildItem -LiteralPath $packages -Recurse -Force).FullName -join ' | ')+$(if($waited){' || '+$waited}))}
             if($waited){throw $waited}
-            if((Get-Name 'FirmwareMessage') -cne $sentence){throw ('BIOS message: '+(Get-Name 'FirmwareMessage'))}
+            $load=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'LoadFirmwareSettings'))
+            if(-not $load -or $load.Current.IsEnabled){throw 'The BIOS download is missing or can be started'}
         } finally {
             try{if($script:app -and -not $script:app.HasExited){Invoke-ById 'CancelFirmwareSetup'|Out-Null}}finally{
                 try{Close-App}finally{Remove-Made $firmware $start}
