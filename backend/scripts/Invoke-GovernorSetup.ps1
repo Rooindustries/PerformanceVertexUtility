@@ -505,7 +505,7 @@ function Set-TimerRecord($Record,[bool]$Timer){
 
 function Test-TimerTurnedOff {
     $session=Join-Path $localAppData 'RooIndustriesOptimizationSuite.Timer\session.json'
-    return (Test-Path -LiteralPath $session) -and (Read-SetupJson $session).released -eq $true
+    return (Test-Path -LiteralPath $session) -and @(Read-SetupJson $session|Where-Object {$_.released -eq $true -and -not $_.error}).Count -gt 0
 }
 
 function Save-TimerRecord($Workers){
