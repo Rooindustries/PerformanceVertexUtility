@@ -52,7 +52,7 @@ and a read already running when the window goes behind starts no follow-on
 helper; when the window comes back they read once, then resume.
 
 Physical RAM use is calculated from total physical capacity and available bytes.
-Missing or inconsistent readings display as unavailable. Committed memory is
+Missing or inconsistent readings display as unavailable. Reserved memory is
 not used as physical RAM usage.
 
 ## Runtime

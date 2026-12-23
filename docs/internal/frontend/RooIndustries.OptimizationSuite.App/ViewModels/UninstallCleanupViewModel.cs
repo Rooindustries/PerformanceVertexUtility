@@ -62,7 +62,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     [ObservableProperty] private string _officialPreviewState = "Pick an app to see how it uninstalls.";
     [ObservableProperty] private string _cleanupPlanState = "Find leftovers first, then make the removal list.";
     [ObservableProperty] private string _primaryRemovalButtonLabel = "Check uninstaller";
-    [ObservableProperty] private string _removalPlanState = "Make the removal list to see everything that gets removed.";
+    [ObservableProperty] private string _removalPlanState = "Select Build removal list to see everything that gets removed.";
     [ObservableProperty] private string? _removalPlanDetail;
     [ObservableProperty] private string _cleanupExecutionState = "Remove unlocks after you check the app and make the list.";
     [ObservableProperty] private string? _cleanupExecutionDetail;
@@ -114,15 +114,15 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         : WaitingNotice is { } waiting
             ? waiting
         : RemovalRouteBlocked
-            ? SelectedApp is { Removed: true } removedApp ? removedApp.RemovalUnconfirmed ? "Only Restore is available for this app here." : "This app is already removed. Restore puts back what its cleanup deleted." : "Can't run this app's uninstaller here. Use Remove apps to remove it."
+            ? SelectedApp is { Removed: true } removedApp ? removedApp.RemovalUnconfirmed ? "Only Undo is available for this app here." : "This app is already removed. Undo puts back what its cleanup deleted." : "Can't run this app's uninstaller here. Use the Apps tab to remove it."
             : !RemovalPathReviewed
                 ? "Check the app first."
                 : !LeftoverScanCompleted
                     ? "Find leftovers next."
                     : !CleanupPlanReady
-                        ? "Make the removal list next."
+                        ? "Build the removal list next."
                         : !RemovalApproved
-                            ? "Tick the box when you're ready to remove it."
+                            ? "Check the box when you're ready to remove it."
                             : FinalCheckPassed ? "Ready to remove." : "Run the final check next.";
     public string RemovalPanelLabel => "How it's removed";
     public string RemovalPathHeadline => SelectedHasOfficialRemover
@@ -236,7 +236,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             OfficialPreviewState = "Pick an app to see how it uninstalls.";
             CleanupPlanState = "Find leftovers first, then make the removal list.";
             PrimaryRemovalButtonLabel = "Check uninstaller";
-            RemovalPlanState = "Make the removal list to see everything that gets removed.";
+            RemovalPlanState = "Select Build removal list to see everything that gets removed.";
             RemovalPlanDetail = null;
             CleanupExecutionState = "Remove unlocks after you check the app and make the list.";
             CleanupExecutionDetail = null;
@@ -281,10 +281,10 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         if (value.Removed)
         {
             RemovalRouteBlocked = true;
-            OfficialPreviewState = value.RemovalUnconfirmed ? "The installed apps list couldn't be fully read, so only Restore is available here." : "This app is already removed.";
-            LeftoverState = "Restore is the only step available for this app here.";
-            CleanupExecutionState = CleanupRestoreAvailable ? "An earlier cleanup of this app can be restored." : "This cleanup can't be restored anymore.";
-            CleanupExecutionDetail = "Restore puts back the files its cleanup deleted. It doesn't reinstall the app.";
+            OfficialPreviewState = value.RemovalUnconfirmed ? "Couldn't read the full app list, so only Undo is available here." : "This app is already removed.";
+            LeftoverState = "Undo is the only step available for this app here.";
+            CleanupExecutionState = CleanupRestoreAvailable ? "An earlier cleanup of this app can be undone." : "This cleanup can't be undone anymore.";
+            CleanupExecutionDetail = "Undo puts back deleted leftovers. Removed apps must be installed again.";
         }
         var shown = ShowRunFor(value.AppId);
         OnPropertyChanged(nameof(ApplyApprovalSummary));
@@ -294,7 +294,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
 
     private void BlockRemovalRoute()
     {
-        PrimaryRemovalButtonLabel = "Use Remove apps";
+        PrimaryRemovalButtonLabel = "Use Apps tab";
         RemovalPathReviewed = false;
         RemovalRouteBlocked = true;
     }
@@ -321,14 +321,14 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             var preview = result.Value;
             if (result.Error is not null || preview?.Commands is null || !preview.DryRun || HasBlockingErrors(preview.Errors))
             {
-                OfficialPreviewState = Plain(CheckFailed, result.Error ?? FirstError(preview?.Errors) ?? "The route response was incomplete.");
+                OfficialPreviewState = Plain(CheckFailed, result.Error ?? FirstError(preview?.Errors) ?? "Couldn't check this uninstaller. Try again.");
                 RemovalPathReviewed = false;
                 return;
             }
             var command = preview.Commands.FirstOrDefault(c => c.AppId == app.AppId);
             if (command is null && preview.Commands.Count > 0)
             {
-                OfficialPreviewState = Plain(CheckFailed, "The route response belonged to a different app.");
+                OfficialPreviewState = Plain(CheckFailed, "Got a mismatched result. Pick the app and try again.");
                 RemovalPathReviewed = false;
                 return;
             }
@@ -347,8 +347,8 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 SelectedHasOfficialRemover = false;
                 OfficialCommand = command.RawCommand;
                 OfficialPreviewState = command.CommandType == "appx-package-removal-preview"
-                    ? "Use Remove apps to remove this app."
-                    : "This app's uninstaller doesn't point to one exact file, so it won't run here. Use Remove apps to remove this app.";
+                    ? "Use the Apps tab to remove this app."
+                    : "This app's uninstaller can't be verified here. Use the Apps tab to remove it.";
                 BlockRemovalRoute();
                 return;
             }
@@ -358,8 +358,8 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 SelectedHasOfficialRemover = false;
                 OfficialCommand = command.CommandLine;
                 OfficialPreviewState = command.ExecutableState == "missing"
-                    ? "This app's uninstaller file is missing, so it won't run here. Use Remove apps to remove this app."
-                    : "This app's uninstaller file can't be read, so it won't run here. Use Remove apps to remove this app.";
+                    ? "This app's uninstaller file is missing. Use the Apps tab to remove it."
+                    : "Couldn't read this app's uninstaller file. Use the Apps tab to remove it.";
                 BlockRemovalRoute();
                 return;
             }
@@ -416,7 +416,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || !string.Equals(scan.AppId, app.AppId, StringComparison.Ordinal)
                 || HasBlockingErrors(scan.Errors))
             {
-                LeftoverState = Plain(ScanFailed, result.Error ?? FirstError(scan?.Errors) ?? "The scan response was incomplete.");
+                LeftoverState = Plain(ScanFailed, result.Error ?? FirstError(scan?.Errors) ?? "Couldn't finish scanning for leftovers. Try again.");
                 LeftoverScanCompleted = false;
                 return;
             }
@@ -477,7 +477,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || !string.Equals(manifest.AppId, app.AppId, StringComparison.Ordinal)
                 || HasBlockingErrors(manifest.Errors))
             {
-                CleanupPlanState = Plain("Couldn't make the removal list.", manifestResult.Error ?? FirstError(manifest?.Errors) ?? "The cleanup manifest was incomplete.");
+                CleanupPlanState = Plain("Couldn't make the removal list.", manifestResult.Error ?? FirstError(manifest?.Errors) ?? "Couldn't finish building the removal list. Try again.");
                 RemovalPlanState = "Couldn't make the removal list.";
                 RemovalPlanDetail = "Find leftovers again, then try again.";
                 return;
@@ -498,7 +498,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || HasBlockingErrors(plan.Errors))
             {
                 RemovalPlanState = "Couldn't plan the removal.";
-                RemovalPlanDetail = Plain(PlanFailed, planResult.Error ?? FirstError(plan?.Errors) ?? "The execution plan was incomplete.");
+                RemovalPlanDetail = Plain(PlanFailed, planResult.Error ?? FirstError(plan?.Errors) ?? "Couldn't finish planning the removal. Try again.");
                 return;
             }
             SummarizeExecutionPlan(plan, itemCount);
@@ -594,13 +594,13 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         if (ScanBusy) return;
         if (app is null || string.IsNullOrWhiteSpace(app.AppId) || string.IsNullOrWhiteSpace(rollbackPath))
         {
-            CleanupExecutionState = "Nothing to restore yet.";
-            CleanupExecutionDetail = "Restore shows up after a removal deletes something.";
+            CleanupExecutionState = "Nothing to undo yet.";
+            CleanupExecutionDetail = "Undo unlocks after a cleanup deletes files.";
             CleanupRestoreAvailable = false;
             return;
         }
 
-        var run = BeginRun(app, "restoring", "Restoring...", "Putting back what the removal deleted.");
+        var run = BeginRun(app, "restoring", "Undoing...", "Putting back what the removal deleted.");
         try
         {
             using var running = RunningChanges.Begin();
@@ -620,14 +620,14 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             ShowResult(run, () =>
             {
                 SummarizeCleanupRestore(result.Value, result.Error, restored);
-                if (markFailed) CleanupExecutionDetail = ((CleanupExecutionDetail ?? "") + " The app couldn't save that this restore finished, so it may offer it again after you reopen the app. Restoring again is safe.").Trim();
+                if (markFailed) CleanupExecutionDetail = ((CleanupExecutionDetail ?? "") + " Couldn't save that undo finished, so it may show up again next time. Undoing again is safe.").Trim();
             });
         }
         catch (Exception error)
         {
             ShowResult(run, () =>
             {
-                CleanupExecutionState = "Restore failed.";
+                CleanupExecutionState = "Undo failed.";
                 CleanupExecutionDetail = Plain(RestoreAgain, error);
             });
         }
@@ -713,12 +713,12 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             var root = doc.RootElement;
             if (!string.Equals(ExtractString(root, "actionId"), "apps.invokeUninstallCleanupApplyPackage", StringComparison.Ordinal))
             {
-                NotConfirmed("The response identity did not match this cleanup operation.");
+                NotConfirmed("Got an unexpected result. Check the app list and try again.");
                 return;
             }
             if (!string.Equals(ExtractString(root, "appId"), expectedAppId, StringComparison.Ordinal))
             {
-                NotConfirmed("The response belonged to a different cleanup operation.");
+                NotConfirmed("Got a result for a different app. Try again.");
                 return;
             }
             var status = ExtractString(root, "status") ?? "preview";
@@ -738,7 +738,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                 || (!applied && (!dryRun || status is not ("preview" or "blocked" or "failed")))
                 || (applied && (status == "preview" || dryRun && status is ("success" or "partial" or "cleanup-review-required"))))
             {
-                NotConfirmed("The response mode did not match the requested operation.");
+                NotConfirmed("Got an unexpected result. Try again.");
                 CleanupExecutionDetail += LeftUnderLink(root);
                 return;
             }
@@ -746,7 +746,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             if ((status == "preview" && (mode != "preview" || !GatesPermit(root, true)))
                 || (status == "success" && (mode != "real" || !GatesPermit(root, false))))
             {
-                NotConfirmed("The response contains missing or conflicting completion checks.");
+                NotConfirmed("Couldn't confirm what finished. Check the app list and try again.");
                 CleanupExecutionDetail += LeftUnderLink(root);
                 return;
             }
@@ -766,8 +766,8 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                     : ExtractInt(root, "summary", "skippedCount") > 0 ? "Done. Nothing was removed."
                     : "Done. Nothing needed removing.";
                 CleanupExecutionDetail = CleanupRestoreAvailable
-                    ? "Restore can put them back."
-                    : "No backup was confirmed, so Restore isn't offered.";
+                    ? "Undo can put them back."
+                    : "No backup was saved, so Undo isn't available.";
                 CleanupExecutionDetail += LeftUnderLink(root);
                 StartAgain();
                 return;
@@ -836,7 +836,7 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     {
         if (string.IsNullOrWhiteSpace(json) || operationError is not null)
         {
-            CleanupExecutionState = "Couldn't confirm the restore.";
+            CleanupExecutionState = "Couldn't confirm undo.";
             CleanupExecutionDetail = Plain(RestoreAgain, operationError);
             return;
         }
@@ -850,25 +850,25 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             var blocking = ExtractInt(root, "summary", "blockingGateCount");
             if (status == "success" && restoreSucceeded)
             {
-                CleanupExecutionState = "Restore complete: " + restoredCount.ToString(CultureInfo.InvariantCulture) + " item" + (restoredCount == 1 ? "" : "s") + " put back.";
+                CleanupExecutionState = "Undo complete: " + restoredCount.ToString(CultureInfo.InvariantCulture) + " item" + (restoredCount == 1 ? "" : "s") + " put back.";
                 CleanupExecutionDetail = "Only what this removal deleted was put back.";
                 _lastCleanupRollbackPath = null;
                 CleanupRestoreAvailable = false;
             }
             else if (status == "success")
             {
-                CleanupExecutionState = "Couldn't confirm the restore.";
-                CleanupExecutionDetail = Plain(RestoreAgain, "The restore response did not match the requested rollback operation.");
+                CleanupExecutionState = "Couldn't confirm undo.";
+                CleanupExecutionDetail = Plain(RestoreAgain, "Got an unexpected undo result. Try Undo again.");
             }
             else
             {
-                CleanupExecutionState = "Restore didn't finish.";
+                CleanupExecutionState = "Undo didn't finish.";
                 CleanupExecutionDetail = (blocking > 0 ? blocking.ToString(CultureInfo.InvariantCulture) + (blocking == 1 ? " safety check" : " safety checks") + " didn't pass. " : "") + RestoreAgain;
             }
         }
         catch (Exception error)
         {
-            CleanupExecutionState = "Couldn't read the restore result.";
+            CleanupExecutionState = "Couldn't read the undo result. Try again.";
             CleanupExecutionDetail = Plain(RestoreAgain, operationError ?? error.ToString());
         }
     }
@@ -926,13 +926,13 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     }
 
     private const string NoUninstaller = "No uninstaller. The app's files get deleted instead, and they're backed up first.";
-    public const string BlockedHere = "Windows, games or other apps may need this app, so this tab won't remove it. Use Remove apps to remove it.";
-    private const string CheckFailed = "Couldn't check this app's uninstaller. Try again, or use Remove apps.";
+    public const string BlockedHere = "Windows, games, or other apps may need this app, so this tab won't remove it. Use the Apps tab to remove it.";
+    private const string CheckFailed = "Couldn't check this app's uninstaller. Try again, or use the Apps tab.";
     private const string ScanFailed = "Couldn't look for leftovers. Try again.";
     private const string PlanFailed = "Make the list again. If it keeps failing, send a bug report.";
     private const string RetryFinalCheck = "Nothing was removed. Try the final check again.";
-    private const string RetryRemoval = "If Restore is offered, use it before you try again.";
-    private const string RestoreAgain = "The backup is still saved, so you can try Restore again.";
+    private const string RetryRemoval = "If Undo is available, use it before trying again.";
+    private const string RestoreAgain = "The backup is still saved, so you can try Undo again.";
 
     private static string Plain(string message, string? detail)
     {
@@ -1013,8 +1013,8 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         _cleanupRecoveryByApp.TryAdd(app.AppId, saved!);
         if (_run?.AppId == app.AppId || CleanupRestoreAvailable) return;
         SetSelectedRecovery(app.AppId);
-        CleanupExecutionState = "An earlier cleanup of this app can be restored.";
-        CleanupExecutionDetail = "Restore puts back the files its cleanup deleted. It doesn't reinstall the app.";
+        CleanupExecutionState = "An earlier cleanup of this app can be undone.";
+        CleanupExecutionDetail = "Undo puts back deleted leftovers. Removed apps must be installed again.";
     }
 
     private void SetSelectedRecovery(string? appId)

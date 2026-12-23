@@ -12,7 +12,7 @@ public sealed record MemoryGuide(string Id, string Title, string Summary, IReadO
     public string NoteText => Note ?? "";
 }
 
-public sealed record MemoryGuideSet(int SchemaVersion, string Title, string Intro, IReadOnlyList<MemoryGuide> Guides)
+public sealed record MemoryGuideSet(int SchemaVersion, string Title, IReadOnlyList<MemoryGuide> Guides)
 {
     private static MemoryGuideSet? _current;
     public static MemoryGuideSet Current => _current ??= Load();

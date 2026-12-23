@@ -99,7 +99,7 @@ try {
   }
   'guides' {
    Nav 'Settings';WaitFor {ById 'SimpleModeToggle'} 45 'simple mode'|Out-Null
-   if([string](ById 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Expected simple mode enabled'}
+   if([string](ById 'SimpleModeToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Expected simple mode enabled'}
    $guides=Get-Content -Raw (Join-Path $Source 'docs\internal\frontend\RooIndustries.OptimizationSuite.App\Assets\Guides\memory-guides.json')|ConvertFrom-Json
    Nav 'Memory';WaitFor {ByName $guides.title} 90 'memory guides'|Out-Null
    $titles=@($guides.guides|ForEach-Object {$_.title})

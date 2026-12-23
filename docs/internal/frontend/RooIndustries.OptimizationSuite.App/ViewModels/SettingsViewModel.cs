@@ -9,7 +9,7 @@ public partial class SettingsViewModel : PageViewModelBase
 {
     [ObservableProperty] private string _selectedThemeId;
     [ObservableProperty] private bool _reducedEffects;
-    [ObservableProperty] private bool _simpleMode;
+    [ObservableProperty] private bool _advancedOptions;
     [ObservableProperty] private string? _productName = "Performance Vertex Utility";
     [ObservableProperty] private string? _versionText = "Version " + App.VersionText;
 
@@ -20,7 +20,7 @@ public partial class SettingsViewModel : PageViewModelBase
     {
         _selectedThemeId = App.Theme.CurrentThemeId;
         _reducedEffects = App.Theme.ReducedEffects;
-        _simpleMode = App.Theme.SimpleMode;
+        _advancedOptions = !App.Theme.SimpleMode;
     }
 
     protected override Task LoadCoreAsync() => Task.CompletedTask;
@@ -37,9 +37,9 @@ public partial class SettingsViewModel : PageViewModelBase
         if (value != App.Theme.ReducedEffects) ShowSaveResult(App.Theme.SetReducedEffects(value));
     }
 
-    partial void OnSimpleModeChanged(bool value)
+    partial void OnAdvancedOptionsChanged(bool value)
     {
-        if (value != App.Theme.SimpleMode) ShowSaveResult(App.Theme.SetSimpleMode(value));
+        if (value == App.Theme.SimpleMode) ShowSaveResult(App.Theme.SetSimpleMode(!value));
     }
 
     private void ShowSaveResult(string? error)

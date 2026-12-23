@@ -80,7 +80,7 @@ function Set-Simple([bool]$simple) {
     Nav 'Settings'
     $toggle = WaitFor { ById 'SimpleModeToggle' } 20 'simple mode toggle'
     $pattern = $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-    $was = [string]$pattern.Current.ToggleState -eq 'On'
+    $was = [string]$pattern.Current.ToggleState -eq 'Off'
     if ($was -ne $simple) { $pattern.Toggle(); Start-Sleep 2 }
     Log "simple mode $was -> $simple"
     return $was

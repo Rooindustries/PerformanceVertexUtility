@@ -5,7 +5,7 @@ using RooIndustries.Optimizer;
 
 internal static class ProfilePointerChecks
 {
-    private const string Finishing = "The apply is still finishing. Restore will be offered once it's done.";
+    private const string Finishing = "The change is still finishing. Undo will unlock once it's done.";
 
     private sealed record Folder(LiveDataService Service, string Settings, string Pointer, string Apply, string Generation, string Backup);
 

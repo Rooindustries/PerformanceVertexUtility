@@ -44,11 +44,11 @@ static class RevisitChecks
             App.Live.Classification = Background(2);
             var startup = new StartupServicesViewModel();
             await startup.InitializeAsync();
-            var before = startup.BackgroundCount;
+            var before = startup.BackgroundRows.Count;
             App.Live.Classification = Background(5);
             using (DataGeneration.BeginChange()) { }
             await startup.RevalidateAsync();
-            return before == 2 && startup.BackgroundCount == 5 && startup.IsReady;
+            return before == 2 && startup.BackgroundRows.Count == 5 && startup.IsReady;
         });
 
         await Scenario("Revisiting Remove apps while a removal is running keeps the page content and the selected app", async () =>
@@ -257,7 +257,7 @@ static class RevisitChecks
         {
             Machine = new() { Manufacturer = "Fixture", Model = "PC", OsCaption = "Windows 11 Home" },
             Gpus = [new() { Name = "Intel(R) Arc(TM) B580 Graphics", Vendor = "Intel", DriverVersion = "32.0.101.6078", DriverDate = "2025-02-04" }],
-        }, drivers => drivers.IsReady && drivers.PrimaryGpuName == "Intel Arc B580 Graphics" && drivers.DriverDownloadHint == "Download it from Intel's website."
+        }, drivers => drivers.IsReady && drivers.PrimaryGpuName == "Intel Arc B580 Graphics" && drivers.DriverDownloadHint == "Download your driver from Intel's website."
             && drivers.DriverToolAction is null && !drivers.GetDriverCommand.CanExecute(null), toolsRoot: repo));
 
         await Scenario("Graphics drivers says in plain words when the driver download can't open and lets you try again", () => WithToolList(fixtureNvidiaTool, root => GraphicsDrivers(new DriverHardwareSummary
@@ -407,7 +407,7 @@ static class RevisitChecks
             using (DataGeneration.BeginChange()) { }
             await startup.RevalidateAsync();
             App.Live.LastError = null;
-            return startup.IsReady && startup.ErrorMessage is null && startup.BackgroundCount == 2;
+            return startup.IsReady && startup.ErrorMessage is null && startup.BackgroundRows.Count == 2;
         });
 
         await Scenario("A background reload that fails says the page may be out of date and logs the reason", async () =>
@@ -440,7 +440,7 @@ static class RevisitChecks
             var flagged = startup.OutOfDateNotice.Length > 0;
             App.Live.Classification = Background(5); App.Live.LastError = null;
             await startup.RetryCommand.ExecuteAsync(null);
-            return flagged && startup.OutOfDateNotice.Length == 0 && startup.IsReady && startup.BackgroundCount == 5;
+            return flagged && startup.OutOfDateNotice.Length == 0 && startup.IsReady && startup.BackgroundRows.Count == 5;
         });
 
         await Scenario("A background reload that succeeds after a failed one clears the out-of-date notice", async () =>
@@ -455,7 +455,7 @@ static class RevisitChecks
             App.Live.Classification = Background(4); App.Live.LastError = null;
             using (DataGeneration.BeginChange()) { }
             await startup.RevalidateAsync();
-            return startup.OutOfDateNotice.Length == 0 && startup.IsReady && startup.BackgroundCount == 4;
+            return startup.OutOfDateNotice.Length == 0 && startup.IsReady && startup.BackgroundRows.Count == 4;
         });
 
         await Scenario("A first read and an explicit reload that fail still show the error, not the old page", async () =>

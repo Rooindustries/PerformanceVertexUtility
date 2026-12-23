@@ -108,7 +108,7 @@ Save 'recipe.json' @{machine=$env:COMPUTERNAME;version=(Get-HarnessItem $exe).Ve
    @{point='Settings';nav='Settings'},
    @{point='Home-return';nav='Home'}
   )
-  foreach($page in $journey){if($page.nav){Nav $page.nav};if($page.tab){Tab $page.tab};Start-Sleep 15;Sample $run $page.point 15;if($page.point -eq 'Settings'){$toggle=ById 'SimpleModeToggle';if(-not$toggle -or [string]$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Simple mode is not enabled'}}}
+  foreach($page in $journey){if($page.nav){Nav $page.nav};if($page.tab){Tab $page.tab};Start-Sleep 15;Sample $run $page.point 15;if($page.point -eq 'Settings'){$toggle=ById 'SimpleModeToggle';if(-not$toggle -or [string]$toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Simple mode is not enabled'}}}
   Start-Sleep 60;Sample $run 'final-Home-60s' 60
   if($run -eq $Runs -and $Analyzer){
    $heapStart=[DateTime]::UtcNow;Log 'HEAP START final-Home-60s'

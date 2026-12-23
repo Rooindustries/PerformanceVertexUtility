@@ -194,8 +194,8 @@ static class FirmwarePageChecks
                 await reopened.InitializeAsync();
                 var row = reopened.History.Single(item => item.Directory == interrupted);
                 await reopened.OpenHistoryAsync(row);
-                var offered = row.Label.EndsWith("Import interrupted", StringComparison.Ordinal) && reopened.IsResult && reopened.ResultStatus == "importing"
-                    && reopened.Message.StartsWith("The previous import was interrupted.", StringComparison.Ordinal) && reopened.CanVerify;
+                var offered = row.Label.EndsWith("Update interrupted", StringComparison.Ordinal) && reopened.IsResult && reopened.ResultStatus == "importing"
+                    && reopened.Message.StartsWith("The last BIOS update was interrupted.", StringComparison.Ordinal) && reopened.CanVerify;
                 File.Delete(hold);
                 await running.WaitAsync(TimeSpan.FromSeconds(30));
                 return offered && closing.ResultStatus == "restartRequired";
