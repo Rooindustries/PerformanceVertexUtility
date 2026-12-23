@@ -174,8 +174,8 @@ try
     var processGenerationFailure = await generationFailureService.ApplyProcessProfileResultAsync();
     var nvidiaGenerationFailure = await generationFailureService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     foreach (var path in readOnlyGenerations) File.SetAttributes(path, FileAttributes.Normal);
-    Check(processGenerationFailure.Error?.Contains("generation could not be recorded", StringComparison.OrdinalIgnoreCase) == true
-            && nvidiaGenerationFailure.Error?.Contains("generation could not be recorded", StringComparison.OrdinalIgnoreCase) == true
+    Check(processGenerationFailure.Error?.Contains("backup record couldn't be prepared", StringComparison.OrdinalIgnoreCase) == true
+            && nvidiaGenerationFailure.Error?.Contains("backup record couldn't be prepared", StringComparison.OrdinalIgnoreCase) == true
             && Counter("process-apply-count.txt") == processCountBeforeLockFailure
             && Counter("nvidia-apply-count.txt") == nvidiaCountBeforeLockFailure,
         "Generation persistence failures reject both actions before helper dispatch", processGenerationFailure, nvidiaGenerationFailure);
@@ -188,7 +188,7 @@ try
     var failedProcessHandle = ProcessProfileRecovery.FromApply(failedPersistence.Value, failedPersistence.RecoveryGeneration);
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_PROCESS_POINTER", null);
     var failedPersistenceRecovery = new LiveDataService(new BackendLocator(), failedRecoveryDirectory).ProcessProfileRecovery;
-    Check(failedPersistence.Value is not null && failedPersistence.Error?.Contains("could not be saved", StringComparison.OrdinalIgnoreCase) == true
+    Check(failedPersistence.Value is not null && failedPersistence.Error?.Contains("couldn't record it for Undo", StringComparison.OrdinalIgnoreCase) == true
             && failedPersistence.RecoveryPath is not null && failedProcessHandle?.Path == failedPersistence.RecoveryPath
             && failedPersistenceRecovery == failedProcessHandle,
         "Process persistence failure preserves the operation JSON, error, and verified in-window recovery path", failedPersistence, failedProcessHandle, failedPersistenceRecovery);
@@ -222,7 +222,7 @@ try
     var unreadRecovery = unreadService.ProcessProfileRecovery;
     var unreadApply = await unreadService.ApplyProcessProfileResultAsync();
     Check(unreadRecovery is null && unreadApply.Value is null
-            && unreadApply.Error?.StartsWith("The last process recovery could not be checked", StringComparison.Ordinal)
+            && unreadApply.Error?.StartsWith("Couldn't check the last backup", StringComparison.Ordinal)
                 == true
             && Counter("process-apply-count.txt") == applyCountBeforeUnread,
         "A new app instance offers no recovery from an unreadable reference and refuses apply before its script", unreadRecovery, unreadApply);
@@ -274,7 +274,7 @@ try
     var failedNvidiaPersistence = await failedNvidiaService.ApplyNvidiaProfileResultAsync("base-profile", true, true, true);
     var failedNvidiaHandle = await new LiveDataService(new BackendLocator(), failedNvidiaDirectory).ReadNvidiaProfileRecoveryAsync("base-profile");
     Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_NVIDIA_POINTER", null);
-    Check(failedNvidiaPersistence.Value is not null && failedNvidiaPersistence.Error?.Contains("could not be saved", StringComparison.OrdinalIgnoreCase) == true
+    Check(failedNvidiaPersistence.Value is not null && failedNvidiaPersistence.Error?.Contains("couldn't record it for Undo", StringComparison.OrdinalIgnoreCase) == true
             && failedNvidiaPersistence.RecoveryPath == failedNvidiaHandle?.RollbackManifestPath,
         "NVIDIA pointer persistence failure preserves the exact validated artifact across page service instances", failedNvidiaPersistence, failedNvidiaHandle);
     Directory.Delete(Path.Combine(failedNvidiaDirectory, "nvidia-profile-recovery.json"));
