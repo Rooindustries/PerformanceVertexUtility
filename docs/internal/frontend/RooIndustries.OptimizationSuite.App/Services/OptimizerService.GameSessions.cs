@@ -41,7 +41,7 @@ public sealed partial class OptimizerService
     public async Task<ProtectedSessionStatus> StartGameSessionAsync(GameSessionReview review)
     {
         ValidateGameSessionRoot(review.SessionRoot);
-        if (!string.Equals(Hash(review.PreviewPath), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed game settings changed. Preview them again.");
+        if (!string.Equals(Hash(review.PreviewPath), review.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The reviewed game settings changed. Select Review changes again.");
         ProtectedSessionStatus status;
         try { status = await GameSessionActionAsync("Start", review.SessionRoot, [("-PreviewPath", review.PreviewPath), ("-ReviewHash", review.Hash)]); }
         catch when (!Directory.Exists(review.SessionRoot))
@@ -51,7 +51,7 @@ public sealed partial class OptimizerService
             throw;
         }
         if (status.State?.Preview.OperationId != review.Plan.OperationId || status.HostRunning != true)
-            throw new InvalidDataException("The game session did not start. Check Undo changes before trying again.");
+            throw new InvalidDataException("The game session didn't start. Check Undo before trying again.");
         return status;
     }
 
@@ -61,7 +61,9 @@ public sealed partial class OptimizerService
         return RunCoreAsync<ProtectedSessionStatus>("protected-session-status", new() { ["sessionRoot"] = sessionRoot });
     }
 
-    public async Task<GameSessionEntry[]> ReadGameSessionsAsync()
+    public Task<GameSessionEntry[]> ReadGameSessionsAsync() => Task.Run(ReadGameSessionsCoreAsync);
+
+    private async Task<GameSessionEntry[]> ReadGameSessionsCoreAsync()
     {
         if (!Directory.Exists(_storage)) return [];
         var roots = Directory.EnumerateDirectories(_storage, "game-session-*").OrderByDescending(Directory.GetLastWriteTimeUtc)
@@ -117,7 +119,7 @@ public sealed partial class OptimizerService
         var operation = RequireData(result);
         if (result.Status != "completed" || operation.Worker is null || string.IsNullOrWhiteSpace(operation.SessionRoot) ||
             !string.Equals(Path.GetFullPath(operation.SessionRoot), Path.GetFullPath(sessionRoot), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The game session could not be confirmed. Check Undo changes before trying again.");
+            throw new InvalidDataException("Couldn't confirm the game session. Check Undo before trying again.");
         return operation.Worker;
     }
 
@@ -128,6 +130,6 @@ public sealed partial class OptimizerService
         if (!string.Equals(Path.GetFileName(full), "session", StringComparison.Ordinal) || directory is null ||
             !Path.GetFileName(directory).StartsWith("game-session-", StringComparison.Ordinal) ||
             !string.Equals(Path.GetDirectoryName(directory), Path.GetFullPath(_storage).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The game session is outside this app's recovery folder.");
+            throw new InvalidDataException("This game session is outside the app's folder and can't be used.");
     }
 }

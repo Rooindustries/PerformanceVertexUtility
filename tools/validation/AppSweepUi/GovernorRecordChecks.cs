@@ -9,7 +9,7 @@ static partial class GovernorChecks
     private const string StillChanged = "Real snapshot: applying records saved only under a temporary name "
         + "still count as changed, and the readable one is read";
     private const string NotPutBack =
-        "1 app still has rule settings that were not put back. Press Pause governor to put them back.";
+        "1 app still has rule settings that weren't undone. Select Pause rules to put them back.";
 
     public static async Task StrandedRecords(Action<bool, string> check, string root)
     {
@@ -35,8 +35,7 @@ static partial class GovernorChecks
             check(configured.Rules.Length == 1 && configured.Worker is { HostRunning: false, Refused: null }
                 && configuredView.Single(line => line.StartsWith("Detail: ", StringComparison.Ordinal))
                     .Contains(missing, StringComparison.Ordinal) == false
-                && configuredView.Contains("Rule Real rule: Now: Not applied right now "
-                    + "because the governor is stopped."),
+                && configuredView.Contains("Rule Real rule: Now: Not active while rules are stopped."),
                 "The first recorded rule appears without a missing-record warning");
             OperationFiles.Write(store.SettingsPath, new GovernorSettings(1, true));
             var records = new List<PolicyInstance>();

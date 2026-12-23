@@ -164,7 +164,7 @@ try{
  $io=WaitFor {Enabled 'ioPriority'} 60 'the I/O priority choice'
  $ioChoice=Choose $io {param($n) $n -like 'High*'} 'High I/O priority'
  $cores=ById 'ProcessCoresExpander';try{$cores.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()}catch{};Start-Sleep -Milliseconds 600
- Toggle (WaitFor {Enabled 'ProcessHardAffinity'} 30 'Restrict this app to selected CPUs') $true
+ Toggle (WaitFor {Enabled 'ProcessHardAffinity'} 30 'Lock this app to picked CPU cores') $true
  foreach($bit in $bits){if($keep -notcontains $bit){$box=WaitFor {$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,('G0 · CPU '+$bit)),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)))} 15 ('CPU '+$bit);Toggle $box $false}}
  Soft {$e=ById 'ProcessAffinityMask';if($e){$v=$e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value;if($v -and [Convert]::ToUInt64($v.Replace('0x',''),16) -eq $keepMask){$v}}} 15 'the mask to follow the ticks'|Out-Null
  $last=$window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,('G0 · CPU '+$bits[-1])),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::CheckBox)));if($last){try{$last.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView();Start-Sleep -Milliseconds 400}catch{}}
@@ -205,6 +205,8 @@ try{
  $path.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($gamePath);Start-Sleep -Milliseconds 500
  Invoke (WaitFor {Enabled 'GameSessionRefresh'} 30 'Refresh on Games')
  $launcherChoice=Choose (WaitFor {Enabled 'GameSessionLauncher'} 60 'the launcher list') {param($n) $n -eq [IO.Path]::GetFileNameWithoutExtension($launcherPath)} 'the launcher fixture'
+ Invoke (WaitFor {Enabled 'GameSessionNext'} 60 'Next on Games')
+ $fine=(WaitFor {ById 'GameSessionFineTune'} 60 'Fine-tune').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);if($fine.Current.ExpandCollapseState -ne 'Expanded'){$fine.Expand()};Start-Sleep -Milliseconds 600
  $gameIo=WaitFor {@($window.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Disk priority'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ComboBox)))|Where-Object {$_.Current.AutomationId -ne 'ioPriority' -and $_.Current.IsEnabled})[0]} 30 'the game disk priority choice'
  $ioOffered=Offered $gameIo 'games-io-choices'
  $gameIoChoice=if(@($ioOffered|Where-Object {$_ -like 'High*'}).Count){Choose $gameIo {param($n) $n -like 'High*'} 'High I/O priority for the game'}else{$evidence.missed+=@('High I/O priority for the game');'not offered'}
@@ -244,10 +246,11 @@ try{
   Soft {[RooIndustriesAffinityApp]::Io($again) -eq 3 -and [RooIndustriesAffinityApp]::Affinity($again) -eq $groupMask} 90 'High I/O and the cache group after relaunch'|Out-Null
   Start-Sleep -Seconds 2
   ToBottom;Step 'games-relaunched' (@{pid=$again;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}+(Reading $again))|Out-Null
+  $stoppedOpen='Stopped '+[char]0xB7+' restart the game to clear launch priorities'
   $stop=Soft {Enabled 'GameSessionStop'} 30 'Stop and restore'
   if($stop){
    Invoke $stop
-   Soft {(Text 'GameSessionStatus') -like 'Stopped*' -and [RooIndustriesAffinityApp]::Io($again) -eq $evidence.games.baselineIo -and ('0x'+[RooIndustriesAffinityApp]::Affinity($again).ToString('X')) -eq $evidence.games.baselineAffinity} 120 'Stop to restore the game'|Out-Null
+   Soft {(Enabled 'GameSessionNew') -and -not(ById 'GameSessionStop') -and [string](Text 'GameSessionStatus') -cin '',$stoppedOpen -and [RooIndustriesAffinityApp]::Io($again) -eq $evidence.games.baselineIo -and ('0x'+[RooIndustriesAffinityApp]::Affinity($again).ToString('X')) -eq $evidence.games.baselineAffinity} 120 'Stop to restore the game'|Out-Null
    Start-Sleep -Seconds 2
    ToBottom;Step 'games-stopped' (@{pid=$again;status=(Text 'GameSessionStatus');detail=(Text 'GameSessionDetail')}+(Reading $again))|Out-Null
   }

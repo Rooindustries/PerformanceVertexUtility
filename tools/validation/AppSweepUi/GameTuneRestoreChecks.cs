@@ -31,7 +31,7 @@ static class GameTuneRestoreChecks
                 "A refreshed status shows a skip reason in its own words");
             App.Live.GameTuneRestoreText = Reason(envelopes["first"], BlockedReason);
             await blocked.RestoreMatchTuneCommand.ExecuteAsync(null);
-            check(blocked.MatchTuneStatus == "Game restore needs attention" && blocked.MatchTuneDetail == "FixtureGame.exe: " + BlockedReason && blocked.MatchTuneRestoreAvailable,
+            check(blocked.MatchTuneStatus == "Undo needs attention" && blocked.MatchTuneDetail == "FixtureGame.exe: " + BlockedReason && blocked.MatchTuneRestoreAvailable,
                 "A Restore result shows a skip reason in its own words without the refused write");
 
             var mixed = new PerformanceProfilesViewModel();
@@ -39,15 +39,15 @@ static class GameTuneRestoreChecks
             await RefreshSessions(mixed);
             App.Live.GameTuneRestoreText = Reason(envelopes["first"], UnconfirmedReason + "; " + IoReason);
             await mixed.RestoreMatchTuneCommand.ExecuteAsync(null);
-            check(mixed.MatchTuneStatus == "Game restore needs attention"
-                    && mixed.MatchTuneDetail == "FixtureGame.exe (CPU priority): Restore couldn't confirm another program still holds it, so it was left alone. Restore again once that app closes.\nFixtureGame.exe (I/O priority): Windows could not read back I/O priority.",
+            check(mixed.MatchTuneStatus == "Undo needs attention"
+                    && mixed.MatchTuneDetail == "FixtureGame.exe (CPU priority): Undo couldn't confirm another program still holds it, so it was left alone. Try Undo again once that app closes.\nFixtureGame.exe (I/O priority): Windows could not read back I/O priority.",
                 "A Restore that kept two settings names each setting with its own reason");
 
             foreach (var (name, reason, shown) in new[]
             {
-                ("another program", UnconfirmedReason, "FixtureGame.exe (CPU priority): Restore couldn't confirm another program still holds it, so it was left alone. Restore again once that app closes."),
-                ("unproven write", UnprovenReason + "; " + IoReason, "FixtureGame.exe (CPU priority): Restore couldn't confirm it set this value, so it was left alone. It resets when that app restarts; then Restore again.\nFixtureGame.exe (I/O priority): Windows could not read back I/O priority."),
-                ("another saved change", ManagedReason, "FixtureGame.exe (CPU affinity): Another saved change still uses this control. Restore that change first, then try again."),
+                ("another program", UnconfirmedReason, "FixtureGame.exe (CPU priority): Undo couldn't confirm another program still holds it, so it was left alone. Try Undo again once that app closes."),
+                ("unproven write", UnprovenReason + "; " + IoReason, "FixtureGame.exe (CPU priority): Undo couldn't confirm it set this value, so it was left alone. It resets when that app restarts. Try Undo again after that.\nFixtureGame.exe (I/O priority): Windows could not read back I/O priority."),
+                ("another saved change", ManagedReason, "FixtureGame.exe (CPU affinity): Another saved change still uses this control. Undo that change first, then try again."),
             })
             {
                 var card = new PerformanceProfilesViewModel();
@@ -57,7 +57,7 @@ static class GameTuneRestoreChecks
                     "A refreshed Game Tune card uses this page's Restore wording: " + name);
                 App.Live.GameTuneRestoreText = Reason(envelopes["first"], reason);
                 await card.RestoreMatchTuneCommand.ExecuteAsync(null);
-                check(card.MatchTuneStatus == "Game restore needs attention" && card.MatchTuneDetail == shown && card.MatchTuneRestoreAvailable,
+                check(card.MatchTuneStatus == "Undo needs attention" && card.MatchTuneDetail == shown && card.MatchTuneRestoreAvailable,
                     "A Game Tune Restore card uses this page's Restore wording: " + name);
             }
         }

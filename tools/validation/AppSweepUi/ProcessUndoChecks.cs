@@ -56,6 +56,53 @@ static class ProcessUndoChecks
             check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && App.Operations.ProcessPointer is null
                     && page.Status == ProcessControlEngine.LeftAsSet && page.Detail == "CPU priority: left as another program set it",
                 "Undo after another program changed the CPU priority keeps its value, says which setting it left and unlocks the page" + " | got: " + page.Status + " | " + page.Detail);
+            var priority = page.Controls.Single(row => row.Name == "cpuPriority");
+            priority.Selected = priority.Options.Single(option => option.Value?.GetString() == "AboveNormal");
+            check(page.Status == "Settings for Undo fixture" && !page.Detail.Contains("left as another program set it", StringComparison.Ordinal),
+                "Changing CPU priority after that Undo clears its result at once | got: " + page.Status + " | " + page.Detail);
+            await Review("BelowNormal");
+            await page.ApplyCommand.ExecuteAsync(null);
+            page.CatchUpUndo();
+            check(page.CanRestore && !page.CanEdit && page.Detail == "CPU priority: set to Below normal", "A change that is still active keeps its result and Undo when the page catches up | got: " + page.Status + " | " + page.Detail);
+            var active = App.Operations.ProcessPointer!;
+            var record = File.ReadAllBytes(active);
+            File.WriteAllText(active, """{"changes":[null]}""");
+            Exception? unread = null;
+            try { page.CatchUpUndo(); }
+            catch (InvalidDataException error) { unread = error; }
+            check(unread is not null && page.CanRestore && !page.CanEdit, "A record that can't be read keeps the Processes page locked with Undo | got: " + page.CanRestore + " | " + page.Status);
+            File.WriteAllBytes(active, record);
+            var chosen = page.SelectedProcess;
+            var restore = App.Operations.Restores!;
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            App.Operations.Restores = journal => { entered.Set(); release.Wait(TimeSpan.FromSeconds(30)); return restore(journal); };
+            var elsewhere = Task.Run(() => App.Operations.RestoreControlsAsync(active));
+            var held = entered.Wait(TimeSpan.FromSeconds(30));
+            try
+            {
+                page.CatchUpUndo();
+                check(held && page.CanRestore && !page.CanEdit, "An undo that is still running on the Undo page keeps the Processes page locked | got: " + held + " | " + page.CanRestore);
+            }
+            finally { release.Set(); }
+            await elsewhere;
+            App.Operations.Restores = restore;
+            page.CatchUpUndo();
+            probe.Refresh();
+            check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && page.Status == "Settings for Undo fixture",
+                "A change undone on the Undo page unlocks the Processes page | got: " + probe.PriorityClass + " | " + page.CanRestore + " | " + page.Status);
+            check(ReferenceEquals(page.SelectedProcess, chosen) && page.Controls.Single(row => row.Name == "cpuPriority").Selected.Value?.GetString() == "BelowNormal",
+                "The picked app and its picked settings stay after that | got: " + page.SelectedProcess?.Name);
+            await Review("BelowNormal");
+            page.RuleName = "Undo fixture";
+            await page.SaveRuleCommand.ExecuteAsync(null);
+            var saved = page.Status;
+            var governor = App.Operations.Governor;
+            App.Operations.Governor = governor with { Summary = governor.Summary with { Paused = true } };
+            try { await page.ObserveAsync(); }
+            finally { App.Operations.Governor = governor; }
+            check(saved == "Rule saved and on." && page.Status.StartsWith("Rule saved. App rules are paused", StringComparison.Ordinal),
+                "Pausing app rules on the Undo page stops the Processes page calling the saved rule on | got: " + saved + " | " + page.Status);
             await Review("AboveNormal");
             check(page.CanApply, "A new Apply once review can be applied after that Undo");
             var failures = new List<string>();
@@ -344,9 +391,9 @@ static class ProcessUndoChecks
             catch (Exception error) { refused = error.Message; }
             var saved = store.ReadRules().Select(pair => pair.Rule).SingleOrDefault(item => item.RuleId == rule.RuleId);
             Row(refused is null && saved is { Enabled: true } && saved.ExecutablePath == rule.ExecutablePath,
-                "A Background priorities change for an earlier process with the same ID does not block a rule save | got: " + (refused ?? saved?.ExecutablePath));
+                "A Background limits change for an earlier process with the same ID does not block a rule save | got: " + (refused ?? saved?.ExecutablePath));
             Row(Kept(),
-                "That rule save leaves the saved Background priorities change and its recovery pointer byte for byte");
+                "That rule save leaves the saved Background limits change and its recovery pointer byte for byte");
             var reopened = new ProcessControlsViewModel();
             await reopened.InitializeAsync();
             Row(page.CanRestore && reopened.CanRestore, "After that rule save the page still offers Undo for the direct change | got: " + reopened.Status + " | " + reopened.Detail);
@@ -362,7 +409,7 @@ static class ProcessUndoChecks
             await page.RestoreCommand.ExecuteAsync(null);
             legacy.Refresh();
             Row(legacy.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && page.Detail.Contains("has no start time", StringComparison.Ordinal),
-                "Undo refuses a value a saved Background priorities change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
+                "Undo refuses a value a saved Background limits change with no start time may own, keeps Undo and names the reason | got: " + legacy.PriorityClass + " | " + page.Status + " | " + page.Detail);
 
             Host().Tick();
             var kept = Kept();

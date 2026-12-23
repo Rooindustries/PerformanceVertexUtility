@@ -137,7 +137,7 @@ function Measure-Cycle([Diagnostics.Stopwatch]$sw, [scriptblock]$usable, [string
     return @($u, $null)
 }
 $Pages = @(
-    @{ Name = 'Games'; Nav = 'Games'; Tab = 'GamesTab'; Usable = { HasName '1. Choose a game' }; Complete = 'cycle:GameSessionRefresh'; Timeout = 60 },
+    @{ Name = 'Games'; Nav = 'Games'; Tab = 'GamesTab'; Usable = { (Visible (ById 'GameSessionNew')) -or (Visible (ById 'GameSessionStop')) }; Complete = 'cycle:GameSessionRefresh'; Timeout = 60 },
     @{ Name = 'Games/Processes'; Tab = 'ProcessesTab'; Usable = { Visible (ById 'ProcessPicker') }; Complete = 'cycle:ProcessRefresh'; Timeout = 60 },
     @{ Name = 'Games/Background'; Tab = 'BackgroundTab'; Usable = { HasText ' running$' }; Complete = { HasText ' running$' }; Timeout = 60; After = 'GamesTab' },
     @{ Name = 'Remove apps'; Nav = 'Remove apps'; Usable = { HasName 'Nothing selected.' }; Complete = { $list = ById 'RemovalApps'; $list -and $list.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Timeout = 60 },
@@ -145,7 +145,7 @@ $Pages = @(
     @{ Name = 'Windows tweaks'; Nav = 'Windows tweaks'; Usable = { $l = ById 'WindowsTweaksList'; $l -and $l.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Complete = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^No changes picked$|earlier Windows change|Restart' }; State = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^No changes picked|earlier Windows change|Restart' }; Timeout = 120 },
     @{ Name = 'Tools'; Nav = 'Tools'; Usable = { HasName 'HWiNFO' }; Complete = { HasName 'HWiNFO' }; Timeout = 45 },
     @{ Name = 'Tools/BIOS settings'; Invoke = 'OpenFirmware'; Usable = { HasName 'Load your BIOS settings' }; Complete = 'settle'; Timeout = 45 },
-    @{ Name = 'Undo changes'; Nav = 'Undo changes'; Usable = { HasName 'What you can undo' }; Complete = { (HasName 'What you can undo') -and -not (HasName 'Checking what you can undo') }; Timeout = 60 },
+    @{ Name = 'Undo changes'; Nav = 'Undo changes'; Usable = { (ById 'UndoRowTitle') -or (ById 'UndoHeadline') }; Complete = { ((ById 'UndoRowTitle') -or (ById 'UndoHeadline')) -and -not (HasName 'Checking what you can undo') }; Timeout = 60 },
     @{ Name = 'Report a bug'; Nav = 'Report a bug'; Usable = { HasName 'Your report' }; Complete = { HasName 'Processor' }; Timeout = 60 },
     @{ Name = 'Settings'; Nav = 'Settings'; Usable = { HasName 'Appearance' }; Complete = { HasName 'Appearance' }; Timeout = 30 },
     @{ Name = 'Home'; Nav = 'Home'; Usable = { HasName 'Start here' }; Complete = { HasText ' in the background$' }; Timeout = 60 }

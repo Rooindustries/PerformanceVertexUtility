@@ -18,7 +18,7 @@ and WinUI app. It does not launch the app or change system settings.
 ## Interface
 
 - **Overview:** physical memory, running processes, detected game, hardware, and shortcuts.
-- **Games & processes:** separate Games, Processes, and Background apps tabs.
+- **Games & processes:** separate Games, Processes, and Background limits tabs.
 - **Installed apps:** application removal and leftover cleanup.
 - **Startup & services:** background-process inventory and startup information.
 - **Graphics drivers:** your hardware and where to get the newest graphics driver. The NVIDIA profiles section is hidden (`x:Load="False"`) until Profile Inspector ships with the installer.
@@ -46,7 +46,7 @@ keeps the chosen CPU cores. Any priority edit shows Custom. Any priority or core
 edit requires a new review. Review names the selected preset. Saved launch
 settings keep the reviewed values and show a preset name when those priorities
 match the catalog; their saved format and restore behavior stay the same.
-The Games and Processes tabs refresh live status every 2 seconds only while the
+The Games and Running apps tabs refresh live status every 2 seconds only while the
 app window is in front. Behind another window or minimized they start no reads,
 and a read already running when the window goes behind starts no follow-on
 helper; when the window comes back they read once, then resume.
