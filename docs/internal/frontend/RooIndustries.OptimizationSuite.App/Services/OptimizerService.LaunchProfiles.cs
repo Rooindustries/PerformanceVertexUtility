@@ -123,9 +123,9 @@ public sealed partial class OptimizerService
                 try
                 {
                     var result = session.Worker.HostRunning == true ? await StopGameSessionAsync(session.SessionRoot).ConfigureAwait(false) : await RecoverGameSessionAsync(session.SessionRoot).ConfigureAwait(false);
-                    if (!GameSessionDisplay.Restored(result)) problems.Add(GameSessionDisplay.Title(result) + ": " + session);
+                    if (!GameSessionDisplay.Restored(result)) problems.Add(result.LauncherOpen ? GameSessionDisplay.Reason(result) : GameSessionDisplay.Title(result) + ": " + session);
                 }
-                catch (Exception error) { problems.Add(error.Message); }
+                catch (Exception error) { AppLog.Write("games", error.Message); problems.Add(GameSessionDisplay.Reason(error.Message) is { Length: > 0 } reason ? reason : "Couldn't stop the boost: " + session); }
             }
             if (problems.Count != 0) return string.Join("\n", problems);
             Directory.Delete(root, true);
@@ -214,19 +214,20 @@ public sealed partial class OptimizerService
     {
         var launcher = Path.GetFileName(entry.Saved.Launcher.ExecutablePath);
         var state = entry.State;
-        if (!entry.Profile.Enabled) return "Turned off, but a session still needs undoing. Select " + (Live(state?.SessionRoot) is { } unfinished ? GameSessionDisplay.WayOut(unfinished) : "Recover settings") + " in Games.";
+        if (!entry.Profile.Enabled) return "Turned off, but a session still needs undoing. Select " + GameSessionDisplay.Stop + " in Games.";
         if (state is null) return "Waiting for " + launcher + " to open.";
         var session = Live(state.SessionRoot);
         if (session is not null && GameSessionDisplay.GameOpen(session)) return GameSessionDisplay.BoostOn;
         var running = Running(state.Launcher);
+        var reason = state.Status == "changed" ? state.Message : GameSessionDisplay.Reason(state.Message);
         return state.Status switch
         {
             "armed" when running && session is not null => "Ready. Start the game from " + launcher + " as usual.",
             "armed" when running => "Stopped until " + launcher + " opens again.",
-            "retrying" when running => "Not on yet. Trying again: " + state.Message,
-            "changed" when running => "Not turned on this time. " + state.Message + " Select " + GameSessionDisplay.TurnOff("") + ", then set the game up again.",
-            "failed" when running => "Not turned on this time. " + state.Message,
-            "changed" or "failed" => "Waiting for " + launcher + " to open. Last time they didn't turn on: " + state.Message,
+            "retrying" when running => string.IsNullOrEmpty(reason) ? "Not on yet. Trying again." : "Not on yet. Trying again: " + reason,
+            "changed" when running => "Not turned on this time. " + reason + " Select " + GameSessionDisplay.TurnOff("") + ", then set the game up again.",
+            "failed" when running => ("Not turned on this time. " + reason).TrimEnd(),
+            "changed" or "failed" => "Waiting for " + launcher + " to open. Last time they didn't turn on" + (string.IsNullOrEmpty(reason) ? "." : ": " + reason),
             _ => "Waiting for " + launcher + " to open.",
         };
     }
@@ -262,7 +263,7 @@ public sealed partial class OptimizerService
             if (!entry.Profile.Enabled || !Due(entry.State, launcher)) return false;
             var attempts = entry.State?.Launcher == launcher ? entry.State.Attempts + 1 : 1;
             try { SaveProfileState(root, await ArmProfileAsync(entry, launcher).ConfigureAwait(false)); }
-            catch (Exception error) { SaveProfileState(root, new(launcher, attempts < ProfileAttempts && error.Message != AppLog.FullLanguageRequired ? "retrying" : "failed", null, error.Message, attempts, DateTime.UtcNow)); }
+            catch (Exception error) { AppLog.Write("profiles", "Saved launch settings didn't turn on: " + error.Message); SaveProfileState(root, new(launcher, attempts < ProfileAttempts && error.Message != AppLog.FullLanguageRequired ? "retrying" : "failed", null, error.Message, attempts, DateTime.UtcNow)); }
             return true;
         }
     }
@@ -276,14 +277,14 @@ public sealed partial class OptimizerService
         foreach (var stale in (await ReadGameSessionsAsync().ConfigureAwait(false)).Where(session => session.ProfileId == id && !GameSessionDisplay.Restored(session.Worker) &&
             (session.Worker.HostRunning == false || session.Worker is { HostRunning: true, State: null })))
             if (await (stale.Worker.HostRunning == true ? StopGameSessionAsync(stale.SessionRoot) : RecoverGameSessionAsync(stale.SessionRoot)).ConfigureAwait(false) is var undone && !GameSessionDisplay.Restored(undone))
-                return Ended("failed", "Couldn't undo a saved session. Select " + GameSessionDisplay.WayOut(undone) + " in Games.");
+                return Ended("failed", "Couldn't undo a saved session. Select " + GameSessionDisplay.Stop + " in Games.");
         var sessions = await ReadGameSessionsAsync().ConfigureAwait(false);
         if (sessions.FirstOrDefault(session => !GameSessionDisplay.Restored(session.Worker)) is { } outstanding)
         {
             if (outstanding.ProfileId == id && outstanding.Worker.HostRunning == true && outstanding.Worker.State?.Preview.Launcher == launcher)
                 return new(launcher, "armed", outstanding.SessionRoot, null, 0, DateTime.UtcNow);
             throw new InvalidOperationException(outstanding.Worker.HostRunning == true ? "Another game session is still active. Select Stop and restore on it first."
-                : "Another game session needs undoing first. Select " + GameSessionDisplay.WayOut(outstanding.Worker) + " in Games.");
+                : "Another game session needs undoing first. Select " + GameSessionDisplay.Stop + " in Games.");
         }
         var review = await PreviewGameSessionAsync(launcher.ProcessId, entry.Saved.GamePath, entry.Saved.Controls, true).ConfigureAwait(false);
         var mismatch = review.Plan.Launcher == launcher ? ProtectedSessions.ProfileMismatch(entry.Saved, review.Plan) : ProtectedSessions.LauncherClosed;
@@ -325,7 +326,7 @@ public sealed partial class OptimizerService
 
     private static ProtectedSessionStatus? Live(string? sessionRoot)
     {
-        try { return sessionRoot is not null && new ProtectedSessions(_ => false).Status(sessionRoot) is { HostRunning: true } status ? status : null; }
+        try { return sessionRoot is not null && new ProtectedSessions(_ => false).SavedStatus(sessionRoot) is { HostRunning: true } status ? status : null; }
         catch (Exception error) when (error is not OperationStillFinishingException) { return null; }
     }
 

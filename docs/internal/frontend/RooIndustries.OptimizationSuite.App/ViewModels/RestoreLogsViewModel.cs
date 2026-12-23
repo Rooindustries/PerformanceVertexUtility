@@ -35,7 +35,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
     private bool _closed, _unseen;
 
-    public void Opened() => _closed = false;
+    public void Opened() { _closed = false; _unseen |= Undoing; }
     public void Closed() { _closed = true; _unseen = false; }
 
     protected override async Task LoadCoreAsync()
@@ -92,8 +92,8 @@ public partial class RestoreLogsViewModel : PageViewModelBase
 
         foreach (var game in games.Where(game => !GameSessionDisplay.Restored(game.Worker)))
         {
-            var kind = game.Worker is { State: not null, Error: null } ? game.Worker.HostRunning switch { true => UndoKind.StopGame, false => UndoKind.RecoverGame, null => UndoKind.OpenGames } : UndoKind.OpenGames;
-            Row(game.Worker.State is { } state ? GameName(state) : "Game session", SessionText(game.Worker), kind, game.SessionRoot, kind == UndoKind.StopGame ? "safe" : "medium");
+            var kind = game.Worker is { State: not null, HostRunning: not null } ? UndoKind.StopGame : UndoKind.OpenGames;
+            Row(game.Worker.State is { } state ? GameName(state) : "Game session", SessionText(game.Worker), kind, game.SessionRoot, game.Worker is { HostRunning: true, Error: null } ? "safe" : "medium");
         }
 
         if (gameRecovery != false) Row("Game priority", gameRecovery == true ? "CPU priority changed" : Unchecked(_sessionRefusal), gameRecovery == true ? UndoKind.GamePriority : UndoKind.None, state: gameRecovery == true ? "safe" : "medium");
@@ -176,20 +176,25 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         try
         {
             try { (UndoStatus, UndoDetail) = await RunAsync(row); }
-            catch (Exception error) { UndoStatus = "Couldn't undo " + row.Label; UndoDetail = error.Message; }
+            catch (Exception error)
+            {
+                UndoStatus = "Couldn't undo " + row.Label;
+                UndoDetail = row.Kind == UndoKind.StopGame ? GameSessionDisplay.Reason(error.Message) : error.Message;
+                AppLog.Write("undo", error.Message);
+            }
             await ReloadQuietlyAsync();
         }
-        finally { _unseen = _closed; Undoing = false; }
+        finally { _unseen |= _closed; Undoing = false; }
     }
 
     private async Task<(string Status, string Detail)> RunAsync(UndoRow row)
     {
         switch (row.Kind)
         {
-            case UndoKind.StopGame or UndoKind.RecoverGame:
-                var session = row.Kind == UndoKind.StopGame ? await App.Operations.StopGameSessionAsync(row.Target!) : await App.Operations.RecoverGameSessionAsync(row.Target!);
+            case UndoKind.StopGame:
+                var session = await App.Operations.StopGameSessionAsync(row.Target!);
                 var text = SessionText(session);
-                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, GameSessionDisplay.Errors(session));
+                return (text == PutBack ? row.Label + " is back to its old settings" : row.Label + ": " + text, GameSessionDisplay.Reason(session, "Undo"));
             case UndoKind.PauseRules:
                 await App.Operations.PolicyWorkerAsync("Pause");
                 var paused = await App.Operations.ReadGovernorAsync();
@@ -255,7 +260,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         {
             var state = game.Worker.State!;
             HistoryRows.Add(new AuditRow(state.UpdatedAtUtc.ToLocalTime().ToString("g"), "Game session", "neutral",
-                GameName(state), string.Join("\n", new[] { SessionText(game.Worker) }.Concat(state.Errors)), GameSessionDisplay.Restored(game.Worker) ? "Done" : "Undo in Games", "neutral"));
+                GameName(state), SessionText(game.Worker), GameSessionDisplay.Restored(game.Worker) ? "Done" : "Undo in Games", "neutral"));
         }
 
         foreach (var entry in (windows?.State?.History ?? []).AsEnumerable().Reverse())
@@ -281,11 +286,12 @@ public partial class RestoreLogsViewModel : PageViewModelBase
     private static string SessionText(ProtectedSessionStatus status)
     {
         if (AppLog.Refusal(status.Error) is { } refusal) return refusal;
-        if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session" : CouldNotCheck;
-        if (status.HostRunning is null || status.Error is not null) return "Couldn't check this session";
+        if (status.State is not { } state) return status.HostRunning == true ? "Preparing the session" : GameSessionDisplay.OtherOwner(status.Error) ?? (status.Error is not null && GameSessionDisplay.Reason(status).Length == 0 ? GameSessionDisplay.Unreadable : CouldNotCheck);
+        if (status.HostRunning is null) return "Couldn't check this session";
         if (GameSessionDisplay.Restored(status)) return (GameSessionDisplay.LeftAsSet(state) ? "Some settings were left as another program set them" : PutBack)
             + (GameSessionDisplay.NeedsRestart(state) ? " · restart the game to clear its launch priorities" : "");
-        return status.HostRunning == false ? "Didn't finish undoing" : "Boost is on";
+        return status.HostRunning == false ? state.Status == "recoveryRequired" ? "Didn't finish undoing" : GameSessionDisplay.StoppedEarly
+            : GameSessionDisplay.Unresponsive(status) ? GameSessionDisplay.NotResponding : GameSessionDisplay.BoostOn;
     }
 
     private static string ProfileName(string id, IEnumerable<TweakControlRead>? targets)

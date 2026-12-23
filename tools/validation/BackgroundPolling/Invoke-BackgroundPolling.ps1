@@ -193,7 +193,7 @@ try {
         $ended = Get-Content -Raw -LiteralPath (Join-Path $sessionRoot 'session.json') | ConvertFrom-Json
         Start-Sleep -Seconds 5
         $beforeReturn = (ById 'GameSessionStatus').Current.Name
-        $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } else { 'Needs recovery*' }
+        $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } elseif ($ended.status -eq 'recoveryRequired') { "Some settings weren't put back*" } else { 'The boost stopped unexpectedly*' }
         $returned = Focus $appWindow 'app'
         $shown = $null
         try { $shown = WaitFor { $text = [string](ById 'GameSessionStatus').Current.Name; if ($text -like $expected) { $text } elseif ($ended.status -eq 'stopped' -and -not $text -and (ById 'GameSessionNew') -and -not (ById 'GameSessionStop')) { 'Games list with nothing left to restore' } } 3 'ended session shown after return' } catch {}

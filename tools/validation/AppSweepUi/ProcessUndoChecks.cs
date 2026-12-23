@@ -51,26 +51,36 @@ static class ProcessUndoChecks
             check(probe.PriorityClass == ProcessPriorityClass.BelowNormal && page.CanRestore && !page.CanEdit && page.Detail == "CPU priority: set to Below normal",
                 "Apply once lowers the fixture's CPU priority and the Processes page waits for Undo" + " | got: " + probe.PriorityClass + " | " + page.Status + " | " + page.Detail);
             probe.PriorityClass = ProcessPriorityClass.Idle;
+            var undo = App.Operations.Restores;
+            string? during = null;
+            App.Operations.Restores = journal => { during = page.Status; return undo(journal); };
             await page.RestoreCommand.ExecuteAsync(null);
             probe.Refresh();
             check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && App.Operations.ProcessPointer is null
                     && page.Status == ProcessControlEngine.LeftAsSet && page.Detail == "CPU priority: left as another program set it",
                 "Undo after another program changed the CPU priority keeps its value, says which setting it left and unlocks the page" + " | got: " + page.Status + " | " + page.Detail);
+            check(during == "Undoing the change", "Undo on the Processes page says so while it runs | got: " + during);
             var priority = page.Controls.Single(row => row.Name == "cpuPriority");
             priority.Selected = priority.Options.Single(option => option.Value?.GetString() == "AboveNormal");
             check(page.Status == "Settings for Undo fixture" && !page.Detail.Contains("left as another program set it", StringComparison.Ordinal),
                 "Changing CPU priority after that Undo clears its result at once | got: " + page.Status + " | " + page.Detail);
             await Review("BelowNormal");
             await page.ApplyCommand.ExecuteAsync(null);
-            page.CatchUpUndo();
+            await page.CatchUpUndoAsync();
             check(page.CanRestore && !page.CanEdit && page.Detail == "CPU priority: set to Below normal", "A change that is still active keeps its result and Undo when the page catches up | got: " + page.Status + " | " + page.Detail);
             var active = App.Operations.ProcessPointer!;
             var record = File.ReadAllBytes(active);
             File.WriteAllText(active, """{"changes":[null]}""");
             Exception? unread = null;
-            try { page.CatchUpUndo(); }
+            try { await page.CatchUpUndoAsync(); }
             catch (InvalidDataException error) { unread = error; }
             check(unread is not null && page.CanRestore && !page.CanEdit, "A record that can't be read keeps the Processes page locked with Undo | got: " + page.CanRestore + " | " + page.Status);
+            File.WriteAllBytes(active, record);
+            var partly = ProcessControlEngine.ReadJournal(active);
+            partly.Status = "needsReconciliation";
+            OperationFiles.Write(active, partly);
+            await page.CatchUpUndoAsync();
+            check(page.CanRestore && !page.CanEdit && page.Status == "An earlier change can be undone.", "An undo on the Undo page that left a setting stops the Processes page calling the change done | got: " + page.Status + " | " + page.Detail);
             File.WriteAllBytes(active, record);
             var chosen = page.SelectedProcess;
             var restore = App.Operations.Restores!;
@@ -81,18 +91,40 @@ static class ProcessUndoChecks
             var held = entered.Wait(TimeSpan.FromSeconds(30));
             try
             {
-                page.CatchUpUndo();
+                await page.CatchUpUndoAsync();
                 check(held && page.CanRestore && !page.CanEdit, "An undo that is still running on the Undo page keeps the Processes page locked | got: " + held + " | " + page.CanRestore);
             }
             finally { release.Set(); }
             await elsewhere;
             App.Operations.Restores = restore;
-            page.CatchUpUndo();
+            await page.CatchUpUndoAsync();
             probe.Refresh();
             check(probe.PriorityClass == ProcessPriorityClass.Idle && !page.CanRestore && page.CanEdit && page.Status == "Settings for Undo fixture",
                 "A change undone on the Undo page unlocks the Processes page | got: " + probe.PriorityClass + " | " + page.CanRestore + " | " + page.Status);
             check(ReferenceEquals(page.SelectedProcess, chosen) && page.Controls.Single(row => row.Name == "cpuPriority").Selected.Value?.GetString() == "BelowNormal",
                 "The picked app and its picked settings stay after that | got: " + page.SelectedProcess?.Name);
+            await Review("BelowNormal");
+            await page.ApplyCommand.ExecuteAsync(null);
+            var undone = App.Operations.ProcessPointer!;
+            await App.Operations.RestoreControlsAsync(undone);
+            App.Operations.ProcessPointer = undone;
+            using var reading = new ManualResetEventSlim();
+            using var answer = new ManualResetEventSlim();
+            App.Operations.JournalRead = () => { App.Operations.JournalRead = null; reading.Set(); answer.Wait(TimeSpan.FromSeconds(30)); };
+            var catching = page.CatchUpUndoAsync();
+            while (!reading.IsSet && !catching.IsCompleted) await Task.Delay(10);
+            App.Operations.JournalRead = null;
+            (string Status, string Detail) newest;
+            try
+            {
+                await page.RestoreCommand.ExecuteAsync(null);
+                newest = (page.Status, page.Detail);
+            }
+            finally { answer.Set(); }
+            await catching;
+            check(newest.Status == "Original settings restored." && (page.Status, page.Detail) == newest,
+                "An undo that finishes while the page catches up keeps its result | got: " + newest + " | " + (page.Status, page.Detail));
+            await page.CatchUpUndoAsync();
             await Review("BelowNormal");
             page.RuleName = "Undo fixture";
             await page.SaveRuleCommand.ExecuteAsync(null);
@@ -149,15 +181,36 @@ static class ProcessUndoChecks
             File.WriteAllBytes(young.JournalPath, intact);
             var stranded = Strand(young.JournalPath, 600);
             var opened = new ProcessControlsViewModel();
+            var unsaved = Path.Combine(root, "cpu-unsaved.json");
+            OperationFiles.Write(unsaved, new { status = "applied" });
+            Strand(unsaved, 600);
+            void CpuStillSaving() => App.Operations.JournalRead = () => { App.Operations.JournalRead = null; OperationFiles.Read<JsonElement>(unsaved); };
+            CpuStillSaving();
             await opened.InitializeAsync();
             Soft(opened.CanRestore && !opened.CanEdit && opened.Detail == OperationFiles.Finishing,
                 "Opening Processes while the last change is still being saved keeps Undo and refuses another change"
                 + " | got: " + opened.CanRestore + " " + opened.CanEdit + " " + opened.Detail);
             File.SetLastWriteTimeUtc(stranded, DateTime.UtcNow.AddSeconds(-30));
+            CpuStillSaving();
             await opened.ObserveAsync();
             Soft(opened.CanRestore && !opened.CanEdit && opened.Detail != OperationFiles.Finishing,
                 "The next check reads that change once it is saved and still offers Undo | got: " + opened.CanRestore + " " + opened.Detail);
-            await opened.RestoreCommand.ExecuteAsync(null);
+            using var cpuReading = new ManualResetEventSlim();
+            using var cpuAnswer = new ManualResetEventSlim();
+            App.Operations.JournalRead = () => { App.Operations.JournalRead = null; cpuReading.Set(); cpuAnswer.Wait(TimeSpan.FromSeconds(30)); throw new IOException("The CPU record can't be read."); };
+            var observing = opened.ObserveAsync();
+            while (!cpuReading.IsSet && !observing.IsCompleted) await Task.Delay(10);
+            App.Operations.JournalRead = null;
+            (string Status, string Detail) result;
+            try
+            {
+                await opened.RestoreCommand.ExecuteAsync(null);
+                result = (opened.Status, opened.Detail);
+            }
+            finally { cpuAnswer.Set(); }
+            await observing;
+            Soft(cpuReading.IsSet && result.Status == "Original settings restored." && (opened.Status, opened.Detail) == result,
+                "A CPU record that can't be read doesn't replace the result of an undo that finished meanwhile | got: " + result + " | " + (opened.Status, opened.Detail));
             probe.Refresh();
             Soft(probe.PriorityClass == ProcessPriorityClass.Idle && !opened.CanRestore,
                 "Undo of that change puts the CPU priority back | got: " + probe.PriorityClass + " | " + opened.Status);

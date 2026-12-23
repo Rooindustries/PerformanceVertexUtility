@@ -114,7 +114,7 @@ static class UndoChangesChecks
             {
                 ("Boost is on", "Undo in Games"), ("Settings put back", "Done"), ("Settings put back · restart the game to clear its launch priorities", "Done"),
                 ("Didn't finish undoing", "Undo in Games"), ("Couldn't check this session", "Undo in Games"),
-            }), "Game session history says Done once its settings are back and points to Games for every session that still needs Stop, Recover or a look\n    got: " + string.Join("\n      ", history.Select(Show)));
+            }), "Game session history says Done once its settings are back and points to Games for every session that still needs Stop or a look\n    got: " + string.Join("\n      ", history.Select(Show)));
         check(history.Contains(("App rules", "OBS Studio", ProcessControlEngine.LeftAsSet, "Nothing to undo")) && history.Contains(("App rules", "Google Chrome", "Chrome rule · on for this app", "Undo in Running apps")),
             "App rules history names the app and its rule and points to Processes for undo\n    got: " + string.Join("\n      ", history.Select(Show)));
         check(history.Where(row => row.Action == "Game priority").Select(row => (row.Change, row.RestoreText)).SequenceEqual(new[]
@@ -207,21 +207,21 @@ static class UndoChangesChecks
                 check(page.UndoStatus == status && (detail is null || page.UndoDetail == detail) && page.CanUndo, label + "\n    got: " + page.UndoStatus + " / " + page.UndoDetail);
             }
 
-            foreach (var kind in new[] { UndoKind.StopGame, UndoKind.RecoverGame })
+            foreach (var hosted in new[] { true, false })
             {
-                var name = kind == UndoKind.StopGame ? "Stopping a boosted game" : "Recovering a game session";
+                var name = hosted ? "Stopping a boosted game" : "Undoing a boost that stopped by itself";
                 async Task Game(string label, Func<string, ProtectedSessionStatus> result, string status, string? detail = null)
                 {
                     Quiet();
-                    operations.GameSessions = [Session("game", kind == UndoKind.StopGame ? "active" : "recoveryRequired", "applied", "applied", "applied", kind == UndoKind.StopGame)];
-                    Func<string, ProtectedSessionStatus> run = target =>
+                    operations.GameSessions = [Session("game", hosted ? "active" : "recoveryRequired", "applied", "applied", "applied", hosted)];
+                    if (!hosted) operations.GameSessions = [new(operations.GameSessions[0].SessionRoot, operations.GameSessions[0].Worker with { Error = "The worker exited; saved state requires recovery." })];
+                    operations.GameStop = target =>
                     {
                         var after = result(target);
                         operations.GameSessions = [new(target, after)];
                         return after;
                     };
-                    if (kind == UndoKind.StopGame) operations.GameStop = run; else operations.GameRecover = run;
-                    await Expect(name + label, kind, status, detail);
+                    await Expect(name + label, UndoKind.StopGame, status, detail);
                 }
                 await Game(" that is put back says it's back", _ => Session("game", "stopped", "restored", "cleared", "restored", false).Worker, "Game is back to its old settings");
                 await Game(" that is still open says to restart it, not that it's back", _ => Session("game", "stopped", "restored", "cleared", "restartRequired", false, journal: false).Worker,
@@ -229,18 +229,50 @@ static class UndoChangesChecks
                 await Game(" whose value another program changed doesn't say it's back", _ => Session("game", "stopped", "restored", "cleared", "restored", false, error: ProcessControlEngine.LeftAsSet).Worker,
                     "Game: Some settings were left as another program set them");
                 await Game(" that keeps a setting says it didn't finish", _ => Session("game", "recoveryRequired", "restored", "cleared", "conflict", false).Worker, "Game: Didn't finish undoing");
-                foreach (var (state, status, detail) in new[] { ("stoppedWithErrors", "Game is back to its old settings", ""), ("recoveryRequired", "Game: Didn't finish undoing", "fixture earlier error") })
+                foreach (var (state, status, detail) in new[] { ("stoppedWithErrors", "Game is back to its old settings", ""), ("recoveryRequired", "Game: Didn't finish undoing", "") })
                 {
                     var failed = Session("game", state, "restored", "cleared", "restored", false).Worker;
                     failed.State!.Errors.Add("fixture earlier error");
-                    await Game(" that ends as " + state + " shows errors only while something still needs attention", _ => failed, status, detail);
+                    await Game(" that ends as " + state + " never shows its raw errors", _ => failed, status, detail);
                     var past = new RestoreLogsViewModel();
                     await past.InitializeAsync();
-                    check(past.HistoryRows.Any(item => item.Change.EndsWith("\nfixture earlier error", StringComparison.Ordinal)), name + " that ends as " + state + " keeps its errors in Past changes");
+                    check(past.HistoryRows.All(item => !item.Change.Contains("fixture earlier error", StringComparison.Ordinal)), name + " that ends as " + state + " keeps raw errors out of Past changes");
                 }
+                await Game(" while its launcher is open says to close it", _ => Session("game", "recoveryRequired", "restored", "applied", "restored", false).Worker with { Error = "The boost stopped unexpectedly.", LauncherOpen = true },
+                    "Game: Didn't finish undoing", "Close Game, then select Undo.");
+                await Game(" of another Windows account says so", _ => new(null, false, @"C:\Fixture is recorded for another Windows account (S-1-5-21-1), so this account cannot take its save lock."),
+                    "Game: This boost was started from another Windows account", "");
                 await Game(" that can't be checked says so", _ => Session("game", "stopped", "restored", "cleared", "restored", null).Worker, "Game: Couldn't check this session");
                 await Game(" that is refused says why", _ => throw new InvalidOperationException("fixture refusal"), "Couldn't undo Game", "fixture refusal");
             }
+
+            Quiet();
+            operations.GameSessions = [Session("game", "active", "applied", "applied", "applied", true)];
+            operations.GameStop = target =>
+            {
+                operations.GameSessions = [new(target, Session("game", "stopped", "restored", "cleared", "restored", false).Worker)];
+                return operations.GameSessions[0].Worker;
+            };
+            var away = new RestoreLogsViewModel();
+            await away.InitializeAsync();
+            var bios = RestoreLogsViewModel.BiosChanged;
+            var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            RestoreLogsViewModel.BiosChanged = () => { reading.TrySetResult(); release.Wait(TimeSpan.FromSeconds(30)); return false; };
+            try
+            {
+                var undoing = away.UndoAsync(away.RestoreRows.Single(row => row.Kind == UndoKind.StopGame));
+                await reading.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                away.Closed(); away.Opened();
+                release.Set();
+                await undoing;
+            }
+            finally { release.Set(); RestoreLogsViewModel.BiosChanged = bios; }
+            await away.ReloadAsync();
+            var kept = away.UndoStatus;
+            away.Closed(); away.Opened();
+            await away.ReloadAsync();
+            check(kept == "Game is back to its old settings" && away.UndoStatus == "", "Leaving Undo during an undo and coming back while the list loads keeps the result until the next visit\n    got: " + kept + " / " + away.UndoStatus);
 
             foreach (var (kind, action, title) in new[] { (UndoKind.GamePriority, "performance.gameTune", "Game priority"), (UndoKind.BackgroundLimits, "performance.governor", "Background limits") })
             {

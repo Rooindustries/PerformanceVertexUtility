@@ -63,6 +63,10 @@ static class FakeHost
                     data = JsonSerializer.Serialize(new TweakCatalogResult(catalog, catalog.Digest), OperationFiles.Json);
                 }
                 break;
+            case "protected-session-status":
+                using (var document = JsonDocument.Parse(request))
+                    data = JsonSerializer.Serialize(new ProtectedSessions(_ => false).Status(document.RootElement.GetProperty("sessionRoot").GetString()!), OperationFiles.Json);
+                break;
             case "rules-list":
                 data = "[]";
                 break;

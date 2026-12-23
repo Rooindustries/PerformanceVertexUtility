@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using RooIndustries.OptimizationSuite.Models;
 using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.Optimizer;
 
@@ -595,6 +596,39 @@ static class BoundChecks
                 var review = Review(state, Plan("bounds", Change("service", "Fixture", "running", false), Change("file-ownership", "selected:C:\\Fixture", "permissions", true)));
                 var (error, result, finished) = await Call(() => Service(state).ApplyWindowsTweaksAsync(review));
                 return finished && error is null && result?.Changed == true && !DataGeneration.Changing;
+            });
+            await Scenario("A saved boost whose Task Scheduler lookup never answers is the only one left unknown, and the update gate still answers", async () =>
+            {
+                const string hang = "ROO_INDUSTRIES_TEST_TASK_LOOKUP_HANG";
+                var state = NewState("task-lookup");
+                var service = Service(state);
+                string Saved(string name) => Directory.CreateDirectory(Path.Combine(state, "operations", "game-session-" + name, "session")).FullName;
+                var pending = Saved("pending");
+                File.WriteAllText(Path.Combine(pending, "worker-request.json"), "{}");
+                var ended = new[] { "one", "two", "three" }.Select(Saved).ToArray();
+                Task<string?> Gate() => new InstallGate(service.RecoverAndReadGameSessionsAsync, () => Task.FromResult(new LiveDataResult<string>("{\"active\":false}", null)), () => false, () => ("C:", long.MaxValue)).ReasonAsync();
+                Environment.SetEnvironmentVariable(hang, "1");
+                try
+                {
+                    var watch = Stopwatch.StartNew();
+                    var (error, entries, finished) = await Call(service.ReadGameSessionsAsync);
+                    var (gateError, reason, gated) = await Call(Gate);
+                    var took = watch.Elapsed;
+                    Console.WriteLine($"stuck lookup: list={finished}, gate={gated}, elapsedMs={(long)took.TotalMilliseconds}, gateReason={reason ?? "none"}");
+                    if (!finished || !gated) return false;
+                    var calls = FixtureCallLog.Read(Path.Combine(state, "host-calls.log"));
+                    var helpers = calls.Select(line => int.Parse(line.Split(' ')[0])).ToArray();
+                    for (var clock = Stopwatch.StartNew(); helpers.Any(Alive) && clock.ElapsedMilliseconds < RooIndustriesJobChild.ChildDeadline;) await Task.Delay(100);
+                    var stopped = !helpers.Any(Alive);
+                    Console.WriteLine($"stuck lookup: error={error?.Message ?? gateError?.Message ?? "none"}, helpers={helpers.Length}, stopped={stopped}, boosts={string.Join(", ", entries!.Select(entry => entry.ToString()))}");
+                    var known = entries!.Where(entry => ended.Contains(entry.SessionRoot)).ToArray();
+                    if (error is not null || gateError is not null || known.Length != 3 || !known.All(entry => GameSessionDisplay.Restored(entry.Worker)) ||
+                        entries!.Single(entry => entry.SessionRoot == pending).Worker is not { State: null, HostRunning: null } || reason is null || calls.Length != 2 || !stopped || took > Bound * 3) return false;
+                    Environment.SetEnvironmentVariable(hang, null);
+                    var (_, again, answered) = await Call(service.ReadGameSessionsAsync);
+                    return answered && again!.Length == 4 && again.All(entry => GameSessionDisplay.Restored(entry.Worker));
+                }
+                finally { Environment.SetEnvironmentVariable(hang, null); }
             });
         }
         finally
