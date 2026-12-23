@@ -2,6 +2,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Win32;
+using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.Optimizer;
 
 static class DeviceWayBackChecks
@@ -131,6 +132,21 @@ static class DeviceWayBackChecks
                 check(atSetter?.Plan.Controls!.Changes[0].Fields is ["D1"] && atSetter.Attempted == 1, "The pending record already names D1 when D1's setter starts");
                 devices.Blocked = false;
                 check(store.Recover(recovery.PendingHash!) && devices.Show() == "D1=True,D2=True,D3=True", "Recovery puts back a device written just before the failure (" + devices.Show() + ")");
+            });
+            Scenario("PowerShell locked down part-way", new() { ["D1"] = true, ["D2"] = true }, (devices, store, apply) =>
+            {
+                devices.Blocked = true;
+                var untouched = Refusal(() => apply("p", [off]));
+                check(AppLog.Refusal(untouched) == AppLog.FullLanguageRequired && devices.Show() == "D1=True,D2=True" && store.Recovery().Pending is null, "A change refused before its first write says that nothing was changed: " + untouched);
+                devices.Blocked = false;
+                devices.Refuse("D2", live => live.Blocked = true);
+                var written = Refusal(() => apply("p", [off]));
+                var recovery = store.Recovery();
+                check(AppLog.Refusal(written) == AppLog.FullLanguageUnfinished && devices.Show() == "D1=False,D2=True" && recovery.Pending is not null, "A written change whose undo is refused says that it may not be finished, and stays pending: " + written);
+                var again = Refusal(() => store.Recover(recovery.PendingHash!));
+                check(AppLog.Refusal(again) == AppLog.FullLanguageUnfinished && store.Recovery().Pending is not null, "Recovery refused again says the same and stays pending: " + again);
+                devices.Blocked = false;
+                check(AppLog.Refusal(AppLog.FullLanguageUnfinished) == AppLog.FullLanguageUnfinished && store.Recover(store.Recovery().PendingHash!) && devices.Show() == "D1=True,D2=True", "Recovery puts the change back once PowerShell works (" + devices.Show() + ")");
             });
             Scenario("A failed change to an owned device that is gone", new() { ["D1"] = false, ["D2"] = false, ["D3"] = false }, (devices, store, apply) =>
             {
@@ -298,7 +314,7 @@ static class DeviceWayBackChecks
         public void Write(TweakControlRead before, JsonElement after)
         {
             if (!Read(before.Address).Same(before)) throw Unwritten(new InvalidDataException("Windows control changed before execution: " + before.Address.Target));
-            if (Blocked) throw Unwritten(new IOException("Controlled write block"));
+            if (Blocked) throw Unwritten(new IOException("Controlled write block: FULL_LANGUAGE_REQUIRED"));
             if (before.Address.Kind != "device-power") { Flags[before.Address.Key] = after.GetBoolean(); return; }
             foreach (var device in after.EnumerateObject().OrderBy(item => item.Name, StringComparer.Ordinal))
             {
