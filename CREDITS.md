@@ -92,8 +92,7 @@ The app doesn't include these. It links to them, opens them if you already have 
 
 | Font | Made by | License | Where |
 | --- | --- | --- | --- |
-| [Manrope](https://github.com/googlefonts/manrope) | The Manrope Project Authors | SIL Open Font License 1.1 | The desktop app. License text: `docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Fonts/OFL.txt` |
-| [Manrope](https://github.com/googlefonts/manrope) | The Manrope Project Authors | SIL Open Font License 1.1 | Brand assets. License text: `assets/brand/roo-industries/OFL.txt` |
+| [Manrope](https://github.com/googlefonts/manrope) | The Manrope Project Authors | SIL Open Font License 1.1 | The desktop app and the brand assets. License text: `docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Fonts/OFL.txt` and `assets/brand/roo-industries/OFL.txt` |
 
 ## Not covered by this project's license
 
