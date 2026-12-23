@@ -64,4 +64,5 @@ public sealed class ToolRow
     public bool HasIcon => Definition.Icon is not null;
     public string Icon => "ms-appx:///Assets/Tools/" + Definition.Icon;
     public ToolRow(ToolDefinition definition, ToolTarget target) { Definition = definition; Action = target.Action; }
+    public override string ToString() => Name;
 }

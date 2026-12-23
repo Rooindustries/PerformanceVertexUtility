@@ -152,7 +152,7 @@ public static class ScenarioDriver
             (Outcome: "Rejected", Scene: Names[5], Suffix: " | rejected", Code: (int?)404, Advance: 0, Retry: (TimeSpan?)null, Offline: false,
                 Status: "The report couldn't be delivered. Try again later, or save the report to a file and send it yourself."),
             (Outcome: "Sent", Scene: Names[7], Suffix: " | later", Code: (int?)200, Advance: 61, Retry: (TimeSpan?)null, Offline: false,
-                Status: "Thanks! Your report was sent to the developers.")
+                Status: "Your report was sent. Thank you.")
         };
         foreach (var item in cases)
         {

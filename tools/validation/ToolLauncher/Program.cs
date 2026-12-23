@@ -9,7 +9,7 @@ try
         Console.WriteLine("PASS " + message);
     });
     var firmware = new FirmwareViewModel();
-    if (!firmware.CanLoad || firmware.LoadLabel != "Set up and load settings" || firmware.CanCancelSetup)
+    if (!firmware.CanLoad || firmware.LoadLabel != "Download tool and load BIOS" || firmware.CanCancelSetup)
         throw new InvalidOperationException("First-use BIOS setup must be available without a package folder.");
     Console.WriteLine("PASS First-use BIOS setup is available without a package folder");
     var numeric = new FirmwareSettingRow(new FirmwareQuestion("numeric", "Delay", "", "5", "decimal", 1, [], "", ""));

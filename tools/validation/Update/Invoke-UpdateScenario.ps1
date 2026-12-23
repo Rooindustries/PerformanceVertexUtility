@@ -90,11 +90,12 @@ function Texts{@($script:window.FindAll($TS::Descendants,[Windows.Automation.Pro
 function Settings{Activate (WaitFor {ByName 'Settings'} 40 'Settings navigation');WaitFor {ById 'UpdateStatusText'} 40 'update settings'|Out-Null}
 function StatusText{[string](ById 'UpdateStatusText').Current.Name}
 function WaitStatus([string]$expected,[int]$seconds=100){WaitFor {$text=StatusText;if($text -like $expected){$text}} $seconds $expected}
+function DownloadAgain{WaitFor {if((StatusText) -like "Version $NextVersion is ready to install"){$true}else{$button=ById 'UpdateDownloadButton';if($button -and $button.Current.IsEnabled){Activate $button}}} 180 'the new download'|Out-Null}
 function Test-AppearanceSaveDuringMove {
  $picker=WaitFor {ById 'ThemePicker'} 20 'theme picker'
  $selection=[Windows.Automation.SelectionPattern]::Pattern
  $previous=$picker.GetCurrentPattern($selection).Current.GetSelection()[0].Current.Name
- $next=if($previous -eq 'Blue'){'Blackout Gold'}else{'Blue'}
+ $next=if($previous -eq 'Blue'){'Gold'}else{'Blue'}
  $before=Get-HarnessFileSha256 $settingsPath
  Import-RooIndustriesTemporaryFile
  $marker=[RooIndustries.Storage.Publication]::Marker((Get-HarnessPlainPath $data))
@@ -356,12 +357,23 @@ try{
     $cachedInstaller=Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe')
     $cachedHash=Get-HarnessFileSha256 $cachedInstaller;$cachedLength=(Get-HarnessItem $cachedInstaller).Length
     StopApp
+    $previous=Join-Path $install 'previous';$previousEntry=New-HarnessDirectory $previous 'interrupted-setup' 'invocation'
+    $markEntry=New-HarnessText (Join-Path $previous 'ready') '' 'interrupted-setup' 'invocation'
+    $interrupted="The last setup didn't finish, so the app may be incomplete. Run setup again."
+    Launch;Activate (WaitFor {ByName 'Home'} 40 'Home navigation');WaitFor {@(Texts) -contains $interrupted} 60 'the interrupted setup banner without an update record'|Out-Null
+    Shot 'interrupted-setup';Settings;WaitStatus $interrupted 60|Out-Null
+    WaitFor {ById 'UpdateInstallButton'} 60 'the ready update after an interrupted setup'|Out-Null
+    if((StatusText) -cne $interrupted){throw 'The ready update replaced the interrupted setup message'}
+    Save 'interrupted-setup.json' @{status='pass';banner=$interrupted;log=(Read-ShippedLog $script:appLogCursor)}
+    StopApp;Remove-HarnessEntry $markEntry;Remove-HarnessEntry $previousEntry
     $older=Join-Path $updates '0.0.1';$olderEntry=New-HarnessDirectory $older 'older-installed-cache' 'invocation'
     $olderFile=New-HarnessText (Join-Path $older 'owned-old.txt') $nonce 'older-installed-cache' 'invocation'
+    $record=Join-Path $updates 'pending-install.json';$damagedEntry=New-HarnessText $record '{"fromVersion":"damaged"}' 'damaged-update-record' 'invocation'
+    $damagedText="Couldn't tell if the last update finished because its record was damaged. You have version *"
     Launch;Settings
     $startupStatuses=[Collections.Generic.List[string]]::new();$until=[DateTime]::UtcNow.AddSeconds(180)
-    do{$text=StatusText;$startupStatuses.Add($text);if($text -like '*Couldn''t recover the update*'){throw 'Ready startup showed a recovery error'};if($text -ceq ('Version '+$NextVersion+' is ready to install')){break};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $until)
-    if($text -cne ('Version '+$NextVersion+' is ready to install')){throw 'Ready startup did not recover the newer cache'}
+    do{$text=StatusText;$startupStatuses.Add($text);if($text -like '*Couldn''t recover the update*'){throw 'Ready startup showed a recovery error'};if($text -like $damagedText -and (ById 'UpdateInstallButton')){break};Start-Sleep -Milliseconds 50}while([DateTime]::UtcNow -lt $until)
+    if($text -notlike $damagedText -or -not(ById 'UpdateInstallButton')){throw 'Ready startup did not report the damaged record and recover the newer cache'}
     $startupLog=Read-ShippedLog $script:appLogCursor
     if($startupLog.Contains("Couldn't recover the update")){throw 'Ready startup logged a recovery error'}
     Save 'ready-startup-no-recovery-error.json' @{status='pass';statuses=@($startupStatuses);log=$startupLog;app=$script:owned.Identity}
@@ -370,6 +382,9 @@ try{
     if(-not$sameCache -or (Get-HarnessFileSha256 $cachedInstaller) -cne $cachedHash -or (Get-HarnessItem $cachedInstaller).Length -ne $cachedLength){throw 'Startup cleanup changed the newer ready update'}
     Save 'cache-newer-kept.json' @{status='pass';older=$oldGone;newer=$cache.identity;installer=@{path=$cachedInstaller;sha256=$cachedHash;bytes=$cachedLength};sameCreationIdentity=$sameCache}
     Remove-HarnessEntry $olderFile;Remove-HarnessEntry $olderEntry
+    $aside=@(Get-HarnessChildren $updates -Filter 'pending-install.json.invalid-*')
+    if((Test-HarnessPath $record) -or $aside.Count -ne 1 -or -not$startupLog.Contains("Couldn't tell if the last update finished because its record was damaged.")){throw 'The damaged update record was not set aside'}
+    Remove-HarnessEntry (Register-HarnessFile $aside[0].FullName 'damaged-update-record' 'invocation');Remove-HarnessEntry $damagedEntry
    }
    if($Scenario -eq 'manual-timeout'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($ManualRetry){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
@@ -404,7 +419,7 @@ try{
    if($Scenario -eq 'manual-download'){
     $toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Activate (WaitFor {ByName 'Blackout Gold'} 15 'gold theme');Start-Sleep 1;Attach;Settings
+    Activate (WaitFor {ByName 'Gold'} 15 'gold theme');Start-Sleep 1;Attach;Settings
     if((Read-AppSettings).downloadUpdatesAutomatically -ne '0'){
      throw 'Theme change overwrote automatic download preference'
     }
@@ -413,10 +428,10 @@ try{
    }
    if($Scenario -in @('feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','manual-download','ready','transport-error','manual-timeout')){Click 'UpdateCheckButton'}
    if($ManualRetry -and $Scenario -in 'transport-error','tampered','tampered-size'){WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton'}
-   $retryText=if($ManualRetry -or $Scenario -eq 'manual-timeout'){'Press Download to try again.'}else{'The app will try again later.'}
+   $retryText=if($ManualRetry -or $Scenario -eq 'manual-timeout'){'Select Download update in Settings to try again.'}else{'The app will try again later.'}
    switch($Scenario){
-    'feed-down' {WaitStatus "Couldn't check for updates.*" 40|Out-Null;Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 40 'Home remains usable'|Out-Null;Settings}
-    'slow-feed' {Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 5 'Home while feed waits'|Out-Null;Settings;WaitStatus "Couldn't check for updates. The request timed out." 30|Out-Null}
+    'feed-down' {WaitStatus "Couldn't check for updates*" 40|Out-Null;Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 40 'Home remains usable'|Out-Null;Settings}
+    'slow-feed' {Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 5 'Home while feed waits'|Out-Null;Settings;WaitStatus "Couldn't check for updates because the connection timed out. Check your internet and try again." 30|Out-Null}
     'close-during-check' {$script:closingStatus=WaitStatus 'Checking for updates...' 10;Shot 'checking-before-close';$identity=$script:owned.Identity;$script:app.CloseMainWindow()|Out-Null;if(-not$script:app.WaitForExit(15000)){throw 'App did not exit cleanly during a check'};Save 'closed-during-check.json' @{identity=$identity;statusBeforeClose=$script:closingStatus;exitCode=$script:app.ExitCode;cleanExit=($script:app.ExitCode -eq 0);log=(Read-ShippedLog $script:appLogCursor)};if($script:app.ExitCode -ne 0){throw 'App exit failed'};Stop-HarnessProcess $script:owned;$script:owned=$null;$script:app=$null;$script:window=$null}
     'malformed-feed' {WaitStatus "Couldn't verify the update.*"|Out-Null;Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 5 'Home after malformed feed'|Out-Null;Settings}
     'bad-signature' {WaitStatus "Couldn't verify the update.*signature*"|Out-Null}
@@ -428,9 +443,25 @@ try{
     {$_ -in 'tampered','tampered-size'} {WaitStatus ("The download didn't match the signed release, so it was deleted. "+$retryText) 180|Out-Null;if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Rejected installer remains'}}
     'manual-download' {WaitStatus "Version $NextVersion is available"|Out-Null;if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Automatic-off downloaded an installer'};Shot 'available';Click 'UpdateDownloadButton';WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved}
     'transport-error' {WaitStatus ("Couldn't download the update: *. "+$retryText) 180|Out-Null;if((StatusText) -match "didn't match the signed release"){throw 'Transport error was called a signed-byte mismatch'};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Transport failure left an installer/partial'};Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 40 'Home after download error'|Out-Null;Settings}
-    'manual-timeout' {WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading';Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 10 'Home during stalled download'|Out-Null;Settings;$started=[DateTime]::UtcNow;WaitStatus "Couldn't download the update: The download timed out. Press Download to try again." 1250|Out-Null;Save 'deadline.json' @{secondsAfterHome=([DateTime]::UtcNow-$started).TotalSeconds;realTimeoutMinutes=20;pid=$script:app.Id;alive=(-not$script:app.HasExited)};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Timed-out download left bytes'}}
+    'manual-timeout' {WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading';Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 10 'Home during stalled download'|Out-Null;Settings;$started=[DateTime]::UtcNow;WaitStatus "Couldn't download the update: The download timed out. Select Download update in Settings to try again." 1250|Out-Null;Save 'deadline.json' @{secondsAfterHome=([DateTime]::UtcNow-$started).TotalSeconds;realTimeoutMinutes=20;pid=$script:app.Id;alive=(-not$script:app.HasExited)};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Timed-out download left bytes'}}
     'timer-read-failure' {Click 'UpdateInstallButton';WaitFor {ByName "Install version $NextVersion now?"} 45 'confirmation despite timer read failure'|Out-Null;Shot 'timer-error-confirmation';Save 'confirmation-tree.json' @($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {@{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;class=$_.Current.ClassName}});Activate (WaitFor {ByName 'Not now'} 15 'cancel timer confirmation');WaitFor {(ById 'UpdateInstallButton').Current.IsEnabled} 20 'confirmation canceled';$newTimerLog=Read-ShippedLog $timerCursor;$timerWarning=@($newTimerLog -split "`n"|Where-Object {$_ -like '*[[]update] Couldn*read the timer setting; treating it as stopped: Fixture timer interval cannot be read.*'});if(-not$timerWarning.Count){throw 'The timer-read failure was not observed in the app log'};Save 'timer-read-failure.json' @{hook='Temporary Core fixture: TimerControl.Read throws unconditionally';fixtureExe=$exe;appAlive=(-not$script:app.HasExited);warning=$timerWarning};if(@(ProcessStarts|Where-Object {$_.image -like '*setup*'}).Count){throw 'Canceled timer-read fixture started an installer'}}
-    'ready' {WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved}
+    'ready' {
+     WaitFor {[regex]::Matches((Read-ShippedLog $script:appLogCursor),'\[update\] Feed ').Count -ge 2 -and (ById 'UpdateCheckButton').Current.IsEnabled} 90 'the pressed and the automatic check'|Out-Null
+     if((StatusText) -notlike $damagedText -or -not(@(Texts) -like $damagedText)){throw 'The damaged record text did not stay'}
+     $bytes=[IO.File]::ReadAllBytes((Get-HarnessLongPath $cachedInstaller));$bytes[-1]=$bytes[-1] -bxor 1;[IO.File]::WriteAllBytes((Get-HarnessLongPath $cachedInstaller),$bytes)
+     Activate (ByName 'Home');WaitFor {@(Texts) -contains 'Start here'} 40 'Home'|Out-Null
+     Click 'UpdateBannerInstall';Activate (WaitFor {ById 'PrimaryButton'} 60 'confirmation')
+     WaitFor {@(Texts) -contains "The download didn't match the signed release, so it was deleted. Select Download update in Settings to try again."} 60 'the reason in the banner'|Out-Null
+     if(Test-HarnessPath $cachedInstaller){throw 'The damaged installer remains'}
+     Shot 'damaged-installer';Settings;DownloadAgain
+     if((Get-HarnessFileSha256 $cachedInstaller) -cne $cachedHash){throw 'The installer was not downloaded again'}
+     [IO.File]::Delete((Get-HarnessLongPath $cachedInstaller))
+     Click 'UpdateInstallButton';Activate (WaitFor {ById 'PrimaryButton'} 60 'confirmation')
+     WaitStatus 'The downloaded update is no longer on this PC. *' 60|Out-Null
+     DownloadAgain
+     if((Get-HarnessFileSha256 $cachedInstaller) -cne $cachedHash){throw 'The missing installer was not downloaded again'}
+     Preserved
+    }
     'scheduled-download' {$started=[DateTime]::UtcNow;WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Save 'scheduled.json' @{checkButtonPressed=$false;secondsFromSettings=([DateTime]::UtcNow-$started).TotalSeconds};Preserved}
     'blocked' {Click 'UpdateInstallButton';WaitStatus "Stop your game session and turn off the timer setting first. The update can't install while they run."|Out-Null}
     'cancel' {Click 'UpdateInstallButton';WaitFor {ByName 'Not now'} 60 'confirmation'|Out-Null;Shot 'confirmation';Activate (ByName 'Not now');WaitFor {(ById 'UpdateInstallButton').Current.IsEnabled} 20 'canceled'}
@@ -441,7 +472,7 @@ try{
      }
      $prior=0
      Set-HarnessOldReleaseEnd $script:defenderOld $script:owned (Join-Path (Join-Path $updates $NextVersion) ('RooIndustries-OptimizationSuite-'+$NextVersion+'-setup.exe'))
-     $prior=$script:app.Id;Click 'UpdateInstallButton';WaitFor {ByName 'Install'} 60 'confirmation'|Out-Null;Shot 'confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle});Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ByName 'Install')
+     $prior=$script:app.Id;Click 'UpdateInstallButton';WaitFor {ById 'PrimaryButton'} 60 'confirmation'|Out-Null;Shot 'confirmation';Start-ProcessTrace -Anchor $script:owned|Out-Null;$script:smartScreenBefore=@($A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {$_.Current.NativeWindowHandle});Set-HarnessOldReleaseEnd $script:defenderOld -Press;$script:installPressed=[DateTime]::UtcNow;Assert-HarnessInstallStart $exe;Activate (ById 'PrimaryButton')
       WaitFor {CollectOwnedStarts;if($script:app.HasExited){return $true};if((StatusText) -like "Couldn't install the update.*"){throw (StatusText)}} 90 'old app exits'|Out-Null;if($script:app.ExitCode -ne 0){throw ('The old app ended with exit code 0x'+$script:app.ExitCode.ToString('X8')+' instead of 0 when it handed over to the installer')}
      if($Scenario -eq 'copy-failure'){
       $script:window=WaitFor {$A::RootElement.FindAll($TS::Children,[Windows.Automation.Condition]::TrueCondition)|Where-Object {($_.Current.Name -like '*Setup*Performance Vertex Utility*' -or $_.Current.Name -like '*Setup*Roo Industries*') -and $_.Current.ClassName -eq 'TWizardForm'}|ForEach-Object {Register-HarnessWindow $_}|Select-Object -First 1} 180 'interactive recovery setup'
@@ -495,8 +526,8 @@ try{
      'bad-signature' {"Couldn't verify the update. The update signature is invalid. Couldn't verify this release."}
      'wrong-product' {"Couldn't verify the update. This release is for another product."}
      'wrong-channel' {"Couldn't verify the update. This release is for another update channel."}
-     'feed-down' {"Couldn't check for updates. The update server returned HTTP 502 instead of 200."}
-     'slow-feed' {"Couldn't check for updates. The request timed out."}
+     'feed-down' {"Couldn't check for updates (server error 502). Try again later."}
+     'slow-feed' {"Couldn't check for updates because the connection timed out. Check your internet and try again."}
      'close-during-check' {'Checking for updates...'}
     }
     $status=if($Scenario -eq 'close-during-check'){$script:closingStatus}else{StatusText}

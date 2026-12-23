@@ -13,14 +13,10 @@ public sealed partial class BugReportPage : Page
         InitializeComponent();
         Loaded += async (_, _) =>
         {
-            ResizeContent();
             await ViewModel.LoadAsync();
-            ResizeContent();
         };
-        SizeChanged += (_, _) => ResizeContent();
     }
 
-    private void ResizeContent() => ResponsiveContentSizer.Apply(this, ReportContent, 1100);
     private async void Attach_Click(object sender, RoutedEventArgs e) => await ViewModel.AttachAsync();
     private async void Send_Click(object sender, RoutedEventArgs e) => await ViewModel.SendAsync();
     private async void Save_Click(object sender, RoutedEventArgs e) => await ViewModel.SaveAsync();
