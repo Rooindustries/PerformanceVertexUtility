@@ -27,6 +27,20 @@ public sealed partial class MainWindow : Window
         ["restore"] = typeof(RestoreLogsPage),
         ["bug"] = typeof(BugReportPage),
     };
+    private static readonly Dictionary<string, string> NavIcons = new()
+    {
+        ["dashboard"] = "home",
+        ["profiles"] = "game",
+        ["uninstall"] = "apps",
+        ["startup"] = "startup",
+        ["drivers"] = "gpu",
+        ["memory"] = "memory",
+        ["windows"] = "windows",
+        ["monitoring"] = "timer",
+        ["tools"] = "tools",
+        ["restore"] = "undo",
+        ["bug"] = "bug",
+    };
 
     private string _pendingTag;
     private string? _ownershipPath;
@@ -36,6 +50,8 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Page> _stalePages = new();
     private bool _closeWhenIdle;
     private bool _askingToClose;
+    private readonly Microsoft.UI.System.ThemeSettings _systemTheme;
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
 
     public MainWindow() : this("dashboard")
     {
@@ -43,6 +59,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(string navTag, string? ownershipPath = null)
     {
+        App.Theme.RefreshContrast();
         InitializeComponent();
         Title = "Performance Vertex Utility Beta";
         _pendingTag = navTag;
@@ -51,6 +68,10 @@ public sealed partial class MainWindow : Window
         ConfigureTitleBar();
         LogoImage.Source = BrandAssets.TryGetLogo();
         App.Theme.ThemeChanged += OnThemeChanged;
+        _systemTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
+        _systemTheme.Changed += OnSystemThemeChanged;
+        _uiSettings.TextScaleFactorChanged += OnTextScaleChanged;
+        FitMenuToText();
         App.Theme.EffectsChanged += ApplyEffects;
         App.Theme.SimpleModeChanged += ApplySimpleMode;
         DataGeneration.Settled += OnDataSettled;
@@ -124,6 +145,8 @@ public sealed partial class MainWindow : Window
         if (EarlierVersionConsent.Ask?.Target == (object)this) EarlierVersionConsent.Ask = null;
         MemoryRelief.Detach(this);
         App.Theme.ThemeChanged -= OnThemeChanged;
+        _systemTheme.Changed -= OnSystemThemeChanged;
+        _uiSettings.TextScaleFactorChanged -= OnTextScaleChanged;
         App.Theme.EffectsChanged -= ApplyEffects;
         App.Theme.SimpleModeChanged -= ApplySimpleMode;
         DataGeneration.Settled -= OnDataSettled;
@@ -142,7 +165,7 @@ public sealed partial class MainWindow : Window
     private void ConfigureTitleBar()
     {
         var titleBar = AppWindow.TitleBar;
-        var canvas = ThemeColor("RooIndustriesCanvasDeepBrush", Color.FromArgb(255, 7, 7, 7));
+        var canvas = ThemeColor("RooIndustriesAppBackgroundBrush", Color.FromArgb(255, 7, 7, 7));
         var surface = ThemeColor("RooIndustriesSurfaceElevatedBrush", Color.FromArgb(255, 9, 9, 9));
         var hover = ThemeColor("RooIndustriesSurfaceBrush", Color.FromArgb(255, 13, 13, 13));
         var text = ThemeColor("RooIndustriesTextPrimaryBrush", Color.FromArgb(255, 255, 255, 255));
@@ -185,6 +208,12 @@ public sealed partial class MainWindow : Window
         var advanced = App.Theme.SimpleMode ? Visibility.Collapsed : Visibility.Visible;
         foreach (var item in new[] { NavStartup, NavTimer }) item.Visibility = advanced;
     }
+
+    private void OnTextScaleChanged(Windows.UI.ViewManagement.UISettings sender, object args) => DispatcherQueue.TryEnqueue(FitMenuToText);
+
+    private void FitMenuToText() => Nav.OpenPaneLength = 224 * Math.Min(1.4, _uiSettings.TextScaleFactor);
+
+    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
 
     private void ApplyEffects()
     {
@@ -258,8 +287,7 @@ public sealed partial class MainWindow : Window
     private void OnNavLoaded(object sender, RoutedEventArgs e)
     {
         ApplyNavFocusBrushes();
-        if (Nav.SettingsItem is NavigationViewItem settingsItem)
-            settingsItem.Icon = new ImageIcon { Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/Icons/settings.svg")) };
+        ShowNavIcons();
 
         _onSettings = false;
         _currentTag = _pendingTag;
@@ -272,8 +300,19 @@ public sealed partial class MainWindow : Window
         if (_ownershipPath is not null && ContentFrame.Content is WindowsTweaksPage ownershipPage) _ = ownershipPage.ShowOwnershipAsync(_ownershipPath);
     }
 
+    private void ShowNavIcons()
+    {
+        foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).Append(Nav.SettingsItem).OfType<NavigationViewItem>())
+        {
+            var name = ReferenceEquals(item, Nav.SettingsItem) ? "settings" : NavIcons[(string)item.Tag];
+            if (item.Icon is not ImageIcon icon) item.Icon = icon = new ImageIcon();
+            icon.Source = ThemeIcons.For(name, ReferenceEquals(item, Nav.SelectedItem));
+        }
+    }
+
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        ShowNavIcons();
         if (args.IsSettingsSelected)
         {
             _onSettings = true;
@@ -316,9 +355,10 @@ public sealed partial class MainWindow : Window
             ContentFrame.Navigate(pageType);
     }
 
+    private void OnSystemThemeChanged(Microsoft.UI.System.ThemeSettings sender, object args) => App.Theme.RefreshContrast();
+
     private void OnThemeChanged()
     {
-        App.ApplyAccentResourceOverrides();
         ConfigureTitleBar();
         _stalePages.UnionWith(_pages);
         if (ContentFrame.Content is Page current) _stalePages.Remove(current);

@@ -24,7 +24,7 @@
 <Page Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Resources/Theme.BlackoutGold.xaml" Link="Resources/Theme.BlackoutGold.xaml" />
 <Page Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Resources/Brand.xaml" Link="Resources/Brand.xaml" />
 <Page Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Resources/Styles.xaml" Link="Resources/Styles.xaml" />
-<Content Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Fonts/roboto-flex-latin-opsz-normal.ttf" Link="Assets/Fonts/roboto-flex-latin-opsz-normal.ttf" CopyToOutputDirectory="PreserveNewest" />
+<Content Include="../../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Fonts/Manrope.ttf" Link="Assets/Fonts/Manrope.ttf" CopyToOutputDirectory="PreserveNewest" />
 <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
 <Compile Include="$(RooIndustriesBindingFile)" Link="SourceBinding.cs" />
 </ItemGroup><Target Name="RequireRooIndustriesBinding" BeforeTargets="CoreCompile">

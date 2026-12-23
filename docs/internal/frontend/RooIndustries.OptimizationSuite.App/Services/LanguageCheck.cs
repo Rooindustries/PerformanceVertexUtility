@@ -13,7 +13,9 @@ public static class LanguageCheck
         if (await FailureAsync().ConfigureAwait(false) is { } failure) throw new InvalidOperationException(failure);
     }
 
-    public static async Task<string?> FailureAsync()
+    public static Task<string?> FailureAsync() => Task.Run(ReadFailureAsync);
+
+    private static async Task<string?> ReadFailureAsync()
     {
         var start = RuntimeEnvironment.PowerShell(RuntimeEnvironment.HelperScript("FullLanguage.Common.ps1"), []);
         using var process = new Process { StartInfo = start };
