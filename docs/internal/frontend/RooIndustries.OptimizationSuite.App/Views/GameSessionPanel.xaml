@@ -15,7 +15,7 @@
                     <Button Grid.Column="1" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" Visibility="{x:Bind ViewModel.ShowRefresh, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanChooseSession, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionRefresh" />
                 </Grid>
                 <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.HasMessage, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}" Visibility="{x:Bind ViewModel.Status, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="GameSessionStatus" />
+                    <TextBlock x:Name="StatusText" IsTabStop="True" Text="{x:Bind ViewModel.Status, Mode=OneWay}" Visibility="{x:Bind ViewModel.Status, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="GameSessionStatus" />
                     <TextBlock Text="{x:Bind ViewModel.Detail, Mode=OneWay}" Visibility="{x:Bind ViewModel.Detail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionDetail" />
                 </StackPanel>
                 <StackPanel Spacing="16" Visibility="{x:Bind ViewModel.ShowList, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
@@ -34,22 +34,6 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <Button x:Name="AddGame" Content="Add a game" Command="{x:Bind ViewModel.AddGameCommand}" IsEnabled="{x:Bind ViewModel.CanChooseSession, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionNew" />
-                    <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.Profiles.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}" AutomationProperties.AutomationId="GameSessionProfiles">
-                        <TextBlock Text="Turns on when the launcher opens" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                        <ItemsControl ItemsSource="{x:Bind ViewModel.Profiles}" IsTabStop="False">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:LaunchProfileRow">
-                                    <Border Style="{StaticResource ListRowBorderStyle}">
-                                        <views:RowPanel>
-                                            <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AutomationId="GameRowTitle" />
-                                            <TextBlock Text="{x:Bind Status}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionProfileStatus" />
-                                            <Button Content="Stop and restore" HorizontalAlignment="Stretch" Click="TurnOff_Click" AutomationProperties.AutomationId="GameSessionProfileOff" />
-                                        </views:RowPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
                 </StackPanel>
                 <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" Visibility="{x:Bind ViewModel.ShowGame, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel Spacing="16">
@@ -140,6 +124,22 @@
                     </ItemsControl>
                     <TextBlock Text="{x:Bind ViewModel.ReviewNotes, Mode=OneWay}" Visibility="{x:Bind ViewModel.ReviewNotes, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" />
                 </StackPanel>
+                <StackPanel Spacing="4" Visibility="{x:Bind ViewModel.ShowProfiles, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="GameSessionProfiles">
+                    <TextBlock Text="{x:Bind vm:GameSessionViewModel.AutomaticSection}" Style="{StaticResource SectionHeaderTextBlockStyle}" />
+                    <ItemsControl x:Name="ProfileList" ItemsSource="{x:Bind ViewModel.Profiles}" IsTabStop="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:LaunchProfileRow">
+                                <Border Style="{StaticResource ListRowBorderStyle}">
+                                    <views:RowPanel>
+                                        <TextBlock Text="{x:Bind Title}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.AutomationId="GameRowTitle" />
+                                        <TextBlock Text="{x:Bind Status}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource RooIndustriesTextMutedBrush}" AutomationProperties.AutomationId="GameSessionProfileStatus" />
+                                        <Button Content="Stop and restore" HorizontalAlignment="Stretch" Click="TurnOff_Click" AutomationProperties.Name="{x:Bind StopName}" AutomationProperties.AutomationId="GameSessionProfileOff" />
+                                    </views:RowPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
                 <Expander Header="Previous sessions" IsExpanded="{x:Bind ViewModel.HistoryOpen, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.ShowHistory, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="GameSessionPrevious">
                     <ComboBox ItemsSource="{x:Bind ViewModel.Sessions}" SelectedItem="{x:Bind ViewModel.SelectedSession, Mode=TwoWay}" PlaceholderText="Previous sessions" HorizontalAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanChooseSession, Mode=OneWay}" AutomationProperties.Name="Previous game sessions" AutomationProperties.AutomationId="GameSessionHistory" />
                 </Expander>
@@ -187,8 +187,8 @@
                     <Button Content="Next" Command="{x:Bind ViewModel.ContinueCommand}" Visibility="{x:Bind ViewModel.ShowGame, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanContinue, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionNext" />
                     <Button Content="Review changes" Command="{x:Bind ViewModel.PreviewCommand}" Visibility="{x:Bind ViewModel.ShowSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionPreview" />
                     <Button x:Name="StartButton" Content="Start boost" Command="{x:Bind ViewModel.StartCommand}" Visibility="{x:Bind ViewModel.ShowReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanStart, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionStart" />
-                    <Button Content="Recover settings" Command="{x:Bind ViewModel.RecoverCommand}" Visibility="{x:Bind ViewModel.CanRecover, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanRecover, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionRecover" />
-                    <Button x:Name="StopButton" Content="Stop and restore" Command="{x:Bind ViewModel.StopCommand}" Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanStop, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionStop" />
+                    <Button Content="Recover settings" Click="Recover_Click" AutomationProperties.Name="{x:Bind ViewModel.RecoverName, Mode=OneWay}" Visibility="{x:Bind ViewModel.CanRecover, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanRecover, Mode=OneWay}" AutomationProperties.AutomationId="GameSessionRecover" />
+                    <Button x:Name="StopButton" Content="Stop and restore" Click="Stop_Click" AutomationProperties.Name="{x:Bind ViewModel.StopName, Mode=OneWay}" Visibility="{x:Bind ViewModel.Active, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanStop, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="GameSessionStop" />
                 </StackPanel>
             </Grid>
         </Border>

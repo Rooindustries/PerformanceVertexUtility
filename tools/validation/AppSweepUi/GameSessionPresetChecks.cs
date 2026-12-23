@@ -8,7 +8,7 @@ using RooIndustries.Optimizer;
 
 static class GameSessionPresetChecks
 {
-    const string SavedLine = "Saved for next time: these turn on automatically whenever launcher.exe opens, even after a restart. This app stays running in the background until you select Stop and restore under Saved launch settings.";
+    const string SavedLine = "Saved for next time: these turn on automatically whenever launcher.exe opens, even after a restart. This app stays running in the background until you select Stop and restore under Turns on when the launcher opens.";
     const string NoCore = "Pick at least one core.";
 
     public static async Task RunAsync(Action<bool, string> check)
@@ -300,6 +300,25 @@ static class GameSessionPresetChecks
             check(switched == "0xFF" && reopened.Detail == "Switching to cores 1–8. Check Current below."
                 && reopened.Fields.Single(field => field.Label == "CPU cores") is { Requested: "Cores 1–8", Observed: "All cores", Result: "Switching cores" },
                 "Once the game confirms all cores, changing to Cores 1-8 says which cores it's switching to");
+
+            var boosted = App.Operations.GameSessions;
+            App.Operations.LaunchProfiles = [new LaunchProfileEntry(@"C:\Fixture\profile-preset", Plan(reviewed))];
+            var running = new GameSessionViewModel();
+            await running.InitializeAsync();
+            check(running.Active && !running.ShowList && running.ShowProfiles && running.Profiles.Count == 1, "Saved launch settings keep their section and button while a boost is on");
+            App.Operations.ProfileTurnOff = _ =>
+            {
+                var closed = Session();
+                closed.Status = "stopped"; closed.RegistryStatus = "restored"; closed.JobStatus = "cleared";
+                App.Operations.LaunchProfiles = [];
+                App.Operations.GameSessions = [new GameSessionEntry(boosted[0].SessionRoot, new ProtectedSessionStatus(closed, false, null), "profile-preset")];
+                return Task.FromResult<string?>(null);
+            };
+            await running.TurnOffProfileAsync(running.Profiles[0]);
+            check(running.Status == "Saved settings turned off" && !running.Active && running.ShowList && !running.ShowProfiles && running.Profiles.Count == 0,
+                "Turning off saved launch settings while a boost is on stops the boost and goes back to the list");
+            App.Operations.ProfileTurnOff = null; App.Operations.GameSessions = boosted;
+
             var pair = Session(Game(4300, reviewed), Game(4301, reviewed));
             pair.Games[1].Fields.Single(field => field.Name == "affinity").Status = "released";
             App.Operations.GameSessions = [new GameSessionEntry(@"C:\Fixture\game-session-pair", new ProtectedSessionStatus(pair, true, null), null)];

@@ -90,8 +90,11 @@ public sealed partial class GameSessionPanel : UserControl
 
     private async void TurnOff_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is LaunchProfileRow row) await ViewModel.TurnOffProfileAsync(row);
+        if ((sender as FrameworkElement)?.DataContext is LaunchProfileRow row) await RowFocus.RunAsync(ProfileList, row, StatusText, () => ViewModel.TurnOffProfileAsync(row));
     }
+
+    private async void Stop_Click(object sender, RoutedEventArgs e) => await RowFocus.RunAsync(null, null, StatusText, () => ViewModel.StopCommand.ExecuteAsync(null));
+    private async void Recover_Click(object sender, RoutedEventArgs e) => await RowFocus.RunAsync(null, null, StatusText, () => ViewModel.RecoverCommand.ExecuteAsync(null));
 
     private void CoreChoice_Click(object sender, RoutedEventArgs e)
     {

@@ -66,7 +66,10 @@ public sealed record GameRow(string Name, string Launcher, bool First, GameSessi
     public string Via => "via " + Launcher;
 }
 public sealed record GameReviewRow(string Label, string Value);
-public sealed record LaunchProfileRow(string Root, string Title, string Status);
+public sealed record LaunchProfileRow(string Root, string Title, string Status)
+{
+    public string StopName => "Stop and restore " + Title;
+}
 
 public partial class GameSessionViewModel : ObservableObject
 {
@@ -124,7 +127,11 @@ public partial class GameSessionViewModel : ObservableObject
     public bool HasLauncher => _launcher is not null || HasSession;
     public bool HasSession => _sessionRoot is not null;
     public bool Active => HasSession && (_current is null || !GameSessionDisplay.Restored(_current));
+    public const string AutomaticSection = "Turns on when the launcher opens";
+    public string StopName => "Stop and restore " + Heading;
+    public string RecoverName => "Recover settings " + Heading;
     public bool ShowList => !Active && Step == 0;
+    public bool ShowProfiles => (Active || ShowList) && Profiles.Count > 0;
     public bool ShowGame => !Active && Step == 1;
     public bool ShowSettings => !Active && Step == 2;
     public bool ShowReview => !Active && Step == 3;
@@ -543,7 +550,7 @@ public partial class GameSessionViewModel : ObservableObject
             var lines = new List<string>();
             if (shared.Length > 0) lines.Add("Other apps this launcher opens get the same " + (shared.Length == 1 ? shared[0] : string.Join(", ", shared[..^1]) + " and " + shared[^1]) + ".");
             if (highIo) lines.Add("High disk priority is set on the game once it starts and stays until you select Stop and restore. If the game restarts itself, the new copy gets it too and Stop puts it back. Other programs the game starts, such as a crash reporter, also start with High disk priority and keep it until they close.");
-            if (KeepArmed) lines.Add("Saved for next time: these turn on automatically whenever " + launcher + " opens, even after a restart. This app stays running in the background until you select Stop and restore under Saved launch settings.");
+            if (KeepArmed) lines.Add("Saved for next time: these turn on automatically whenever " + launcher + " opens, even after a restart. This app stays running in the background until you select Stop and restore under " + AutomaticSection + ".");
             ReviewRows.Clear(); foreach (var row in rows) ReviewRows.Add(row);
             ReviewNotes = string.Join("\n", lines);
             ReviewSummary = string.Join("\n", rows.Select(row => row.Label + ": " + row.Value).Concat(lines));
@@ -606,6 +613,7 @@ public partial class GameSessionViewModel : ObservableObject
             _profileFailure = null;
             if (rows.SequenceEqual(Profiles)) return;
             Profiles.Clear(); foreach (var row in rows) Profiles.Add(row);
+            OnPropertyChanged(nameof(ShowProfiles));
         }
         catch (OperationStillFinishingException error)
         {
@@ -623,17 +631,23 @@ public partial class GameSessionViewModel : ObservableObject
         if (Profiles.FirstOrDefault(item => item.Root == row.Root) is not { } current) return;
         row = current;
         Busy = true; _turningOff = row.Root;
+        Status = "Stopping " + row.Title; Detail = "";
+        var open = Sessions.Where(entry => !GameSessionDisplay.Restored(entry.Worker)).Select(entry => entry.SessionRoot).ToHashSet(StringComparer.OrdinalIgnoreCase);
         string status, detail;
+        var restored = false;
         try
         {
             var problem = await App.Operations.DisableLaunchProfileAsync(row.Root);
             status = problem is null ? "Saved settings turned off" : "Saved settings turned off, but a game session needs attention";
+            restored = problem is null;
             detail = problem ?? row.Title + " is back to its original settings and won't turn on automatically.";
         }
         catch (Exception error) { status = "Couldn't turn off the saved settings."; detail = error.Message; }
         finally { Busy = false; _turningOff = null; }
         await RefreshAsync();
         await RefreshProfilesAsync();
+        if (restored && Sessions.Where(entry => open.Contains(entry.SessionRoot) && GameSessionDisplay.Restored(entry.Worker)).Select(entry => GameSessionDisplay.Title(entry.Worker))
+            .FirstOrDefault(title => title != GameSessionDisplay.Stopped) is { } unfinished) detail = row.Title + " won't turn on automatically. " + unfinished + ".";
         Status = status; Detail = detail;
         _outcomes++;
     }
@@ -653,7 +667,12 @@ public partial class GameSessionViewModel : ObservableObject
         if (recover ? !CanRecover : !CanStop) return;
         Busy = true;
         _pendingAffinity = null;
-        try { ShowStatus(recover ? await App.Operations.RecoverGameSessionAsync(_sessionRoot!) : await App.Operations.StopGameSessionAsync(_sessionRoot!)); }
+        Status = "Stopping " + Heading; Detail = "";
+        try
+        {
+            ShowStatus(recover ? await App.Operations.RecoverGameSessionAsync(_sessionRoot!) : await App.Operations.StopGameSessionAsync(_sessionRoot!));
+            if (Status.Length == 0) Status = GameSessionDisplay.Stopped;
+        }
         catch (Exception error) { Status = "Session needs attention."; Detail = error.Message; }
         finally { Busy = false; }
     }
@@ -748,6 +767,6 @@ public partial class GameSessionViewModel : ObservableObject
     private void Invalidate() { ClearReview(); NotifyState(); }
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(NoGames), nameof(Active), nameof(ShowList), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(CanEdit), nameof(HasLauncher), nameof(HasSession), nameof(HasReview), nameof(CanPreview), nameof(CanStart), nameof(CanStop), nameof(CanRecover), nameof(CanSwitch), nameof(CanChooseCores), nameof(CanChooseSession), nameof(NoGames), nameof(Active), nameof(ShowList), nameof(ShowProfiles), nameof(ShowGame), nameof(ShowSettings), nameof(ShowReview), nameof(ShowCores), nameof(ShowBack), nameof(ShowBar), nameof(ShowRefresh), nameof(ShowHistory), nameof(ShowFields), nameof(CanContinue), nameof(Heading), nameof(StopName), nameof(RecoverName) }) OnPropertyChanged(name);
     }
 }
