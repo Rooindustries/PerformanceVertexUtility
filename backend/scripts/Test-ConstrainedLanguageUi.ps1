@@ -197,10 +197,19 @@ function Test-SavedSettingsOff([switch]$WithSession){
         $saved=New-SavedSettings
         if($WithSession){
             $worker=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 900' -WindowStyle Hidden -PassThru
-            New-ActiveSession $saved $worker|Out-Null
+            Open-App 'profiles'
+            foreach($step in 'GameSessionNew','GameSessionBack'){
+                Wait-Until {
+                    $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $step))
+                    if(-not $button -or -not $button.Current.IsEnabled){return $false}
+                    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $true
+                } {'The page did not offer '+$step+'. Texts: '+((Get-Texts) -join ' | ')}
+                if($step -ceq 'GameSessionNew'){New-ActiveSession $saved $worker|Out-Null}
+            }
         }
         $before=Get-Contents $operations
-        Open-App 'profiles'
+        if(-not $WithSession){Open-App 'profiles'}
         $script:clicked=$false
         $script:status=''
         $script:detail=''
@@ -453,10 +462,10 @@ try {
         Open-App 'restore'
         $script:rows=@()
         Wait-Until {
-            $script:rows=@((Get-Window).FindAll($TS::Descendants,(Has $A::ControlTypeProperty $CT::ListItem))|ForEach-Object {
-                $texts=@(Get-Names $_ $CT::Text)
-                if($texts.Count -and $texts[0] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$texts[0];value=$texts[1]}}
-            })
+            $titles=@((Get-Window).FindAll($TS::Descendants,(Has $A::AutomationIdProperty 'UndoRowTitle'))|ForEach-Object {$_.Current.Name})
+            $states=@((Get-Window).FindAll($TS::Descendants,(Has $A::AutomationIdProperty 'UndoRowState'))|ForEach-Object {$_.Current.Name})
+            if($titles.Count -ne $states.Count){return $false}
+            $script:rows=@(for($i=0;$i -lt $titles.Count;$i++){if($titles[$i] -cin @('Game priority','Background limits')){[pscustomobject]@{label=$titles[$i];value=$states[$i]}}})
             $script:rows.Count -eq 2
         } {'Rows: '+(($script:rows|ForEach-Object {$_.label+' = '+$_.value}) -join ' | ')}
         foreach($row in $script:rows){if($row.value -cne $sentence){throw ('The row does not say why: '+$row.label+' = '+$row.value)}}
