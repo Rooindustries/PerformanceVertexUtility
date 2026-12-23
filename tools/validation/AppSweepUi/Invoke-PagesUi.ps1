@@ -73,8 +73,7 @@ function Test-Advanced([string]$When,[bool]$On){
 function Open-Settings{Select-Element (Wait-For {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Settings'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 'Settings');Wait-For {Find 'SimpleModeToggle'} 'the Settings page'|Out-Null}
 function Test-Settings{
     foreach($case in @{When='With no saved choice';Saved=$null;On=$false},@{When='With simple mode saved on';Saved='1';On=$false},@{When='With simple mode saved off';Saved='0';On=$true}){
-        Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue
-        if($null -ne $case.Saved){[IO.File]::WriteAllText($settings,(@{simpleMode=$case.Saved}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))}
+        [IO.File]::WriteAllText($settings,$(if($null -ne $case.Saved){@{simpleMode=$case.Saved}|ConvertTo-Json}else{'{}'}),[Text.UTF8Encoding]::new($false))
         Start-App 'dashboard';Open-Settings
         Test-Advanced $case.When $case.On
         Assert-True "$($case.When), opening the app leaves the choice alone" ((Get-Saved) -eq $case.Saved)

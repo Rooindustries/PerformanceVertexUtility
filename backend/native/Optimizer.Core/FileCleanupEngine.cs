@@ -10,7 +10,7 @@ public sealed class FileCleanupEngine(Func<CleanupAuthority> currentAuthority)
     public const string RecheckFailed = "Couldn't check a reviewed file again, so it stays: ";
     public const string KeptAtRestore = "New or changed data at ";
     public const string StoppedAt = "Stopped at ";
-    public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then Restore this cleanup again.";
+    public const string StillHeld = "Another program still has it open, so it can't be put back yet. Close that program, then select Undo cleanup again.";
 #if GOVERNOR_TEST_HOOKS
     internal static Action<string>? BackingUp { get; set; }
     internal static Action<bool>? DeletingBackup { get; set; }
