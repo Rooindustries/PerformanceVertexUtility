@@ -7,7 +7,7 @@
         <ResourceDictionary x:Key="Dark">
             <StaticResource x:Key="ButtonBackground" ResourceKey="RooIndustriesSecondaryButtonBrush" />
             <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="RooIndustriesSecondaryButtonBrush" />
-            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="RooIndustriesSurfaceSelectedBrush" />
+            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="RooIndustriesButtonHoverBrush" />
             <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="RooIndustriesSurfaceHoverBrush" />
             <StaticResource x:Key="ButtonForeground" ResourceKey="RooIndustriesTextPrimaryBrush" />
             <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="RooIndustriesTextPrimaryBrush" />
@@ -18,6 +18,7 @@
             <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="RooIndustriesBorderBrush" />
             <StaticResource x:Key="AccentButtonBackground" ResourceKey="RooIndustriesNavCtaBrush" />
             <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="RooIndustriesDisabledCtaBrush" />
             <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="RooIndustriesNavCtaHoverBrush" />
             <StaticResource x:Key="AccentButtonForeground" ResourceKey="RooIndustriesOnCtaBrush" />
             <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="RooIndustriesOnCtaBrush" />
@@ -121,57 +122,14 @@
             <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
-            <StaticResource x:Key="RooIndustriesCanvasBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesCanvasDeepBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesAppBackgroundBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <SolidColorBrush x:Key="RooIndustriesAppRadialBrush" Color="Transparent" />
-            <SolidColorBrush x:Key="RooIndustriesContentVeilBrush" Color="Transparent" />
-            <StaticResource x:Key="RooIndustriesSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesSurfaceElevatedBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesSurfaceInputBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesSurfaceCardBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesSurfaceHoverBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesSurfaceSelectedBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesGlassBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RooIndustriesBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesBorderStrongBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesBorderAccentBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesBorderInputBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesFocusVisualBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesTextPrimaryBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesTextSecondaryBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesTextMutedBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesTextDisplayBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesTextAccentBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesAccentBrush" ResourceKey="SystemColorHighlightColorBrush" />
-            <StaticResource x:Key="RooIndustriesAccentStrongBrush" ResourceKey="SystemColorHighlightColorBrush" />
-            <StaticResource x:Key="RooIndustriesOnAccentBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesNavCtaBrush" ResourceKey="SystemColorHighlightColorBrush" />
-            <StaticResource x:Key="RooIndustriesNavCtaHoverBrush" ResourceKey="SystemColorHighlightColorBrush" />
-            <StaticResource x:Key="RooIndustriesNavCtaBorderBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesOnCtaBrush" ResourceKey="SystemColorHighlightTextColorBrush" />
-            <StaticResource x:Key="RooIndustriesSecondaryButtonBrush" ResourceKey="SystemColorButtonFaceColorBrush" />
-            <StaticResource x:Key="RiskSafeBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskSafeSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskSafeBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskLowBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskLowSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskLowBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskMediumBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskMediumSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskMediumBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskHighBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskHighSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskHighBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskProtectedBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskProtectedSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskProtectedBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskBlockedBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskBlockedSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskBlockedBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskNeutralBrush" ResourceKey="SystemColorWindowTextColorBrush" />
-            <StaticResource x:Key="RiskNeutralSoftBrush" ResourceKey="SystemColorWindowColorBrush" />
-            <StaticResource x:Key="RiskNeutralBorderBrush" ResourceKey="SystemColorWindowTextColorBrush" />
+            <StaticResource x:Key="ButtonBackground" ResourceKey="RooIndustriesSecondaryButtonBrush" />
+            <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="RooIndustriesSecondaryButtonBrush" />
+            <StaticResource x:Key="AccentButtonBackground" ResourceKey="RooIndustriesNavCtaBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundDisabled" ResourceKey="RooIndustriesDisabledCtaBrush" />
+            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="RooIndustriesButtonHoverBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="RooIndustriesNavCtaHoverBrush" />
+            <StaticResource x:Key="NavigationViewDefaultPaneBackground" ResourceKey="RooIndustriesSurfaceElevatedBrush" />
+            <StaticResource x:Key="NavigationViewExpandedPaneBackground" ResourceKey="RooIndustriesSurfaceCardBrush" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 

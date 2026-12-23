@@ -1,4 +1,7 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using RooIndustries.OptimizationSuite.Models;
@@ -28,17 +31,20 @@ static class ChildEnvironmentChecks
                 Check(result.Status == "success" && result.Errors.Count == 0, "The app accepted the script's JSON answer through OptimizerService.RunScriptAsync");
                 var journal = Path.Combine(backend.RepoRoot!, "removal journal.json");
                 await Arrives(backend, ["Scan", journal, Injection], () => service.ScanRemovedAppAsync(journal, Injection), "OptimizerService.RunScriptAsync");
+                async Task<Exception?> Failure(CancellationToken cancel)
+                {
+                    try { await service.ReadCpuSetsAsync(Environment.ProcessId, cancel); return null; }
+                    catch (Exception error) { return error; }
+                }
+                var started = StartedProcesses.Count();
+                Check(await Failure(new CancellationToken(true)) is TimeoutException { Message: AppLog.TimedOut } && StartedProcesses.Count() == started, "A call cancelled before the start starts no process and reports the same timeout through OptimizerService.RunScriptAsync");
+                Check(await Failure(default) is null && StartedProcesses.Count() > started, "The same call without the cancel starts a process through OptimizerService.RunScriptAsync");
                 var away = backend.RepoRoot + ".away";
                 Directory.Move(backend.RepoRoot!, away);
                 try
                 {
-                    async Task<Exception?> Failure(CancellationToken cancel)
-                    {
-                        try { await service.ReadCpuSetsAsync(Environment.ProcessId, cancel); return null; }
-                        catch (Exception error) { return error; }
-                    }
-                    Check(await Failure(default) is System.ComponentModel.Win32Exception, "Without its folder no script can start through OptimizerService.RunScriptAsync");
-                    Check(await Failure(new CancellationToken(true)) is TimeoutException { Message: AppLog.TimedOut }, "A call cancelled before the start starts no process and reports the same timeout through OptimizerService.RunScriptAsync");
+                    var missing = await Failure(default);
+                    Check(mode == "release" ? missing is UnauthorizedAccessException : missing is Win32Exception, "Without its folder no script can start through OptimizerService.RunScriptAsync: " + missing?.GetType().Name);
                 }
                 finally { Directory.Move(away, backend.RepoRoot!); }
             }); break;
@@ -214,6 +220,30 @@ static class ChildEnvironmentChecks
         finally { Directory.Delete(root, true); }
         Check(!Directory.Exists(root), "The scenario leaves no files behind");
     }
+}
+
+static class StartedProcesses
+{
+    static readonly IntPtr Job = Join();
+
+    static IntPtr Join()
+    {
+        var job = CreateJobObject(IntPtr.Zero, null);
+        using var current = Process.GetCurrentProcess();
+        if (job == IntPtr.Zero || !AssignProcessToJobObject(job, current.Handle)) throw new Win32Exception();
+        return job;
+    }
+
+    public static int Count()
+    {
+        var accounting = new int[12];
+        if (!QueryInformationJobObject(Job, 1, accounting, accounting.Length * sizeof(int), IntPtr.Zero)) throw new Win32Exception();
+        return accounting[9];
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, string? name);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int kind, [Out] int[] info, int size, IntPtr returned);
 }
 
 static class HostFixture
