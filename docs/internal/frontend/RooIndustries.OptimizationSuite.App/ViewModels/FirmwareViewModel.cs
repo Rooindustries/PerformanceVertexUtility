@@ -460,7 +460,10 @@ public partial class FirmwareViewModel : ObservableObject
     }
 }
 public sealed record FirmwareWorkspace(string PackageDirectory);
-public sealed record FirmwareHistoryRow(string Directory, string Label);
+public sealed record FirmwareHistoryRow(string Directory, string Label)
+{
+    public override string ToString() => Label;
+}
 public sealed record FirmwareVerificationPresentation(string Status, string Reason, bool CanCollapse, bool Experimental = false);
 
 public partial class FirmwareSettingRow : ObservableObject

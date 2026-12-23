@@ -116,5 +116,6 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
 
 public sealed record DiagnosticRow(string Title, string Detail, string StateText, string State)
 {
+    public override string ToString() => Title;
     public string ToolsButtonName => StateText + " for " + Title;
 }

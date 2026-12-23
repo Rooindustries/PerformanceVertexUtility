@@ -1,0 +1,150 @@
+param([Parameter(Mandatory)][string]$App)
+. (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
+Assert-RooIndustriesDisposableMachine
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class RooIndustriesPagesUi {
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+}
+'@
+[void][RooIndustriesPagesUi]::SetProcessDPIAware()
+$A=[Windows.Automation.AutomationElement];$TS=[Windows.Automation.TreeScope];$CT=[Windows.Automation.ControlType]
+$dataRoot=Join-Path $env:LOCALAPPDATA 'RooIndustriesOptimizationSuite'
+$settings=Join-Path $dataRoot 'settings.json'
+$script:failures=[Collections.Generic.List[string]]::new()
+$script:checked=0
+function Wait-For([scriptblock]$Probe,[string]$What,[int]$Seconds=60){
+    $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
+    while([DateTime]::UtcNow -lt $deadline){$found=& $Probe;if($found){return $found};Start-Sleep -Milliseconds 200}
+    throw "Timed out waiting for $What."
+}
+function Find([string]$Id){$script:window.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id))}
+function Find-Name([string]$Name,$Kind=$CT::Text){@($script:window.FindAll($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$Kind)))|Where-Object {-not $_.Current.IsOffscreen})|Select-Object -First 1}
+function Find-Kind($Root,$Kind){@($Root.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$Kind))|Where-Object {-not $_.Current.IsOffscreen})}
+function Get-Box($Element){
+    if(-not $Element){return}
+    $box=$Element.Current.BoundingRectangle
+    if($box.IsEmpty){return}
+    [pscustomobject]@{Left=($box.Left-$script:origin)/$script:scale;Right=($box.Right-$script:origin)/$script:scale;Name=$Element.Current.Name}
+}
+function Assert-Edge([string]$What,[double[]]$Edges,[int]$Least=1){
+    if(@($Edges).Count -lt $Least){$script:failures.Add("$What was not on screen.");return}
+    $script:checked+=$Edges.Count
+    $range=$Edges|Measure-Object -Minimum -Maximum
+    $seen=($Edges|ForEach-Object {[Math]::Round($_,1)}|Sort-Object -Unique) -join ', '
+    if($range.Maximum-$range.Minimum -gt 1){$script:failures.Add("$What does not line up: $seen")}else{Write-Output "PASS $What lines up at $seen ($($Edges.Count))"}
+}
+function Assert-True([string]$What,[bool]$Condition){if($Condition){$script:checked++;Write-Output "PASS $What"}else{$script:failures.Add("$What failed.")}}
+function Set-Size([int]$Width,[int]$Height){
+    [void][RooIndustriesPagesUi]::ShowWindow($script:handle,9)
+    [void][RooIndustriesPagesUi]::SetWindowPos($script:handle,[IntPtr]::Zero,0,0,[int]($Width*$script:scale),[int]($Height*$script:scale),4)
+    Start-Sleep -Seconds 1
+    $script:origin=$script:window.Current.BoundingRectangle.Left
+}
+function Select-Element($Element){$Element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}
+function Open-Page([string]$Name){Select-Element (Wait-For {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,$Name),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} "the $Name menu item")}
+function Start-App([string]$Page){
+    $env:ROO_INDUSTRIES_INITIAL_NAV=$Page
+    $script:process=Start-Process -FilePath $App -PassThru
+    $script:window=Wait-For {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,$script:process.Id))} 'the app window'
+    $script:handle=[IntPtr]$script:window.Current.NativeWindowHandle
+    $script:scale=[RooIndustriesPagesUi]::GetDpiForWindow($script:handle)/96
+    $script:origin=$script:window.Current.BoundingRectangle.Left
+}
+function Stop-App{
+    if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
+}
+function Get-Saved{if(Test-Path -LiteralPath $settings){([IO.File]::ReadAllText($settings)|ConvertFrom-Json).simpleMode}}
+function Get-Switch{(Wait-For {Find 'SimpleModeToggle'} 'the Advanced options switch').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)}
+function Test-Advanced([string]$When,[bool]$On){
+    Assert-True "$When, Advanced options is $(if($On){'on'}else{'off'})" (([string](Get-Switch).Current.ToggleState -eq 'On') -eq $On)
+    Open-Page 'Remove apps'
+    Wait-For {Find 'RemovalSearch'} 'the Apps tab'|Out-Null
+    Start-Sleep -Milliseconds 500
+    $tab=Find 'LeftoversTab'
+    Assert-True "$When, the advanced Leftovers tab is $(if($On){'shown'}else{'hidden'})" (([bool]($tab -and -not $tab.Current.IsOffscreen)) -eq $On)
+}
+function Open-Settings{Select-Element (Wait-For {$script:window.FindFirst($TS::Descendants,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::NameProperty,'Settings'),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::ListItem)))} 'Settings');Wait-For {Find 'SimpleModeToggle'} 'the Settings page'|Out-Null}
+function Test-Settings{
+    foreach($case in @{When='With no saved choice';Saved=$null;On=$false},@{When='With simple mode saved on';Saved='1';On=$false},@{When='With simple mode saved off';Saved='0';On=$true}){
+        Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue
+        if($null -ne $case.Saved){[IO.File]::WriteAllText($settings,(@{simpleMode=$case.Saved}|ConvertTo-Json),[Text.UTF8Encoding]::new($false))}
+        Start-App 'dashboard';Open-Settings
+        Test-Advanced $case.When $case.On
+        Assert-True "$($case.When), opening the app leaves the choice alone" ((Get-Saved) -eq $case.Saved)
+        if($null -ne $case.Saved){
+            Open-Settings;(Get-Switch).Toggle()
+            $next=if($case.On){'1'}else{'0'}
+            Wait-For {(Get-Saved) -eq $next} "simple mode $next to be saved" 10|Out-Null
+            Test-Advanced "$($case.When), after using the switch" (-not $case.On)
+        }
+        Stop-App
+    }
+}
+function Get-Boxes($Elements){@($Elements|ForEach-Object {Get-Box $_}|Where-Object {$_})}
+function Test-Columns([string]$What,$List){
+    $rows=@(Find-Kind $List $CT::ListItem);$columns=@{}
+    foreach($row in $rows){$index=0;foreach($text in Find-Kind $row $CT::Text){$box=Get-Box $text;if($box){if(-not $columns[$index]){$columns[$index]=@()};$columns[$index]+=$box;$index++}}}
+    $first=@($columns[0])
+    Assert-Edge "$What titles" @($first|ForEach-Object Left) 2
+    Assert-True "$What rows have titles of different length" (@($first|ForEach-Object {$_.Name.Length}|Sort-Object -Unique).Count -gt 1)
+    foreach($index in $columns.Keys|Where-Object {$_ -gt 0 -and $columns[$_].Count -eq $rows.Count}|Sort-Object){
+        Assert-Edge "$What column $($index+1) left" @($columns[$index]|ForEach-Object Left) 2
+        Assert-Edge "$What column $($index+1) right" @($columns[$index]|ForEach-Object Right) 2
+    }
+}
+function Test-Pages([int]$Width){
+    $left=@();$right=@()
+    Open-Page 'Remove apps';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
+    $left+=(Get-Box (Find 'RemovalSearch')).Left;$left+=(Get-Box (Find 'RemovalApps')).Left;$right+=(Get-Box (Find 'RemovalRefresh')).Right
+    Test-Columns "Apps at $Width" (Find 'RemovalApps')
+    Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
+    $search=Get-Box (Find 'AppsCleanupSearchBox');$left+=$search.Left;$right+=$search.Right
+    Test-Columns "Leftovers at $Width" (Find 'AppsCleanupInstalledAppsList')
+    Select-Element (Find 'RemovalTab')
+    Open-Page 'Startup & services';$left+=(Get-Box (Wait-For {Find-Name 'Running background apps'} 'the background apps' 120)).Left
+    $rows=Wait-For {$found=Find 'StartupApps';if($found -and @(Find-Kind $found $CT::ListItem).Count -gt 1){$found}} 'the background app rows'
+    $left+=(Get-Box $rows).Left;Test-Columns "Startup at $Width" $rows
+    Open-Page 'Graphics drivers';Wait-For {(Find 'DriversRefresh') -and (Find 'DriversRefresh').Current.IsEnabled} 'the hardware details' 120|Out-Null
+    $left+=(Get-Box (Find-Name 'Hardware')).Left;$left+=(Get-Box (Find-Name 'Network')).Left;$right+=(Get-Box (Find 'DriversRefresh')).Right
+    Assert-Edge "Hardware labels at $Width" @(Get-Boxes @((Find-Name 'System'),(Find-Name 'Processor'),(Find-Name 'Graphics'))|ForEach-Object Left) 3
+    Open-Page 'Memory';$memory=Get-Box (Wait-For {Find-Name 'Memory usage'} 'the memory details' 120);$left+=$memory.Left;$right+=$memory.Right
+    Open-Page 'Timer & cache';$left+=(Get-Box (Wait-For {Find-Name 'Timer and shader cache'} 'the timer page' 120)).Left
+    Open-Page 'Tools';Wait-For {(Find 'RefreshTools') -and (Find 'RefreshTools').Current.IsEnabled} 'the tool list' 120|Out-Null
+    $left+=(Get-Box (Find-Name 'Tools')).Left;$left+=(Get-Box (Find 'ToolSearch')).Left;$right+=(Get-Box (Find 'RefreshTools')).Right
+    $grid=Wait-For {$found=Find 'ToolGrid';if($found -and (Find-Kind $found $CT::ListItem).Count -gt 2){$found}} 'the tools'
+    $buttons=Get-Boxes (@(Find 'OpenFirmware')+(Find-Kind $grid $CT::Button))
+    Assert-Edge "Tool buttons at $Width left" @($buttons|ForEach-Object Left) 3;$right+=@($buttons|ForEach-Object Right)
+    $names=@(Find-Kind $grid $CT::ListItem|ForEach-Object {(Find-Kind $_ $CT::Text)[0]})+(Find-Name 'BIOS (experimental)')
+    Assert-Edge "Tool names at $Width" @(Get-Boxes $names|ForEach-Object Left) 3
+    Assert-True "Tool rows at $Width are read out by name" (-not @(Find-Kind $grid $CT::ListItem|Where-Object {$_.Current.Name -like '*ViewModels*'}).Count)
+    Open-Page 'Report a bug';$left+=(Get-Box (Wait-For {Find-Name 'Your PC'} 'the bug report')).Left
+    Open-Settings;$left+=(Get-Box (Find-Name 'Settings')).Left;$left+=(Get-Box (Find-Name 'Theme')).Left
+    $switches=Get-Boxes @((Find 'SimpleModeToggle'),(Find 'EffectsToggle'),(Find 'AutomaticUpdatesToggle'),(Find 'ThemePicker'))
+    Assert-Edge "Settings controls at $Width" @($switches|ForEach-Object Right) 3
+    Assert-Edge "Page left edge at $Width" $left 14
+    Assert-Edge "Page right edge at $Width" $right 8
+}
+$running=@(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue)
+if($running.Count){throw 'Close the app before running this check.'}
+$nav=$env:ROO_INDUSTRIES_INITIAL_NAV
+$before=if(Test-Path -LiteralPath $settings){[IO.File]::ReadAllBytes($settings)}
+try{
+    [void][IO.Directory]::CreateDirectory($dataRoot)
+    Test-Settings
+    [IO.File]::WriteAllText($settings,'{"simpleMode":"0"}',[Text.UTF8Encoding]::new($false))
+    Start-App 'uninstall'
+    foreach($size in @(1366,768),@(760,768)){Set-Size $size[0] $size[1];Test-Pages $size[0]}
+}finally{
+    Stop-App
+    $env:ROO_INDUSTRIES_INITIAL_NAV=$nav
+    if($before){[IO.File]::WriteAllBytes($settings,$before)}else{Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue}
+}
+if($failures.Count){throw ($failures -join [Environment]::NewLine)}
+"Page checks passed: $checked."

@@ -51,4 +51,7 @@ public partial class StartupServicesViewModel : PageViewModelBase
 
 }
 
-public sealed record BackgroundRow(string Name, string Role, string Ram, string StateText, string State);
+public sealed record BackgroundRow(string Name, string Role, string Ram, string StateText, string State)
+{
+    public override string ToString() => Name;
+}

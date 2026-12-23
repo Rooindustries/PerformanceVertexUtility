@@ -1126,13 +1126,13 @@ try {
             } {'Step: '+$script:step+' || shown: '+((Get-Texts) -join ' | ')}
             Switch-Constrained 'Remove apps' $ready
             $before=Get-Tree $run
-            $states=@('Restore failed.','Couldn''t confirm the restore.')
+            $states=@('Undo failed.','Couldn''t confirm undo.')
             $script:clicked=$false
             $script:shown=@()
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Restore complete*'}).Count
+                $script:clicked -and @($script:shown|Where-Object {$_ -cin $states -or $_ -clike 'Undo complete*'}).Count
             } {'Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             if($waited){
                 Close-App
@@ -1148,7 +1148,7 @@ try {
             Wait-Until {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'AppsCleanupRestoreFromBackupButton'}
                 $script:shown=@(Get-Texts)
-                $script:clicked -and $script:shown -ccontains 'Restore complete: 1 item put back.'
+                $script:clicked -and $script:shown -ccontains 'Undo complete: 1 item put back.'
             } {'The refused restore did not finish in Full Language. Clicked: '+$script:clicked+' || shown: '+($script:shown -join ' | ')}
             Close-App
             if([IO.File]::ReadAllText($target) -cne 'restored'){throw 'The removed file was not put back'}

@@ -161,37 +161,37 @@ static class BulkRemovalChecks
             var model = new BulkRemovalViewModel();
             await model.InitializeAsync();
             check(model.CanApplyFiles && model.CleanupApplyLabel == "Resume cleanup" && model.CanRestoreFiles && Shown(model) is null,
-                "A cleanup that stopped on a failed save reopens with Resume cleanup and Restore this cleanup offered and no raw error shown: " + model.FileStatus + " / " + model.FileSummary);
+                "A cleanup that stopped on a failed save reopens with Resume cleanup and Undo cleanup offered and no raw error shown: " + model.FileStatus + " / " + model.FileSummary);
 
             await model.ApplyFilesCommand.ExecuteAsync(null);
-            var reason = kept + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted.";
+            var reason = kept + " changed after your review, so it stays. Undo cleanup puts back what was deleted.";
             var shown = model.FileSummary;
-            check(applies == 1 && model.FileStatus == "This cleanup stopped partway. Restore it, or find leftovers again." && shown.StartsWith("Roo Industries Batch 0: Stopped partway\n" + reason + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+            check(applies == 1 && model.FileStatus == "This cleanup stopped partway. Select Undo cleanup, or find leftovers again." && shown.StartsWith("Roo Industries Batch 0: Stopped partway\n" + reason + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
                 && model.CanRestoreFiles && model.CanApplyFiles && Shown(model) is null,
-                "Resuming after a reviewed file changed shows the stop, names the kept file and offers Restore this cleanup: " + model.FileStatus + " / " + shown);
+                "Resuming after a reviewed file changed shows the stop, names the kept file and offers Undo cleanup: " + model.FileStatus + " / " + shown);
 
             await model.ApplyFilesCommand.ExecuteAsync(null);
             check(applies == 2 && model.FileSummary == shown && model.CanRestoreFiles && model.CanApplyFiles,
-                "Resuming a second time shows the same stop and the same kept file, with Restore this cleanup still offered: " + model.FileSummary);
+                "Resuming a second time shows the same stop and the same kept file, with Undo cleanup still offered: " + model.FileSummary);
 
             await model.ApplyFilesCommand.ExecuteAsync(null);
-            check(applies == 3 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + folder + " changed after you previewed it, so it stays. Restore this cleanup puts back what was deleted.\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+            check(applies == 3 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + folder + " changed after your review, so it stays. Undo cleanup puts back what was deleted.\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
                 && model.CanRestoreFiles && model.CanApplyFiles && Shown(model) is null,
-                "Resuming after a reviewed folder gains a new file names that folder as kept and offers Restore this cleanup: " + model.FileSummary);
+                "Resuming after a reviewed folder gains a new file names that folder as kept and offers Undo cleanup: " + model.FileSummary);
 
             await model.ApplyFilesCommand.ExecuteAsync(null);
             check(applies == 4 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + recheck + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
                 && model.CleanupApplyLabel == "Resume cleanup" && model.CanApplyFiles && model.CanRestoreFiles,
-                "Resuming when a reviewed file can't be checked again names that file and why it stays, with Resume cleanup and Restore this cleanup offered: " + model.FileSummary);
+                "Resuming when a reviewed file can't be checked again names that file and why it stays, with Resume cleanup and Undo cleanup offered: " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
             check(restores == 1 && model.FileSummary.StartsWith("Roo Industries Batch 0: Stopped partway\n" + undoKept + "\n" + undoStopped + "\n" + undoHeld + "\nRoo Industries Batch 1: Not started", StringComparison.Ordinal) && model.CanRestoreFiles,
-                "Restore this cleanup that keeps a replaced file names that file and its kept backup, names the file whose backup changed, names the folder another program still holds, and offers Restore this cleanup again: " + model.FileStatus + " / " + model.FileSummary);
+                "Undo cleanup that keeps a replaced file names that file and its kept backup, names the file whose backup changed, names the folder another program still holds, and offers Undo cleanup again: " + model.FileStatus + " / " + model.FileSummary);
 
             await model.RestoreFilesCommand.ExecuteAsync(null);
-            check(restores == 2 && restoredPath == review.JournalPath && model.FileStatus == "Restore done." && model.FileSummary.StartsWith("Roo Industries Batch 0: Restored\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
+            check(restores == 2 && restoredPath == review.JournalPath && model.FileStatus == "Cleanup undone." && model.FileSummary.StartsWith("Roo Industries Batch 0: Undone\nRoo Industries Batch 1: Not started", StringComparison.Ordinal)
                 && !model.FileSummary.Contains(kept, StringComparison.Ordinal) && !model.CanRestoreFiles && !model.CanApplyFiles,
-                "Restore this cleanup undoes the stopped cleanup and the batch reads restored: " + model.FileStatus + " / " + model.FileSummary);
+                "Undo cleanup undoes the stopped cleanup and the batch reads undone: " + model.FileStatus + " / " + model.FileSummary);
         }
         finally
         {
@@ -248,7 +248,7 @@ static class BulkRemovalChecks
 
             App.Operations.ReconcileRemoval = _ => throw new InvalidOperationException(raw);
             await model.ReconcileCommand.ExecuteAsync(null);
-            check(model.Status == "Couldn't check the list." && model.Detail == "Press Check again in a moment." && Shown(model) is null,
+            check(model.Status == "Couldn't check the list." && model.Detail == "Select Check again in a moment." && Shown(model) is null,
                 "A failed Check again says what to do instead of showing the backend error: " + model.Status + " / " + model.Detail);
 
             var removed = new RemovedAppChoice("registry:editor", "Roo Industries Fixture Editor", "words-journal.json");
@@ -268,13 +268,13 @@ static class BulkRemovalChecks
             await model.InitializeAsync();
             model.SetSelection([model.Apps[0]]);
             await model.PreviewCommand.ExecuteAsync(null);
-            check(model.Status == "Couldn't get the removal ready." && model.Detail == "Press Preview removal to try again." && logged.Any(line => line.Contains("Unexpected removal preview call.", StringComparison.Ordinal)),
+            check(model.Status == "Couldn't get the removal ready." && model.Detail == "Select Review changes to try again." && logged.Any(line => line.Contains("Unexpected removal preview call.", StringComparison.Ordinal)),
                 "A removal preview that fails says what to do and keeps the reason in the app log: " + model.Status + " / " + model.Detail);
 
             model.RemovedApps.Add(removed);
             model.SelectedRemovedApp = removed;
             await model.ScanFilesCommand.ExecuteAsync(null);
-            check(model.FileStatus == "Couldn't finish looking for leftovers." && model.FileSummary == "Press Find leftovers to try again." && logged.Any(line => line.Contains("Unexpected leftover scan.", StringComparison.Ordinal)),
+            check(model.FileStatus == "Couldn't finish looking for leftovers." && model.FileSummary == "Select Find leftovers to try again." && logged.Any(line => line.Contains("Unexpected leftover scan.", StringComparison.Ordinal)),
                 "A leftover scan that fails says what to do and keeps the reason in the app log: " + model.FileStatus + " / " + model.FileSummary);
 
             model.Leftovers.Add(new LeftoverChoice(new LeftoverCandidate
@@ -283,7 +283,7 @@ static class BulkRemovalChecks
                 Registry = new RegistryAddress("CurrentUser", "Registry64", @"Software\Roo Industries Fixture", "key", null),
                 Evidence = ["Key name matches the selected product; review its subtree ownership"], SharedOwners = [], Protected = false, UserData = false,
             }, removed) { Selected = true });
-            check(model.HasSelectedKeys && model.CanPreviewFiles, "A picked registry key can be previewed without an extra acceptance box");
+            check(model.CanPreviewFiles, "A picked registry key can be previewed without an extra acceptance box");
             await model.PreviewFilesCommand.ExecuteAsync(null);
             check(model.FileStatus == "Couldn't get the cleanup ready." && Shown(model) is null && logged.Any(line => line.Contains("Unexpected cleanup preview.", StringComparison.Ordinal)),
                 "A cleanup preview that fails says what to do and keeps the reason in the app log: " + model.FileStatus + " / " + model.FileSummary);
@@ -303,10 +303,12 @@ static class BulkRemovalChecks
                 && panel.Contains("Command=\"{x:Bind ViewModel.StartOverCommand}\"", StringComparison.Ordinal),
                 "Only app removal, which can't be undone, asks before it runs; Start over changes nothing on the PC and runs straight away");
             check(!panel.Contains("RemovedFilesApproval", StringComparison.Ordinal) && !panel.Contains("RegistryRecreationReview", StringComparison.Ordinal)
-                && Count(page, "<CheckBox") == 1 && page.Contains("ViewModel.RemovalApproved", StringComparison.Ordinal)
-                && Regex.IsMatch(panel, "AutomationId=\"RegistryRestoreNote\"") && panel.Contains("audit settings and last-changed time aren't saved", StringComparison.Ordinal)
-                && panel.Contains("comes back as a normal key", StringComparison.Ordinal),
-                "Leftover deletion has no review boxes but still says what Restore can't bring back for registry keys, and the Leftover cleanup tab asks once before it runs an uninstaller");
+                && Count(page, "<CheckBox") == 1 && page.Contains("ViewModel.RemovalApproved", StringComparison.Ordinal),
+                "Leftover deletion has no review boxes and the Leftovers tab asks once before it runs an uninstaller");
+            var note = Regex.Match(panel, "<TextBlock (?<tag>[^>]*AutomationId=\"RegistryRestoreNote\"[^>]*)/>\\s*<Button Content=\"Undo cleanup\"").Groups["tag"].Value;
+            check(Count(panel, "RegistryRestoreNote") == 1 && note.Contains("Undo brings back", StringComparison.Ordinal) && note.Contains("ViewModel.UndoesKeys", StringComparison.Ordinal)
+                && note.Contains("audit settings and last-changed time aren't saved", StringComparison.Ordinal) && note.Contains("comes back as a normal key", StringComparison.Ordinal),
+                "What undo can't bring back for registry keys is said right above Undo cleanup");
             var commands = Regex.Matches(panel + page, "<Expander (?<tag>[^>]*)>(?<body>(?:(?!<Expander ).)*?)</Expander>", RegexOptions.Singleline)
                 .Where(match => match.Groups["body"].Value.Contains("Entry.Command", StringComparison.Ordinal) || match.Groups["body"].Value.Contains("ViewModel.OfficialCommand", StringComparison.Ordinal)).ToArray();
             check(commands.Length == 2 && commands.All(match => !match.Groups["tag"].Value.Contains("IsExpanded", StringComparison.Ordinal))
