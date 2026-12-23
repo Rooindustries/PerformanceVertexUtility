@@ -31,8 +31,8 @@ function Confirm-Review{
 }
 function Test-ProfileTyping{
     function Find-Advanced{$script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Show advanced'))|Where-Object {-not $_.Current.IsOffscreen}|Select-Object -First 1}
-    [void](Test-Soon {Find-Advanced} 10);$toggle=Find-Advanced
-    $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    [void](Test-Soon {Find-Advanced} 10);$toggle=(Find-Advanced).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    $on=$toggle.Current.ToggleState -eq 'On';if(-not $on){$toggle.Toggle()}
     [void](Test-Soon {Find 'WindowsTweaksProfileTools'} 10);$tools=(Find 'WindowsTweaksProfileTools').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
     $tools.Expand();[void](Test-Soon {Find 'WindowsTweaksProfileName'} 10)
     $box=Find 'WindowsTweaksProfileName';$value=$box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
@@ -45,7 +45,7 @@ function Test-ProfileTyping{
         Check "Pasting a profile name leaves it as pasted ($name, shows $($value.Current.Value))" ($value.Current.Value -ceq $name)
     }
     $value.SetValue($before);$tools.Collapse();(Find 'WindowsTweaksSearch').SetFocus()
-    $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    if(-not $on){$toggle.Toggle()}
 }
 function Test-WindowsReview{
     $rate='windows.670228df8894e32e';$windowed='windows.2d6f1c41f1387e03'
@@ -85,6 +85,7 @@ function Test-WindowsReview{
         $focus=$A::FocusedElement;$at=$focus;$walker=[Windows.Automation.TreeWalker]::ControlViewWalker
         while($at -and $at.Current.AutomationId -notlike 'WindowsTweaks*'){$at=$walker.GetParent($at)}
         Check "After Clear the focus stays on the Windows page ($($focus.Current.Name))" ([bool]$at)
+        if(Test-Shown 'WindowsTweaksRestore'){Check 'The apply and undo steps did not run, because this PC already has saved choices in the Windows settings profile' $false;return}
         foreach($pick in @($rate,'variable refresh rate'),@($windowed,'windowed game')){Set-Search $pick[1];(Get-Switch $pick[0]).GetCurrentPattern($toggle).Toggle();Start-Sleep -Milliseconds 300}
         Set-Search '';Invoke-Id 'WindowsTweaksPreview';[void](Test-Soon {Find-Back} 60)
         $lines=Get-ReviewNames;$status=Get-Status
