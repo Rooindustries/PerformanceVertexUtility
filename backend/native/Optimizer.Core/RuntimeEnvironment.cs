@@ -322,37 +322,46 @@ public static class RuntimeEnvironment
         => Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name => ClearPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray();
 
     private static readonly object StartGate = new();
-    private static (string Key, Task<Process?> Start, long At) _lastStart = ("", Task.FromResult<Process?>(null), 0);
+    private static (string Key, Task<Process?> Start, IntPtr Folder, Thread? Raise, long At) _lastStart = ("", Task.FromResult<Process?>(null), IntPtr.Zero, null, 0);
 
     public static Task StartOnce(ProcessStartInfo start)
     {
-        var key = string.Join('\n', start.ArgumentList.Prepend(start.FileName));
+        var key = string.Join('\n', start.ArgumentList.Prepend(start.Arguments).Prepend(start.FileName));
         lock (StartGate)
         {
             if (_lastStart.Key == key && (!_lastStart.Start.IsCompleted || Environment.TickCount64 - _lastStart.At < GetDoubleClickTime()))
             {
-                var first = _lastStart.Start;
+                var (_, first, folder, raise, _) = _lastStart;
                 AllowSetForegroundWindow(-1);
-                new Thread(() => BringForward(first)) { IsBackground = true }.Start();
+                if (raise is not { IsAlive: true })
+                {
+                    raise = new Thread(() => BringForward(first, folder)) { IsBackground = true };
+                    raise.Start();
+                }
+                _lastStart = (key, first, folder, raise, Environment.TickCount64);
                 return first;
             }
             var started = Task.Factory.StartNew(() => Process.Start(start), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            _lastStart = (key, started, Environment.TickCount64);
+            _lastStart = (key, started, TopFolderWindow(), null, Environment.TickCount64);
             return started;
         }
     }
 
-    private static void BringForward(Task<Process?> start)
+    private static IntPtr TopFolderWindow() => FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CabinetWClass", null);
+
+    private static void BringForward(Task<Process?> start, IntPtr folderBefore)
     {
         try
         {
-            using var process = start.GetAwaiter().GetResult();
-            for (var tries = 0; process is { HasExited: false } && tries < 50; tries++)
+            var process = start.GetAwaiter().GetResult();
+            for (var tries = 0; tries < 50; tries++)
             {
-                process.Refresh();
-                if (process.MainWindowHandle != IntPtr.Zero)
+                process?.Refresh();
+                var window = process is { HasExited: false } ? process.MainWindowHandle : IntPtr.Zero;
+                if (window == IntPtr.Zero && TopFolderWindow() is var folder && folder != folderBefore) window = folder;
+                if (window != IntPtr.Zero)
                 {
-                    SetForegroundWindow(process.MainWindowHandle);
+                    SetForegroundWindow(window);
                     return;
                 }
                 Thread.Sleep(100);
@@ -384,6 +393,9 @@ public static class RuntimeEnvironment
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();

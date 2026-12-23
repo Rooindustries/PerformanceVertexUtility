@@ -83,22 +83,59 @@ static class ToolLauncherChecks
         Thread.Sleep(1000);
         File.Delete(Path.Combine(folder, "calls.log"));
         Task<string>? opening = null;
-        var click = new Thread(() => opening = open());
+        Task<string>? again = null;
+        var click = new Thread(() => { opening = open(); again = open(); });
         bool returned, waiting;
         lock (starting)
         {
             click.Start();
             returned = click.Join(5000);
-            waiting = opening is { IsCompleted: false };
+            waiting = opening is { IsCompleted: false } && again is { IsCompleted: false };
         }
         click.Join();
         var status = opening!.GetAwaiter().GetResult();
-        open().GetAwaiter().GetResult();
+        again!.GetAwaiter().GetResult();
         var opened = WaitForFixture(folder, RooIndustriesJobChild.ChildDeadline);
         check(returned && waiting, "A click on Open returns at once while another process start is running");
         check(status == "Opened File fixture." && opened, "The clicked tool opens as soon as the other start finishes");
         Thread.Sleep(1000);
         check(File.ReadAllLines(Path.Combine(folder, "calls.log")).Length == 1, "A double click on Open starts the tool once");
+        ClicksDuringStart(check, starting, folder);
+    }
+
+    private static void ClicksDuringStart(Action<bool, string> check, object starting, string folder)
+    {
+        const int rounds = 150;
+        var calls = Path.Combine(folder, "calls.log");
+        File.Delete(calls);
+        Task Start(int round, string arguments = "")
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(folder, "SCEWIN64.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder };
+            if (arguments.Length > 0) start.Arguments = arguments; else start.ArgumentList.Add("round-" + round);
+            return RooIndustries.Optimizer.RuntimeEnvironment.StartOnce(start);
+        }
+        var usable = 0;
+        for (var round = 0; round < rounds; round++)
+        {
+            Task[] clicks;
+            lock (starting)
+            {
+                clicks = Enumerable.Range(0, 6).Select(_ => Start(round)).ToArray();
+                Thread.Sleep(20);
+            }
+            Task.WaitAll(clicks);
+            var process = ((Task<System.Diagnostics.Process?>)clicks[0]).Result!;
+            if (!process.WaitForExit(RooIndustriesJobChild.ChildDeadline)) throw new TimeoutException("The clicked tool fixture did not exit.");
+            Thread.Sleep(120);
+            try { if (process.HasExited) usable++; } catch (InvalidOperationException) { }
+        }
+        var lines = File.ReadAllLines(calls);
+        check(lines.Length == rounds && lines.Distinct().Count() == rounds, "Six clicks while a start is held open the tool once, in each of " + rounds + " rounds");
+        check(usable == rounds, "Repeat clicks never close the started program's handle under each other");
+        File.Delete(calls);
+        foreach (var start in new[] { Start(0, "first"), Start(0, "second") })
+            ((Task<System.Diagnostics.Process?>)start).GetAwaiter().GetResult()!.WaitForExit(RooIndustriesJobChild.ChildDeadline);
+        check(File.ReadAllLines(calls).Order().SequenceEqual(["first", "second"]), "The same program with other arguments starts on its own");
     }
 
     private static void HeldMove(Action<bool, string> check, string fixture)
