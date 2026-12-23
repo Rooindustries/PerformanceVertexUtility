@@ -61,8 +61,10 @@ static class HomeChecks
             await Reads(8, model.InitializeAsync);
             Finish(7, "b"); await Until(() => model.ShowPreset);
             check(model.ShowPreset && model.PresetLabel == "See 1 change", "The next visit to Home reads again and shows the button: " + model.PresetLabel);
-            await model.InitializeAsync(); await Until(() => recoveries.Count == 9); await Task.Delay(300);
-            check(inspections.Count == 8, "A complete read is kept for the next visit");
+            await Reads(9, model.InitializeAsync);
+            check(model.ShowPreset && model.PresetLabel == "See 1 change", "The old number stays on Home's button until the next read ends: " + model.PresetLabel);
+            Finish(8); await Until(() => model.PresetLabel == "See the 2 changes");
+            check(model.PresetLabel == "See the 2 changes", "A change made in Windows shows on the next visit to Home: " + model.PresetLabel);
         }
         finally
         {

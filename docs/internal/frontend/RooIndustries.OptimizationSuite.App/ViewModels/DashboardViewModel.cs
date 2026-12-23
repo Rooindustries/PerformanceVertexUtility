@@ -124,33 +124,25 @@ public partial class DashboardViewModel : PageViewModelBase
         TweaksOn = recovery.Pending is not null ? "A Windows change didn't finish" : on switch { 0 => "", 1 => "1 setting is on", _ => on + " settings are on" };
     }
 
-    private TweakInspection? _inspection;
-    private long _inspected;
     private async Task ReadPresetAsync(int read, bool fresh)
     {
-        if (fresh) _inspection = null;
         var catalog = await TryAsync(() => App.Operations.ReadWindowsTweakCatalogAsync(background: true));
         if (read != _reads) return;
-        if (catalog is not null && (_inspection is null || TweakEngine.HasTransientErrors(_inspection) || !DataGeneration.IsCurrent(_inspected)))
-        {
-            var generation = DataGeneration.Snapshot();
-            var inspection = await TryAsync(() => App.Operations.ReadWindowsTweaksAsync(fresh, background: true));
-            if (read != _reads) return;
-            (_inspection, _inspected) = (inspection, generation);
-        }
-        ShowChanges(catalog);
+        var inspection = catalog is null ? null : await TryAsync(() => App.Operations.ReadWindowsTweaksAsync(fresh, background: true));
+        if (read != _reads) return;
+        ShowChanges(catalog, inspection);
     }
 
-    private void ShowChanges(TweakCatalogResult? catalog)
+    private void ShowChanges(TweakCatalogResult? catalog, TweakInspection? inspection)
     {
         var preset = catalog?.Catalog.Presets.FirstOrDefault(preset => preset.Id == WindowsTweaksViewModel.FpsPresetId);
-        if (preset is null || _inspection is null)
+        if (preset is null || inspection is null)
         {
             ShowPreset = catalog is null || preset is not null;
             PresetLabel = SeeChanges;
             return;
         }
-        var statuses = _inspection.Settings.ToLookup(status => status.Id, StringComparer.Ordinal);
+        var statuses = inspection.Settings.ToLookup(status => status.Id, StringComparer.Ordinal);
         var changes = preset.Selections.Count(selection => statuses[selection.SettingId].Any(status => status is { Supported: true, Error: null }
             && status.AvailableChoices?.Contains(selection.OptionId) != false && !status.ConfiguredChoices.Contains(selection.OptionId)));
         ShowPreset = changes > 0;
