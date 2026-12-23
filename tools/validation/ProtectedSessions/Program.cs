@@ -247,6 +247,14 @@ try{
   var launcherBack=Oracle.Io(launcher)==1&&Oracle.Memory(launcher)==2;
   Check(gpuBack&&launcherBack,"Recovery puts back the GPU value and the launcher's I/O and memory priority from records left under a temporary name"
    +" | GPU: "+gpuBack+", launcher: "+launcherBack+recoverError);
+  Until(()=>{using var held=ProcessJob.Open(State(conflictRoot).Preview.OperationId);return held is null;},"The recovery watcher did not release the session job");
+  var conflictFile=Path.Combine(conflictRoot,"session.json");var settled=State(conflictRoot);var unproven=State(conflictRoot);unproven.JobStatus="applied";
+  OperationFiles.Write(conflictFile,unproven);
+  try{session.Recover(conflictRoot,unproven.Preview.OperationId);}catch(InvalidOperationException){}
+  var heldOpen=session.Status(conflictRoot);
+  Check(heldOpen.State!.Status=="recoveryRequired"&&heldOpen.LauncherOpen,"An undo refused while the launcher is open says the launcher is what holds it | "+heldOpen.State.Status+", "+heldOpen.LauncherOpen);
+  OperationFiles.Write(conflictFile,settled);
+  Check(!session.Status(conflictRoot).LauncherOpen,"A finished undo doesn't blame the open launcher");
   File.WriteAllText(Path.Combine(root,"game-4","stop"),"");CheckGame(game,4);
  }
  worker.Dispose();worker=null;

@@ -102,19 +102,19 @@ public static partial class OperationFiles
         WriteIndented = true,
     };
 
-    public static T Read<T>(string path, string? expectedHash = null) => Read<T>(path, expectedHash, null);
+    public static T Read<T>(string path, string? expectedHash = null, bool publish = true) => Read<T>(path, expectedHash, null, publish);
 
-    public static T? ReadIfPresent<T>(string path, Action<long>? checkLength = null) where T : class
+    public static T? ReadIfPresent<T>(string path, Action<long>? checkLength = null, bool publish = true) where T : class
     {
         if (!HasInput(path)) return null;
-        try { return Read<T>(path, null, checkLength); }
+        try { return Read<T>(path, null, checkLength, publish); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private static T Read<T>(string path, string? expectedHash, Action<long>? checkLength)
+    private static T Read<T>(string path, string? expectedHash, Action<long>? checkLength, bool publish)
     {
-        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash), checkLength);
+        using var file = OpenShared(path, bytes => Accepts<T>(bytes, expectedHash), checkLength, publish);
         checkLength?.Invoke(file.Length);
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
@@ -602,8 +602,9 @@ public static partial class OperationFiles
         }
     }
 
-    private static Stream OpenShared(string path, Func<byte[], bool>? accept = null, Action<long>? checkLength = null)
+    private static Stream OpenShared(string path, Func<byte[], bool>? accept = null, Action<long>? checkLength = null, bool publish = true)
     {
+        publish &= !ReadOnlyHost;
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Read(path);
 #endif
@@ -616,11 +617,11 @@ public static partial class OperationFiles
                 if (attempt < 2 || Published(path) || attempt < 40 && WriteInProgress(path)) { Thread.Sleep(5); continue; }
                 var pending = accept is null && Temporaries(path).Any();
                 byte[]? bytes;
-                try { bytes = accept is null ? null : ReadTemporary(path, RecoveryAge, accept, publish: !ReadOnlyHost, checkLength); }
+                try { bytes = accept is null ? null : ReadTemporary(path, RecoveryAge, accept, publish, checkLength); }
                 catch (OperationStillFinishingException error) when (attempt < 40 && error.InnerException is null) { Thread.Sleep(5); continue; }
                 if (bytes is not null)
                 {
-                    if (ReadOnlyHost) return new MemoryStream(bytes, writable: false);
+                    if (!publish) return new MemoryStream(bytes, writable: false);
                     continue;
                 }
                 if (Published(path)) continue;

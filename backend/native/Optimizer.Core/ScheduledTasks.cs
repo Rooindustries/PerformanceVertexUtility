@@ -9,6 +9,9 @@ internal static class ScheduledTasks
     // True when the task exists in Task Scheduler's root folder, false when Task Scheduler says it doesn't, null when it couldn't be read.
     public static bool? Registered(string name)
     {
+#if GOVERNOR_TEST_HOOKS
+        if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_TASK_LOOKUP_HANG") is { Length: > 0 }) System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);
+#endif
         object? scheduler = null, folder = null, task = null;
         try
         {

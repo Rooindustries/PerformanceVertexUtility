@@ -63,7 +63,7 @@ namespace RooIndustries.OptimizationSuite.Services
         }
         public static string DescribeLaunchProfile(LaunchProfileEntry entry) => entry.Enabled && App.Operations.GameSessions.Any(session => session.ProfileId == Path.GetFileName(entry.Root) && GameSessionDisplay.GameOpen(session.Worker)) ? GameSessionDisplay.BoostOn
             : entry.Enabled ? "Waiting for " + Path.GetFileName(entry.Saved.Launcher.ExecutablePath) + " to open."
-            : "Turned off, but a session still needs undoing. Select " + (App.Operations.GameSessions.FirstOrDefault(session => session.ProfileId == Path.GetFileName(entry.Root) && !GameSessionDisplay.Restored(session.Worker)) is { } unfinished ? GameSessionDisplay.WayOut(unfinished.Worker) : "Recover settings") + " in Games.";
+            : "Turned off, but a session still needs undoing. Select " + GameSessionDisplay.Stop + " in Games.";
     }
 
     public static class LiveDataService

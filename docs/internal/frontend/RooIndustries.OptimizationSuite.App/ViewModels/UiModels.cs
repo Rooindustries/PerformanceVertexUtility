@@ -13,7 +13,7 @@ public sealed record GameAppRow(string Name, string Role, string Priority, strin
     public string PlanWithRam => Plan + " / " + Ram;
 }
 
-public enum UndoKind { None, GamePriority, BackgroundLimits, BackgroundPriorities, PauseRules, RetryRules, StopGame, RecoverGame, ProcessChange, OpenGames, OpenProcesses, OpenWindowsProfile, OpenWindowsRecovery, OpenBios }
+public enum UndoKind { None, GamePriority, BackgroundLimits, BackgroundPriorities, PauseRules, RetryRules, StopGame, ProcessChange, OpenGames, OpenProcesses, OpenWindowsProfile, OpenWindowsRecovery, OpenBios }
 
 public sealed record UndoRow(string Label, string Value, string State, UndoKind Kind = UndoKind.None, string? Target = null)
 {

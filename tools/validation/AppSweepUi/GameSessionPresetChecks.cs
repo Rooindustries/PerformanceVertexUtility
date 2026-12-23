@@ -57,6 +57,7 @@ static class GameSessionPresetChecks
             await model.InitializeAsync();
             check(model.Presets.Select(preset => preset.Name).SequenceEqual(shipped.Select(preset => preset.Name)) && model.SelectedPreset is null && model.PresetPlaceholder == "Choose a preset",
                 "The Games tab offers the shipped launch presets, with none picked on a fresh form");
+            await model.NewSessionCommand.ExecuteAsync(null);
             string Friendly(string name) => RooIndustries.OptimizationSuite.Helpers.Naming.FriendlyName(name);
             check(model.Launchers.Single().ToString() == Friendly("launcher.exe") && !model.Launchers.Single().ToString().Contains("PID", StringComparison.Ordinal),
                 "The launcher list shows a launcher by name, without a process number");
@@ -70,17 +71,20 @@ static class GameSessionPresetChecks
                 GameSessionViewModel.LauncherStarted = pid => pid == 5001 ? opened : pid == 5002 ? opened.AddMinutes(7) : null;
                 var copies = new GameSessionViewModel();
                 await copies.InitializeAsync();
+                await copies.NewSessionCommand.ExecuteAsync(null);
                 check(copies.Launchers.Select(choice => choice.ToString()).SequenceEqual([Friendly("launcher.exe"), steam + " (opened " + opened.ToString("t") + ")", steam + " (opened " + opened.AddMinutes(7).ToString("t") + ")"])
                     && copies.Launchers[1].Id == 5001 && copies.Launchers[2].Id == 5002,
                     "Two open copies of one launcher are told apart by when each opened, oldest first, while a single launcher shows just its name");
                 GameSessionViewModel.LauncherStarted = pid => pid is 5001 or 5002 ? opened : null;
                 copies = new GameSessionViewModel();
                 await copies.InitializeAsync();
+                await copies.NewSessionCommand.ExecuteAsync(null);
                 check(copies.Launchers.Skip(1).Select(choice => choice.ToString()).SequenceEqual([steam + " (copy 1)", steam + " (copy 2)"]),
                     "Copies opened in the same minute are numbered instead of showing the same time");
                 GameSessionViewModel.LauncherStarted = _ => null;
                 copies = new GameSessionViewModel();
                 await copies.InitializeAsync();
+                await copies.NewSessionCommand.ExecuteAsync(null);
                 check(copies.Launchers.Skip(1).Select(choice => choice.ToString()).SequenceEqual([steam + " (copy 1)", steam + " (copy 2)"]) && copies.Launchers[1].Id == 5001,
                     "Copies whose open time can't be read are numbered in process order");
             }
@@ -214,6 +218,7 @@ static class GameSessionPresetChecks
             App.Operations.GameSessions = [];
             var manual = new GameSessionViewModel();
             await manual.InitializeAsync();
+            await manual.NewSessionCommand.ExecuteAsync(null);
             manual.SelectedLauncher = manual.Launchers.Single();
             Pick(manual, 1, 2, 3, 4, 7, 9, 10);
             check(manual.PresetPlaceholder == "Choose a preset" && manual.PresetHint.Length == 0,
@@ -243,7 +248,7 @@ static class GameSessionPresetChecks
             {
                 await manual.StartCommand.ExecuteAsync(null);
                 await manual.ObserveAsync();
-                check(manual.Status == "Session startup needs attention." && manual.Detail.Contains(ProtectedSessions.LauncherClosed, StringComparison.Ordinal) && !manual.CanStop && !manual.CanRecover,
+                check(manual.Status == "Couldn't start the boost" && manual.Detail.Contains(ProtectedSessions.LauncherClosed, StringComparison.Ordinal) && !manual.CanStop,
                     "A start that failed before changing anything keeps its plain reason on screen instead of switching to Session state unavailable");
             }
             finally { App.Operations.GameStartFailure = null; App.Operations.RemovedSessions.Clear(); }
@@ -378,7 +383,40 @@ static class GameSessionPresetChecks
             await idle.TurnOffProfileAsync(idle.Profiles[0]);
             check(idle.Detail == idleTitle + Off, "Turning off saved settings that weren't on doesn't claim a restore\n    got: " + idle.Detail);
 
-            foreach (var (hosted, button) in new[] { (false, "Recover settings"), (true, "Stop and restore") })
+            App.Operations.LaunchProfiles = [kept];
+            var mixed = await Opened(earlier);
+            App.Operations.ProfileTurnOff = _ =>
+            {
+                var other = Ended(Game(4300, reviewed));
+                other.Games[0].Fields[0].Status = "restartRequired";
+                App.Operations.LaunchProfiles = [];
+                App.Operations.GameSessions = [new(@"C:\Fixture\game-session-other", new ProtectedSessionStatus(other, false, null), "profile-other"), earlier];
+                return Task.FromResult<string?>(null);
+            };
+            await mixed.TurnOffProfileAsync(mixed.Profiles[0]);
+            check(mixed.Detail == idleTitle + Off, "Turning off saved settings doesn't show the restart note of another launcher's session of the same game\n    got: " + mixed.Detail);
+
+            App.Operations.LaunchProfiles = [kept];
+            var twice = await Opened(earlier);
+            var presses = 0;
+            var profilesRead = new TaskCompletionSource();
+            App.Operations.ProfileTurnOff = _ =>
+            {
+                App.Operations.LaunchProfiles = [];
+                return ++presses == 1 ? Task.FromResult<string?>(null) : throw new InvalidOperationException("fixture already off");
+            };
+            App.Operations.LaunchProfilesGate = () => profilesRead.Task;
+            try
+            {
+                var row = twice.Profiles[0];
+                var both = Task.WhenAll(twice.TurnOffProfileAsync(row), twice.TurnOffProfileAsync(row));
+                profilesRead.SetResult();
+                await both;
+            }
+            finally { App.Operations.LaunchProfilesGate = null; }
+            check(presses == 1 && twice.Status == "Saved settings turned off" && twice.Profiles.Count == 0, "A second press on turn off does nothing once the first one worked\n    got: " + presses + " / " + twice.Status);
+
+            foreach (var hosted in new[] { false, true })
             {
                 App.Operations.LaunchProfiles = [kept];
                 var blocked = await Opened(earlier);
@@ -390,8 +428,8 @@ static class GameSessionPresetChecks
                     return Task.FromResult<string?>("fixture problem");
                 };
                 await blocked.TurnOffProfileAsync(blocked.Profiles[0]);
-                check(blocked.Detail == "fixture problem" && blocked.Profiles[0].Status == "Turned off, but a session still needs undoing. Select " + button + " in Games." && blocked.ShowProfiles && blocked.Active
-                    && (hosted ? blocked.CanStop && !blocked.CanRecover : blocked.CanRecover), "Saved settings that couldn't be undone name " + button + ", and that button is on screen\n    got: " + blocked.Profiles[0].Status);
+                check(blocked.Detail == "fixture problem" && blocked.Profiles[0].Status == "Turned off, but a session still needs undoing. Select Stop and restore in Games." && blocked.ShowProfiles && blocked.Active
+                    && blocked.CanStop, "Saved settings that couldn't be undone name Stop and restore, and that button is on screen, with the boost " + (hosted ? "running" : "stopped") + "\n    got: " + blocked.Profiles[0].Status);
                 check(blocked.Profiles[0].StopName != blocked.StopName && blocked.Profiles[0].StopText.StartsWith("Turn off", StringComparison.Ordinal) && blocked.StopName.StartsWith("Stop and restore", StringComparison.Ordinal),
                     "The saved row's button and the bar's button never share a name");
             }
@@ -419,7 +457,7 @@ static class GameSessionPresetChecks
             App.Operations.LaunchProfiles = [];
 
             var unread = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-unread", new ProtectedSessionStatus(Session(Game(4300, reviewed)), null, "fixture unread")), earlier);
-            check(unread.Active && unread.CanStop && !unread.CanRecover, "Stop and restore stays usable when the background worker couldn't be checked");
+            check(unread.Active && unread.CanStop, "Stop and restore stays usable when the background worker couldn't be checked");
 
             foreach (var ending in new[] { "switch", "session", "end" })
             {
@@ -466,17 +504,80 @@ static class GameSessionPresetChecks
             foreach (var restoredNow in new[] { true, false })
             {
                 var stoppedView = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-errors", new ProtectedSessionStatus(Session(Game(4300, reviewed)), true, null)));
-                App.Operations.GameStop = _ =>
+                App.Operations.GameStop = target =>
                 {
                     var stopped = Ended(Game(4300, reviewed));
                     stopped.Status = restoredNow ? "stoppedWithErrors" : "recoveryRequired"; stopped.Errors.Add("fixture earlier error");
-                    return new ProtectedSessionStatus(stopped, false, null);
+                    App.Operations.GameSessions = [new(target, new ProtectedSessionStatus(stopped, false, null))];
+                    return App.Operations.GameSessions[0].Worker;
                 };
                 await stoppedView.StopCommand.ExecuteAsync(null);
-                check(restoredNow ? stoppedView.Status == GameSessionDisplay.Stopped && stoppedView.Detail == "" : stoppedView.Status == "Needs recovery" && stoppedView.Detail == "fixture earlier error",
-                    (restoredNow ? "A session read back as restored doesn't show its earlier errors" : "A session that still needs recovery shows its errors") + "\n    got: " + stoppedView.Status + " / " + stoppedView.Detail);
+                check(restoredNow ? stoppedView.Status == GameSessionDisplay.Stopped && stoppedView.Detail == "" && !stoppedView.ShowHistory : stoppedView.Status == "Some settings weren't put back" && stoppedView.Detail == "" && stoppedView.CanStop,
+                    (restoredNow ? "A session read back as restored doesn't show its earlier errors and leaves Previous sessions" : "A session with settings left to put back says so in plain words and keeps Stop and restore") + "\n    got: " + stoppedView.Status + " / " + stoppedView.Detail);
             }
+            var held = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-held", new ProtectedSessionStatus(Session(Game(4300, reviewed)), true, null)));
+            App.Operations.GameStop = target =>
+            {
+                var stopped = Ended(Game(4300, reviewed));
+                stopped.Status = "recoveryRequired"; stopped.JobStatus = "applied"; stopped.Errors.Add("The session job is unavailable; recovery cannot confirm its limits were cleared.");
+                App.Operations.GameSessions = [new(target, new ProtectedSessionStatus(stopped, false, "The boost stopped unexpectedly.") { LauncherOpen = true })];
+                return App.Operations.GameSessions[0].Worker;
+            };
+            await held.StopCommand.ExecuteAsync(null);
+            check(held.Status == "Some settings weren't put back" && held.Detail == "Close Launcher, then select Stop and restore." && held.CanStop,
+                "A stop refused because the launcher is still open says to close it first\n    got: " + held.Status + " / " + held.Detail);
             App.Operations.GameStop = null;
+            foreach (var (worker, title) in new (ProtectedSessionStatus, string)[]
+            {
+                (new(Session(Game(4300, reviewed)), false, "The worker exited; saved state requires recovery."), "The boost stopped unexpectedly"),
+                (new(Session(Game(4300, reviewed)), true, "The worker heartbeat is stale."), "The boost isn't responding"),
+                (new(null, null, "Expected depth to be zero at the end of the JSON payload. Path: $ | LineNumber: 0"), "The saved boost can't be read"),
+                (new(null, null, "Expected end of string, but instead reached end of data. Path: $.status | LineNumber: 3 | BytePositionInLine: 14."), "The saved boost can't be read"),
+                (new(null, false, @"C:\Fixture is recorded for another Windows account (S-1-5-21-1), so this account cannot take its save lock."), "This boost was started from another Windows account"),
+                (new(null, null, "This operation belongs to another PC or Windows user."), "This boost was started from another PC or Windows account"),
+            })
+            {
+                var broken = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-broken", worker));
+                check(broken.Status == title && broken.Detail == "" && broken.CanStop, "A broken boost says \"" + title + "\" and nothing raw\n    got: " + broken.Status + " / " + broken.Detail);
+            }
+            var healed = await Opened(new GameSessionEntry(@"C:\Fixture\game-session-broken", new ProtectedSessionStatus(Session(Game(4300, reviewed)), false, "fixture worker gone")));
+            var stale = healed.Status;
+            App.Operations.GameSessions = [new(@"C:\Fixture\game-session-broken", new ProtectedSessionStatus(Ended(Game(4300, reviewed)), false, null))];
+            await healed.CatchUpAsync();
+            check(stale.Length != 0 && healed.Status == "" && !healed.Active, "A boost undone on the Undo page doesn't get its old status back in Games\n    got: " + stale + " / " + healed.Status);
+            var refreshing = await Opened(earlier);
+            var apps = App.Live.Inventory;
+            App.Live.Inventory = null;
+            var quick = await refreshing.TryRefreshAsync();
+            await refreshing.NewSessionCommand.ExecuteAsync(null);
+            var refused = refreshing.Status;
+            App.Live.Inventory = apps;
+            var again = await refreshing.TryRefreshAsync();
+            check(quick && refused.StartsWith("Couldn't refresh game sessions", StringComparison.Ordinal) && again && refreshing.Status == "" && refreshing.Detail == "",
+                "The games list refreshes without reading running apps, and a failed refresh message goes away after a good one\n    got: " + quick + " / " + refused + " / " + refreshing.Status);
+            App.Live.Inventory = null;
+            var emptyList = await Opened();
+            var quickEmpty = await emptyList.TryRefreshAsync();
+            App.Live.Inventory = apps;
+            check(quickEmpty && emptyList.Status == "", "The games list with no game picked refreshes without reading running apps\n    got: " + quickEmpty + " / " + emptyList.Status);
+            var loadingProfiles = new TaskCompletionSource();
+            App.Operations.GameSessions = [earlier];
+            App.Operations.LaunchProfilesGate = () => loadingProfiles.Task;
+            var early = new GameSessionViewModel();
+            var opening = early.InitializeAsync();
+            await early.NewSessionCommand.ExecuteAsync(null);
+            var earlyStep = early.Step;
+            App.Operations.LaunchProfilesGate = null;
+            loadingProfiles.SetResult();
+            await opening;
+            check(earlyStep == 1 && early.Step == 1 && early.SelectedSession is null, "Add a game picked while the list loads stays open\n    got: " + earlyStep + " / " + early.Step);
+            var adding = await Opened(earlier);
+            await adding.NewSessionCommand.ExecuteAsync(null);
+            var step = adding.Step;
+            App.Operations.GameSessions = [Late(Session(Game(4300, reviewed)), true), earlier];
+            await adding.TryRefreshAsync();
+            adding.SelectedSession = adding.Sessions[0];
+            check(step == 1 && adding.Step == 0 && adding.Active, "A boost that starts while a game is being added closes the add steps\n    got: " + step + " / " + adding.Step);
             App.Operations.GameSessions = boosted;
 
             var pair = Session(Game(4300, reviewed), Game(4301, reviewed));

@@ -83,6 +83,21 @@ static class GameSessionChecks
             "A start that ended before saving anything says it didn't start and changed nothing, not that its state is unavailable");
         Check(new GameSessionEntry(Path.Combine("operations", "game-session-2", "session"), starting).ToString() == "game-session-2 · preparing" && new GameSessionEntry(Path.Combine("operations", "game-session-3", "session"), new(null, null, "x")).ToString() == "game-session-3 · state unavailable",
             "Previous sessions say a start is preparing, and keep state unavailable for a session that couldn't be read");
+        var closing = Ended("recoveryRequired", "restored");
+        closing.State!.JobStatus = "applied";
+        Check(GameSessionDisplay.Reason(closing with { LauncherOpen = true }) == "Close Game, then select Stop and restore." && GameSessionDisplay.Reason(closing with { LauncherOpen = true }, "Undo") == "Close Game, then select Undo.",
+            "A refused undo says which launcher to close and which button to select next");
+        if (OperatingSystem.IsWindows())
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            using var target = new ProcessTarget(self.Id);
+            const string raw = "'<' is an invalid start of a value. Path: $ | LineNumber: 0 | BytePositionInLine: 0.";
+            string Row(string status, string message, bool open) => OptimizerService.DescribeLaunchProfile(new("", new(1, "display", closing.State.Preview.Owner, true, ""), closing.State.Preview,
+                new(open ? target.Identity() : game, status, null, message, 1, DateTime.UtcNow)));
+            foreach (var (status, open, expected) in new[] { ("retrying", true, "Not on yet. Trying again."), ("failed", true, "Not turned on this time."), ("failed", false, "Waiting for game.exe to open. Last time they didn't turn on.") })
+                Check(Row(status, raw, open) == expected, "Saved launch settings that hit a raw error say so in plain words: " + expected + " | " + Row(status, raw, open));
+            Check(Row("retrying", "Another game session is still active.", true) == "Not on yet. Trying again: Another game session is still active.", "Saved launch settings keep a plain reason | " + Row("retrying", "Another game session is still active.", true));
+        }
         Console.WriteLine("Game session display assertions: " + passed);
     }
 

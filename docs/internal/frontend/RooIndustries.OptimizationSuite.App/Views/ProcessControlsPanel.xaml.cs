@@ -34,7 +34,7 @@ public sealed partial class ProcessControlsPanel : UserControl
         if (!IsLoaded) return;
         var changed = _watch.Changed;
         if ((!revisit && !changed) || ViewModel.Busy) return;
-        ViewModel.CatchUpUndo();
+        await ViewModel.CatchUpUndoAsync();
         if (!ViewModel.CanEdit) return;
         if (ViewModel.SelectedProcess is null) await _watch.RefreshAsync(ViewModel.TryRefreshAsync);
         else if (changed) await _watch.RefreshAsync(ViewModel.TryRefreshRulesAsync);

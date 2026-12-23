@@ -201,6 +201,7 @@ function Test-SavedSettingsOff([switch]$WithSession){
             Open-App 'profiles'
             foreach($step in 'GameSessionNew','GameSessionBack'){
                 Wait-Until {
+                    if($step -ceq 'GameSessionBack' -and (Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty 'GameSessionStop'))){return $true}
                     $button=(Get-Window).FindFirst($TS::Descendants,(Has $A::AutomationIdProperty $step))
                     if(-not $button -or -not $button.Current.IsEnabled){return $false}
                     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

@@ -1,5 +1,8 @@
 using System;
+using System.IO;
 using System.Linq;
+using RooIndustries.OptimizationSuite.Helpers;
+using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.Models;
@@ -12,9 +15,25 @@ public static class GameSessionDisplay
 
     public static string TurnOff(string status) => status == BoostOn ? "Turn off and stop boost" : "Turn off and restore";
 
-    public static string WayOut(ProtectedSessionStatus status) => status is { HostRunning: false, State: not null } ? "Recover settings" : "Stop and restore";
+    public const string Stop = "Stop and restore";
+    public const string StoppedEarly = "The boost stopped unexpectedly";
+    public const string NotResponding = "The boost isn't responding";
+    public const string Unreadable = "The saved boost can't be read";
+    public const string Unchecked = "Couldn't check the boost";
 
-    public static string Errors(ProtectedSessionStatus status) => status.Error ?? (Restored(status) ? "" : string.Join("\n", status.State?.Errors ?? []));
+    public static string Reason(ProtectedSessionStatus status, string button = Stop) => status is { LauncherOpen: true, State: { } state }
+        ? "Close " + Naming.FriendlyName(Path.GetFileName(state.Preview.Launcher.ExecutablePath)) + ", then select " + button + "."
+        : status.HostRunning is null && OtherOwner(status.Error) is null ? Reason(status.Error) : AppLog.Refusal(status.Error) ?? "";
+
+    public static string? OtherOwner(string? error) => error is null ? null
+        : error.Contains("another Windows account", StringComparison.Ordinal) ? "This boost was started from another Windows account"
+        : error.Contains("another PC or Windows user", StringComparison.Ordinal) ? "This boost was started from another PC or Windows account" : null;
+
+    public static string Reason(string? error) => AppLog.Refusal(error) ?? (OtherOwner(error) is { } owner ? owner + "." : error is null || Raw.Any(mark => error.Contains(mark, StringComparison.Ordinal)) ? "" : error);
+
+    private static readonly string[] Raw = ["JSON", "LineNumber:", "Win32", "Exception", "0x", ":\\"];
+
+    public static bool Unresponsive(ProtectedSessionStatus status) => status.HostRunning == true && (status.Error is not null || status.State is { } state && DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15));
 
     public static bool Restored(ProtectedSessionStatus status) => status.Restored;
 
@@ -42,12 +61,13 @@ public static class GameSessionDisplay
     public static string Title(ProtectedSessionStatus status, string? pendingAffinity = null)
     {
         var state = status.State;
-        if (state is null) return status.HostRunning == true ? "Preparing the session" : Restored(status) ? "Didn't start · nothing was changed" : "Session state unavailable";
-        if (status.HostRunning is null || status.Error is not null) return "Session needs attention";
+        if (state is null) return status.HostRunning == true ? "Preparing the session" : Restored(status) ? "Didn't start · nothing was changed" : OtherOwner(status.Error) ?? (status.Error is not null && Reason(status).Length == 0 ? Unreadable : Unchecked);
+        if (status.HostRunning is null) return Unchecked;
         if (Restored(status)) return NeedsRestart(state) ? "Stopped · restart the game to clear launch priorities"
             : LeftAsSet(state) ? "Stopped · some settings were left as another program set them" : Stopped;
-        if (status.HostRunning != true) return "Needs recovery";
-        if (DateTime.UtcNow - state.UpdatedAtUtc > TimeSpan.FromSeconds(15) || state.Preview.Controls.Count == 0 || state.Errors.Count != 0 ||
+        if (status.HostRunning != true) return state.Status == "recoveryRequired" ? "Some settings weren't put back" : StoppedEarly;
+        if (Unresponsive(status)) return NotResponding;
+        if (state.Preview.Controls.Count == 0 || state.Errors.Count != 0 ||
             state.RegistryStatus != "applied" || state.JobStatus != "applied") return "Session needs attention";
         var games = state.Games.Where(game => !game.Exited).ToArray();
         if (pendingAffinity is not null && !CoresMatch(status, pendingAffinity))

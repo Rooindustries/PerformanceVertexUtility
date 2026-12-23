@@ -259,7 +259,7 @@ if($Action -eq 'Start'){
         }
         Start-Sleep -Milliseconds 200
     }while($clock.Elapsed.TotalSeconds -lt 35)
-    if($status.hostRunning -ne $true -or $status.state.status -notin @('armed','active','partial')){throw 'Session startup was not verified; inspect its retained recovery state.'}
+    if($status.hostRunning -ne $true -or $status.state.status -notin @('armed','active','partial')){throw 'The boost didn''t start in time. Select Stop and restore, then try again.'}
 }
 if($Action -eq 'Affinity'){
     $status=Invoke-Core 'protected-session-status'
@@ -273,7 +273,7 @@ if($Action -eq 'Stop'){
     if($status.hostRunning){Invoke-Core 'protected-session-stop'|Out-Null}
     $clock=[Diagnostics.Stopwatch]::StartNew()
     do {$status=Invoke-Core 'protected-session-status';if($status.hostRunning -eq $false){break};Start-Sleep -Milliseconds 200}while($clock.Elapsed.TotalSeconds -lt 30)
-    if($status.hostRunning -ne $false){throw 'Worker shutdown is not verified; recovery state was retained.'}
+    if($status.hostRunning -ne $false){throw 'The boost didn''t stop in time. Try again.'}
     if($status.state -and -not(Test-Restored $status)){Invoke-Core 'protected-session-recover' @{operationId=$status.state.preview.operationId;acceptEarlierVersion=[bool]$AcceptEarlierVersion}|Out-Null}
     if($task -and (Test-Restored (Invoke-Core 'protected-session-status'))){Remove-SessionTask $taskName}
 }
