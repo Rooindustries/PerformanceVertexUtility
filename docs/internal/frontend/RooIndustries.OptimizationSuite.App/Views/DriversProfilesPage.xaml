@@ -20,7 +20,7 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="Hardware" Style="{StaticResource SectionHeaderTextBlockStyle}" VerticalAlignment="Center" />
+                                <TextBlock Text="This PC" Style="{StaticResource SectionHeaderTextBlockStyle}" VerticalAlignment="Center" />
                                 <Button Grid.Column="1" Content="Refresh" Click="Refresh_Click" IsEnabled="{x:Bind ViewModel.IsLoading, Mode=OneWay, Converter={StaticResource InverseBool}}" AutomationProperties.AutomationId="DriversRefresh" />
                             </Grid>
                             <Grid ColumnSpacing="16">
@@ -52,7 +52,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Graphics" Style="{StaticResource MetricLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
                                 <StackPanel Grid.Column="1" Spacing="6">
-                                    <TextBlock Text="{x:Bind ViewModel.PrimaryGpuName, Mode=OneWay}" FontSize="15" LineHeight="21" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
+                                    <TextBlock Text="{x:Bind ViewModel.PrimaryGpuName, Mode=OneWay}" FontSize="15" LineHeight="21" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                     <TextBlock Text="{x:Bind ViewModel.PrimaryGpuDriverSummary, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 </StackPanel>
                             </Grid>
@@ -76,11 +76,10 @@
                             </ItemsRepeater>
                         </StackPanel>
                     </Border>
-                <Border Style="{StaticResource PanelBorderStyle}">
+                <Border Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.HasDriverDownloads, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel Spacing="12">
                         <TextBlock Text="Driver downloads" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                             <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.HasRecommendations, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
-                                <TextBlock Text="Get the newest driver" FontSize="14" LineHeight="20" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                                 <TextBlock Text="{x:Bind ViewModel.DriverDownloadHint, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.DriverDownloadHint, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <Button Content="{x:Bind ViewModel.DriverToolAction, Mode=OneWay}" Command="{x:Bind ViewModel.GetDriverCommand}" Visibility="{x:Bind ViewModel.HasDriverTool, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="14,7" AutomationProperties.AutomationId="DriversGetDriver" />
                                 <TextBlock Text="{x:Bind ViewModel.DriverToolStatus, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.DriverToolStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.LiveSetting="Polite" />
@@ -104,7 +103,7 @@
                                                 </StackPanel>
                                                 <TextBlock Grid.Column="1" Text="{x:Bind Stability}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Top" FontSize="12" FontWeight="SemiBold" Foreground="{x:Bind Stability, Converter={StaticResource RiskToBrush}}" />
                                             </Grid>
-                                            <TextBlock Text="{x:Bind GameTagsText}" FontSize="12" Foreground="{StaticResource RooIndustriesTextAccentBrush}" />
+                                            <TextBlock Text="{x:Bind GameTagsText}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                             <TextBlock Text="{x:Bind Notes}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                         </StackPanel>
                                     </Border>

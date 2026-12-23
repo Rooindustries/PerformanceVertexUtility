@@ -10,20 +10,20 @@
 
     <Page.Resources>
         <DataTemplate x:Key="AppItemTemplate" x:DataType="models:InstalledApp">
-            <StackPanel Padding="0,11" Spacing="3">
-                <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20"
-                           Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                <Grid ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="90" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind SecondaryLabel}" FontSize="11" LineHeight="16"
-                               VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17" TextAlignment="Right"
-                               VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextDisplayBrush}" />
-                </Grid>
-            </StackPanel>
+            <Grid Padding="0,11" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="90" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="3">
+                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20"
+                               Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind SecondaryLabel}" FontSize="11" LineHeight="16"
+                               Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17" TextAlignment="Right"
+                           VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="LeftoverTemplate" x:DataType="models:LeftoverItem">
@@ -112,11 +112,7 @@
                 <Border x:Name="DetailPane" Grid.Row="1" Grid.Column="1" Style="{StaticResource PanelBorderStyle}">
                   <Grid>
 
-                    <TextBlock Text="Pick an app to review" Style="{StaticResource SectionHeaderTextBlockStyle}" VerticalAlignment="Top"
-                               Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" />
-
-                    <ScrollViewer Visibility="{x:Bind ViewModel.HasSelection, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                                  VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Padding="0,0,0,24" Spacing="20">
 
                             <StackPanel Spacing="7">
@@ -164,6 +160,7 @@
                                                 AutomationProperties.AutomationId="AppsCleanupApplyReviewedRunButton"
                                                 AutomationProperties.Name="Remove this app"
                                                 IsEnabled="{x:Bind ViewModel.CanApplyCleanupAction, Mode=OneWay}"
+                                                Visibility="{x:Bind ViewModel.CleanupPlanReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                                 Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,8" />
                                         <Button Content="Restore from backup" Command="{x:Bind ViewModel.RestoreCleanupCommand}"
                                                 AutomationProperties.AutomationId="AppsCleanupRestoreFromBackupButton"

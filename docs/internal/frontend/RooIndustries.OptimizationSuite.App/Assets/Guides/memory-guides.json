@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "title": "Memory guides",
-  "intro": "Short, safe steps that help games run smoothly when RAM is tight. Each guide says what to check first, so you only change what needs changing.",
   "guides": [
     {
       "id": "rated-speed",

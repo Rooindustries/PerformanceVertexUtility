@@ -53,7 +53,7 @@ static class BulkRemovalChecks
         App.Operations.LastRemoval = null;
         release.SetResult(new OptimizerResult<BulkRemovalJournal> { Status = "dismissed", Data = failed });
         await pending;
-        check(model.CanSelect && !model.CanStartOver && !model.CanReconcile && model.ReviewRows.Count == 0 && model.Apps.Count == 2 && model.ApplyLabel == "Remove selected apps" && model.Status == "Pick the apps to remove.",
+        check(model.CanSelect && !model.CanStartOver && !model.CanReconcile && model.ReviewRows.Count == 0 && model.Apps.Count == 2 && model.ApplyLabel == "Remove selected apps" && model.Status == "Nothing selected.",
             "Start over unlocks the app list, clears the failed list and shows every installed app again");
         model.SetSelection([model.Apps[0]]);
         check(model.CanPreview && model.SelectionSummary == "1 selected", "After starting over, the failed app can be picked again to retry");

@@ -102,13 +102,15 @@ public partial class BulkRemovalViewModel : ObservableObject
     [ObservableProperty] private bool _dependenciesReviewed;
     [ObservableProperty] private bool _requiresDependencyReview;
     [ObservableProperty] private bool _hasProtectedSelection;
-    [ObservableProperty] private string _selectionSummary = "Pick the apps to remove.";
+    [ObservableProperty] private string _selectionSummary = "";
     [ObservableProperty] private string _status = "Nothing selected.";
     [ObservableProperty] private bool _includeAllAppxUsers;
     [ObservableProperty] private string _detail = "Pick apps, then select Review changes.";
     [ObservableProperty] private string _applyLabel = "Remove selected apps";
     public bool CanSelect => !Busy && _phase is not ("running" or "canceled" or "needs-reconciliation" or "reboot-required" or "ready");
     public bool NoMatches => !Busy && Apps.Count == 0;
+    public bool Reviewed => _review is not null;
+    public bool ShowReviewPane => _selected.Count > 0 || ReviewRows.Count > 0 || HasRemovedApps || HasCleanupHistory || FileRestoreAvailable;
     public bool CanPreview => CanSelect && _selected.Count > 0;
     public bool CanApply => !Busy && _review is not null && (_phase is "preview" or "canceled" or "ready") && !HasProtectedSelection && (!RequiresDependencyReview || DependenciesReviewed);
     public bool CanCancel => _removalRunning && _journalObserved;
@@ -243,7 +245,7 @@ public partial class BulkRemovalViewModel : ObservableObject
         if (!CanSelect || _refreshingRemovedApps) return;
         _selected.Clear(); _selected.AddRange(selected);
         _review = null; _phase = "selection"; ReviewRows.Clear(); DependenciesReviewed = false; RequiresDependencyReview = false; HasProtectedSelection = false;
-        SelectionSummary = _selected.Count == 0 ? "Pick the apps to remove." : $"{_selected.Count} selected";
+        SelectionSummary = _selected.Count == 0 ? "" : $"{_selected.Count} selected";
         Status = _selected.Count == 0 ? "Nothing selected." : "Ready to review.";
         Detail = "";
         RefreshCommands();
@@ -336,8 +338,8 @@ public partial class BulkRemovalViewModel : ObservableObject
             var interrupted = dismissed.Data?.Entries.Any(entry => !entry.RegistrationAbsent && (entry.State == "dispatching" || entry.LaunchUnconfirmed)) == true;
             _review = null; _phase = "selection"; _journalObserved = false; _cancelRequested = false; _selected.Clear(); ReviewRows.Clear();
             DependenciesReviewed = false; RequiresDependencyReview = false; HasProtectedSelection = false;
-            SelectionSummary = "Pick the apps to remove."; ApplyLabel = "Remove selected apps";
-            Status = "Pick the apps to remove.";
+            SelectionSummary = ""; ApplyLabel = "Remove selected apps";
+            Status = "Nothing selected.";
             Detail = interrupted
                 ? "The list was cleared. One app's uninstaller was starting when it stopped, so the app can't tell whether it ran. Check that app before you remove it again."
                 : "The list was cleared. Apps already removed stay removed. Pick any app to try again.";
@@ -586,6 +588,6 @@ public partial class BulkRemovalViewModel : ObservableObject
     private void Log(string detail) { if (!string.IsNullOrWhiteSpace(detail) && _logged.Add(detail)) AppLog.Write(nameof(BulkRemovalViewModel), detail); }
     private void RefreshCommands()
     {
-        foreach (var property in new[] { nameof(CanSelect), nameof(NoMatches), nameof(CanPreview), nameof(CanApply), nameof(CanCancel), nameof(CanReconcile), nameof(CanStartOver), nameof(CanScanFiles), nameof(CanPreviewFiles), nameof(CanApplyFiles), nameof(CanRestoreFiles), nameof(UndoesKeys), nameof(CanRestoreLegacyFiles), nameof(CanCancelCleanup), nameof(CanCancelScan), nameof(HasCleanupHistory) }) OnPropertyChanged(property);
+        foreach (var property in new[] { nameof(CanSelect), nameof(NoMatches), nameof(Reviewed), nameof(ShowReviewPane), nameof(CanPreview), nameof(CanApply), nameof(CanCancel), nameof(CanReconcile), nameof(CanStartOver), nameof(CanScanFiles), nameof(CanPreviewFiles), nameof(CanApplyFiles), nameof(CanRestoreFiles), nameof(UndoesKeys), nameof(CanRestoreLegacyFiles), nameof(CanCancelCleanup), nameof(CanCancelScan), nameof(HasCleanupHistory) }) OnPropertyChanged(property);
     }
 }

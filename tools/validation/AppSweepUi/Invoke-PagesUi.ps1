@@ -102,20 +102,38 @@ function Test-Pages([int]$Width){
     $left=@();$right=@()
     Open-Page 'Remove apps';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
     $left+=(Get-Box (Find 'RemovalSearch')).Left;$left+=(Get-Box (Find 'RemovalApps')).Left;$right+=(Get-Box (Find 'RemovalRefresh')).Right
-    Test-Columns "Apps at $Width" (Find 'RemovalApps')
+    $list=Find 'RemovalApps';Test-Columns "Apps at $Width" $list
+    if(-not (Find 'RemovalReviewScroller')){Assert-True "Apps at $Width use the full width until one is picked" ([Math]::Abs((Get-Box $list).Right-(Get-Box (Find 'RemovalRefresh')).Right) -le 8)}
+    Assert-True "Apps at $Width offer Review before Remove" ((Find 'RemovalPreview') -and -not (Find 'RemovalApply'))
+    $row=(Find-Kind $list $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
+    $row.AddToSelection();Wait-For {(Find 'RemovalSelection') -and (Find 'RemovalSelection').Current.Name -eq '1 selected'} 'the picked app'|Out-Null
+    Assert-True "Apps at $Width make room for the review once one is picked" ((Get-Box (Find 'RemovalApps')).Right -lt (Get-Box (Find 'RemovalReviewScroller')).Left)
+    $row.RemoveFromSelection()
     Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
     $search=Get-Box (Find 'AppsCleanupSearchBox');$left+=$search.Left;$right+=$search.Right
     Test-Columns "Leftovers at $Width" (Find 'AppsCleanupInstalledAppsList')
+    Assert-True "Leftovers at $Width use the full width until one is picked" ([Math]::Abs((Get-Box (Find 'AppsCleanupInstalledAppsList')).Right-$search.Right) -le 8)
     Assert-True "Leftovers at $Width shows at least four apps" ((Find 'AppsCleanupInstalledAppsList').Current.BoundingRectangle.Height/$script:scale -ge 200)
     Select-Element (Find 'RemovalTab')
     Open-Page 'Startup & services';$left+=(Get-Box (Wait-For {Find-Name 'Running background apps'} 'the background apps' 120)).Left
     $rows=Wait-For {$found=Find 'StartupApps';if($found -and @(Find-Kind $found $CT::ListItem).Count -gt 1){$found}} 'the background app rows'
     $left+=(Get-Box $rows).Left;Test-Columns "Startup at $Width" $rows
     Open-Page 'Graphics drivers';Wait-For {(Find 'DriversRefresh') -and (Find 'DriversRefresh').Current.IsEnabled} 'the hardware details' 120|Out-Null
-    $left+=(Get-Box (Find-Name 'Hardware')).Left;$left+=(Get-Box (Find-Name 'Network')).Left;$right+=(Get-Box (Find 'DriversRefresh')).Right
+    $left+=(Get-Box (Find-Name 'This PC')).Left;$left+=(Get-Box (Find-Name 'Network')).Left;$right+=(Get-Box (Find 'DriversRefresh')).Right
     Assert-Edge "Hardware labels at $Width" @(Get-Boxes @((Find-Name 'System'),(Find-Name 'Processor'),(Find-Name 'Graphics'))|ForEach-Object Left) 3
     Open-Page 'Memory';$memory=Get-Box (Wait-For {Find-Name 'Memory usage'} 'the memory details' 120);$left+=$memory.Left;$right+=$memory.Right
-    Open-Page 'Timer & cache';$left+=(Get-Box (Wait-For {Find-Name 'Timer and shader cache'} 'the timer page' 120)).Left
+    Open-Page 'Timer & cache';$left+=(Get-Box (Wait-For {Find-Name 'Timer test'} 'the timer page' 120)).Left
+    $buttons=Get-Boxes @((Find 'TimerReview'),(Find 'ShaderReview'));Assert-Edge "Timer buttons at $Width left" @($buttons|ForEach-Object Left) 2;$right+=@($buttons|ForEach-Object Right)
+    Assert-True "Undo at $Width is hidden with nothing to undo" (-not (Find 'ShaderUndo'))
+    foreach($id in 'TimerReview','ShaderReview'){
+        Wait-For {(Find $id).Current.IsEnabled} $id|Out-Null
+        (Find $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $cancel=Wait-For {@(Find-Name 'Cancel' $CT::Button)|Select-Object -First 1} "the $id approval" 60
+        Assert-True "$id at $Width asks before it runs" $true
+        $cancel.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null
+        Assert-True "$id at $Width does nothing after Cancel" (-not (Find 'StutterStatus'))
+    }
     Open-Page 'Tools';Wait-For {(Find 'RefreshTools') -and (Find 'RefreshTools').Current.IsEnabled} 'the tool list' 120|Out-Null
     $left+=(Get-Box (Find-Name 'Tools')).Left;$left+=(Get-Box (Find 'ToolSearch')).Left;$right+=(Get-Box (Find 'RefreshTools')).Right
     $grid=Wait-For {$found=Find 'ToolGrid';if($found -and (Find-Kind $found $CT::ListItem).Count -gt 2){$found}} 'the tools'
@@ -124,6 +142,9 @@ function Test-Pages([int]$Width){
     $names=@(Find-Kind $grid $CT::ListItem|ForEach-Object {(Find-Kind $_ $CT::Text)[0]})+(Find-Name 'BIOS (experimental)')
     Assert-Edge "Tool names at $Width" @(Get-Boxes $names|ForEach-Object Left) 3
     Assert-True "Tool rows at $Width are read out by name" (-not @(Find-Kind $grid $CT::ListItem|Where-Object {$_.Current.Name -like '*ViewModels*'}).Count)
+    (Find 'OpenFirmware').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();Wait-For {Find 'FirmwareExperimental'} 'the BIOS page'|Out-Null
+    Wait-For {-not @(Find-Name ('Reading motherboard details'+[char]0x2026)).Count} 'the motherboard details' 60|Out-Null
+    Assert-True "BIOS at $Width shows no script error" (-not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -match 'inspection exited|null-valued'}).Count)
     Open-Page 'Report a bug';$left+=(Get-Box (Wait-For {Find-Name 'Your PC'} 'the bug report')).Left
     Open-Settings;$left+=(Get-Box (Find-Name 'Settings')).Left;$left+=(Get-Box (Find-Name 'Theme')).Left
     $switches=Get-Boxes @((Find 'SimpleModeToggle'),(Find 'EffectsToggle'),(Find 'AutomaticUpdatesToggle'),(Find 'ThemePicker'))

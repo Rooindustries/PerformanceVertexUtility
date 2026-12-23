@@ -14,31 +14,6 @@
         <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsReady, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="16">
                 <ContentControl Content="{x:Bind ViewModel}" ContentTemplate="{StaticResource PageRefreshNoticeTemplate}" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.OutOfDateNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Border Grid.Column="0">
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="{x:Bind ViewModel.BackgroundCount, Mode=OneWay}" Style="{StaticResource MetricValueTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                            <TextBlock Text="Background apps" Style="{StaticResource MetricLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="1">
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="{x:Bind ViewModel.LauncherCount, Mode=OneWay}" Style="{StaticResource MetricValueTextBlockStyle}" Foreground="{StaticResource RiskLowBrush}" />
-                            <TextBlock Text="Launchers" Style="{StaticResource MetricLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                    </Border>
-                    <Border Grid.Column="2">
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="{x:Bind ViewModel.ProtectedCount, Mode=OneWay}" Style="{StaticResource MetricValueTextBlockStyle}" Foreground="{StaticResource RiskProtectedBrush}" />
-                            <TextBlock Text="Excluded" Style="{StaticResource MetricLabelTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
                 <views:AdaptivePanel MinColumnWidth="380" MaxColumns="2">
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="10">
@@ -53,12 +28,9 @@
                                                 <ColumnDefinition Width="110" />
                                                 <ColumnDefinition Width="90" />
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0" Spacing="2">
-                                                <TextBlock Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                                <TextBlock Text="{x:Bind Role}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                            </StackPanel>
-                                            <TextBlock Grid.Column="2" Text="{x:Bind Ram}" FontSize="13" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                                            <TextBlock Grid.Column="1" Text="{x:Bind StateText}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" />
+                                            <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="{x:Bind Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
+                                            <TextBlock Grid.Column="2" Text="{x:Bind Ram}" FontSize="13" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Bind StateText}" FontSize="12" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

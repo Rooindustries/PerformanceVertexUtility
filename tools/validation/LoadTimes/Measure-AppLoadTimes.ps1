@@ -140,7 +140,7 @@ $Pages = @(
     @{ Name = 'Games'; Nav = 'Games'; Tab = 'GamesTab'; Usable = { HasName '1. Choose a game' }; Complete = 'cycle:GameSessionRefresh'; Timeout = 60 },
     @{ Name = 'Games/Processes'; Tab = 'ProcessesTab'; Usable = { Visible (ById 'ProcessPicker') }; Complete = 'cycle:ProcessRefresh'; Timeout = 60 },
     @{ Name = 'Games/Background'; Tab = 'BackgroundTab'; Usable = { HasText ' running$' }; Complete = { HasText ' running$' }; Timeout = 60; After = 'GamesTab' },
-    @{ Name = 'Remove apps'; Nav = 'Remove apps'; Usable = { HasName 'Pick the apps to remove.' }; Complete = { $list = ById 'RemovalApps'; $list -and $list.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Timeout = 60 },
+    @{ Name = 'Remove apps'; Nav = 'Remove apps'; Usable = { HasName 'Nothing selected.' }; Complete = { $list = ById 'RemovalApps'; $list -and $list.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Timeout = 60 },
     @{ Name = 'Graphics drivers'; Nav = 'Graphics drivers'; Usable = { HasName 'Driver downloads' }; Complete = { HasName 'Processor' }; Timeout = 60 },
     @{ Name = 'Windows tweaks'; Nav = 'Windows tweaks'; Usable = { $l = ById 'WindowsTweaksList'; $l -and $l.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::ListItem)) }; Complete = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^\d+ settings$|recovery|Restart' }; State = { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -match '^\d+ settings|recovery|Restart' }; Timeout = 120 },
     @{ Name = 'Tools'; Nav = 'Tools'; Usable = { HasName 'HWiNFO' }; Complete = { HasName 'HWiNFO' }; Timeout = 45 },
@@ -151,10 +151,10 @@ $Pages = @(
     @{ Name = 'Home'; Nav = 'Home'; Usable = { HasName 'Start here' }; Complete = { HasText ' in the background$' }; Timeout = 60 }
 )
 $Advanced = @(
-    @{ Name = 'Remove apps/Leftovers'; Before = 'Remove apps'; Tab = 'LeftoversTab'; Usable = { HasName 'Pick an app to review' }; Complete = 'settle'; Timeout = 60; After = 'RemovalTab' },
+    @{ Name = 'Remove apps/Leftovers'; Before = 'Remove apps'; Tab = 'LeftoversTab'; Usable = { Visible (ById 'AppsCleanupInstalledAppsList') }; Complete = 'settle'; Timeout = 60; After = 'RemovalTab' },
     @{ Name = 'Startup & services'; Nav = 'Startup & services'; Usable = { HasName 'Running background apps' }; Complete = { (HasName 'Running background apps') -and -not (HasName 'Reading startup and services') }; Timeout = 60 },
     @{ Name = 'Memory'; Nav = 'Memory'; Usable = { HasName 'Apps using the most RAM' }; Complete = { (HasName 'Apps using the most RAM') -and -not (HasName 'Checking your RAM') }; Timeout = 60 },
-    @{ Name = 'Timer & cache'; Nav = 'Timer & cache'; Usable = { HasName 'Allow shader cache review' }; Complete = 'settle'; Timeout = 60 }
+    @{ Name = 'Timer & cache'; Nav = 'Timer & cache'; Usable = { Visible (ById 'ShaderReview') }; Complete = 'settle'; Timeout = 60 }
 )
 function Visit([hashtable]$page, [string]$tour, [string]$visit) {
     if ($page.Before) { Nav $page.Before | Out-Null; Start-Sleep -Milliseconds 1500 }

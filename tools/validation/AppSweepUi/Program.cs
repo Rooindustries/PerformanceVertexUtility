@@ -666,7 +666,7 @@ if (args is [] or ["startup"])
     App.Live.Classification = new ProcessClassification { Processes = [] };
     App.Live.LastError = null;
     await startup.ReloadAsync();
-    Check(startup.IsReady && startup.BackgroundCount == 0 && startup.LoadSummary == "No background apps running.",
+    Check(startup.IsReady && startup.BackgroundRows.Count == 0 && startup.LoadSummary == "No background apps running.",
         "A successful empty classification is distinct from an unavailable read");
 
     App.Live.Classification = new ProcessClassification
@@ -678,8 +678,8 @@ if (args is [] or ["startup"])
         ],
     };
     await startup.ReloadAsync();
-    Check(startup.IsReady && startup.BackgroundCount == 2 && startup.LauncherCount == 1 && startup.ProtectedCount == 1 && startup.BackgroundRows.Count == 2,
-        "A populated classification projects its independent startup counts");
+    Check(startup.IsReady && startup.BackgroundRows.Select(row => row.StateText).SequenceEqual(new[] { "Excluded", "Normal" }),
+        "A populated classification lists each app with its own state, largest first");
 }
 
 if (args is [] or ["sessions"])
@@ -1261,6 +1261,8 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     await monitoring.CheckStutterPlanCommand.ExecuteAsync(null);
     Check(monitoring.StutterActionTitle == "Couldn't review settings" && monitoring.StutterActionDetail.Contains("Controlled stutter response failure", StringComparison.Ordinal),
         "A missing timer and cache preview cannot claim settings were reviewed");
+    Check(!monitoring.StutterPlanReviewed && !monitoring.CanRunTimerSession && !monitoring.CanPrepareShaderCache,
+        "A failed review unlocks neither the timer test nor the shader cache check");
     monitoring.LatencySessionApproved = true;
     await monitoring.RunTimerSessionCommand.ExecuteAsync(null);
     Check(monitoring.StutterActionTitle == "Timer test didn't finish",
