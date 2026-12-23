@@ -11,6 +11,7 @@ public static class DataFolderGate
 {
     public static bool Open(BackendLocator locator)
     {
+        TimerControl.HostsWorker = false;
         RooIndustries.Optimizer.RuntimeEnvironment.Sanitize();
         try { RooIndustries.Optimizer.RuntimeEnvironment.PinProfile(); }
         catch (InvalidOperationException error)
@@ -35,10 +36,18 @@ public static class DataFolderGate
 
     private static string Protected(BackendLocator locator)
     {
-        try { return DataFolder.Require(); }
-        catch (UnauthorizedAccessException) { }
+        if (!DataFolder.ResumePending)
+        {
+            try { return DataFolder.Require(); }
+            catch (UnauthorizedAccessException) { }
+        }
         using var preparing = new PreparingWindow(TimeSpan.FromSeconds(1));
-        Task.Run(() => new OptimizerService(locator).SecureDataFolderAsync(preparing.Report)).GetAwaiter().GetResult();
+        try { Task.Run(() => new OptimizerService(locator).SecureDataFolderAsync(preparing.Report)).GetAwaiter().GetResult(); }
+        catch (Exception error) when (DataFolder.Secured(DataFolder.Root))
+        {
+            AppLog.Enable();
+            AppLog.Write("helper", "What setup or a folder move interrupted could not be resumed: " + error.Message);
+        }
         return DataFolder.Require();
     }
 

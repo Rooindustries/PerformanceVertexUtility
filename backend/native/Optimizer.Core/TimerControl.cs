@@ -24,6 +24,8 @@ public static class TimerControl
     private static Action<int>? StateReadForTest { get; set; }
 #endif
 
+    public static bool HostsWorker { get; set; } = true;
+
     internal static bool AllowElevatedWorker
     {
         get
@@ -274,6 +276,8 @@ public static class TimerControl
     {
         var roots = new Roots(OperationsFolder.EnsureTimerFolder(operations), StateFolder);
         using var guard = OperationFiles.Lock(Path.Combine(roots.Control, "control"));
+        var state = State(roots); using var running = state is null ? null : Running(state);
+        if (running is not null && state is { Acquired: true, Released: false, Error: null }) return;
         Start(roots);
     }
     private static string[] SplitCommandLine(string command)
