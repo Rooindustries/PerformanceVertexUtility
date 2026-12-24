@@ -51,6 +51,7 @@ public partial class LogicalCpuChoice : ObservableObject
     public string Detail => $"Core {Cpu.Core} · cache {Cpu.Cache}\nClass {Cpu.Efficiency}" + (Cpu.Parked ? " · parked" : "");
     [ObservableProperty] private bool _selected;
     public LogicalCpuChoice(LogicalCpu cpu) => Cpu = cpu;
+    public override string ToString() => Label;
 }
 
 public sealed record CpuMode(string Kind, string Label)

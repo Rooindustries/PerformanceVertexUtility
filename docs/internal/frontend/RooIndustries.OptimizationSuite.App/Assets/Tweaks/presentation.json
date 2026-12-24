@@ -2219,7 +2219,8 @@
       "choice-6b253977ea5987f3": "Disable IPv6 tunnels",
       "choice-baea08173082f2c8": "Disable IPv6 except loopback"
     },
-    "summary": "Disabling IPv6 can affect apps and connectivity."
+    "summary": "Disabling IPv6 can affect apps and connectivity.",
+    "untested": true
   },
   "windows.6e004d12fb8fbf31": {
     "section": "network",
@@ -2230,7 +2231,8 @@
       "choice-c4697634bc8964cb": "Remove this preference"
     },
     "summary": "Some local sharing setups need name discovery.",
-    "titleName": "finding nearby PCs by name"
+    "titleName": "finding nearby PCs by name",
+    "untested": true
   },
   "windows.7f3f80851197aecc": {
     "section": "network",
@@ -2306,7 +2308,8 @@
       "choice-c4697634bc8964cb": "Remove this preference",
       "choice-6b253977ea5987f3": "Use Windows processing"
     },
-    "summary": "Can affect CPU use and throughput."
+    "summary": "Can affect CPU use and throughput.",
+    "untested": true
   },
   "windows.c0ec8f1b47c9b3a1": {
     "section": "network",
@@ -2335,7 +2338,8 @@
       "choice-95a6ed84299d0109": "Disabled",
       "choice-c4697634bc8964cb": "Remove this preference"
     },
-    "summary": "Legacy Wi-Fi preference; may have no effect."
+    "summary": "Legacy Wi-Fi preference; may have no effect.",
+    "untested": true
   },
   "windows.545d278a6e57e1c7": {
     "section": "network",
@@ -2345,7 +2349,8 @@
     "choices": {
       "choice-b0dcd391282f6995": "Use this preference"
     },
-    "summary": "Legacy sharing features absent in current Windows."
+    "summary": "Legacy sharing features absent in current Windows.",
+    "untested": true
   },
   "windows.88fe51b11c7ae2aa": {
     "section": "network",
@@ -2356,7 +2361,8 @@
       "choice-c4697634bc8964cb": "Remove this preference"
     },
     "summary": "Legacy sharing features absent in current Windows.",
-    "titleName": "Wi-Fi sharing (Wi-Fi Sense)"
+    "titleName": "Wi-Fi sharing (Wi-Fi Sense)",
+    "untested": true
   },
   "windows.09d74e279714979c": {
     "section": "network",
@@ -2366,7 +2372,8 @@
     "choices": {
       "choice-26504d957853e325": "Use this preference"
     },
-    "summary": "Legacy sharing features absent in current Windows."
+    "summary": "Legacy sharing features absent in current Windows.",
+    "untested": true
   },
   "windows.84b9401eabc25018": {
     "section": "network",
@@ -2377,7 +2384,8 @@
       "choice-6b253977ea5987f3": "Disable active checks",
       "choice-c4697634bc8964cb": "Remove this preference"
     },
-    "summary": "Some sign-in pages rely on these internet checks."
+    "summary": "Some sign-in pages rely on these internet checks.",
+    "untested": true
   },
   "privacy.activity-feed": {
     "section": "privacy",
@@ -4138,7 +4146,7 @@
       "choice-88665aca77848447": "Request a 0.5 ms timer",
       "choice-01c43a1bb3484ba2": "Stop the 0.5 ms timer request"
     },
-    "description": "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't prove a faster timer in games."
+    "description": "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't guarantee a faster timer in games."
   },
   "windows.c150b935cde96fa8": {
     "section": "windows",
@@ -5130,7 +5138,8 @@
       "choice-dc3cfa3b87cfe8b7": "Use real-time preference",
       "choice-c4697634bc8964cb": "Remove this preference"
     },
-    "summary": "Connection behavior for frequent app updates."
+    "summary": "Connection behavior for frequent app updates.",
+    "untested": true
   },
   "windows.4df2b2965bb2564e": {
     "section": "gaming",
@@ -5300,7 +5309,8 @@
       "choice-95a6ed84299d0109": "Disabled"
     },
     "summary": "Some local sharing setups need name discovery.",
-    "titleName": "finding nearby PCs by name (LLMNR)"
+    "titleName": "finding nearby PCs by name (LLMNR)",
+    "untested": true
   },
   "windows.7926759d2704ce3c": {
     "section": "windows",
@@ -5477,7 +5487,8 @@
       "choice-58acca08b103278c": "Windows balance",
       "choice-9c7e371fb9f33b0d": "No traffic limit"
     },
-    "summary": "Balance network traffic with games and media."
+    "summary": "Balance network traffic with games and media.",
+    "untested": true
   },
   "windows.04b6d7dda595eb7e": {
     "section": "debloat",
@@ -5624,7 +5635,8 @@
       "choice-c4697634bc8964cb": "Remove this preference",
       "choice-95a6ed84299d0109": "No app reservations"
     },
-    "summary": "Control app bandwidth reservations."
+    "summary": "Control app bandwidth reservations.",
+    "untested": true
   },
   "windows.e9102b9b50352aad": {
     "section": "windows",
@@ -6175,7 +6187,8 @@
     "titles": {
       "choice-95a6ed84299d0109": "Download updates directly, not from other PCs",
       "choice-dc6b5cc8eae3dd25": "Share update downloads across the internet"
-    }
+    },
+    "untested": true
   },
   "windows.a14cd3ba30a7851b": {
     "section": "updates",

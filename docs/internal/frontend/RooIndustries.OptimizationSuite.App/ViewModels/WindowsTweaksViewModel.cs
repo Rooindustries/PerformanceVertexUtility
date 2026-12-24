@@ -48,7 +48,7 @@ public partial class WindowsTweakRow : ObservableObject
     }
     public string Context => Topic + " · " + Scope;
     public string Description => Presentation.Summary ?? Presentation.Description ?? "";
-    public string Help => WindowsTweakPresentation.Help(Presentation);
+    public string Help => WindowsTweakPresentation.Help(Definition);
     public string Sources => string.Join(" · ", Definition.Sources.Select(source => source.Product).Distinct());
     public string Refresh => WindowsTweakPresentation.Refresh(Definition.Refresh);
     public bool NeedsRestart => Definition.Refresh is "restart" or "Restart Windows." or "Restart Windows to activate adapter DNS settings.";

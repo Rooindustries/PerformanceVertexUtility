@@ -64,7 +64,12 @@ public static class WindowsTweakPresentation
     });
     public static string Choice(TweakDefinition definition, TweakOption option) => For(definition).Choices?.GetValueOrDefault(option.Id) ?? option.Name;
     public const string Untested = "Not tested by Roo Industries. Check the value before you apply it.";
-    public static string Help(TweakPresentation presentation) => string.Join(" ", new[] { presentation.Description, presentation.Untested ? Untested : null }.OfType<string>());
+    private const string Ownership = "Makes your Windows account the owner of this file or folder and gives it full control. Files and folders inside don't get this access and stay as they are. Rules that deny access still count.";
+    public static string Help(TweakDefinition definition)
+    {
+        if (Entries.Value.TryGetValue(definition.Id, out var entry)) return string.Join(" ", new[] { entry.Description, entry.Untested ? Untested : null }.OfType<string>());
+        return definition.Options.Any(option => option.Controls?.Any(control => control.Address.Kind == "file-ownership") == true) ? Ownership : definition.Description;
+    }
     public static string Refresh(string refresh) => refresh switch
     {
         "none" => "",

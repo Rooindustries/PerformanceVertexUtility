@@ -15,8 +15,10 @@ static class SectionChecks
         var repeated = rows.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToArray();
         check(paths.Length == 0 && repeated.Length == 0, "Every setting has its own name without a registry path: " + string.Join(" | ", paths.Take(3).Concat(repeated.Take(3))));
         check(rows.Where(row => row.Definition.Options.Any(option => option.Changes.Length > 0)).All(row => row.Location.Contains('\\')), "Every registry setting still shows its path in the details");
-        var untested = rows.Where(row => row.Help.EndsWith("Not tested by Roo Industries. Check the value before you apply it.", StringComparison.Ordinal)).ToArray();
-        check(untested.Length == 482 && untested.All(row => row.Definition.Description.Contains("Value meanings have not been verified", StringComparison.Ordinal)), "Untested settings keep one plain caution: " + untested.Length);
+        var warned = rows.Where(row => row.Help.EndsWith("Not tested by Roo Industries. Check the value before you apply it.", StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
+        var untested = rows.Where(row => row.Definition.Description.Contains("Value meanings have not been verified", StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
+        check(untested.Count > 0 && warned.SetEquals(untested), "Exactly the untested settings show the caution: missing " + string.Join(", ", untested.Except(warned)) + " | extra " + string.Join(", ", warned.Except(untested)));
+        check(rows.Single(row => row.Id == "windows.14ff050f1e4e53b5").Help.EndsWith("It doesn't guarantee a faster timer in games.", StringComparison.Ordinal), "The timer request says what it can't guarantee");
     }
 
     private static void CheckTitles(WindowsTweaksViewModel model, Action<bool, string> check)

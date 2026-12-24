@@ -125,7 +125,7 @@ TEXTS = {
     'Settings sync': 'Syncs your Windows settings with your other PCs. A separate policy decides whether you can turn it back on yourself.',
     'Share language preferences with websites': 'Lets websites see which languages you use.',
     'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running.",
-    '0.5 ms timer request': "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't prove a faster timer in games.",
+    '0.5 ms timer request': "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't guarantee a faster timer in games.",
     'Start timer at Windows sign-in': 'Starts the 0.5 ms timer request each time you sign in. Turning this on also starts it now.',
     'Adobe network block list': 'Blocks 898 addresses in the Windows hosts file and keeps your other entries. This can stop Adobe services from connecting.',
     'Application telemetry launch': LAUNCH.format('the program that sends app usage data'),

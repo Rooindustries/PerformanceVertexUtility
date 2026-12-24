@@ -10,14 +10,20 @@ static class NewerBuildChecks
     public static async Task Run(string root, TweakCatalog catalog, Action<bool, string> check)
     {
         using var document = JsonDocument.Parse("""
-        {"switches":{"newer":{"Type":"Registry","Header":"Newer build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Newer","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}},
+        {"switches":{"newer":{"Type":"Registry","Header":"Newer build switch","Description":"Imported explanation.","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Newer","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}},
           "removed":{"Type":"Registry","Header":"Removed build switch","Params":{"Section":"User","Path":"Software\\RooIndustriesUiModelFixture","Name":"Removed","ValueOn":"1","ValueOff":"0","ValueKind":"DWord"}}}}
         """);
         var saved = CustomTweaks.ParseConstructor(document.RootElement)
             .Select(entry => entry with { MaximumBuild = entry.Name == "Removed build switch" ? 22620 : 26200 }).ToArray();
         catalog = CustomTweaks.Merge(catalog, saved);
         var newest = catalog.CheckedThroughBuild!.Value;
-        var (expected, _, _) = await Load(root, catalog, newest);
+        var (expected, opened, _) = await Load(root, catalog, newest);
+        check(opened.Rows.Single(row => row.Name == "Newer build switch").Help == "Imported explanation.", "An imported setting shows its own text behind the details button");
+        var owned = CustomTweaks.Merge(new(1, "ownership", [], []), [new("ownership.fixture", "File ownership: fixture.txt", "File permissions", "Raw ownership note", 10240, null, ["*"], "none",
+            [new("take", "Take ownership", [], Controls: [new(new("file-ownership", @"selected:C:\fixture.txt", "permissions"), ControlValues.From(new { takeOwnership = true }))])], [new("Built-in", "selected file", "fixture")], Advanced: true)]).Settings.Single();
+        var help = new WindowsTweakRow(owned, new Dictionary<string, TweakDefinition>(), _ => { }).Help;
+        check(help.Contains("full control", StringComparison.Ordinal) && help.Contains("Files and folders inside don't get this access and stay as they are", StringComparison.Ordinal) && help.Contains("Rules that deny access still count", StringComparison.Ordinal),
+            "A file ownership row keeps every permission warning: " + help);
         foreach (var build in new[] { newest + 100, newest + 10000 })
         {
             var (offered, model, fixture) = await Load(root, catalog, build);

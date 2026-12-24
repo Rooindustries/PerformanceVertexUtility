@@ -609,8 +609,8 @@ def compile_presentation():
             description = setting_texts.text(setting, address, entry.get('titleName'))
             if description:
                 entry['description'] = description
-            if setting_texts.UNTESTED in setting['description']:
-                entry['untested'] = True
+        if setting_texts.UNTESTED in setting['description']:
+            entry['untested'] = True
         result[setting['id']] = entry
     if len(result) != len(catalog['settings']):
         raise ValueError('Setting identity is not unique')

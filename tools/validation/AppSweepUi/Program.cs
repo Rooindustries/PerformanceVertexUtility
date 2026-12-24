@@ -573,10 +573,15 @@ async Task ReadProcess(ProcessControlsViewModel model)
 }
 InstalledApp AppItem(string id, string name) => new() { AppId = id, DisplayName = name, SourceType = "registry" };
 Check(AppItem("row", "Fixture app").ToString() == "Fixture app"
-    && new CpuChoice(new CpuSetInfo { LogicalProcessorIndex = 3 }, false).ToString() == "CPU 3"
+    && new CpuChoice(new CpuSetInfo { LogicalProcessorIndex = 3, Group = 1, CoreIndex = 2 }, false).ToString() == "CPU 3 · Group 1 · Core 2"
+    && new LogicalCpuChoice(new LogicalCpu(259, 1, 3, 2, 0, 0, 0, false, false, false)).ToString() == "G1 · CPU 3"
     && new FirmwareChange("id", "Fixture option", "00", "01", "Off", "On").ToString() == "Fixture option: Off → On"
     && new FirmwareHistoryRow("folder", "Today · Original backup").ToString() == "Today · Original backup",
     "App, core, firmware change and firmware backup rows read out what they show");
+var cpuPanel = Path.Combine("docs", "internal", "frontend", "RooIndustries.OptimizationSuite.App", "Views", "CpuSetsPanel.xaml");
+var cpuRepo = new DirectoryInfo(AppContext.BaseDirectory);
+while (!File.Exists(Path.Combine(cpuRepo.FullName, cpuPanel))) cpuRepo = cpuRepo.Parent ?? throw new DirectoryNotFoundException("CPU panel not found above " + AppContext.BaseDirectory);
+Check(File.ReadAllText(Path.Combine(cpuRepo.FullName, cpuPanel)).Contains("AutomationProperties.Name=\"{x:Bind AccessibleName}\"", StringComparison.Ordinal), "A CPU checkbox reads out its processor group too");
 OfficialUninstallPreview EmptyOfficial() => new() { DryRun = true, Commands = [] };
 LeftoverScan EmptyScan(string id) => new() { AppId = id, DryRun = true, Items = [], Summary = new LeftoverScanSummary() };
 CleanupManifest EmptyManifest(string id) => new() { AppId = id, DryRun = true, Items = [], Summary = new CleanupManifestSummary() };
