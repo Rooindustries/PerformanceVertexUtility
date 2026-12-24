@@ -72,7 +72,7 @@ internal static class ScewinPackage
         return null;
     }
 
-    private static bool Save(ByteScanner contents, List<ScewinFile> missing, string destination, CancellationToken cancellation)
+    internal static bool Save(ByteScanner contents, List<ScewinFile> missing, string destination, CancellationToken cancellation)
     {
         var header = new byte[HeaderLength];
         for (; missing.Count > 0 && contents.Find("MZ"u8) && contents.Fill(HeaderLength); contents.Skip(2))
@@ -132,10 +132,9 @@ internal sealed class ByteScanner(Stream source, long limit, CancellationToken c
             cancellation.ThrowIfCancellationRequested();
             var room = (int)Math.Min(Math.Min(_buffer.Length - _end, 65536), Math.Min(Limit - _read, _left.Bytes));
             var read = room > 0 ? source.Read(_buffer, _end, room) : 0;
-            if (read == 0) return false;
+            if (read == 0 || (_left.Bytes -= read) < 0) return false;
             _end += read;
             _read += read;
-            _left.Bytes -= read;
         }
         return true;
     }

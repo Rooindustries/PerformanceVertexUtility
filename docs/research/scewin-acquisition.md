@@ -52,11 +52,11 @@ This stops working if MSI changes the compression, the nesting or the SDK instal
 
 The Engine Lib installer in the September package (2.0.74.0) is 32,399,704 bytes, but a usable direct official download URL was not found. Versioned MSI Center archive candidates and exact Engine Lib names under the observed MSI download/update bases returned HTTP 404. This is a bounded search result, not proof that no smaller source exists.
 
-The app pins the three SCEWIN files (size, SHA-256, valid signature, publisher), not the archive. It caches only a complete, validated package and never reuses a partly extracted one.
+The app pins the three SCEWIN files (size, SHA-256, valid signature, publisher), not the archive. It caches only a complete, validated package and never reuses a partly extracted one. A cancel at the very last moment can still leave the finished, complete package installed.
 
 ### What someone who controls the download can do
 
-At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, the size of the download for the unpacked SDK installer, 512 MB for everything unpacked while searching that installer (2.0.78.0 needs 253 MB), 64 MB for an LZMA dictionary, and five minutes for unpacking. When the server states the size, setup starts writing only if the drive has twice that free. The temporary folder is removed afterwards. If the app is closed during setup, the folder stays until the next setup removes it. Redirects are followed only over HTTPS to msi.com and its subdomains.
+At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, the size of the download for the unpacked SDK installer, 512 MB for everything unpacked while searching that installer (2.0.78.0 needs 253 MB), 64 MB for an LZMA dictionary, and five minutes for unpacking. Setup starts writing only if the drive has twice the download's size free, or 2 GB when the server doesn't state the size. The temporary folder is removed afterwards. If the app is closed during setup, the folder stays and the next setup tries to remove it. Redirects are followed only over HTTPS to msi.com and its subdomains.
 
 ## Motherboard compatibility
 

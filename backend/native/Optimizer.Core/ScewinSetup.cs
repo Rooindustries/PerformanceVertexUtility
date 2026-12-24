@@ -52,8 +52,11 @@ public sealed class ScewinSetup
             progress?.Report("Extracting SCEWIN and its matching driver…");
             var extracted = Directory.CreateDirectory(Path.Combine(staging, "package")).FullName;
             await ExtractAsync(archive, Path.Combine(staging, "sdk.exe"), extracted, cancellation).ConfigureAwait(false);
-            progress?.Report("Verifying SCEWIN and driver signatures…");
-            var package = await Task.Run(() => ScewinProvider.Inspect(extracted, _files), cancellation).ConfigureAwait(false);
+            var package = await Task.Run(() =>
+            {
+                progress?.Report("Verifying SCEWIN and driver signatures…");
+                return ScewinProvider.Inspect(extracted, _files);
+            }, cancellation).ConfigureAwait(false);
             var destination = ScewinProvider.SetUp(extracted, package, packagesRoot);
             try
             {
@@ -106,7 +109,8 @@ public sealed class ScewinSetup
             using var response = await GetAsync(uri, cancellation);
             var expected = response.Content.Headers.ContentLength;
             if (!response.IsSuccessStatusCode || expected > _maximumDownload) throw new InvalidDataException(Unusable);
-            if (expected * 2 is { } needed && needed > _freeSpace(Path.GetPathRoot(destination)!))
+            var needed = 2 * (expected ?? _maximumDownload);
+            if (needed > _freeSpace(Path.GetPathRoot(destination)!))
                 throw new IOException($"Free at least {Math.Ceiling(needed / 107374182.4) / 10} GB on drive {Drive(destination)} and try again.");
             using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             await using var input = await response.Content.ReadAsStreamAsync(cancellation);

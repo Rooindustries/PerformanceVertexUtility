@@ -97,6 +97,24 @@ static class ScewinSetupChecks
             "Every installer in the package uses up the same allowance, those without the files included");
         check(Search(1200000, [first], [second]), "Pinned files found in different installers count together");
         var random = new Random(7);
+        var noise = new byte[150000];
+        random.NextBytes(noise);
+        var nested = Block(Block(noise)[9..])[9..];
+        bool Nested(long allowance)
+        {
+            var left = new Allowance(allowance);
+            var outer = new ByteScanner(LzmaStream.Open(new MemoryStream(nested), 0, 65536)!, long.MaxValue, CancellationToken.None, left);
+            return outer.Fill(1) && new ByteScanner(LzmaStream.Open(outer, 0, 65536)!, long.MaxValue, CancellationToken.None, left).Fill(1);
+        }
+        check(Nested(196608) && !Nested(196607) && !Nested(131072), "A read that needs more input for itself can't go past the shared allowance, not even by one byte");
+        var between = Directory.CreateDirectory(Path.Combine(root, "between")).FullName;
+        byte[] contents = [.. Filter(first), .. new byte[50000], .. Filter(decoy)];
+        using var midway = new CancellationTokenSource();
+        var blocks = 0;
+        var stopped = false;
+        try { ScewinPackage.Save(new(new UnreportedStream(contents, () => { if (++blocks == 2) midway.Cancel(); }), long.MaxValue, midway.Token), [files[0], Pin("third.sys", decoy)], between, midway.Token); }
+        catch (OperationCanceledException) { stopped = true; }
+        check(stopped && Directory.GetFiles(between).Select(Path.GetFileName).SequenceEqual(["first.exe"]), "Cancelling between two unpacked files stops the reader before it writes the second one");
         for (var round = 0; round < 60; round++)
         {
             var damaged = good.ToArray();
@@ -166,6 +184,12 @@ static class ScewinSetupChecks
         File.Delete(path);
         check((await Get(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package)) }, limit: 299999)).Error == ScewinSetup.Unusable,
             "An oversized download without a stated size stops at the limit");
+        HttpResponseMessage Unsized() => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, () => reads++)) };
+        reads = 0;
+        check((await Get(_ => Unsized(), free: 599999)).Error is { } room && room.StartsWith("Free at least 0", StringComparison.Ordinal) && reads == 0 && !File.Exists(path),
+            "A download without a stated size needs room for twice the largest one, before any of it is read");
+        check((await Get(_ => Unsized(), free: 600000)).Hash == Hash(package) && reads > 0, "A download without a stated size works when there is that much room");
+        File.Delete(path);
         var shortened = new StreamContent(new UnreportedStream(package[..^1])) { Headers = { ContentLength = package.Length } };
         check((await Get(_ => new(HttpStatusCode.OK) { Content = shortened })).Error == ScewinSetup.Interrupted, "A download that stops early asks to try again");
         var reply = "HTTP/1.1 200 OK\r\nContent-Length: 300000\r\n\r\npart"u8.ToArray();
@@ -215,8 +239,8 @@ static class ScewinSetupChecks
         var old = Folder(Leftover(), "source.zip");
         var busy = Folder(Leftover(), "source.zip");
         var link = Leftover();
-        Directory.CreateSymbolicLink(link, kept);
-        Directory.CreateSymbolicLink(Path.Combine(old, "package"), kept);
+        AliasOwnershipChecks.Junction(link, kept);
+        AliasOwnershipChecks.Junction(Path.Combine(old, "package"), kept);
         string second;
         using (File.Open(Path.Combine(busy, "source.zip"), FileMode.Open, FileAccess.Read, FileShare.None)) second = await Setup(good, pin).InstallAsync(packages);
         check(!Directory.Exists(old) && Directory.GetDirectories(packages).Order().SequenceEqual(new[] { installed, second, kept, busy, link }.Order())
@@ -248,15 +272,8 @@ static class ScewinSetupChecks
         using var cancellation = new CancellationTokenSource();
         await Refuses(Setup(good, pin), "Cancelling while unpacking removes every partial file",
             At("Extracting", cancellation.Cancel), cancellation.Token);
-        using var midway = new CancellationTokenSource();
-        void CancelAfterFirstFile() => Task.Run(() =>
-        {
-            if (SpinWait.SpinUntil(() => Directory.GetFiles(packages, "SCEWIN_64.exe", SearchOption.AllDirectories).Length > 1, 60000)) midway.Cancel();
-        });
-        check(await Refuses(Setup(Package(signed, new byte[3000000], unsigned), pin, null, Pin("amifldrv64.sys", unsigned)), "Cancelling after a file was unpacked removes it",
-            At("Extracting", CancelAfterFirstFile), midway.Token) is OperationCanceledException, "Cancelling between two unpacked files stops the reader");
         using var late = new CancellationTokenSource();
-        check(await Refuses(Setup(good, pin), "Cancelling during the signature check publishes nothing", At("Verifying", () => late.CancelAfter(50)), late.Token) is OperationCanceledException,
+        check(await Refuses(Setup(good, pin), "Cancelling during the signature check publishes nothing", At("Verifying", late.Cancel), late.Token) is OperationCanceledException,
             "A cancel during the signature check stays a cancel");
         check((await Refuses(Setup(good, pin), "A full drive leaves nothing behind", At("Extracting", () => throw new IOException("raw", unchecked((int)0x80070070)))))?.Message.Contains("ran out of space", StringComparison.Ordinal) == true,
             "A full drive says that it ran out of space");
@@ -400,9 +417,9 @@ static class ScewinSetupChecks
     private sealed class UnreportedStream(byte[] bytes, Action? onRead = null) : MemoryStream(bytes)
     {
         public override bool CanSeek => false;
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        public override int Read(byte[] buffer, int offset, int count)
         {
-            var read = base.ReadAsync(buffer, cancellationToken);
+            var read = base.Read(buffer, offset, count);
             onRead?.Invoke();
             return read;
         }
