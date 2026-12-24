@@ -252,8 +252,24 @@ function Test-CoreReads{
     $seen=Get-CoreChoice 'Get-RooIndustriesBackgroundPlacement -Topology @([pscustomobject]@{group=0;logicalProcessorIndex=0;efficiencyClass=0;lastLevelCacheIndex=0})'
     Check "A CPU without the feature says so at the choice only ($($seen.Reason))" ($seen.Lacks -and -not $seen.Reason -and -not $seen.Usable)
 }
+function Test-TabNames{
+    Set-Size 1366 900;Open-Page 'Clean up';[void](Test-Soon {Find 'ShowAdvancedTabs'} 60);Set-Advanced $true
+    foreach($page in @(@('Games','GamesTab','ProcessesTab','BackgroundTab'),@(@('Clean up')+$groups['Clean up']),@(@('Hardware')+$groups['Hardware']))){
+        $name,$tabs=$page
+        Set-Size 1900 900;Open-Page $name;[void](Test-Soon {Test-Shown $tabs[-1]} 60)
+        $whole=@{};foreach($tab in $tabs){$box=Get-Box (Find $tab);$whole[$tab]=$box.Right-$box.Left}
+        foreach($width in 1366,520){
+            Set-Size $width 900
+            $cut=@(foreach($tab in $tabs){$found=Find $tab;$box=Get-Box $found;if($found.Current.IsOffscreen -or -not $box -or $box.Right-$box.Left -lt $whole[$tab]-1 -or $box.Right -gt $script:right-31){"$($found.Current.Name) $([Math]::Round($box.Right-$box.Left)) of $([Math]::Round($whole[$tab]))"}})
+            Check "$width wide: every tab name on $name is whole ($($cut -join ', '))" (-not $cut.Count)
+        }
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $tabs[0]).SetFocus();foreach($key in '{TAB}','+{TAB}'){[Windows.Forms.SendKeys]::SendWait($key);Start-Sleep -Milliseconds 150};foreach($tab in $tabs[1..9]){[Windows.Forms.SendKeys]::SendWait('{RIGHT}');Start-Sleep -Milliseconds 150}
+        Check "520 wide: the arrow keys reach the last tab on $name ($(Get-Focused))" ((Get-Focused) -eq $tabs[-1])
+    }
+}
 function Test-Layout{
     $text=if($textScale){$textScale/100}else{1}
+    Test-TabNames
     Set-Size 1366 768
     Open-Page 'Games';[void](Test-Soon {Find 'ProcessesTab'} 60);Select-Element (Find 'ProcessesTab')
     [void](Test-Soon {($picker=Find 'ProcessPicker') -and $picker.Current.IsEnabled} 60)
@@ -330,6 +346,12 @@ function Test-Layout{
         $box=Find 'WindowsTweaksSearch';$search=Get-Box $box;$refresh=Get-Box (Find 'WindowsTweaksRefresh');$status=Get-Box (Find 'WindowsTweaksStatus')
         Check "$width wide: the Windows search box is whole ($([Math]::Round($search.Left)) to $([Math]::Round($search.Right)), Refresh from $([Math]::Round($refresh.Left)))" ((Test-SameColor (Get-EdgeColor $box) (Get-EdgeColor $box -Right)) -and ($search.Right -le $refresh.Left-11 -or $search.Top -ge $refresh.Bottom))
         Check "$width wide: the bottom bar has room for whole words ($([Math]::Round($status.Right-$status.Left)))" ($status.Right-$status.Left -ge 60*$text)
+    }
+    foreach($width in 1366,700,520){
+        Set-Size $width 900
+        $seen=@('WindowsTweaksSearch','WindowsTweaksRefresh'|Sort-Object {[Math]::Round((Get-Box (Find $_)).Top/20)},{(Get-Box (Find $_)).Left})
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $seen[0]).SetFocus();[Windows.Forms.SendKeys]::SendWait('{TAB}');Start-Sleep -Milliseconds 300
+        Check "$width wide: Tab goes from $($seen[0]) to $($seen[1]), as they are seen ($(Get-Focused))" ((Get-Focused) -eq $seen[1])
     }
     Check-ActionBar 'Windows' 'WindowsTweaksPreview'
     Set-Size 1366 768;Open-Page 'Home'

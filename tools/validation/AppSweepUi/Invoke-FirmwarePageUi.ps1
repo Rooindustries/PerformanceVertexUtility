@@ -13,7 +13,7 @@ if ([string]::IsNullOrWhiteSpace($OutRoot)) { $OutRoot = Join-Path ([IO.Path]::G
 if (Test-Path -LiteralPath $OutRoot) { throw "Evidence folder already exists: $OutRoot" }
 [IO.Directory]::CreateDirectory($OutRoot) | Out-Null
 
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -23,6 +23,8 @@ public static class RooIndustriesFirmwarePageUi
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 }
 '@
@@ -174,6 +176,61 @@ function Add-Check([string]$Name, [bool]$Passed) {
     $checks.Add([ordered]@{ name = $Name; passed = $Passed }) | Out-Null
     Write-Output (($(if ($Passed) { 'PASS ' } else { 'FAIL ' })) + $Name)
 }
+function Set-Size([int]$Width, [int]$Height) {
+    $handle = [IntPtr](Get-AppWindow).Current.NativeWindowHandle
+    $scale = [RooIndustriesFirmwarePageUi]::GetDpiForWindow($handle) / 96
+    [void][RooIndustriesFirmwarePageUi]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, [int]($Width * $scale), [int]($Height * $scale), 4)
+    Start-Sleep -Milliseconds 700
+}
+function Get-Scroller {
+    (Get-AppWindow).FindAll($scope::Descendants, (New-Object Windows.Automation.PropertyCondition($element::IsScrollPatternAvailableProperty, $true))) |
+        Where-Object { -not $_.Current.IsOffscreen -and -not $_.Current.BoundingRectangle.IsEmpty -and $_.Current.AutomationId -notin 'MenuItemsScrollViewer', 'FooterItemsScrollViewer' -and $_.Current.ControlType -ne $controls::ComboBox } |
+        Sort-Object { $_.Current.BoundingRectangle.Height } -Descending | Select-Object -First 1
+}
+function Set-Scroll([double]$Percent) {
+    $scroll = (Get-Scroller).GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+    if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $Percent); Start-Sleep -Milliseconds 400 }
+}
+function Test-Reached([scriptblock]$Find) {
+    $tallest = 0
+    foreach ($percent in 0..10) {
+        Set-Scroll (10 * $percent)
+        $found = & $Find
+        if ($found -and -not $found.Current.IsOffscreen) { $tallest = [Math]::Max($tallest, $found.Current.BoundingRectangle.Height) }
+    }
+    $tallest -ge 14
+}
+function Get-TabStops {
+    (Find-Id 'HardwareTabs').FindFirst($scope::Descendants, (New-Object Windows.Automation.PropertyCondition($element::IsKeyboardFocusableProperty, $true))).SetFocus()
+    foreach ($step in 1..14) {
+        [Windows.Forms.SendKeys]::SendWait('{TAB}')
+        Start-Sleep -Milliseconds 80
+        $focused = $element::FocusedElement.Current
+        if ($focused.AutomationId) { $focused.AutomationId } else { $focused.Name }
+    }
+}
+function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
+    foreach ($size in @(520, 900), @(1366, 768)) {
+        Set-Size $size[0] $size[1]
+        Set-Scroll 0
+        $window = (Get-AppWindow).Current.BoundingRectangle
+        $tabs = (Find-Id 'HardwareTabs').Current.BoundingRectangle
+        $area = Get-Scroller
+        $bottom = if ($Action) { (Find-Id $Action).Current.BoundingRectangle.Top } else { $window.Bottom }
+        $share = if ($area) { [Math]::Round(100 * ([Math]::Min($bottom, $area.Current.BoundingRectangle.Bottom) - $area.Current.BoundingRectangle.Top) / ($window.Bottom - $tabs.Bottom)) } else { 0 }
+        Save-Shot "scroll-$Step-$($size[0])"
+        Add-Check "$($size[0]) wide: at least 35% of the BIOS page scrolls in $Step ($share%)" ($share -ge 35)
+        Add-Check "$($size[0]) wide: the end of $Step can be reached" (Test-Reached $Last)
+        Save-Shot "scroll-$Step-$($size[0])-end"
+        Set-Scroll 0
+        Add-Check "$($size[0]) wide: $Step shows the warning" (Test-Shown 'FirmwareExperimental')
+        if ($Action) {
+            Add-Check "$($size[0]) wide: $Step keeps its button in view" (Test-Shown $Action)
+            $stops = Get-TabStops
+            Add-Check "$($size[0]) wide: Tab reaches the tools above the list in $Step ($($stops -join ', '))" ($stops -contains 'FirmwareStartOver' -and ($Step -ne 'Edit' -or $stops -contains 'FirmwareSearch'))
+        }
+    }
+}
 function Wait-Load {
     Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load BIOS settings' 60)
 }
@@ -214,8 +271,13 @@ try {
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 
+    $size = (Get-AppWindow).Current.BoundingRectangle
+    Add-ScrollCheck 'Set up' { Find-Named 'Saved BIOS sessions' $controls::Text }
     Wait-Load
     [void](Wait-For { Find-Named 'Fixture option' $controls::ComboBox } 'the loaded settings' 60)
+    Add-ScrollCheck 'Edit' { Find-Named 'Fixture delay' $controls::Edit } 'ReviewFirmwareChanges'
+    [void][RooIndustriesFirmwarePageUi]::SetWindowPos([IntPtr](Get-AppWindow).Current.NativeWindowHandle, [IntPtr]::Zero, [int]$size.Left, [int]$size.Top, [int]$size.Width, [int]$size.Height, 4)
+    Start-Sleep -Milliseconds 700
     Set-Choice 'Fixture option' 'On'
     Set-Number 'Fixture delay' '9'
     Start-Frames
@@ -234,7 +296,11 @@ try {
         Set-Number 'Fixture delay' '9'
     }
     Invoke-Control (Wait-For { $review = Find-Id 'ReviewFirmwareChanges'; if ($review -and $review.Current.IsEnabled) { $review } } 'Review changes')
-    Invoke-Control (Wait-For { $apply = Find-Id 'ApplyFirmwareChanges'; if ($apply -and $apply.Current.IsEnabled) { $apply } } 'Apply')
+    [void](Wait-For { $apply = Find-Id 'ApplyFirmwareChanges'; $apply -and $apply.Current.IsEnabled } 'Apply')
+    Add-ScrollCheck 'Review' { Find-Named 'Fixture delay' $controls::Text } 'ApplyFirmwareChanges'
+    [void][RooIndustriesFirmwarePageUi]::SetWindowPos([IntPtr](Get-AppWindow).Current.NativeWindowHandle, [IntPtr]::Zero, [int]$size.Left, [int]$size.Top, [int]$size.Width, [int]$size.Height, 4)
+    Start-Sleep -Milliseconds 700
+    Invoke-Control (Find-Id 'ApplyFirmwareChanges')
     [IO.File]::WriteAllText($hold, 'held by the BIOS page UI run')
     Invoke-Control (Wait-For { Find-DialogButton 'Apply 2 changes' } 'the write confirmation')
     [void](Wait-For { (Get-Calls '/i') -eq 1 } 'the fixture write to start')

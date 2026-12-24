@@ -102,7 +102,7 @@
         </VisualStateGroup><VisualStateGroup>
             <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="640"/></VisualState.StateTriggers></VisualState>
             <VisualState><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers><VisualState.Setters>
-                <Setter Target="SearchHost.(Grid.Row)" Value="1"/><Setter Target="SearchHost.(Grid.Column)" Value="0"/><Setter Target="SearchHost.(Grid.ColumnSpan)" Value="4"/><Setter Target="SearchHost.Margin" Value="0,10,0,0"/>
+                <Setter Target="SearchHost.(Grid.Row)" Value="1"/><Setter Target="SearchHost.(Grid.Column)" Value="0"/><Setter Target="SearchHost.(Grid.ColumnSpan)" Value="4"/><Setter Target="SearchHost.Margin" Value="0,10,0,0"/><Setter Target="RefreshButton.TabIndex" Value="0"/>
                 <Setter Target="StatusText.(Grid.ColumnSpan)" Value="2"/>
                 <Setter Target="PickActions.(Grid.Row)" Value="1"/><Setter Target="PickActions.(Grid.Column)" Value="0"/><Setter Target="PickActions.(Grid.ColumnSpan)" Value="2"/><Setter Target="PickActions.Margin" Value="0,8,0,0"/>
                 <Setter Target="ReviewActions.(Grid.Row)" Value="1"/><Setter Target="ReviewActions.(Grid.Column)" Value="0"/><Setter Target="ReviewActions.(Grid.ColumnSpan)" Value="2"/><Setter Target="ReviewActions.Margin" Value="0,8,0,0"/>
@@ -111,7 +111,7 @@
         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Grid x:Name="PageLayout" Padding="32,24,32,0" Visibility="{x:Bind ViewModel.HasReview, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <Grid ColumnSpacing="12">
+            <Grid ColumnSpacing="12" TabFocusNavigation="Local">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1000*" MaxWidth="340"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <TextBlock Text="Windows" Style="{StaticResource PageTitleTextBlockStyle}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"/>
@@ -119,7 +119,7 @@
                     <TextBox x:Name="SearchBox" Loaded="TrimSearchHint" PlaceholderText="{x:Bind ViewModel.SearchHint, Mode=OneWay}" Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Padding="36,6,6,5" AutomationProperties.AutomationId="WindowsTweaksSearch" AutomationProperties.Name="{x:Bind ViewModel.SearchHint, Mode=OneWay}"/>
                     <Image Source="{x:Bind services:ThemeIcons.For('search', x:False)}" Width="16" Height="16" Margin="12,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                 </Grid>
-                <Button Grid.Column="3" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
+                <Button x:Name="RefreshButton" Grid.Column="3" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanRefresh, Mode=OneWay}" VerticalAlignment="Center" AutomationProperties.AutomationId="WindowsTweaksRefresh"/>
             </Grid>
             <Border Grid.Row="1" Margin="0,14,0,0" Style="{StaticResource FocalPanelBorderStyle}" Visibility="{x:Bind ViewModel.ShowFpsPreset, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

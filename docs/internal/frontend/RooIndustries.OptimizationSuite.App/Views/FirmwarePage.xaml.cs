@@ -18,9 +18,39 @@ public sealed partial class FirmwarePage : Page
     {
         FirmwareViewModel.WriteTestsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "firmware-write-tests.json") : null;
         InitializeComponent();
+        SizeChanged += PlaceHeader;
+        StepLine.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => PlaceHeader());
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
+    private void PlaceHeader(object sender, SizeChangedEventArgs args) => PlaceHeader();
+    private void PlaceHeader()
+    {
+        var pinned = Header.ActualHeight <= ActualHeight * 0.4;
+        Move(Header, pinned ? PinnedHeader : ViewModel.IsSetup ? SetupHeader : ViewModel.IsEditing ? EditHeader : ViewModel.IsReview ? ReviewHeader : ResultHeader,
+            PinnedHeader, SetupHeader, EditHeader, ReviewHeader, ResultHeader);
+        MessageArea.MaxHeight = pinned ? double.PositiveInfinity : ActualHeight / 5;
+        MessageArea.IsTabStop = !pinned;
+        Move(Experimental, pinned ? PinnedExperimental : EditFooter, PinnedExperimental, EditFooter);
+    }
+    private static void Move(UIElement element, Border host, params Border[] hosts)
+    {
+        if (host.Child == element) return;
+        hosts.Single(other => other.Child == element).Child = null;
+        host.Child = element;
+    }
+    private void RowSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var row = (Grid)sender;
+        var stacked = args.NewSize.Width < 370 + 190 * _uiSettings.TextScaleFactor;
+        row.RowSpacing = stacked ? 8 : 0;
+        var cells = row.Children.Cast<FrameworkElement>().ToArray();
+        Grid.SetColumnSpan(cells[0], stacked ? row.ColumnDefinitions.Count : 1);
+        Grid.SetColumn(cells[1], stacked ? 0 : 1);
+        Grid.SetColumnSpan(cells[1], stacked ? 2 : 1);
+        foreach (var cell in cells.Skip(1)) Grid.SetRow(cell, stacked ? 1 : 0);
+    }
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private int _visit;
     protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e) => _visit++;
     private async void StartOver(object sender, RoutedEventArgs e)

@@ -214,6 +214,19 @@
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="SelectorBar">
+                    <Grid BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                        <ItemsView x:Name="PART_ItemsView" ItemsSource="{TemplateBinding Items}" TabNavigation="{TemplateBinding TabNavigation}" MaxWidth="{TemplateBinding MaxWidth}" MaxHeight="{TemplateBinding MaxHeight}" Padding="{TemplateBinding Padding}">
+                            <ItemsView.Layout>
+                                <views:WrapLayout />
+                            </ItemsView.Layout>
+                        </ItemsView>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style TargetType="SelectorBarItem">
