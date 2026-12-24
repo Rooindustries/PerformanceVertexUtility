@@ -74,7 +74,12 @@ namespace RooIndustries.OptimizationSuite.Services
             }
         }
         public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromResult(new TweakCatalogResult(Catalog, Catalog.Digest));
-        public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromResult(Choices.Read());
+        public Func<Task>? BeforeChoices { get; set; }
+        public async Task<TweakChoiceFile> ReadWindowsChoicesAsync()
+        {
+            if (BeforeChoices is { } wait) await wait();
+            return Choices.Read();
+        }
         public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
         public Action? BeforeSave { get; set; }
         public Action? AfterSave { get; set; }
@@ -104,6 +109,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<Task>? BeforeStatus { get; set; }
         public Func<Task>? AfterStatus { get; set; }
         public Func<TweakInspection, TweakInspection>? TransformStatus { get; set; }
+        public Func<TweakPlan, TweakPlan>? TransformPlan { get; set; }
         public int StatusReads { get; private set; }
         public bool AllowOwnership { get; set; }
         public string OwnershipId { get; set; } = "file-permissions-0123456789abcdef";
@@ -124,7 +130,7 @@ namespace RooIndustries.OptimizationSuite.Services
             LastPreviewSelections = selections;
             if (BeforePreview is not null) await BeforePreview();
             var plan = Engine.Preview(id, selections); var path = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(path, plan);
-            return new(plan, path, OperationFiles.HashFile(path));
+            return new(TransformPlan is null ? plan : TransformPlan(plan), path, OperationFiles.HashFile(path));
         }
         public async Task<TweakApplyResult> ApplyWindowsTweaksAsync(WindowsTweakReview review, bool accepted, Func<Task>? beforeChange = null)
         {

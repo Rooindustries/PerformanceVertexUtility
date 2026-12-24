@@ -160,7 +160,7 @@ public sealed class SeenGeneration
     }
 }
 
-public sealed class SharedReads
+public sealed class SharedReads(bool ageFromEnd = false)
 {
     private sealed record Entry(Task<object?> Read, long Generation, long StartedTicks, Func<object?, bool> Good, bool Provisional = false)
     {
@@ -207,8 +207,10 @@ public sealed class SharedReads
         lock (_gate) { if (_entries.TryGetValue(key, out var current) && ReferenceEquals(current, entry)) _entries.Remove(key); }
     }
 
-    private static bool Usable(Entry entry, TimeSpan maxAge) => DataGeneration.IsCurrent(entry.Generation)
-        && maxAge > TimeSpan.Zero && !entry.Provisional && (!entry.Read.IsCompleted || entry.Read.IsCompletedSuccessfully && entry.Good(entry.Read.Result) && TimeSpan.FromMilliseconds(Environment.TickCount64 - entry.StartedTicks) < maxAge);
+    private bool Usable(Entry entry, TimeSpan maxAge) => DataGeneration.IsCurrent(entry.Generation)
+        && maxAge > TimeSpan.Zero && !entry.Provisional && (!entry.Read.IsCompleted || entry.Read.IsCompletedSuccessfully && entry.Good(entry.Read.Result) && TimeSpan.FromMilliseconds(Environment.TickCount64 - AgeStart(entry)) < maxAge);
+
+    private long AgeStart(Entry entry) => !ageFromEnd ? entry.StartedTicks : Interlocked.Read(ref entry.CompletedTicks) is > 0 and var ended ? ended : Environment.TickCount64;
 
     private static async Task<object?> Wrap<T>(Func<Task<T>> read) where T : class
     {

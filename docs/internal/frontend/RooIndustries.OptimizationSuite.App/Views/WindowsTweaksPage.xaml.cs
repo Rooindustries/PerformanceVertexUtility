@@ -21,6 +21,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
     private bool _simpleMode;
     private bool _reviewing;
     private bool _focusWaiting;
+    private bool _cleared;
     public WindowsTweaksPage()
     {
         _simpleMode = App.Theme.SimpleMode;
@@ -65,7 +66,13 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         _focusWaiting = false;
         UpdateLayout();
         if (ViewModel.HasReview) { ReviewView.ChangeView(null, 0, null, true); ReviewHeading.Focus(FocusState.Programmatic); }
-        else if (!ReviewButton.Focus(FocusState.Programmatic) && !SettingsList.Focus(FocusState.Programmatic)) SearchBox.Focus(FocusState.Programmatic);
+        else if (!(_cleared && (ClearButton.Focus(FocusState.Programmatic) || UndoButton.Focus(FocusState.Programmatic))) && !ReviewButton.Focus(FocusState.Programmatic) && !SettingsList.Focus(FocusState.Programmatic)) SearchBox.Focus(FocusState.Programmatic);
+        _cleared = false;
+    }
+    private void Clear_Click(object sender, RoutedEventArgs args)
+    {
+        _cleared = _focusWaiting = true;
+        DispatcherQueue.TryEnqueue(PlaceFocus);
     }
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Thickness SectionMargin(bool advanced) => new(0, advanced ? 0 : 14, 0, 0);

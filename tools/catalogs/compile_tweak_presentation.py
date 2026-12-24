@@ -191,6 +191,12 @@ PLAIN_NAMES = {
     'windows.b048256362718da0': (None, RAW_LABELS),
     'windows.b294e4f6418de80b': (None, RAW_LABELS),
     'windows.804fcde3694bf6f8': (None, RAW_LABELS),
+    'windows.23108c069ccef14f': ('Snipping Tool notice', {}),
+    'windows.7624ffa91ac7eb6d': ('Power saving: ultra low power mode', {}),
+    'windows.620784a60cb8b67d': ('Application telemetry (policy)', {}),
+    'windows.bdc41efe78544606': ('Automatic update downloads (this user)', {}),
+    'windows.6e004d12fb8fbf31': ('Local computer discovery (policy)', {}),
+    'windows.2569c61643c6be82': ('Windows error reporting (policy)', {}),
 }
 TITLE_NAMES = {
     'windows.67abb85af8c72539': 'getting updates from other PCs (SystemSettingsDownloadMode)',
