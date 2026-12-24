@@ -1,8 +1,10 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading;
 
 public static class RooIndustriesProcessFixture
 {
@@ -116,6 +118,33 @@ public static class RooIndustriesProcessFixture
     public static void ReleaseExit(int processId) { ContinueDebugEvent(processId, heldThread, 0x10002); }
 
     public static void Detach(int processId) { DebugActiveProcessStop(processId); }
+
+    public static void KeepClosing(int processId, int milliseconds)
+    {
+        string failure = "";
+        using (ManualResetEvent closing = new ManualResetEvent(false))
+        {
+            Thread holder = new Thread(delegate()
+            {
+                try
+                {
+                    Attach(processId);
+                    using (Process target = Process.GetProcessById(processId)) target.Kill();
+                    if (!HoldExit(processId, 15000)) throw new TimeoutException("The process did not start closing");
+                }
+                catch (Exception error) { failure = error.Message; }
+                int thread = heldThread;
+                closing.Set();
+                if (failure.Length == 0) Thread.Sleep(milliseconds);
+                ContinueDebugEvent(processId, thread, 0x10002);
+                Detach(processId);
+            });
+            holder.IsBackground = true;
+            holder.Start();
+            closing.WaitOne();
+        }
+        if (failure.Length != 0) throw new InvalidOperationException(failure);
+    }
 
     private static int NextEvent(int processId, int milliseconds, int stopAt)
     {

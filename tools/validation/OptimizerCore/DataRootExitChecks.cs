@@ -995,8 +995,9 @@ static partial class DataFolderChecks
             Cleanup(exitingFailure, "check for a legacy timer worker that exits after its stop wait", () => Ending(killed, exiting), () => Fixture(killed, exitOperations, () => H.Delete(exitOperations)));
         }
         var hook = typeof(TimerControl).GetProperty("CommandLineFailureForTest", flags);
-        foreach (var live in new[] { true, false })
+        foreach (var order in new[] { "live", "ended", "closing" })
         {
+            var live = order == "live";
             var operations = Path.Combine(H.Local, H.Name("cmdline"));
             var timer = Path.Combine(operations, OperationsFolder.TimerFolder);
             Directory.CreateDirectory(timer);
@@ -1006,13 +1007,13 @@ static partial class DataFolderChecks
             {
                 var session = WorkerState(PolicyRootSecurity.Normalize(timer), legacy.Id, legacy.StartTime.ToUniversalTime().ToFileTimeUtc(), Environment.ProcessPath!);
                 File.WriteAllText(Path.Combine(timer, "session.json"), session);
-                hook?.SetValue(null, (Func<int>)(() => { if (!live) { legacy.Kill(); if (!legacy.WaitForExit(10000)) throw new TimeoutException("The fake timer worker did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(legacy) + ")"); } return 299; }));
+                hook?.SetValue(null, (Func<int>)(() => { if (order == "closing") { RooIndustriesProcessFixture.KeepClosing(legacy.Id, 2000); return 5; } if (!live) { legacy.Kill(); if (!legacy.WaitForExit(10000)) throw new TimeoutException("The fake timer worker did not exit 10 s after it was ended (" + RooIndustriesJobChild.Ended(legacy) + ")"); } return 299; }));
                 Exception? failure = null;
                 var ended = false;
                 try { ended = TimerControl.EndLegacyWorker(operations, null); } catch (Exception error) { failure = error; }
                 finally { hook?.SetValue(null, null); }
                 if (live) check(failure is System.ComponentModel.Win32Exception { NativeErrorCode: 299 } && !legacy.HasExited, "A timer worker whose command line cannot be read keeps that Windows error and keeps running: " + failure?.Message);
-                else check(failure is null && !ended, "A timer worker that ends while its command line is read counts as gone: " + failure?.Message);
+                else check(failure is null && !ended && legacy.WaitForExit(0), "A timer worker that is " + order + " while its command line is read counts as gone: " + failure?.Message);
             }
             catch (Exception error) { commandLineFailure = error; throw; }
             finally
@@ -1206,6 +1207,12 @@ static partial class DataFolderChecks
             TimerControl.HostsWorker = true;
             DataFolder.ResumeInterrupted(root);
             check(Record() is not null && starts == 1, "The helper starts the timer and keeps the record when that fails");
+            var counted = started?.GetValue(null);
+            started?.SetValue(null, (Func<Microsoft.Win32.SafeHandles.SafeProcessHandle, int, int>)((_, id) => { RooIndustriesProcessFixture.KeepClosing(id, 7000); throw new InvalidOperationException("The timer start was attempted."); }));
+            Exception? closing = null;
+            try { TimerControl.StartAfterMove(operations); } catch (Exception error) { closing = error; }
+            started?.SetValue(null, counted);
+            check(closing is InvalidOperationException { Message: "The timer start was attempted." }, "A timer start that fails while its worker is already closing keeps its own reason: " + closing?.Message);
             Environment.SetEnvironmentVariable("ROO_INDUSTRIES_TEST_TIMER_CONTROL", Path.Combine(operations, OperationsFolder.TimerFolder));
             var store = new WindowsControlStore();
             var timer = new ControlAddress("timer", "system", "half-millisecond");
