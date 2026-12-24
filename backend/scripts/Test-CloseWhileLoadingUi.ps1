@@ -73,13 +73,13 @@ function Get-Helper{
     $filter="ParentProcessId=$($app.Id) AND CommandLine LIKE '%tweak-status%'"
     Get-CimInstance Win32_Process -Filter $filter|Select-Object -First 1
 }
+function Test-Settled{(Find-Id 'WindowsTweaksRefresh').Current.IsEnabled -and (Find-Id 'WindowsTweaksStatus').Current.Name -match '^(No changes|\d+ changes?) picked$'}
 function Wait-Settled([DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds(300)){
-    Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^(No changes|\d+ changes?) picked$'} 'the Windows page to finish reading' -Deadline $Deadline|Out-Null
+    Wait-Until {Test-Settled} 'the Windows page to finish reading' -Deadline $Deadline|Out-Null
 }
 function Start-Read{
     Wait-Until {
-        $refresh=Find-Id 'WindowsTweaksRefresh'
-        if($refresh.Current.IsEnabled){$refresh.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+        if(Test-Settled){(Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
         if($found=Get-Helper){
             $process=Get-Process -Id $found.ProcessId
             $null=$process.Handle
@@ -222,6 +222,7 @@ try {
         $back=Select-Nav 'Windows'
         $settled=try{Wait-Settled;$true}catch{$false}
         if($left -or -not ($opened -and $back -and $settled)){break}
+        Write-Output ('Attempt '+$attempt+' of 5: Home opened only after the Windows tweaks read had ended')
     }
     Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
     $pages=@('Games','Clean up/RemovalTab','Clean up/StartupTab','Hardware/GraphicsTab','Hardware/MemoryTab','Hardware/TimerTab','Tools','Undo','Report a bug','Settings','Home','Windows')

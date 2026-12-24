@@ -239,7 +239,7 @@ try {
     $script:SecondaryAppReceipts.Add((New-OwnedProcess $second))
     $secondExited = $second.WaitForExit(30000) -and $second.ExitCode -eq 0
     Start-Sleep 2
-    $running = @(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue)
+    $running = @(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
     $foreground = [ModeCheckU32]::GetForegroundWindow()
     Check ($secondExited -and $running.Count -eq 1 -and $running[0].Id -eq $first.Id -and -not $first.HasExited) 'a second launch hands over to the open window and exits' ("second exited=" + $secondExited + " app processes=" + $running.Count)
     Check (-not [ModeCheckU32]::IsIconic($firstWindow)) 'the minimized open window is restored after a second launch' ("minimized=" + [ModeCheckU32]::IsIconic($firstWindow) + " foreground is the app window=" + ($foreground -eq $firstWindow) + " (Windows only lets it take the foreground when the second launch had foreground rights; this test launches it from a background task)")

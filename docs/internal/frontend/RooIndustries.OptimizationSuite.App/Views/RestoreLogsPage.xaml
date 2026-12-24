@@ -28,10 +28,10 @@
                 <ItemsControl x:Name="UndoList" ItemsSource="{x:Bind ViewModel.RestoreRows}" IsTabStop="False" IsEnabled="{x:Bind ViewModel.CanUndo, Mode=OneWay}" AutomationProperties.Name="Things you can undo" AutomationProperties.AutomationId="UndoRows">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:UndoRow">
-                            <Border Style="{StaticResource ListRowBorderStyle}">
+                            <Border Style="{StaticResource ListRowBorderStyle}" ToolTipService.ToolTip="{x:Bind Path}">
                                 <views:RowPanel MinHeight="36">
                                     <TextBlock Text="{x:Bind Label}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.AutomationId="UndoRowTitle" />
-                                    <TextBlock Text="{x:Bind Value}" FontSize="13" TextWrapping="Wrap" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" AutomationProperties.AutomationId="UndoRowState" />
+                                    <TextBlock Text="{x:Bind Value}" FontSize="13" TextWrapping="Wrap" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" AutomationProperties.Name="{x:Bind ValueName}" AutomationProperties.AutomationId="UndoRowState" />
                                     <Button Content="{x:Bind Action}" HorizontalAlignment="Stretch" Click="Undo_Click" Visibility="{x:Bind HasAction, Converter={StaticResource BoolToVisibility}}" AutomationProperties.Name="{x:Bind ActionName}" AutomationProperties.AutomationId="UndoRow" />
                                 </views:RowPanel>
                             </Border>
@@ -42,11 +42,11 @@
                     <ItemsControl ItemsSource="{x:Bind ViewModel.HistoryRows}" IsTabStop="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:AuditRow">
-                                <Border Style="{StaticResource ListRowBorderStyle}">
+                                <Border Style="{StaticResource ListRowBorderStyle}" ToolTipService.ToolTip="{x:Bind Path}">
                                     <views:RowPanel>
                                         <StackPanel Spacing="2">
                                             <TextBlock TextWrapping="Wrap"><Run Text="{x:Bind Target}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{x:Bind Action}" /></TextBlock>
-                                            <TextBlock Text="{x:Bind Change}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind Change}" AutomationProperties.Name="{x:Bind ChangeName}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </StackPanel>
                                         <TextBlock Text="{x:Bind RestoreText}" FontSize="12" TextWrapping="Wrap" Foreground="{x:Bind RestoreState, Converter={StaticResource RiskToBrush}}" />
                                         <TextBlock Text="{x:Bind Time}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />

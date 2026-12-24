@@ -151,6 +151,16 @@ static class ReviewLabelChecks
         Print(noteModel);
         check(noteModel.Changes.Count == 1 && noteModel.Changes[0].Name == "File ownership: notes.txt" && noteModel.Changes[0].Target == @"C:\Example\notes.txt",
             "A file ownership review line is named after the file: " + string.Join(" | ", noteModel.Changes.Select(change => change.Name + " at " + change.Target)) + " " + noteModel.Detail);
+        noteModel.Approved = true; await noteModel.ApplyCommand.ExecuteAsync(null);
+        await noteModel.ReviewRestoreCommand.ExecuteAsync(null);
+        Print(noteModel);
+        var undone = noteModel.Changes.SingleOrDefault();
+        check(undone is { Name: "File ownership: notes.txt", Place: @"…\Example", Path: @"C:\Example\notes.txt" } && undone.ToString().StartsWith(@"File ownership: notes.txt, C:\Example\notes.txt: ", StringComparison.Ordinal),
+            "Undoing file ownership shows the file's folder and reads out its full path: " + undone + " at " + undone?.Place + " " + noteModel.Status + " " + noteModel.Detail);
+        check(noteModel.Profiles.Any(profile => profile.Name == @"File ownership: notes.txt · …\Example"), "The saved profile names the folder too: " + string.Join(", ", noteModel.Profiles));
+        string[] twins = [@"C:\notes.txt", @"C:\Work\Docs\notes.txt", @"D:\Work\Docs\notes.txt", @"C:\Home\Docs\notes.txt", @"C:\Home\Docs\other.txt"];
+        var folders = twins.Select(twin => WindowsTweakPresentation.Folder(twin, twins)).ToArray();
+        check(folders.SequenceEqual([@"C:\", @"C:\Work\Docs", @"D:\Work\Docs", @"…\Home\Docs", @"…\Docs"]), "Files with the same name show enough of their folder to tell them apart: " + string.Join(" | ", folders));
     }
 
     private static void Store(TweakFixture state, RegistryAddress address, uint type, byte[] bytes)

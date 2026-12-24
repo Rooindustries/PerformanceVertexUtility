@@ -576,8 +576,10 @@ Check(AppItem("row", "Fixture app").ToString() == "Fixture app"
     && new CpuChoice(new CpuSetInfo { LogicalProcessorIndex = 3, Group = 1, CoreIndex = 2 }, false).ToString() == "CPU 3 · Group 1 · Core 2"
     && new LogicalCpuChoice(new LogicalCpu(259, 1, 3, 2, 0, 0, 0, false, false, false)).ToString() == "G1 · CPU 3"
     && new FirmwareChange("id", "Fixture option", "00", "01", "Off", "On").ToString() == "Fixture option: Off → On"
-    && new FirmwareHistoryRow("folder", "Today · Original backup").ToString() == "Today · Original backup",
-    "App, core, firmware change and firmware backup rows read out what they show");
+    && new FirmwareHistoryRow("folder", "Today · Original backup").ToString() == "Today · Original backup"
+    && new FirmwareSettingRow(new FirmwareQuestion("mode", "Power mode", "", "00", "choice", 1, [new("00", "Off"), new("01", "On")], "", "")).ToString() == "Power mode: Off · Not tested"
+    && new StatusLine("HWiNFO64 sensors", "Not connected", "neutral").ToString() == "HWiNFO64 sensors: Not connected",
+    "App, core, sensor, firmware setting, firmware change and firmware backup rows read out what they show");
 var cpuPanel = Path.Combine("docs", "internal", "frontend", "RooIndustries.OptimizationSuite.App", "Views", "CpuSetsPanel.xaml");
 var cpuRepo = new DirectoryInfo(AppContext.BaseDirectory);
 while (!File.Exists(Path.Combine(cpuRepo.FullName, cpuPanel))) cpuRepo = cpuRepo.Parent ?? throw new DirectoryNotFoundException("CPU panel not found above " + AppContext.BaseDirectory);

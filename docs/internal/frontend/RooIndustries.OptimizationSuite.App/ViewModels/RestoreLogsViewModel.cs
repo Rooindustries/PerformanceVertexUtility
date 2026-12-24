@@ -112,9 +112,14 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         var restart = windows?.Pending is { Phase: "awaiting-restart" } pending && windows.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
         if (windows is null) Row("Windows", Unchecked(_windowsRefusal), state: "medium");
         else if (windows.Pending is not null) Row("Windows", restart ? "Restart your PC, then select Review recovery in Windows" : "A change didn't finish · select Review recovery in Windows", UndoKind.OpenWindowsRecovery, state: "medium");
+        var owned = WindowsTweakPresentation.OwnedPaths(windows?.State);
         foreach (var profile in windows?.State?.Profiles ?? [])
-            Row(WindowsTweakPresentation.ProfileName(profile.Id, profiles, profile.Controls?.Select(claim => claim.Target)), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings"),
-                windows!.Pending is null ? UndoKind.OpenWindowsProfile : UndoKind.None, profile.Id);
+        {
+            var targets = profile.Controls?.Select(claim => claim.Target);
+            var path = WindowsTweakPresentation.OwnedPaths(targets).FirstOrDefault();
+            RestoreRows.Add(new UndoRow(WindowsTweakPresentation.ProfileName(profile.Id, profiles, targets), "Windows · " + profile.Selections.Length + (profile.Selections.Length == 1 ? " setting" : " settings")
+                + (path is null ? "" : " · " + WindowsTweakPresentation.Folder(path, owned)), "safe", windows!.Pending is null ? UndoKind.OpenWindowsProfile : UndoKind.None, profile.Id, path));
+        }
 
         if (bios != false) Row("BIOS", bios == true ? "BIOS settings changed" : CouldNotCheck, UndoKind.OpenBios, state: bios == true ? "safe" : "medium");
 
@@ -270,13 +275,16 @@ public partial class RestoreLogsViewModel : PageViewModelBase
                 GameName(state), SessionText(game.Worker), GameSessionDisplay.Restored(game.Worker) ? "Done" : "Undo in Games", "neutral"));
         }
 
+        var owned = WindowsTweakPresentation.OwnedPaths(windows?.State);
         foreach (var entry in (windows?.State?.History ?? []).AsEnumerable().Reverse())
         {
             var changes = entry.Changes.Length + (entry.Controls?.Length ?? 0);
             var active = windows!.State!.Profiles.FirstOrDefault(profile => profile.Id == entry.ProfileId);
+            var targets = entry.Controls is { Length: > 0 } recorded ? recorded.Select(change => change.Before) : active?.Controls?.Select(claim => claim.Target);
+            var path = WindowsTweakPresentation.OwnedPaths(targets).FirstOrDefault();
             HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", "Windows",
-                WindowsTweakPresentation.ProfileName(entry.ProfileId, profiles, active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before)) + " · " + changes + (changes == 1 ? " change" : " changes"),
-                active is not null ? "Undo in Windows" : Nothing, "neutral"));
+                WindowsTweakPresentation.ProfileName(entry.ProfileId, profiles, targets) + " · " + changes + (changes == 1 ? " change" : " changes") + (path is null ? "" : " · " + WindowsTweakPresentation.Folder(path, owned)),
+                active is not null ? "Undo in Windows" : Nothing, "neutral", path));
         }
         OnPropertyChanged(nameof(HasHistory));
     }

@@ -140,7 +140,7 @@ namespace RooIndustries.OptimizationSuite.Services
             if (beforeChange is not null) await beforeChange();
             if (RefuseAt == "helper") throw new InvalidOperationException(AppLog.Refusal("Windows control helper exited 1: FULL_LANGUAGE_REQUIRED")!);
             if (FailApply) throw new IOException("Controlled native apply failure");
-            using (DataGeneration.BeginChange()) { var result = Engine.Apply(review.Path, review.Hash, accepted); AfterApply?.Invoke(); return result; }
+            using (DataGeneration.BeginChange()) { var result = (OwnershipPreviews > 0 && OwnershipCatalog is { } owned ? EngineFor(owned) : Engine).Apply(review.Path, review.Hash, accepted); AfterApply?.Invoke(); return result; }
         }
         public Task<JsonElement> RecoverWindowsTweaksAsync(string hash, bool scripted) => throw new InvalidOperationException("Unexpected recovery call");
         public Task<WindowsTweakReview> PreviewOwnershipAsync(string path)

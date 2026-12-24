@@ -172,7 +172,7 @@ function Stop-RooIndustriesApp {
         foreach ($child in $held) { $child.process.Dispose() }
         if ($waitRows.Count) { $waitRows.ToArray() | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutDir ('app-child-wait-'+[Guid]::NewGuid().ToString('N')+'.json')) -Encoding UTF8 }
     }
-    if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'CLEANUP NEEDED: another app process remains; retained without an ownership receipt.' }
+    Assert-NoUnownedAppProcess
     $app = $script:App; if ($appForced -or ($app -and $app.ExitCode -ne 0)) { $script:App = $null; $script:AppReceipt = $null }
     if ($appForced) { throw 'The app was still running 20 s after its window was closed and was stopped by force' }
     if ($app -and $app.ExitCode -ne 0) { throw ('The app ended with exit code 0x' + $app.ExitCode.ToString('X8') + ' instead of 0') }
