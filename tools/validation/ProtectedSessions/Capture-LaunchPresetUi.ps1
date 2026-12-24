@@ -6,6 +6,7 @@ $ProgressPreference='SilentlyContinue'
 $Source=[IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location -PSProvider FileSystem).ProviderPath,$Source))
 . (Join-Path $Source 'tools\validation\Update\Harness.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $Source 'tools\validation\UiAutomation\AppWindow.Common.ps1')
 $nonce=Initialize-HarnessInvocation ('launch-presets-'+$Label) $OutRoot
 Assert-HarnessHostLease
 Ensure-HarnessOutputDirectory $OutRoot
@@ -120,7 +121,7 @@ try{
  $env:DOTNET_ROOT=Split-Path $dotnet -Parent;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:ROO_INDUSTRIES_INITIAL_NAV='profiles'
  $appStarted=[DateTime]::UtcNow
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- $window=WaitFor {$w=$A::RootElement.FindFirst($TS::Children,[Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid));if($w -and $w.FindFirst($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,'GamesTab'))){$w}} 180 'the Games page'
+ $window=WaitFor {Find-AppWindow $app.Identity.pid} 180 'the app window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  [RooIndustriesPresetCapture]::SetWindowPos($hwnd,[IntPtr]::new(-1),0,0,0,0,0x0003)|Out-Null
  [RooIndustriesPresetCapture]::SetForegroundWindow($hwnd)|Out-Null
