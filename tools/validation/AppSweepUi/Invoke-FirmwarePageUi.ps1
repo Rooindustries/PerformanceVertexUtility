@@ -339,6 +339,32 @@ function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
         }
     }
 }
+function Find-Edge([int]$Low, [int]$High, [scriptblock]$IsLow) {
+    while ($High - $Low -gt 1) {
+        $middle = [int][Math]::Floor(($Low + $High) / 2)
+        if (& $IsLow $middle) { $Low = $middle } else { $High = $middle }
+    }
+    $High
+}
+function Get-MessageHeight([int]$Width) { Set-Size $Width $tallWindow; (Find-Id 'FirmwareMessage').Current.BoundingRectangle.Height }
+function Add-LimitCheck([string]$Step) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $tallWindow = 400 + 6 * $textScale
+    $width = 200 + 8 * $textScale
+    $limit = 0
+    $problem = ''
+    try {
+        $tall = Get-MessageHeight $width
+        do { $width -= 40; $last = $tall; $tall = Get-MessageHeight $width } until ($tall -gt $last)
+        $width = (Find-Edge $width ($width + 40) { (Get-MessageHeight $args[0]) -gt $last }) - 7
+        Set-Size $width $tallWindow
+        if (-not (Test-Pinned)) { throw 'the message is not below the list in a tall window' }
+        $limit = Find-Edge 500 $tallWindow { Set-Size $width $args[0]; -not (Test-Pinned) }
+        if ($limit -eq 501) { throw 'the message is still below the list in a low window' }
+        foreach ($offset in 8, 4, 0, -4, -8, 0) { Set-Size $width ($limit + $offset) }
+    } catch { $problem = ', ' + $(if ($app.WaitForExit(10000)) { 'the app ended with 0x{0:X8}' -f $app.ExitCode } else { $_.Exception.Message }) }
+    Add-Check "$($width) wide: the app keeps running when the message moves in $Step (at $limit high, $([Math]::Round($clock.Elapsed.TotalSeconds)) s$problem)" (-not $problem -and -not $app.HasExited)
+}
 function Add-SetupErrorCheck {
     $complaint = Join-Path $package 'fixture-export-error.txt'
     [IO.File]::WriteAllText($complaint, 'ERROR: 45 - Unable to read a value from this BIOS. ' * 9)
@@ -346,6 +372,7 @@ function Add-SetupErrorCheck {
         Invoke-Control (Find-Id 'LoadFirmwareSettings')
         [void](Wait-For { (Get-Text 'FirmwareMessage') -like 'SCEWIN export exited 1.*' -and (Find-Id 'LoadFirmwareSettings').Current.IsEnabled } 'the export error')
     } finally { Remove-Item -LiteralPath $complaint }
+    Add-LimitCheck 'Set up'
     foreach ($size in @(1366, 768), @(520, 600), @(1366, 1000)) {
         Set-Size $size[0] $size[1]
         Save-Shot "message-Setup-$($size[0])x$($size[1])"
@@ -474,6 +501,8 @@ try {
     Invoke-Control (Wait-For { Find-DialogButton 'Apply 2 changes' } 'the write confirmation')
     [void](Wait-For { (Get-Calls '/i') -eq 1 } 'the fixture write to start')
     [void](Add-Checkpoint '03-writing')
+    Add-LimitCheck 'Review during a write'
+    Set-Size 1366 1000
     Open-Nav 'Home'
     [void](Wait-For { -not (Find-Id 'FirmwareStep') } 'leaving the BIOS page')
     Start-Sleep -Milliseconds $PauseMs
@@ -521,7 +550,7 @@ catch {
 }
 $late = @()
 foreach ($cleanup in @(
-        { if ($hold -and (Test-Path -LiteralPath $hold)) { Remove-Item -LiteralPath $hold } },
+        { if ($hold -and (Test-Path -LiteralPath $hold)) { Remove-Item -LiteralPath $hold; [void](Wait-For { -not (Get-Process | Where-Object { $_.Path -like "$firmwareRoot*" }) } 'the fixture tool to stop') } },
         { try { Stop-Frames } catch { Write-Verbose ('Frame capture stopped: ' + $_.Exception.Message) } },
         { if ($app -and -not $app.HasExited) { [void]$app.CloseMainWindow(); if (-not $app.WaitForExit(20000)) { Stop-Process -Id $app.Id -Force } } },
         { if (Test-Path -LiteralPath $firmwareRoot) { Remove-Item -LiteralPath $firmwareRoot -Recurse -Force } },
