@@ -106,6 +106,25 @@ static class ReviewLabelChecks
         Print(sampleModel);
         check(sampleModel.Changes.Count == 1 && sampleModel.Changes[0].Before == "Send all samples automatically" && sampleModel.Changes[0].After == "Never send samples",
             "A Defender sample choice the app doesn't offer is named in words, not its number: " + string.Join(" | ", sampleModel.Changes.Select(change => change.Before + " → " + change.After)));
+
+        const string Shadow = "windows.25ac47d176b5aaa7";
+        var typedFixture = new Fixture(Path.Combine(root, "review-labels-typed"), catalog) { Missing = false };
+        var typedPath = Path.Combine(root, "review-labels-typed", "windows.json");
+        var typedState = OperationFiles.Read<TweakFixture>(typedPath);
+        var shadow = catalog.Settings.Single(setting => setting.Id == Shadow).Options.SelectMany(option => option.Changes).First().Address;
+        var shadowParts = shadow.KeyPath.Split('\\');
+        for (var count = 1; count <= shadowParts.Length; count++)
+        {
+            var key = @"\REGISTRY\MACHINE\" + string.Join('\\', shadowParts.Take(count)); typedState.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", []));
+        }
+        typedState.Keys[(@"\REGISTRY\MACHINE\" + shadow.KeyPath).ToUpperInvariant()].Values[shadow.ValueName!.ToUpperInvariant()] = new(shadow.ValueName, 1, System.Text.Encoding.Unicode.GetBytes("1\0"));
+        OperationFiles.Write(typedPath, typedState);
+        App.Operations = typedFixture; var typedModel = Fixture.OpenPage(); await typedModel.RefreshCommand.ExecuteAsync(null);
+        var typedRow = typedModel.Rows.Single(row => row.Id == Shadow);
+        typedRow.Selected = typedRow.Choices.Single(choice => choice.Name == "1");
+        await typedModel.ReviewCommand.ExecuteAsync(null);
+        check(typedModel.Changes.Count == 1 && typedModel.Changes[0].Before == "Text \"1\"" && typedModel.Changes[0].After == "1",
+            "A number stored as text reads differently from the number that replaces it: " + string.Join(" | ", typedModel.Changes));
     }
 
     private static void Print(WindowsTweaksViewModel model)

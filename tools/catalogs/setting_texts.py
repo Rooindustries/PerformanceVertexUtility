@@ -1,0 +1,266 @@
+import re
+
+UNTESTED = 'Value meanings have not been verified.'
+SHARED_SERVICE = 'Windows, networking or connected devices depend on this service. Stopping or disabling it can break them until it is turned back on.'
+NAME_ONLY = re.compile(r'Changes .+\. Applies to this (?:PC|user)\.|Windows 11\.')
+PERSONAL_ACCOUNT = 'Does not apply to profiles signed in with a personal Microsoft account.'
+APP_RULE = 'A rule made for a single app still counts.'
+RECALL = "This can delete saved Recall snapshots, and undo can't bring them back. Allowing Recall doesn't start recording; you turn that on yourself."
+LAUNCH = 'Blocks or allows the start of {}. Only the permission on that file changes, and undo puts it back.'
+DOWNLOADS = 'Stops {} software from saving new files in its download folder. Files already there stay.'
+MENU = 'Part of the "{}" entry in the {} menu.'
+MPO = "The app won't apply this together with {}. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT."
+
+APP_ACCESS = {
+    'App access to account information': 'see your name, picture and other account details',
+    'App access to calendar': 'use your calendar',
+    'App access to call history': 'use your call history',
+    'App access to contacts': 'use your contacts',
+    'App access to email': 'use your email',
+    'App diagnostic access': 'see diagnostic information about other apps',
+    'Background apps': 'keep running in the background',
+    'Camera access for apps': 'use the camera',
+    'Eye-tracker access for apps': 'use an eye tracker',
+    'Let Windows apps access presence sensing': "tell whether you're at the PC",
+    'Let Windows apps make use of Text and image generation features of Windows': 'use the text and image generation in Windows',
+    'Location access for apps': 'use your location',
+    'Message access for apps': 'read or send text messages',
+    'Microphone access for apps': 'use the microphone',
+    'Motion data access for apps': 'use motion data',
+    'Notification access for apps': 'read your notifications',
+    'Phone calls from apps': 'make phone calls',
+    'Radio control by apps': 'turn Bluetooth and other radios on or off',
+    'Screen capture by apps': 'capture the screen',
+    'Screen capture without border': 'capture the screen without the colored border',
+    'Task-list access for apps': 'use your task list',
+    'Trusted-device access for apps': 'use devices you already trust',
+    'Unpaired-device access for apps': "share data with wireless devices that aren't paired",
+    'Voice activation for apps': 'start when you speak to them',
+    'Voice activation on lock screen': 'start by voice while the PC is locked',
+}
+
+TEXTS = {
+    'AI search of browsing history': 'Lets Edge use AI to search the pages you visited.',
+    'AI-generated themes in Edge': 'Lets you make Edge themes with AI.',
+    'Address autofill in Edge': 'Lets Edge save addresses and fill them in for you.',
+    'Adobe subscription button in Edge': "Shows an Adobe Acrobat subscription button in Edge's PDF viewer.",
+    'Bing Chat links on new tabs': 'Shows links to Bing Chat on the new tab page.',
+    'Browsing data for personalization': 'Lets Microsoft use your Edge browsing data to personalize ads, search and news.',
+    'Built-in AI access for websites': 'Lets websites use the AI models built into Edge.',
+    'Connected experiences in Office': 'Lets Office use features that need the internet. Needs a supported Office 16 version.',
+    'Copilot Chat toolbar button': 'Shows the Copilot Chat button in the Edge toolbar.',
+    'Copilot access to page content': 'Lets Copilot in Edge read the page you have open.',
+    'Copilot writing assistance in Edge': 'Lets Copilot help you write text on websites.',
+    'Default browser and search prompts': 'Lets Edge ask you to make it the default browser and Bing the default search.',
+    'Default top sites on new tabs': 'Shows the preset top sites on the new tab page.',
+    'Do Not Track requests': "Asks websites not to track you. Websites can ignore this.",
+    'Edge SmartScreen': 'Warns you about dangerous websites and downloads in Edge.',
+    'Edge default-browser check': "Lets Edge check whether it's your default browser. Only Windows 7 uses this setting.",
+    'Edge diagnostic data': 'Sets how much diagnostic data Edge sends to Microsoft.',
+    'Edge feature suggestions': 'Lets Edge suggest its own features while you browse.',
+    'Edge first-run welcome screen': 'Shows the welcome screen the first time Edge opens.',
+    'Edge page preloading': 'Lets Edge load pages it expects you to open next.',
+    'Edge search bar': "Shows the Edge search bar on the desktop. Newer Edge versions may not have it.",
+    'Edge search suggestions': 'Shows search suggestions while you type in the address bar.',
+    'Edge shopping assistance': 'Shows price comparisons, coupons and other shopping help in Edge.',
+    'Edge sidebar': 'Shows the sidebar at the edge of the browser window.',
+    'Edge sign-in': 'Lets you sign in to Edge with an account.',
+    'Edge site information': 'Shows more details about a website when you check its site information.',
+    'Edge startup boost': 'Keeps parts of Edge running in the background so it opens faster.',
+    'Edge text prediction': 'Suggests the next words while you type on websites.',
+    'Edge tips and recommendations': 'Shows tips, backgrounds and recommendations from Microsoft in Edge.',
+    'Edge usage and crash reports': 'Sends usage and crash reports from Edge to Microsoft.',
+    'Edge visual search': 'Lets you search for more about a picture on a website.',
+    'Local AI model download in Edge': 'Lets Edge download an AI model to this PC.',
+    'Local history and favorites suggestions': 'Shows your own history and favorites as suggestions in the address bar.',
+    'Microsoft Editor spell checking': 'Checks spelling and grammar on websites with Microsoft Editor.',
+    'Microsoft Rewards in Edge': 'Shows Microsoft Rewards and its notifications in Edge.',
+    'Microsoft content on new tabs': 'Shows news and other Microsoft content on the new tab page.',
+    'New Outlook switch': 'Shows the switch to the new Outlook in classic Outlook.',
+    'Office connected experiences that analyze content': 'Lets Office send your content to Microsoft for help such as suggestions. Needs a supported Office 16 version.',
+    'Office connected experiences that download content': 'Lets Office download templates, pictures and other online content. Needs a supported Office 16 version.',
+    'Office diagnostic data': 'Sets the diagnostic data Office sends to Microsoft. Data that Office services need may still be sent.',
+    'Office personal information sharing': 'Lets older Office versions send personal information to Microsoft. Microsoft 365 apps ignore this from version 1904.',
+    'Online help for browser errors': "Lets Edge use a Microsoft service to help when a page won't load.",
+    'Optional connected experiences in Office': 'Lets Office use optional online features. Needs a supported Office 16 version.',
+    'Outlook version': 'Chooses the new or the classic Outlook. The installed Outlook must support the switch.',
+    'Payment autofill in Edge': 'Lets Edge save payment cards and fill them in for you.',
+    'Saving passwords in Edge': 'Lets Edge save your passwords.',
+    'Sending feedback from Edge': 'Lets you send feedback about Edge to Microsoft.',
+    'Site information sent to Microsoft': 'Sends the addresses of websites you visit in Edge to Microsoft.',
+    'Suggestions for missing web pages': "Suggests similar pages when Edge can't find a website.",
+    'Tab organization suggestions': 'Lets Edge suggest names and groups for your tabs.',
+    'Web-to-browser sign-in': 'Lets a sign-in on a Microsoft website also sign you in to Edge.',
+    'Website typo protection': 'Warns you when a mistyped address may lead to a harmful website.',
+    'Websites checking saved payment methods': 'Lets websites check whether you have saved payment methods.',
+    'Work search suggestions in Edge': 'Shows work or school results in the address bar.',
+    'App launch history': 'Lets Windows keep track of the apps you open.',
+    'App theme': 'Changes the colors of apps that support light and dark mode.',
+    'Windows theme': 'Changes the colors of Windows parts that support light and dark mode.',
+    'File Explorer sync-provider suggestions': 'Shows ads and tips from OneDrive and other sync apps in File Explorer.',
+    'File extensions': 'Shows endings such as .txt and .exe after file names.',
+    'Hidden files': 'Shows files and folders that Windows normally hides. The meaning of the 0 choice is not confirmed.',
+    'Internet Explorer improvement program': 'Lets Internet Explorer send usage data to Microsoft. This is an old part of Windows that your PC may not have.',
+    'Mouse acceleration': 'Moves the pointer farther when you move the mouse faster.',
+    'Mouse acceleration threshold 1': 'Sets the mouse speed where acceleration starts.',
+    'Mouse acceleration threshold 2': 'Sets the mouse speed where stronger acceleration starts.',
+    'Variable refresh rate': 'Lets Windows use variable refresh rate in games. The display, graphics driver and game must support it.',
+    'Windowed game optimizations': 'Uses newer display features for games in a window. The display, graphics driver and game must support it, and Auto HDR can turn it on by itself.',
+    'Activity history': "Lets Windows keep a history of what you do on this PC. Turning it off doesn't delete the saved history.",
+    'Activity publishing': 'Lets apps add to your activity history. Turning this off can stop Windows Backup for Organizations from running.',
+    'Activity uploads': 'Lets Windows upload your activity history. Turning this off can stop Windows Backup for Organizations from running.',
+    'Advertising ID': 'Gives apps an ID they can use to show you personal ads. "User chooses" leaves your own choice in Windows as it is.',
+    'Background motion access for apps': 'Lets apps follow movement while they run in the background. Only HoloLens 2 uses this. ' + APP_RULE,
+    'Clipboard history': 'Lets Windows remember more than the last thing you copied.',
+    'Clipboard sync': 'Lets Windows send your clipboard to your other devices through the cloud.',
+    'Cortana': "Allows Microsoft's old voice assistant. Current Windows versions no longer have it.",
+    'Diagnostic support uploads': 'Lets the old Microsoft support tool collect and send data. Current Windows versions may no longer have it.',
+    'Handwriting learning': 'Lets Windows learn from your handwriting.',
+    'Typing learning': 'Lets Windows learn from what you type.',
+    'Inking and typing data submission': 'Sends samples of your handwriting and typing to Microsoft.',
+    'Location-aware search': 'Lets Windows Search and Cortana use your location.',
+    'Messenger improvement program': 'Lets the old Windows Messenger send usage data to Microsoft. Your PC may not have it.',
+    'Personalized tips from diagnostic data': 'Lets Microsoft use your diagnostic data to show you personal tips and ads.',
+    'Search Companion content updates': 'Lets the old Search Companion download updates. Your PC may not have it.',
+    'Settings sync': 'Syncs your Windows settings with your other PCs. A separate policy decides whether you can turn it back on yourself.',
+    'Share language preferences with websites': 'Lets websites see which languages you use.',
+    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running.",
+    '0.5 ms timer request': "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't prove a faster timer in games.",
+    'Start timer at Windows sign-in': 'Starts the 0.5 ms timer request each time you sign in. Turning this on also starts it now.',
+    'Adobe network block list': 'Blocks 898 addresses in the Windows hosts file and keeps your other entries. This can stop Adobe services from connecting.',
+    'Application telemetry launch': LAUNCH.format('the program that sends app usage data'),
+    'Compatibility telemetry launch': LAUNCH.format('the program that checks app compatibility'),
+    'Device Census launch': LAUNCH.format('the program that collects device information'),
+    'Diagnostic runner launch': LAUNCH.format('the Windows diagnostics program'),
+    'Microsoft Store search database access': "Blocks or allows access to the Microsoft Store's search database. Only the permission on that file changes, and undo puts it back.",
+    'Windows customer experience program launch': LAUNCH.format('the Windows customer experience program'),
+    'Consumer suggestions and promotions': 'Shows suggested apps and promotions in Windows. Only Enterprise and Education editions follow this.',
+    'Crash screen emoticon': 'Shows the sad face on the Windows crash screen.',
+    'Crash screen technical details': 'Shows technical codes on the Windows crash screen.',
+    'Detailed sign-in messages': 'Shows what Windows is doing while you sign in or shut down.',
+    'Device name in diagnostic data': "Includes this PC's name in the diagnostic data Windows sends.",
+    'Dynamic timer ticks': 'A Windows timer option made for finding faults. It is not a tested gaming improvement.',
+    'Hypervisor at startup': 'Starts the Windows hypervisor when the PC starts. It is not a tested gaming improvement.',
+    'Fast Startup': 'Saves part of Windows at shutdown so the next start is quicker. Hibernation itself stays as it is.',
+    'Hibernation': 'Saves open apps to the drive and turns the PC off.',
+    'Logitech download folder writes': DOWNLOADS.format('Logitech'),
+    'Razer download folder writes': DOWNLOADS.format('Razer'),
+    'Long file paths': 'Lets apps that support it use very long file paths. Open apps notice it after a restart.',
+    'NTFS last-access timestamps': 'Lets Windows note when a file was last opened.',
+    'OneDrive file sync': "Lets OneDrive open and sync your files. Blocking it doesn't uninstall OneDrive or delete files in the cloud.",
+    'Power Saving: non-network': "Lets Windows turn off devices other than network adapters to save power.",
+    'Recall availability': RECALL,
+    'Recall snapshots': RECALL,
+    'Scrollbars': 'Keeps scrollbars visible instead of hiding them when you stop scrolling.',
+    'SmartScreen response': "Sets whether SmartScreen warns you or blocks the app. It only works while SmartScreen is on, and a warning doesn't turn SmartScreen off.",
+    'Steps Recorder': 'Allows the old tool that records your steps for support. Newer Windows versions may not have it.',
+    'Toast notifications': 'Shows the notifications that pop up at the edge of the screen.',
+    'Ultimate Performance power plan': 'Adds a copy of the Ultimate Performance power plan and uses it. Undo returns to your previous plan and removes the copy if you did not change it.',
+    'Windows SmartScreen': "Checks apps and files from the internet before they open. SmartScreen response sets whether it warns or blocks.",
+    'Windows diagnostic data': 'Sets how much diagnostic data Windows sends to Microsoft. Only Enterprise, Education and Server editions can turn it off completely.',
+    'Windows error reporting': 'Sends reports about app and Windows crashes to Microsoft.',
+    'Windows improvement program': 'Sends data about how you use Windows to Microsoft.',
+    'Windows reserved storage': 'Keeps some drive space free for Windows updates.',
+    'Automatic restart while signed in': "Lets Windows restart for updates while you're signed in. Your other update settings and active hours still count.",
+    'Automatic update policy': 'Lets Windows download and install updates by itself. Your other update settings and active hours still count.',
+    'Drivers from Windows Update': 'Lets Windows Update install drivers together with its monthly updates.',
+    'Feature update deferral': 'Holds back big Windows updates. Feature update delay sets for how many days.',
+    'Feature update delay': 'Sets how many days Windows waits before it offers big updates.',
+    'Optional updates': 'Sets whether Windows offers optional updates. It only works with "Use optional-update policy" on, and the meaning of the 0 choice is not confirmed.',
+    'Update download and installation': 'Sets when Windows downloads and installs updates. It only works while automatic updates are on.',
+    'Update notifications': 'Shows notifications from Windows Update. It only works with "Use custom update notification policy" on.',
+    'Use custom update notification policy': 'Makes Windows follow the choice in Update notifications.',
+    'Use optional-update policy': 'Makes Windows follow the choice in Optional updates.',
+    'Multi-Plane Overlay (MPO): Overlay Test Mode': MPO.format('Multi-Plane Overlay (MPO)'),
+    'Multi-Plane Overlay (MPO): Disable Overlays': MPO.format('Overlay Test Mode'),
+}
+for part in ('Default value', 'MUIVerb', 'Multi Select Model'):
+    TEXTS['Add Take Ownership to Context menu: ' + part] = MENU.format('Take ownership', 'right-click')
+    TEXTS['Safe Mode and Power Plans in the Desktop Menu: ' + part] = 'Part of "Power options" and "Startup options" in the desktop right-click menu.'
+
+TASKS = {'BackgroundUploadTask': 'the settings sync upload task'}
+SUBSTANCE = {'startup': "Disabling it doesn't stop a service that is already running.", 'running': "Stopping it doesn't change how it starts next time.",
+             'delayed-start': 'Sets whether this service starts a little later than the others.'}
+
+ANIMATION = 'Default for '
+NAMES = {
+    'windows.25ac47d176b5aaa7': ANIMATION + 'the shadow under the mouse pointer',
+    'windows.415e5f2812d356e8': ANIMATION + 'animations inside windows',
+    'windows.73c0b56497d5ff67': ANIMATION + 'fading menu items',
+    'windows.7dfb60938b3f8d59': ANIMATION + 'tooltip animations',
+    'windows.848ea9516f57bcaa': ANIMATION + 'peeking at the desktop',
+    'windows.8e461c826e188da2': ANIMATION + 'menu animations',
+    'windows.9f2a4b261c5e4738': ANIMATION + 'saving taskbar thumbnail previews',
+    'windows.b76e23a133f51587': ANIMATION + 'sliding list boxes open',
+    'windows.c761d5bf4014a520': ANIMATION + 'minimize and maximize animations',
+    'windows.db6e67a5039ae167': ANIMATION + 'the see-through selection box',
+    'windows.edcd8bebaad068e7': ANIMATION + 'taskbar animations',
+    'windows.f775a7ba4180e003': ANIMATION + 'smooth scrolling lists',
+    'windows.fdc66443254012ec': ANIMATION + 'shadows under windows',
+    'windows.83d4b1b8f7a55f84': 'Deep idle sleep for USB devices (AllowIdleIrpInD3)',
+    'windows.cbb760dab99a7a9b': 'Deep idle sleep for USB storage (AllowIdleIrpInD3)',
+    'windows.12a2f7d075db4a7a': 'Idle suspend state for USB devices (DeviceSelectiveSuspended)',
+    'windows.3ede215536675c06': 'Idle suspend state for USB storage (DeviceSelectiveSuspended)',
+    'windows.f5b1784349813d36': 'Power management for USB devices (EnhancedPowerManagementEnabled)',
+    'windows.dab45efcbee72768': 'Power management for USB storage (EnhancedPowerManagementEnabled)',
+    'windows.c858b5629e74495c': 'Idle suspend for USB devices (SelectiveSuspendEnabled)',
+    'windows.ec9e19e8bc60c5bd': 'Idle suspend for USB storage (SelectiveSuspendEnabled)',
+    'windows.11243d7df1bc16e9': 'Power saving for keyboards (PnPCapabilities)',
+    'windows.11e21021c5b87f32': 'Power saving for mice (PnPCapabilities)',
+    'windows.531f68e7ec2c7d3f': 'Power saving for other input devices (PnPCapabilities)',
+    'windows.889dcbbabc31d686': 'Power saving for USB controllers (PnPCapabilities)',
+    'windows.84e71c6249426e01': 'Power saving for network adapters (PnPCapabilities)',
+    'windows.508bbe88d85212c0': 'Recommended section in Start (device management)',
+    'windows.7ef93bb6784cada0': 'Drivers in Windows Update (device management)',
+    'windows.de49cf9b77004f03': 'Drivers in Windows Update (device management default)',
+    'windows.71a5a58f9ef533e8': 'Background apps (this user)',
+    'windows.c229fc7278c1db76': 'Filter Keys shortcut',
+    'windows.8c7a398b0e1a5c1d': 'Sticky Keys shortcut',
+    'windows.b73eb3c11fcab9be': 'Toggle Keys shortcut',
+    'windows.093ca1254e69a658': 'App access to generative AI',
+    'windows.1dc3a809fce73a89': 'App access to generative AI',
+    'windows.76771b7c43e7cc3d': 'App access to Windows AI models',
+    'windows.6ca888cb300456cc': 'App access to Windows AI models',
+    'windows.13b6c0d8fb231462': 'Take Ownership menu for files: action',
+    'windows.c26219e8cf004354': 'Take Ownership menu for folders: action',
+    'windows.7718959c45b75640': 'Take Ownership menu for files: text',
+    'windows.77d255299fc9edf3': 'Take Ownership menu for folders: text',
+    'windows.153c5df229829507': 'Take Ownership menu for files: one item at a time',
+    'windows.26f25970a1d80ffb': 'Take Ownership menu for folders: one item at a time',
+    'windows.88eaa4f9f6eaf65c': 'Home in File Explorer',
+    'windows.f18928d6bc25be49': 'Gallery in File Explorer',
+    'windows.5e360dcb6120e4a7': 'Startup options in the desktop menu: action',
+    'windows.b552e2ba24974f87': 'Power options in the desktop menu: action',
+    'windows.6328d156158e222b': 'Startup options in the desktop menu: text',
+    'windows.9ae9540102e581c2': 'Power options in the desktop menu: text',
+    'windows.75fdb214335c930b': 'Startup options in the desktop menu: one item at a time',
+    'windows.66be056c99469aa0': 'Power options in the desktop menu: one item at a time',
+    'windows.6691cc82d008cb17': 'Diagnostic data level for app compatibility',
+    'windows.94caf9dc9f3af63e': 'Diagnostic data level (second policy)',
+    'windows.530f71b023bac5c5': 'Dev Home setup by Windows Update (workCompleted)',
+    'windows.f635b875351ae484': 'New Outlook setup by Windows Update (workCompleted)',
+}
+
+
+def text(setting, address, noun):
+    name, note = setting['name'], setting['description']
+    if address.get('kind') == 'service':
+        parts = [SHARED_SERVICE] if note.startswith(SHARED_SERVICE) else []
+        if noun:
+            parts.append('Controls ' + noun + '.')
+        return ' '.join(parts + [SUBSTANCE[address['property']]])
+    if address.get('kind') == 'scheduled-task':
+        return 'Controls ' + (noun or TASKS[name]) + '. Turning it off stops future runs, not one that is already running.'
+    if name in APP_ACCESS:
+        return 'Lets apps ' + APP_ACCESS[name] + '. ' + APP_RULE
+    words = TEXTS.get(name)
+    if words is None:
+        if not note.startswith(UNTESTED) and not NAME_ONLY.fullmatch(note):
+            raise ValueError('Missing plain text: ' + setting['id'] + ' ' + name)
+        return None
+    old = re.search(r'Edge versions: (\d+)-(\d+)', note)
+    if old:
+        words += ' Only Edge versions ' + old[1] + ' to ' + old[2] + ' use it.'
+    if PERSONAL_ACCOUNT in note:
+        words += " It has no effect if you're signed in to Edge with a personal Microsoft account."
+    return words

@@ -46,15 +46,15 @@ public partial class WindowsTweaksViewModel
         foreach (var row in WithCovered(RowsOf(claims.Select(claim => claim.SettingId)), option => option.Changes, Here))
         {
             var own = claims.Where(claim => claim.SettingId == row.Id).ToArray();
-            var before = DescribeSetting(row.Definition, claims[0], own, read, read.Value);
-            var after = DescribeSetting(row.Definition, claims[0], own, read, change.After);
+            var before = DescribeSetting(row.Definition, claims[0], own, read, read.Value, change.After);
+            var after = DescribeSetting(row.Definition, claims[0], own, read, change.After, read.Value);
             if (before == after && own.All(claim => claim.Token is not null || claim.Bits is not null)) continue;
             AddChange(row.Id, row.Name, before, after, row.Scope);
             shown = true;
         }
         if (shown || (claims.Length > 0 && claims.All(claim => claim.Token is not null) && Parts(read.Value).SequenceEqual(Parts(change.After)))) return;
         var id = claims.FirstOrDefault()?.SettingId;
-        AddChange(id, SettingName(id), Describe(read.Value), Describe(change.After), read.Address.Hive == "CurrentUser" ? "This user" : "Entire PC");
+        AddChange(id, SettingName(id), Describe(read.Value, change.After), Describe(change.After, read.Value), read.Address.Hive == "CurrentUser" ? "This user" : "Entire PC");
     }
 
     private WindowsTweakRow[] RowsOf(IEnumerable<string> ids) => ids.Distinct().Select(id => _all.FirstOrDefault(row => row.Id == id)).OfType<WindowsTweakRow>().ToArray();
@@ -67,7 +67,7 @@ public partial class WindowsTweaksViewModel
 
     private string SettingName(string? id) => _all.FirstOrDefault(row => row.Id == id)?.Name ?? (id == "restore-point-frequency" ? WindowsTweakPresentation.RestorePointLimit : "Windows setting");
 
-    private static string DescribeSetting(TweakDefinition definition, TweakClaim any, TweakClaim[] claims, TweakRead read, RegistryValueData? value)
+    private static string DescribeSetting(TweakDefinition definition, TweakClaim any, TweakClaim[] claims, TweakRead read, RegistryValueData? value, RegistryValueData? other)
     {
         if (value is null) return "Not set";
         var field = claims.FirstOrDefault() ?? any;
@@ -83,7 +83,13 @@ public partial class WindowsTweaksViewModel
             if (part is not null) return part;
         }
         catch (InvalidDataException) { return "Custom value"; }
-        return field.Bits is not null ? "Custom value" : Describe(value);
+        return field.Bits is not null ? "Custom value" : Describe(value, other);
+    }
+
+    private static string Describe(RegistryValueData? value, RegistryValueData? other)
+    {
+        var text = Describe(value);
+        return value?.Type is 1 or 2 && other is not null && other.Type != value.Type && Describe(other) == text ? (value.Type == 2 ? "Expandable text \"" : "Text \"") + text + "\"" : text;
     }
 
     private static IEnumerable<string> Parts(RegistryValueData? value) => Describe(value).Split(';', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal);

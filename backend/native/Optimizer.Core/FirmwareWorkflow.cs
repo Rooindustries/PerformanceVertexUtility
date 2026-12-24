@@ -35,7 +35,10 @@ public sealed record FirmwareSession(
 public sealed record FirmwareChange(
     [property: JsonRequired] string Id, [property: JsonRequired] string Name,
     [property: JsonRequired] string Before, [property: JsonRequired] string After,
-    [property: JsonRequired] string BeforeLabel, [property: JsonRequired] string AfterLabel);
+    [property: JsonRequired] string BeforeLabel, [property: JsonRequired] string AfterLabel)
+{
+    public override string ToString() => Name + ": " + BeforeLabel + " → " + AfterLabel;
+}
 public sealed record FirmwareReview(
     [property: JsonRequired] string SessionHash, [property: JsonRequired] string ScriptHash,
     [property: JsonRequired] FirmwareChange[] Changes);

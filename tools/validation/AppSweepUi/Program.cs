@@ -572,6 +572,11 @@ async Task ReadProcess(ProcessControlsViewModel model)
         ?? throw new InvalidOperationException("ReadProcessAsync did not return a task."));
 }
 InstalledApp AppItem(string id, string name) => new() { AppId = id, DisplayName = name, SourceType = "registry" };
+Check(AppItem("row", "Fixture app").ToString() == "Fixture app"
+    && new CpuChoice(new CpuSetInfo { LogicalProcessorIndex = 3 }, false).ToString() == "CPU 3"
+    && new FirmwareChange("id", "Fixture option", "00", "01", "Off", "On").ToString() == "Fixture option: Off → On"
+    && new FirmwareHistoryRow("folder", "Today · Original backup").ToString() == "Today · Original backup",
+    "App, core, firmware change and firmware backup rows read out what they show");
 OfficialUninstallPreview EmptyOfficial() => new() { DryRun = true, Commands = [] };
 LeftoverScan EmptyScan(string id) => new() { AppId = id, DryRun = true, Items = [], Summary = new LeftoverScanSummary() };
 CleanupManifest EmptyManifest(string id) => new() { AppId = id, DryRun = true, Items = [], Summary = new CleanupManifestSummary() };

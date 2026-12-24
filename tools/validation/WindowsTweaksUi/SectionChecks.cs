@@ -5,6 +5,20 @@ using RooIndustries.Optimizer;
 
 static class SectionChecks
 {
+    private static readonly System.Text.RegularExpressions.Regex DeveloperWords = new(@"\b(verified|unverified|polarity|token|enum|ADMX|CSP|DWORD|REG_SZ|semantic|effective|captured|reviewed|owned|override|registry|matched policy|applies to this|live refresh|source)\b|\\", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static void CheckTexts(WindowsTweaksViewModel model, Action<bool, string> check)
+    {
+        var rows = model.Rows.ToArray();
+        var technical = rows.Where(row => DeveloperWords.IsMatch(row.Help + " " + row.Refresh)).Select(row => row.Id + ": " + row.Help + " " + row.Refresh).ToArray();
+        check(technical.Length == 0, "No text behind the details button reads like a developer note: " + technical.Length + " " + string.Join(" | ", technical.Take(3)));
+        var paths = rows.Where(row => row.Name.Contains('\\')).Select(row => row.Name).ToArray();
+        var repeated = rows.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToArray();
+        check(paths.Length == 0 && repeated.Length == 0, "Every setting has its own name without a registry path: " + string.Join(" | ", paths.Take(3).Concat(repeated.Take(3))));
+        check(rows.Where(row => row.Definition.Options.Any(option => option.Changes.Length > 0)).All(row => row.Location.Contains('\\')), "Every registry setting still shows its path in the details");
+        var untested = rows.Where(row => row.Help.EndsWith("Not tested by Roo Industries. Check the value before you apply it.", StringComparison.Ordinal)).ToArray();
+        check(untested.Length == 482 && untested.All(row => row.Definition.Description.Contains("Value meanings have not been verified", StringComparison.Ordinal)), "Untested settings keep one plain caution: " + untested.Length);
+    }
+
     private static void CheckTitles(WindowsTweaksViewModel model, Action<bool, string> check)
     {
         var rows = model.Rows.ToArray();
@@ -37,6 +51,7 @@ static class SectionChecks
         model.SelectedSection = model.AllSettings;
         check(model.Rows.Count == catalog.Settings.Length && model.Rows.Select(row => row.Id).Distinct().Count() == catalog.Settings.Length && model.SearchHint == "Search " + catalog.Settings.Length + " settings",
             "All catalog settings remain present exactly once under All settings, and the search box counts them");
+        CheckTexts(model, check);
         model.ShowAdvanced = false;
         check(model.Rows.Count < catalog.Settings.Length && model.Rows.Count > 0 && model.SearchHint == "Search " + model.Rows.Count + " settings", "With advanced options off the search box counts only the settings the list shows: " + model.SearchHint);
         CheckTitles(model, check); CheckEffects(model, new SettingEffects(repo), check); ProtectionChecks.Run(catalog, repo, check);

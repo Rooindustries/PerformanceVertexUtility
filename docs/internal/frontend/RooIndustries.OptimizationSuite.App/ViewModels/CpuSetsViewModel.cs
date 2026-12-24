@@ -20,6 +20,7 @@ public partial class CpuChoice : ObservableObject
     public CpuSetInfo Cpu { get; }
     [ObservableProperty] private bool _selected;
     public CpuChoice(CpuSetInfo cpu, bool selected) { Cpu = cpu; _selected = selected; }
+    public override string ToString() => Cpu.Label;
 }
 
 public partial class CpuSetsViewModel : ObservableObject

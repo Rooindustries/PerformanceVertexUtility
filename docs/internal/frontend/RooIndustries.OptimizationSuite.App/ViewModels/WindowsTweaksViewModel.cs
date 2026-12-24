@@ -48,9 +48,9 @@ public partial class WindowsTweakRow : ObservableObject
     }
     public string Context => Topic + " · " + Scope;
     public string Description => Presentation.Summary ?? Presentation.Description ?? "";
-    public string Help => Presentation.Description ?? Definition.Description;
+    public string Help => WindowsTweakPresentation.Help(Presentation);
     public string Sources => string.Join(" · ", Definition.Sources.Select(source => source.Product).Distinct());
-    public string Refresh => Definition.Refresh.StartsWith("Policy supports live refresh", StringComparison.OrdinalIgnoreCase) ? "" : Definition.Refresh switch { "none" => "", "restart" => "Restart Windows after applying", "sign-out" => "Sign out after applying", "reopen affected apps" => "Reopen affected apps after applying", "explorer-refresh" => "Reopen Explorer after applying", "new-windows-or-sign-out" => "Reopen affected apps or sign out", _ => Definition.Refresh };
+    public string Refresh => WindowsTweakPresentation.Refresh(Definition.Refresh);
     public bool NeedsRestart => Definition.Refresh is "restart" or "Restart Windows." or "Restart Windows to activate adapter DNS settings.";
     public string RestartNote => NeedsRestart ? "Restart needed" : "";
     public string DetailsAccessibleName => Name + " details";
@@ -470,6 +470,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (!_loading && ShowProfileName) _changedProfile = null;
         Invalidate();
         if (!_loading) SetSelectionStatus("Profile name changed");
+        if (SelectedProfile is { } listed && listed.Id != value.Trim()) SelectedProfile = null;
     }
     partial void OnSelectedProfileChanged(WindowsProfileChoice? value)
     {
@@ -702,9 +703,9 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private void LoadProfile()
     {
         if (_inspection is not null && _inspection.State?.Profiles.Any(profile => profile.Id == _changedProfile) != true) _changedProfile = null;
-        LeaveUndoOnlyProfile();
-        _loading = true; _profileLoaded = ProfileId.Trim();
-        var selected = _savedChoices?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? _inspection?.State?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? [];
+        if (!ShowAdvanced || !ShowProfileName) LeaveUndoOnlyProfile();
+        _loading = true; if (!string.IsNullOrWhiteSpace(ProfileId)) _profileLoaded = ProfileId.Trim();
+        var selected = _savedChoices?.Profiles.SingleOrDefault(profile => profile.Id == _profileLoaded)?.Selections ?? _inspection?.State?.Profiles.SingleOrDefault(profile => profile.Id == _profileLoaded)?.Selections ?? [];
         foreach (var row in _all) row.Load(row.Choices.FirstOrDefault(choice => selected.Any(item => item.SettingId == row.Id && row.ChoiceId(item.OptionId) == choice.Id)) ?? row.Choices[0]);
         _loading = false; Invalidate(); Notify();
     }
