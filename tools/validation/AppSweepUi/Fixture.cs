@@ -459,7 +459,8 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false, bool background = false) => RecoveryRead is { } read ? read() : Task.FromResult(WindowsRecovery ?? throw new IOException("Controlled Windows recovery failure"));
         public static readonly TweakContext WindowsContext = new(new("fixture-pc", "fixture-user"), "fixture-store", 26200, "Professional");
         public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false, bool background = false) => CatalogRead is { } read ? read() : Task.FromException<TweakCatalogResult>(new IOException("Controlled Windows catalog read failure"));
-        public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.FromException<TweakChoiceFile>(new IOException("Controlled saved choices read failure"));
+        public TweakChoiceFile? WindowsChoices { get; set; }
+        public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => WindowsChoices is { } saved ? Task.FromResult(saved) : Task.FromException<TweakChoiceFile>(new IOException("Controlled saved choices read failure"));
         public Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool streamed = true, bool background = false) => InspectionRead is { } read ? read() : Task.FromException<TweakInspection>(new IOException("Controlled Windows settings read failure"));
         public event Action<TweakInspection, long>? WindowsTweaksPartial { add { } remove { } }
         public (TweakInspection Inspection, long Generation)? PendingWindowsTweaks => null;

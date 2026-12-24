@@ -21,6 +21,7 @@ public sealed record TweakChoice(string Id, string Name)
 public sealed record TweakAlternative(string Name, IRelayCommand OpenCommand);
 public partial class WindowsTweakRow : ObservableObject
 {
+    public override string ToString() => Name;
     public TweakDefinition Definition { get; }
     public string Id => Definition.Id;
     [ObservableProperty]
@@ -310,11 +311,10 @@ public partial class WindowsTweakRow : ObservableObject
         UpdatePicker(); SyncToggle(); NotifyPending(); OnPropertyChanged(nameof(CanApplySelected));
     }
 }
-public sealed record WindowsProfileChoice(string Id, string? Name = null)
+public sealed record WindowsProfileChoice(string Id, string Name)
 {
-    public override string ToString() => Name ?? Id;
+    public override string ToString() => Name;
 }
-public sealed record WindowsChangeRow(string Name, string Before, string After, string Target);
 
 public partial class WindowsTweaksViewModel : ObservableObject
 {
@@ -345,7 +345,10 @@ public partial class WindowsTweaksViewModel : ObservableObject
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _category = "All groups";
     [ObservableProperty] private string _source = "All sources";
-    [ObservableProperty] private string _profileId = "my-settings";
+    [ObservableProperty] private string _profileId = WindowsTweakPresentation.DefaultProfileId;
+    [ObservableProperty] private string _profileName = WindowsTweakPresentation.DefaultProfileName;
+    private string[]? _profileIds;
+    private bool _nameShown = true;
     [ObservableProperty] private WindowsProfileChoice? _selectedProfile;
     [ObservableProperty] private TweakChoice? _selectedPreset;
     [ObservableProperty] private bool _busy;
@@ -449,8 +452,21 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     partial void OnApprovedChanged(bool value) => Notify();
     partial void OnAcceptedDataLossChanged(bool value) => Notify();
+    private void ShowName()
+    {
+        if (!ShowProfileName) return;
+        ProfileName = WindowsTweakPresentation.ProfileName(ProfileId, _profileIds);
+        _nameShown = true;
+    }
+    private string NameProfile(string message) => message.Replace("\"" + WindowsTweakPresentation.DefaultProfileId + "\"", "\"" + WindowsTweakPresentation.ProfileName(WindowsTweakPresentation.DefaultProfileId, _profileIds) + "\"");
+    partial void OnProfileNameChanged(string value)
+    {
+        _nameShown = false;
+        ProfileId = WindowsTweakPresentation.ProfileId(value, _profileIds);
+    }
     partial void OnProfileIdChanged(string value)
     {
+        if (WindowsTweakPresentation.ProfileId(ProfileName, _profileIds) != value) ShowName();
         if (!_loading && ShowProfileName) _changedProfile = null;
         Invalidate();
         if (!_loading) SetSelectionStatus("Profile name changed");
@@ -459,6 +475,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (_loading || value is null || !CanEdit) return;
         ProfileId = value.Id;
+        ShowName();
         if (ShowProfileName)
         {
             _changedProfile = null;
@@ -535,25 +552,22 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var statuses = new Dictionary<string, TweakSettingStatus>(StringComparer.Ordinal);
         foreach (var item in inspection.Settings) if (!statuses.TryAdd(item.Id, item)) return;
         _loading = true;
-        _recovery = recovery; _inspection = inspection;
+        _recovery = recovery; _inspection = inspection; _profileIds = WindowsTweakPresentation.ProfileIds(_savedChoices, recovery);
         foreach (var row in _all) row.Observe(statuses.GetValueOrDefault(row.Id), inspection.Context);
-        FillProfiles(inspection);
+        FillProfiles(inspection.State);
         LoadProfile(); Filter();
         _loading = false;
         SetLoadedStatus(inspection);
         _loadedGeneration = generation; _loadedTicks = Environment.TickCount64;
         OnPropertyChanged(nameof(HasPendingRecovery)); Notify();
     }
-    private void FillProfiles(TweakInspection inspection)
+    private void FillProfiles(TweakState? state)
     {
-        SelectedProfile = null; Profiles.Clear(); foreach (var profile in inspection.State?.Profiles ?? [])
-        {
-            var target = profile.Controls?.FirstOrDefault(claim => claim.Target.Address.Kind == "file-ownership")?.Target.Address.Target;
-            var label = target is not null ? "File ownership: " + System.IO.Path.GetFileName(target.StartsWith("selected:", StringComparison.Ordinal) ? target[9..] : target)
-                : profile.Id.StartsWith("restore-point-", StringComparison.Ordinal) ? "Restore-point temporary policy" : null;
-            Profiles.Add(new(profile.Id, label));
-        }
-        foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, profile.Id + " · saved choices"));
+        SelectedProfile = null; Profiles.Clear(); foreach (var profile in state?.Profiles ?? [])
+            Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, _profileIds, profile.Controls?.Select(claim => claim.Target))));
+        foreach (var profile in (_savedChoices?.Profiles ?? []).Where(profile => Profiles.All(existing => existing.Id != profile.Id))) Profiles.Add(new(profile.Id, WindowsTweakPresentation.ProfileName(profile.Id, _profileIds) + " · saved choices"));
+        ProfileId = WindowsTweakPresentation.ProfileId(ProfileId, _profileIds); _profileLoaded = WindowsTweakPresentation.ProfileId(_profileLoaded, _profileIds);
+        if (_nameShown || WindowsTweakPresentation.ProfileId(ProfileName, _profileIds) != ProfileId) ShowName();
     }
     [RelayCommand]
     private Task RefreshAsync() => LoadAsync(fresh: true);
@@ -598,7 +612,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private async Task LoadOnceAsync(bool fresh)
     {
-        Busy = true; _inspection = null; StaleNotice = ""; _userPicked = false; _userRows.Clear(); Invalidate(); _loadVersion++;
+        Busy = true; _inspection = null; _profileIds = null; StaleNotice = ""; _userPicked = false; _userRows.Clear(); Invalidate(); _loadVersion++;
         var version = _loadVersion; _partial = null; _rowsReady = false;
         var context = SynchronizationContext.Current;
         void OnPartial(TweakInspection partial, long partialGeneration)
@@ -636,6 +650,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if ((_partial ?? App.Operations.PendingWindowsTweaks) is { } early) ShowPartial(early.Inspection, early.Generation, version);
             _savedChoices = await choicesRead;
             _recovery = await recoveryRead;
+            _profileIds = WindowsTweakPresentation.ProfileIds(_savedChoices, _recovery);
             OnPropertyChanged(nameof(HasPendingRecovery));
             var inspection = await inspectionRead;
             _loading = true;
@@ -648,7 +663,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (!Categories.Contains(Category)) Category = "All groups";
             if (!Sources.Contains(Source)) Source = "All sources";
             OnPropertyChanged(nameof(Category)); OnPropertyChanged(nameof(Source));
-            FillProfiles(inspection);
+            FillProfiles(inspection.State);
             _presets.Clear(); foreach (var preset in _catalog.Presets.Where(preset => !ControlPlanning.HiddenPresets.Contains(preset.Id))) _presets.Add(new(preset.Id, preset.Name));
             FilterPresets("");
             SelectedPreset = null; _loading = false;
@@ -659,7 +674,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
         catch (Exception error)
         {
             _ = Task.WhenAll(catalogRead, choicesRead, recoveryRead, inspectionRead).ContinueWith(task => task.Exception, TaskScheduler.Default);
-            _loadedGeneration = -1; _inspection = null; _loading = true; foreach (var row in _all) row.Observe(null); LoadProfile(); Filter(); Status = "Couldn't load Windows settings. Select Refresh to try again."; Detail = error.Message;
+            try { _profileIds = WindowsTweakPresentation.ProfileIds(await choicesRead, await recoveryRead); } catch (Exception) { _profileIds = null; }
+            _loadedGeneration = -1; _inspection = null; _loading = true; foreach (var row in _all) row.Observe(null); FillProfiles(_recovery?.State); LoadProfile(); Filter(); Status = "Couldn't load Windows settings. Select Refresh to try again."; Detail = error.Message;
         }
         finally { App.Operations.WindowsTweaksPartial -= OnPartial; _partial = null; _loading = false; Busy = false; }
     }
@@ -667,7 +683,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         target.Clear(); target.Add(first); foreach (var value in values.Distinct().Order(StringComparer.OrdinalIgnoreCase)) target.Add(value);
     }
-    private string _profileLoaded = "my-settings";
+    private string _profileLoaded = WindowsTweakPresentation.DefaultProfileId;
     private string? _changedProfile;
     private string UndoId => ShowProfileName && _changedProfile is not null ? _changedProfile : ProfileId.Trim();
     private void ShowLoadedProfile()
@@ -741,6 +757,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (restore ? !CanRestore : !CanReview) return;
         if (restore) ProfileId = UndoId; else LeaveUndoOnlyProfile();
+        ShowName();
         Busy = true; Invalidate();
         var revision = _revision;
         try
@@ -786,22 +803,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
             {
                 if (revision != _revision) return;
                 Status = "Couldn't review Windows changes";
-                Detail = "You can still save these choices, but no Windows settings will change.\n" + error.Message;
+                Detail = "You can still save these choices, but no Windows settings will change.\n" + NameProfile(error.Message);
                 Notify(); return;
             }
             if (revision != _revision) return;
             _review = review;
-            foreach (var change in _review.Plan.Changes)
-            {
-                var ids = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).SelectMany(profile => profile.Claims).Where(claim => claim.Target.Id == change.Before.Id).Select(claim => claim.SettingId).ToArray();
-                var row = _all.FirstOrDefault(item => ids.Contains(item.Id));
-                var owner = row?.Definition.Options.Any(option => option.Changes.Length > 1) == true ? _all.FirstOrDefault(other => other != row && other.Definition.Options.All(option => option.Changes is [{ Address: var only }] &&
-                    only.Hive == change.Before.Address.Hive && string.Equals(only.KeyPath, change.Before.Address.KeyPath, StringComparison.OrdinalIgnoreCase) && string.Equals(only.ValueName, change.Before.Address.ValueName, StringComparison.OrdinalIgnoreCase))) : row;
-                Changes.Add(new((owner ?? row)?.Name ?? change.Before.Address.ValueName ?? "Setting", DescribeSetting((owner ?? row)?.Definition, change.Before.Value), DescribeSetting((owner ?? row)?.Definition, change.After),
-                    owner?.Scope ?? (change.Before.Address.Hive == "CurrentUser" ? "This user" : "Entire PC")));
-            }
-            foreach (var change in _review.Plan.Controls?.Changes ?? []) AddNativeChange(change, (state?.Profiles ?? []).Concat(_review.Plan.Profiles));
-            if (!ShowAdvanced) for (var index = 0; index < Changes.Count; index++) Changes[index] = Changes[index] with { Before = WindowsTweakPresentation.PlainChoice(Changes[index].Before), After = WindowsTweakPresentation.PlainChoice(Changes[index].After) };
+            var profiles = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).ToArray();
+            AddValueChanges(_review.Plan.Changes, profiles);
+            AddNativeChanges(_review.Plan.Controls?.Changes ?? [], profiles);
             Status = Changes.Count == 0 ? "Selected values already match" : Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
             Detail = restore && state?.Profiles.Length > 1 ? "Shared settings stay active while another profile needs them." : "";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;
@@ -809,11 +818,11 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (_review.Plan.LeftAsChanged.Length > 0)
             {
                 if (Changes.Count == 0) Status = "Windows already changed these settings";
-                Detail += "\nWindows or another app changed or removed these, or they could not be read, so they stay as they are now:\n" + string.Join("\n", _review.Plan.LeftAsChanged.Select(id => _all.FirstOrDefault(row => row.Id == id)?.Name ?? id).Distinct());
+                Detail += "\nWindows or another app changed or removed these, or they could not be read, so they stay as they are now:\n" + string.Join("\n", _review.Plan.LeftAsChanged.Select(SettingName).Distinct());
             }
             Detail = Detail.TrimStart('\n');
         }
-        catch (Exception error) { Invalidate(); LeaveUnchosenProfile(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = error.Message; }
+        catch (Exception error) { Invalidate(); LeaveUnchosenProfile(); Status = "Couldn't prepare these changes. Select Refresh and try again."; Detail = NameProfile(error.Message); }
         finally { Busy = false; }
     }
     private static string FinishNote(WindowsTweakRow[] changed) => changed.Any(row => row.NeedsRestart) ? "Restart Windows to finish."
@@ -833,7 +842,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         {
             var choiceOnly = _review is null;
             var deferred = _deferredDetail;
-            var finish = FinishNote(_all.Where(row => Changes.Any(change => change.Name == row.Name)).ToArray());
+            var finish = FinishNote(_all.Where(row => Changes.Any(change => change.SettingId == row.Id)).ToArray());
             TweakApplyResult? result = null;
             using (RunningChanges.Begin())
             {
@@ -872,7 +881,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             _inspection = null; _changedProfile = changed; Invalidate();
             Busy = false; await RefreshAsync(); await WaitForLoadAsync();
             if (_inspection is null) { Status = "Changes applied, but couldn't reload the list. Select Refresh to see current values."; return; }
-            Status = choiceOnly ? restoring ? "Saved choices removed" : "Choices saved" : result!.Changed ? "Windows settings saved" : "Profile saved";
+            Status = choiceOnly ? restoring ? "Saved choices removed" : "Choices saved" : restoring ? result!.Changed ? "Windows settings undone" : "Saved choices removed" : result!.Changed ? "Windows settings saved" : "Profile saved";
             Detail = choiceOnly ? "No Windows settings were changed.\n" + deferred : result!.State.Notices.Length > 0 ? string.Join("\n", result.State.Notices) : deferred.Length > 0 ? "Applied the reviewed Windows changes. These saved choices still need their requirements:\n" + deferred : finish;
         }
         catch (Exception error)
@@ -881,7 +890,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (_inspection?.State?.Profiles.Any(profile => profile.Id == changed) == true) { _changedProfile = changed; Notify(); }
             Status = windowsApplied ? restoring ? "Windows settings restored; saved choices need attention" : "Windows settings applied; saved choices need attention"
                 : choicesSaved ? "Choices saved; Windows changes were not confirmed" : "Couldn't confirm these changes";
-            Detail = error.Message + (HasPendingRecovery ? "\nReview the interrupted change before making more changes." : "");
+            Detail = NameProfile(error.Message) + (HasPendingRecovery ? "\nReview the interrupted change before making more changes." : "");
         }
         finally { Busy = false; }
     }
@@ -890,12 +899,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (!CanReviewRecovery || _recovery?.Pending is not { } pending) return;
         Invalidate(); _reviewingRecovery = true;
-        if (!CheckingRestart) foreach (var change in pending.Plan.Controls!.Changes.Take(pending.Attempted))
+        if (!CheckingRestart) AddNativeChanges(pending.Plan.Controls!.Changes.Take(pending.Attempted).Select(change =>
         {
             var written = change.Before.Address.PerDevice && change.Before.Value.ValueKind == System.Text.Json.JsonValueKind.Object ? change.Fields : null;
             var shown = written is null ? change : new ControlMutation(change.Before with { Value = ControlValues.Pick(change.Before.Value, written.Contains) }, ControlValues.Pick(change.After, written.Contains));
-            AddNativeChange(new(shown.Before with { Value = shown.After }, shown.Before.Value), (_recovery.State?.Profiles ?? []).Concat(pending.Plan.Profiles));
-        }
+            return new ControlMutation(shown.Before with { Value = shown.After }, shown.Before.Value);
+        }), [.. _recovery.State?.Profiles ?? [], .. pending.Plan.Profiles]);
         Status = CheckingRestart ? "Check Windows feature changes after restarting" : "Review the interrupted change";
         Detail = CheckingRestart ? "Restart Windows first, then check that the Windows feature changes finished." : "Only settings from the interrupted change will be undone. Newer changes stay as they are.";
         Notify();
@@ -906,26 +915,23 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var read = change.Before;
         var claims = profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => claim.Target.Id == read.Id).ToArray();
         var claimed = claims.Length > 0;
-        var rows = claimed ? claims.Select(claim => claim.SettingId).Distinct().Select(id => _all.FirstOrDefault(row => row.Id == id)).OfType<WindowsTweakRow>().ToArray()
+        var rows = claimed ? RowsOf(claims.Select(claim => claim.SettingId))
             : _all.Where(row => ControlsFor(row.Definition, read.Address, false).Any()).ToArray();
         if (ControlValues.Equal(read.Value, change.After))
         {
             var owner = rows.FirstOrDefault(row => row.Definition.Options.All(option => (option.Controls ?? []).All(control => control.Address == read.Address))) ?? rows.FirstOrDefault();
             var current = owner is null ? null : ControlChoice(owner, read, read.Value, claims.Where(claim => claim.SettingId == owner.Id).Select(claim => claim.OptionId).ToArray(), claimed);
-            Changes.Add(new(owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC"));
+            AddChange(owner?.Id, owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC");
             return;
         }
         var shown = false;
-        foreach (var row in rows)
+        foreach (var row in WithCovered(rows, option => option.Controls ?? [], control => control.Address == read.Address))
         {
             var chosen = claims.Where(claim => claim.SettingId == row.Id).Select(claim => claim.OptionId).ToArray();
             var before = ControlChoice(row, read, read.Value, _restoringChoices ? chosen : [], claimed);
             var after = ControlChoice(row, read, change.After, _restoringChoices ? [] : chosen, claimed);
             if (before is null && after is null || before == after) continue;
-            var name = row.Definition.Options.SelectMany(option => option.Controls ?? []).Select(control => control.Address).Distinct().Count() > 1
-                ? _all.FirstOrDefault(other => other != row && ControlsFor(other.Definition, read.Address, false).Any() && other.Definition.Options.All(option => (option.Controls ?? []).All(control => control.Address == read.Address)))?.Name ?? row.Name
-                : row.Name;
-            Changes.Add(new(name, before ?? ControlFallback(row, read, read.Value, claimed), after ?? ControlFallback(row, read, change.After, claimed), row.Scope));
+            AddChange(row.Id, row.Name, before ?? ControlFallback(row, read, read.Value, claimed), after ?? ControlFallback(row, read, change.After, claimed), row.Scope);
             shown = true;
         }
         if (shown) return;
@@ -933,12 +939,19 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (read.Address.Kind is "windows-features" or "mitigations" && read.Value.ValueKind == System.Text.Json.JsonValueKind.Object && change.After.ValueKind == System.Text.Json.JsonValueKind.Object)
         {
             var fields = change.After.EnumerateObject().Where(property => property.Name != MitigationControl.SnapshotField && !(read.Value.TryGetProperty(property.Name, out var old) && ControlValues.Equal(property.Value, old))).Select(property => property.Name).ToArray();
-            var owners = _all.Where(row => ControlsFor(row.Definition, read.Address, false).Any(control => control.Value.ValueKind == System.Text.Json.JsonValueKind.Object && control.Value.EnumerateObject().Any(property => fields.Contains(property.Name)))).Select(row => row.Name).Distinct().ToArray();
-            string Fields(System.Text.Json.JsonElement value) => string.Join("; ", fields.Select(field => field + ": " + (value.TryGetProperty(field, out var state) ? Humanize(state) : "Not set")));
-            Changes.Add(new(owners.Length > 0 ? string.Join(", ", owners) : read.Address.Kind == "mitigations" ? "Windows security mitigations" : "Windows features", Fields(read.Value), Fields(change.After), scope));
+            var owned = false;
+            foreach (var row in rows)
+            {
+                var own = fields.Where(field => ControlsFor(row.Definition, read.Address, false).Any(control => control.Value.ValueKind == System.Text.Json.JsonValueKind.Object && control.Value.TryGetProperty(field, out _))).ToArray();
+                if (own.Length == 0) continue;
+                AddChange(row.Id, row.Name, Fields(own, read.Value), Fields(own, change.After), scope);
+                owned = true;
+            }
+            static string Fields(string[] fields, System.Text.Json.JsonElement value) => string.Join("; ", fields.Select(field => field + ": " + (value.TryGetProperty(field, out var state) ? Humanize(state) : "Not set")));
+            if (!owned) AddChange(null, read.Address.Kind == "mitigations" ? "Windows security mitigations" : "Windows features", Fields(fields, read.Value), Fields(fields, change.After), scope);
             return;
         }
-        Changes.Add(new(read.DisplayName ?? rows.FirstOrDefault()?.Name ?? read.Address.Target, DescribeControl(read.Address, read.Value), DescribeControl(read.Address, change.After), scope));
+        AddChange(rows.FirstOrDefault()?.Id, read.DisplayName ?? rows.FirstOrDefault()?.Name ?? read.Address.Target, DescribeControl(read.Address, read.Value), DescribeControl(read.Address, change.After), scope);
     }
     private static IEnumerable<ControlAssignment> ControlsFor(TweakDefinition definition, ControlAddress address, bool claimed)
         => definition.Options.SelectMany(option => option.Controls ?? []).Where(control => Same(control.Address, address, claimed));
@@ -1020,23 +1033,6 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (sid == "S-1-5-32-544") return "Administrators";
         return sid;
     }
-    private static string DescribeSetting(TweakDefinition? definition, RegistryValueData? value)
-    {
-        if (value is null) return "Not set";
-        if (definition is not null)
-        {
-            foreach (var option in definition.Options)
-            {
-                if (option.SameAs is not null || option.Changes is not [var change]) continue;
-                var desired = change.Dword is { } number ? new RegistryValueData(change.Address.ValueName!, 4, BitConverter.GetBytes(number)) : change.Value;
-                if (change.Token is { } token ? TweakTokens.Get(value, token.Name) == token.Value : change.Bits is null && TweakRead.SameValue(value, desired)) return WindowsTweakRow.DisplayChoice(WindowsTweakPresentation.Choice(definition, option));
-            }
-            if (WindowsTweakPresentation.For(definition).Section == "network") return "Custom preference";
-        }
-        return Describe(value);
-    }
-    private static string Describe(RegistryValueData? value) => value is null ? "Not set" : value.Type == 4 ? BitConverter.ToUInt32(value.Bytes).ToString()
-        : value.Type is 1 or 2 ? System.Text.Encoding.Unicode.GetString(value.Bytes).TrimEnd('\0') : "Type " + value.Type + " · " + value.Bytes.Length + " bytes";
     public void FilterPresets(string text)
     {
         Presets.Clear(); foreach (var preset in _presets.Where(preset => preset.Name.Contains(text ?? "", StringComparison.OrdinalIgnoreCase) &&
@@ -1073,7 +1069,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             _catalog = (await App.Operations.ReadWindowsTweakCatalogAsync(true)).Catalog;
             ProfileId = review.Plan.ProfileId; _review = review;
             AcceptOwn(before, own);
-            foreach (var change in review.Plan.Controls?.Changes ?? []) AddNativeChange(change, review.Plan.Profiles);
+            AddNativeChanges(review.Plan.Controls?.Changes ?? [], review.Plan.Profiles);
             Status = "Review file ownership"; Detail = path + "\nChanges this item's permissions only. File contents and child items are not changed.";
         }
         catch (Exception error) { Status = "Couldn't review file ownership. Check the path and try again."; Detail = error.Message; }

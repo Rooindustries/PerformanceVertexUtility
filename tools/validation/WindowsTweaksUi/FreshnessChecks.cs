@@ -227,6 +227,17 @@ static class FreshnessChecks
             var after = await reads.GetAsync("completed", TimeSpan.FromMinutes(1), Read);
             return before == "read-1" && again == "read-1" && after == "read-2";
         });
+        await Scenario("A settings read slower than its age limit is shared until that limit has passed since it ended", async () =>
+        {
+            var reads = new SharedReads(ageFromEnd: true); var calls = 0;
+            async Task<string> Read() { var number = Interlocked.Increment(ref calls); await Task.Delay(1500); return "read-" + number; }
+            var age = TimeSpan.FromSeconds(1);
+            var first = await reads.GetAsync("slow", age, Read);
+            var second = await reads.GetAsync("slow", age, Read);
+            await Task.Delay(1200);
+            var third = await reads.GetAsync("slow", age, Read);
+            return first == "read-1" && second == "read-1" && third == "read-2";
+        });
         await Scenario("A read started within the settle window after a change is not reused, and later reads are cached again", async () =>
         {
             var reads = new SharedReads(); var calls = 0;
@@ -257,7 +268,7 @@ static class FreshnessChecks
                 await model.ApplyCommand.ExecuteAsync(null);
                 await Until(() => !model.Busy);
                 await Task.Delay(400);
-                return fixture.Applies == 1 && model.Status == "Windows settings saved" && model.StaleNotice.Length == 0 && !model.Busy;
+                return fixture.Applies == 1 && model.Status == "Windows settings undone" && model.StaleNotice.Length == 0 && !model.Busy;
             }
             finally { DataGeneration.Settled -= settled; fixture.AfterStatus = null; }
         });

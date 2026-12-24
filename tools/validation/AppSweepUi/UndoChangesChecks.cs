@@ -26,12 +26,14 @@ static class UndoChangesChecks
         var savedGovernor = App.Operations.Governor;
         var savedSessions = App.Operations.GameSessions;
         var savedWindows = App.Operations.WindowsRecovery;
+        var savedChoices = App.Operations.WindowsChoices;
         var savedBios = RestoreLogsViewModel.BiosChanged;
         try
         {
             RestoreLogsViewModel.BiosChanged = () => true;
             await BusyPcAsync(check);
             RestoreLogsViewModel.BiosChanged = () => false;
+            await ProfileNamesAsync(check);
             await FromRowAsync(check);
             await OutcomesAsync(check);
             await ReloadsAsync(check);
@@ -46,6 +48,7 @@ static class UndoChangesChecks
             App.Operations.Governor = savedGovernor;
             App.Operations.GameSessions = savedSessions;
             App.Operations.WindowsRecovery = savedWindows;
+            App.Operations.WindowsChoices = savedChoices;
             RestoreLogsViewModel.BiosChanged = savedBios;
         }
     }
@@ -76,6 +79,7 @@ static class UndoChangesChecks
             Session("unknown", "active", "applied", "applied", "applied", null),
         ];
         var file = new ControlAddress("file-ownership", "selected:" + Folder + "game.cfg", "owner");
+        App.Operations.WindowsChoices = new(1, FakeOptimizerService.WindowsContext.Owner, null, []);
         App.Operations.WindowsRecovery = new TweakRecovery(new TweakState
         {
             SchemaVersion = 1, Context = FakeOptimizerService.WindowsContext, Revision = "fixture-revision", Held = [], CreatedKeys = [], Notices = [],
@@ -103,7 +107,7 @@ static class UndoChangesChecks
                 (Naming.FriendlyName("on"), "Boost is on", "Undo", "safe"), (Naming.FriendlyName("stuck"), "Didn't finish undoing", "Undo", "medium"), (Naming.FriendlyName("unknown"), "Couldn't check this session", "Open", "medium"),
                 ("Game priority", "CPU priority changed", "Undo", "safe"), ("Background limits", "Background apps limited", "Undo", "safe"),
                 ("App rules", "Running · 1 app changed · Undo pauses every rule", "Undo", "safe"),
-                ("my-settings", "Windows · 2 settings", "Review undo", "safe"), ("File ownership: game.cfg", "Windows · 1 setting", "Review undo", "safe"), ("Restore point limit", "Windows · 1 setting", "Review undo", "safe"),
+                ("Windows settings", "Windows · 2 settings", "Review undo", "safe"), ("File ownership: game.cfg", "Windows · 1 setting", "Review undo", "safe"), ("Restore point time limit", "Windows · 1 setting", "Review undo", "safe"),
                 ("BIOS", "BIOS settings changed", "Open", "safe"),
             }), "Each change that can still be undone has one row with its own Undo, finished sessions have none, and no row shows an internal profile id\n    got: " + string.Join("\n      ", rows));
 
@@ -124,8 +128,8 @@ static class UndoChangesChecks
         check(history.Contains(("Background limits", "2 background apps", "Lower priority while your game runs", "Undo in Background limits")), "Background limits history says how many background apps it lowered and where to undo it");
         check(history.Where(row => row.Action == "Windows").Select(row => (row.Target, row.Change, row.RestoreText)).SequenceEqual(new[]
             {
-                ("Windows", "Restore point limit · 1 change", "Undo in Windows"), ("Windows", "File ownership: game.cfg · 1 change", "Undo in Windows"),
-                ("Windows", "my-settings · 3 changes", "Undo in Windows"), ("Windows", "old-tweaks · 4 changes", "Nothing to undo"),
+                ("Windows", "Restore point time limit · 1 change", "Undo in Windows"), ("Windows", "File ownership: game.cfg · 1 change", "Undo in Windows"),
+                ("Windows", "Windows settings · 3 changes", "Undo in Windows"), ("Windows", "old-tweaks · 4 changes", "Nothing to undo"),
             }), "Windows history names each profile in words, counts its changes and says whether it can still be undone\n    got: " + string.Join("\n      ", history.Select(Show)));
 
         var shown = new[] { page.RestoreHeadline }.Concat(page.RestoreRows.SelectMany(row => new[] { row.Label, row.Value }))
@@ -142,6 +146,44 @@ static class UndoChangesChecks
                 ("CPU priority Normal → Above normal", "Done"), ("CPU priority Below normal → Idle", "Nothing to undo"), ("CPU priority back to Normal", "Done"),
                 ("Lower priority while your game runs", "Nothing to undo"),
             }), "A finished Game priority or Background limits run with no backup left never offers Undo in Games for its old changes\n    got: " + string.Join(" | ", finished));
+    }
+
+    private static async Task ProfileNamesAsync(Action<bool, string> check)
+    {
+        async Task<(string Rows, string History)> Shown(string[] active, string[] history, string[]? choices)
+        {
+            App.Operations.WindowsRecovery = new TweakRecovery(new TweakState
+            {
+                SchemaVersion = 1, Context = FakeOptimizerService.WindowsContext, Revision = "fixture-revision", Held = [], CreatedKeys = [], Notices = [],
+                Profiles = active.Select(id => Profile(id, 1)).ToArray(), History = history.Select(id => History(id, id, 1, null)).ToArray(),
+            }, null, null);
+            App.Operations.WindowsChoices = choices is null ? null : new(1, FakeOptimizerService.WindowsContext.Owner, "fixture-revision", choices.Select(id => new TweakSavedChoices(id, [])).ToArray());
+            var page = new RestoreLogsViewModel();
+            await page.InitializeAsync();
+            var rows = string.Join(", ", page.RestoreRows.Where(row => row.Kind == UndoKind.OpenWindowsProfile).Select(row => row.Label + " = " + row.Target));
+            App.Operations.CatalogRead = () => Task.FromResult(new TweakCatalogResult(new(1, "fixture", [], []), "fixture"));
+            App.Operations.InspectionRead = () => Task.FromResult(new TweakInspection(FakeOptimizerService.WindowsContext, "fixture", App.Operations.WindowsRecovery.State, []));
+            try
+            {
+                var windows = new WindowsTweaksViewModel(); await windows.RefreshCommand.ExecuteAsync(null);
+                var listed = string.Join(", ", windows.Profiles.Where(profile => active.Contains(profile.Id)).Select(profile => profile + " = " + profile.Id));
+                check((choices is null || listed == rows) && rows.Contains(windows.ProfileName + " = my-settings"), "The Windows page and Undo give each profile the same name: " + listed + " with " + windows.ProfileName + " in the box; Undo " + rows + "; " + windows.Status);
+            }
+            finally { App.Operations.CatalogRead = null; App.Operations.InspectionRead = null; }
+            return (rows,
+                string.Join(", ", page.HistoryRows.Where(row => row.Action == "Windows").Select(row => row.Change)));
+        }
+        const string Own = "Windows settings", BuiltIn = "my-settings";
+        var both = await Shown([BuiltIn, Own], [BuiltIn, Own], []);
+        check(both == ("my-settings = my-settings, Windows settings = Windows settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo tells the built-in profile from a saved one called Windows settings: " + both);
+        var saved = await Shown([BuiltIn], [BuiltIn], [Own]);
+        check(saved == ("my-settings = my-settings", "my-settings · 1 change"), "Undo keeps the name Windows settings for a profile that only has saved choices: " + saved);
+        var undone = await Shown([BuiltIn], [BuiltIn, Own], []);
+        check(undone == ("my-settings = my-settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo keeps the two apart while its history still lists the removed profile: " + undone);
+        var alone = await Shown([BuiltIn], [BuiltIn], [BuiltIn]);
+        check(alone == ("Windows settings = my-settings", "Windows settings · 1 change"), "Without such a profile the built-in one is called Windows settings: " + alone);
+        var unread = await Shown([BuiltIn], [BuiltIn], null);
+        check(unread == ("my-settings = my-settings", "my-settings · 1 change"), "While the saved choices can't be read the built-in one is called my-settings: " + unread);
     }
 
     private static async Task FromRowAsync(Action<bool, string> check)
