@@ -26,7 +26,7 @@ public partial class TweakSection : ObservableObject
     public override string ToString() => Name;
 }
 
-public sealed record TweakPresentation(string Section, string? Name = null, string? Description = null, string? Topic = null, Dictionary<string, string>? Choices = null, string? Summary = null, Dictionary<string, JsonElement>? Defaults = null, string? TitleName = null, Dictionary<string, string>? Titles = null);
+public sealed record TweakPresentation(string Section, string? Name = null, string? Description = null, string? Topic = null, Dictionary<string, string>? Choices = null, string? Summary = null, Dictionary<string, JsonElement>? Defaults = null, string? TitleName = null, Dictionary<string, string>? Titles = null, bool Untested = false);
 
 public static class WindowsTweakPresentation
 {
@@ -63,6 +63,33 @@ public static class WindowsTweakPresentation
         "Gaming and display" => "gaming", "Devices" => "devices", "Windows Update" => "updates", "Apps and browsers" => "apps", _ => "windows",
     });
     public static string Choice(TweakDefinition definition, TweakOption option) => For(definition).Choices?.GetValueOrDefault(option.Id) ?? option.Name;
+    public const string Untested = "Not tested by Roo Industries. Check the value before you apply it.";
+    private const string Ownership = "Makes your Windows account the owner of this file or folder and gives it full control. Files and folders inside don't get this access and stay as they are. Rules that deny access still count.";
+    public static string Help(TweakDefinition definition)
+    {
+        if (Entries.Value.TryGetValue(definition.Id, out var entry)) return string.Join(" ", new[] { entry.Description, entry.Untested ? Untested : null }.OfType<string>());
+        return definition.Options.Any(option => option.Controls?.Any(control => control.Address.Kind == "file-ownership") == true) ? Ownership : definition.Description;
+    }
+    public static string Refresh(string refresh) => refresh switch
+    {
+        "none" => "",
+        "restart" or "Restart Windows." or "Restart Windows to activate adapter DNS settings." => "Restart Windows after applying",
+        "sign-out" => "Sign out after applying",
+        "reopen affected apps" or "Restart apps already open when policy changed." => "Reopen affected apps after applying",
+        "explorer-refresh" or "Refresh File Explorer." or "Refresh taskbar." => "Reopen Explorer after applying",
+        "new-windows-or-sign-out" => "Reopen affected apps or sign out",
+        "Browser restart required." => "Restart your browser after applying",
+        "Restart Outlook." => "Reopen Outlook after applying",
+        "Restart affected game." => "Restart the game after applying",
+        "Use input-settings refresh; verify effective cursor behavior." => "Check how the pointer moves after applying",
+        "Notify shell and affected apps; recheck visible result." => "Reopen apps that don't change right away",
+        "Adapter capability and provider determine whether reconnection/restart is needed." => "Your network may reconnect, and some adapters need a restart",
+        "Sign out or restart Explorer as required by target build." => "Reopen Explorer or sign out after applying",
+        "Next applicable crash screen; do not trigger a crash to test." => "Shows on the next crash screen",
+        "Next sign-in or sign-out." => "Shows the next time you sign in or out",
+        "Restart affected applications; some existing processes may require reboot." => "Reopen affected apps after applying. Some need a Windows restart",
+        _ => refresh.StartsWith("Policy supports live refresh", StringComparison.OrdinalIgnoreCase) ? "" : refresh,
+    };
     public const string HypervisorId = "windows.f621c6877f2af1d1";
     private static readonly (string Setting, string Option, string Protection)[] Weaker =
     [

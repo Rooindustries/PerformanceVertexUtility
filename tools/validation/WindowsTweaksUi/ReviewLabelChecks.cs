@@ -106,6 +106,63 @@ static class ReviewLabelChecks
         Print(sampleModel);
         check(sampleModel.Changes.Count == 1 && sampleModel.Changes[0].Before == "Send all samples automatically" && sampleModel.Changes[0].After == "Never send samples",
             "A Defender sample choice the app doesn't offer is named in words, not its number: " + string.Join(" | ", sampleModel.Changes.Select(change => change.Before + " → " + change.After)));
+
+        const string Shadow = "windows.25ac47d176b5aaa7";
+        var typedFixture = new Fixture(Path.Combine(root, "review-labels-typed"), catalog) { Missing = false };
+        var typedPath = Path.Combine(root, "review-labels-typed", "windows.json");
+        var typedState = OperationFiles.Read<TweakFixture>(typedPath);
+        var shadow = catalog.Settings.Single(setting => setting.Id == Shadow).Options.SelectMany(option => option.Changes).First().Address;
+        Store(typedState, shadow, 1, System.Text.Encoding.Unicode.GetBytes("1\0"));
+        OperationFiles.Write(typedPath, typedState);
+        App.Operations = typedFixture; var typedModel = Fixture.OpenPage(); await typedModel.RefreshCommand.ExecuteAsync(null);
+        var typedRow = typedModel.Rows.Single(row => row.Id == Shadow);
+        typedRow.Selected = typedRow.Choices.Single(choice => choice.Name == "1");
+        await typedModel.ReviewCommand.ExecuteAsync(null);
+        check(typedModel.Changes.Count == 1 && typedModel.Changes[0].Before == "Text \"1\"" && typedModel.Changes[0].After == "1",
+            "A number stored as text reads differently from the number that replaces it: " + string.Join(" | ", typedModel.Changes));
+
+        foreach (var (id, number) in new[] { ("windows.079018f691b27542", 0u), ("windows.079018f691b27542", 6u), ("windows.ced5e140ccf6e55d", 0u) })
+        {
+            var folder = "review-labels-number-" + id[^4..] + number;
+            var numberFixture = new Fixture(Path.Combine(root, folder), catalog) { Missing = false };
+            var numberPath = Path.Combine(root, folder, "windows.json");
+            var numberState = OperationFiles.Read<TweakFixture>(numberPath);
+            var threshold = catalog.Settings.Single(setting => setting.Id == id).Options.SelectMany(option => option.Changes).First().Address;
+            Store(numberState, threshold, 4, BitConverter.GetBytes(number));
+            OperationFiles.Write(numberPath, numberState);
+            App.Operations = numberFixture; var numberModel = Fixture.OpenPage(); await numberModel.RefreshCommand.ExecuteAsync(null);
+            var numberRow = numberModel.Rows.Single(row => row.Id == id);
+            numberRow.Selected = numberRow.Choices.Single(choice => choice.Name == number.ToString());
+            await numberModel.ReviewCommand.ExecuteAsync(null);
+            check(numberModel.Changes.Count == 1 && numberModel.Changes[0].Before == number.ToString() && numberModel.Changes[0].After == "Text \"" + number + "\"",
+                "A number that text replaces reads differently from that text: " + string.Join(" | ", numberModel.Changes));
+        }
+
+        var note = new ControlAddress("file-ownership", @"selected:C:\Example\notes.txt", "permissions");
+        var noteFixture = new Fixture(Path.Combine(root, "review-labels-ownership"), catalog) { Missing = false, AllowOwnership = true };
+        var notePath = Path.Combine(root, "review-labels-ownership", "windows.json");
+        var noteState = OperationFiles.Read<TweakFixture>(notePath);
+        noteState.Controls[note.Key] = new(note, note.Key, "fixture", ControlValues.From(new { owner = "S-1-5-18", group = "S-1-5-18", flags = 4, dacl = "AgAIAAAAAAA=" }));
+        OperationFiles.Write(notePath, noteState);
+        noteFixture.OwnershipCatalog = CustomTweaks.Merge(catalog, [new("ownership.fixture", "File ownership: notes.txt", "File permissions", "Fixture", 10240, null, ["*"], "none",
+            [new("take", "Take ownership", [], Controls: [new(note, ControlValues.From(new { takeOwnership = true }))])], [new("Built-in", "selected file", "fixture")], Advanced: true)]);
+        App.Operations = noteFixture; var noteModel = Fixture.OpenPage(); await noteModel.RefreshCommand.ExecuteAsync(null);
+        await noteModel.ReviewOwnershipAsync(note.Target[9..]);
+        Print(noteModel);
+        check(noteModel.Changes.Count == 1 && noteModel.Changes[0].Name == "File ownership: notes.txt" && noteModel.Changes[0].Target == @"C:\Example\notes.txt",
+            "A file ownership review line is named after the file: " + string.Join(" | ", noteModel.Changes.Select(change => change.Name + " at " + change.Target)) + " " + noteModel.Detail);
+    }
+
+    private static void Store(TweakFixture state, RegistryAddress address, uint type, byte[] bytes)
+    {
+        var root = address.Hive == "CurrentUser" ? @"\REGISTRY\USER\" + state.Context.Owner.UserSid + @"\" : @"\REGISTRY\MACHINE\";
+        var parts = address.KeyPath.Split('\\');
+        for (var count = 1; count <= parts.Length; count++)
+        {
+            var key = root + string.Join('\\', parts.Take(count));
+            state.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", []));
+        }
+        state.Keys[(root + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, type, bytes);
     }
 
     private static void Print(WindowsTweaksViewModel model)

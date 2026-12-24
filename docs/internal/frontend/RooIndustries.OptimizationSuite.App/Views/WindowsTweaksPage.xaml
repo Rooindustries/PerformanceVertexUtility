@@ -9,7 +9,7 @@
             <StackPanel Spacing="8" MaxWidth="350">
                 <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                 <TextBlock Text="{x:Bind Context, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
-                <TextBlock Text="{x:Bind Help}" TextWrapping="Wrap"/>
+                <TextBlock Text="{x:Bind Help}" TextWrapping="Wrap" Visibility="{x:Bind Help, Converter={StaticResource StringToVisibility}}"/>
                 <TextBlock Text="{x:Bind Detail, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind Detail, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
                 <TextBlock Text="{x:Bind Refresh}" TextWrapping="Wrap" Visibility="{x:Bind Refresh, Converter={StaticResource StringToVisibility}}"/>
                 <TextBlock Text="{x:Bind ActionNote, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ActionNote, Mode=OneWay, Converter={StaticResource StringToVisibility}}"/>
