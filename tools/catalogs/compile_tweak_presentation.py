@@ -609,7 +609,10 @@ def compile_presentation():
             description = setting_texts.text(setting, address, entry.get('titleName'))
             if description:
                 entry['description'] = description
-        if setting_texts.UNTESTED in setting['description']:
+        words = ' '.join((entry.get('description', ''), entry.get('summary', '')))
+        if setting_texts.UNTESTED in setting['description'] and setting_texts.UNCHECKED_VALUE not in words:
+            if setting_texts.OWN_TEST.search(words):
+                raise ValueError('Text claims our own testing and also says it is not tested: ' + setting['id'])
             entry['untested'] = True
         result[setting['id']] = entry
     if len(result) != len(catalog['settings']):
@@ -689,16 +692,23 @@ def distinguish(catalog, result):
         raise ValueError('Setting names are not unique within a section')
 
 
+QUOTES = re.compile(r'''"([^"]+)"|“([^”]+)”|(?<!\w)'(.+?)'(?!\w)|(?<!\w)‘(.+?)’(?!\w)''')
+
+
 def check_quotes(catalog, result):
     names = {result[setting['id']].get('name') or setting['name'] for setting in catalog['settings']}
-    names |= {option['name'] for setting in catalog['settings'] if setting['name'].endswith(': MUIVerb') for option in setting['options'] if option['changes'][0].get('value')}
+    menus = {option['name'] for setting in catalog['settings'] if setting['name'].endswith(': MUIVerb') for option in setting['options'] if option['changes'][0].get('value')}
     for setting in catalog['settings']:
         entry = result[setting['id']]
         choices = {entry.get('choices', {}).get(option['id'], option['name']) for option in setting['options']}
-        if choices & {'Remove this override', 'Not configured'}:
-            choices.add('Use Windows default')
-        for quoted in re.findall('"([^"]+)"', ' '.join((entry.get('description', ''), entry.get('summary', '')))):
-            if quoted not in choices | names:
+        hidden = choices & {'Remove this override', 'Not configured'}
+        if hidden:
+            choices = choices - hidden | {'Use Windows default'}
+        words = ' '.join((entry.get('description', ''), entry.get('summary', '')))
+        for match in QUOTES.finditer(words):
+            quoted = next(filter(None, match.groups()))
+            required = quoted in names and words[:match.start()].endswith(' with ') and words[match.end():].startswith(' on')
+            if quoted not in choices | menus and not required:
                 raise ValueError('Text names a choice that is not there: ' + setting['id'] + ' ' + quoted)
 
 

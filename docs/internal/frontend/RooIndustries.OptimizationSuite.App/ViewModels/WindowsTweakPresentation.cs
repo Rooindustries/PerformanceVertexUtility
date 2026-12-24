@@ -205,11 +205,24 @@ public static class WindowsTweakPresentation
     private static bool NamesDefault(string[]? ids) => ids?.Contains(DefaultProfileName) == false;
     public static string ProfileName(string id, string[]? ids, IEnumerable<TweakControlRead>? targets = null)
     {
-        var file = targets?.FirstOrDefault(target => target.Address.Kind == "file-ownership")?.Address.Target;
-        if (file is not null) return "File ownership: " + Path.GetFileName(file.StartsWith("selected:", StringComparison.Ordinal) ? file[9..] : file);
+        if (OwnedPaths(targets).FirstOrDefault() is { } file) return "File ownership: " + Path.GetFileName(file);
         if (id.StartsWith("file-permissions-", StringComparison.Ordinal)) return "File ownership";
         if (id.StartsWith("restore-point-", StringComparison.Ordinal)) return RestorePointLimit;
         return id == DefaultProfileId && NamesDefault(ids) ? DefaultProfileName : id;
+    }
+    public static string[] OwnedPaths(IEnumerable<TweakControlRead>? targets) => (targets ?? []).Where(target => target.Address.Kind == "file-ownership")
+        .Select(target => target.Address.Target.StartsWith("selected:", StringComparison.Ordinal) ? target.Address.Target[9..] : target.Address.Target).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    public static string[] OwnedPaths(TweakState? state) => OwnedPaths((state?.Profiles ?? []).SelectMany(profile => profile.Controls ?? []).Select(claim => claim.Target)
+        .Concat((state?.History ?? []).SelectMany(entry => entry.Controls ?? []).Select(change => change.Before)));
+    public static string Folder(string path, string[] others)
+    {
+        var parts = path.Split('\\', '/');
+        var folders = parts[..^1];
+        var twins = others.Where(other => !string.Equals(other, path, StringComparison.OrdinalIgnoreCase)).Select(other => other.Split('\\', '/'))
+            .Where(other => string.Equals(other[^1], parts[^1], StringComparison.OrdinalIgnoreCase)).Select(other => other[..^1]).ToArray();
+        var count = 1;
+        while (count < folders.Length && twins.Any(twin => twin.TakeLast(count).SequenceEqual(folders.TakeLast(count), StringComparer.OrdinalIgnoreCase))) count++;
+        return count < folders.Length ? "…\\" + string.Join('\\', folders[^count..]) : string.Join('\\', folders) + (count == 1 ? "\\" : "");
     }
     public static string ProfileId(string name, string[]? ids) => name.Trim() == DefaultProfileName && NamesDefault(ids) ? DefaultProfileId : name;
     public static string PlainChoice(string choice) => Regex.Replace(choice, @" \(\d+\)$", "");

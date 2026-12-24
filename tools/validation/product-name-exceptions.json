@@ -289,6 +289,13 @@
         "docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/WindowsTweakPresentation.cs"
       ],
       "reason": "The company that did the testing, not the app name."
+    },
+    {
+      "text": "Take ownership with Roo Industries",
+      "files": [
+        "docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Tweaks/presentation.json"
+      ],
+      "reason": "The Explorer menu caption the app writes, named in the texts of its settings."
     }
   ]
 }

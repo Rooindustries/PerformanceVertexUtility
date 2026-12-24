@@ -492,6 +492,7 @@ public partial class FirmwareSettingRow : ObservableObject
     public FirmwareQuestion Question { get; }
     public string Name => Question.Name;
     public string Help => Question.Help;
+    public override string ToString() => Name + ": " + Current + " · " + VerificationStatus;
     public string Current => Question.DisplayValue(Question.Current);
     public FirmwareOption[] Options => Question.Options;
     public FirmwareOption? SelectedOption

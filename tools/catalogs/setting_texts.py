@@ -13,8 +13,9 @@ NOTE_FACTS = {
 RECALL = "This can delete saved Recall snapshots, and undo can't bring them back. Allowing Recall doesn't start recording; you turn that on yourself."
 LAUNCH = "Blocks or allows the start of {}. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
 DOWNLOADS = 'Stops {} software from saving new files in its download folder. Files already there stay. If the folder is missing, the app adds it, and undo removes it only if it is still empty and unchanged.'
-MENU = 'Part of the {} entry in the {} menu.'
-MPO = "The app won't apply this together with {}. In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing."
+UNCHECKED_VALUE = "We haven't confirmed what the value itself does, so check it before you apply it."
+OWN_TEST = re.compile(r"\b(?:our|we|we've|Roo Industries)\b[^.]*\btest|\btest[^.]*\b(?:us|Roo Industries)\b", re.I)
+MPO = "The app won't apply this together with {}. In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing. " + UNCHECKED_VALUE
 
 APP_ACCESS = {
     'App access to account information': 'see your name, picture and other account details',
@@ -129,7 +130,7 @@ TEXTS = {
     'Search Companion content updates': 'Lets the old Search Companion download updates. Your PC may not have it.',
     'Settings sync': 'Syncs your Windows settings with your other PCs. A separate policy decides whether you can turn it back on yourself.',
     'Share language preferences with websites': 'Lets websites see which languages you use.',
-    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions and Defender for Endpoint ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too.",
+    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Personal PCs with a current Windows version ignore this, and so do PCs with Defender for Endpoint. It doesn't tell you whether Defender is running. Tamper protection can block it too.",
     '0.5 ms timer request': "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't guarantee a faster timer in games.",
     'Start timer at Windows sign-in': 'Starts the 0.5 ms timer request each time you sign in. Turning this on also starts it now.',
     'Adobe network block list': 'Blocks 898 addresses in the Windows hosts file and keeps your other entries. This can stop Adobe services from connecting.',
@@ -181,7 +182,7 @@ TEXTS = {
     'Multi-Plane Overlay (MPO): Disable Overlays': MPO.format('Overlay Test Mode'),
 }
 for part in ('Default value', 'MUIVerb', 'Multi Select Model'):
-    TEXTS['Add Take Ownership to Context menu: ' + part] = MENU.format('Take ownership', 'right-click')
+    TEXTS['Add Take Ownership to Context menu: ' + part] = 'Part of "Take ownership with Roo Industries" in the right-click menu.'
     TEXTS['Safe Mode and Power Plans in the Desktop Menu: ' + part] = 'Part of "Power options" and "Startup options" in the desktop right-click menu.'
 
 TASKS = {'BackgroundUploadTask': 'the settings sync upload task'}

@@ -7,20 +7,22 @@ using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
-public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target)
+public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target, string? Folder = null)
 {
     public string Before => string.Join(", ", Old.Distinct());
     public string After => string.Join(", ", New.Distinct());
-    public override string ToString() => Name + ": " + Before + " → " + After;
+    public string Place => Folder ?? Target;
+    public string? Path => Folder is null ? null : Target;
+    public override string ToString() => Name + (Path is null ? "" : ", " + Path) + ": " + Before + " → " + After;
 }
 
 public partial class WindowsTweaksViewModel
 {
-    private void AddChange(string? settingId, string name, string before, string after, string target)
+    private void AddChange(string? settingId, string name, string before, string after, string target, string? folder = null)
     {
         if (!ShowAdvanced) { before = WindowsTweakPresentation.PlainChoice(before); after = WindowsTweakPresentation.PlainChoice(after); }
         var index = settingId is null ? -1 : Changes.Select(change => change.SettingId).ToList().IndexOf(settingId);
-        if (index < 0) { Changes.Add(new(settingId, name, [before], [after], target)); return; }
+        if (index < 0) { Changes.Add(new(settingId, name, [before], [after], target, folder)); return; }
         Changes[index] = Changes[index] with { Old = [.. Changes[index].Old, before], New = [.. Changes[index].New, after] };
     }
 
