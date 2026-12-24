@@ -277,7 +277,7 @@ try {
         Invoke-Control (Find-DialogButton 'Discard changes')
         [void](Wait-For { Test-Shown 'LoadFirmwareSettings' } 'the first step')
         $discarded = Add-Checkpoint '09-discarded'
-        Add-Check 'Start over discards picks on purpose' ($discarded.step -like '1  Set up*' -and $discarded.loadShown -and (Get-Calls '/i') -eq 1)
+        Add-Check 'Start over discards picks on purpose' (($discarded.step -replace '\u00a0', ' ') -like '1  Set up*' -and $discarded.loadShown -and (Get-Calls '/i') -eq 1)
     }
 }
 catch {

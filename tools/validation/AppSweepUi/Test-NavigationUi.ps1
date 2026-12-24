@@ -217,11 +217,15 @@ function Get-EdgeColor($Element,[switch]$Right){
 }
 function Test-SameColor($First,$Second){[Math]::Abs($First.R-$Second.R)+[Math]::Abs($First.G-$Second.G)+[Math]::Abs($First.B-$Second.B) -le 6}
 function Get-IdleLines([string]$Heading,[switch]$ToEnd){
-    [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
-    $rect=[NavigationWindow+Rect]::new();$corner=[NavigationWindow+Point]::new();[void][NavigationWindow]::GetClientRect($script:handle,[ref]$rect);[void][NavigationWindow]::ClientToScreen($script:handle,[ref]$corner)
-    $title=(Find-Heading $Heading).Current.BoundingRectangle;$left=[int]$title.Left-14;$top=[int]$title.Bottom
-    $bitmap=[Drawing.Bitmap]::new($corner.X+$rect.Right-$left-14,$corner.Y+$rect.Bottom-$top-2);$canvas=[Drawing.Graphics]::FromImage($bitmap)
-    try{$canvas.CopyFromScreen($left,$top,0,0,$bitmap.Size);[NavigationWindow]::IdleLines($bitmap,[bool]$ToEnd)}finally{$canvas.Dispose();$bitmap.Dispose()}
+    foreach($look in 1..5){
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+        $rect=[NavigationWindow+Rect]::new();$corner=[NavigationWindow+Point]::new();[void][NavigationWindow]::GetClientRect($script:handle,[ref]$rect);[void][NavigationWindow]::ClientToScreen($script:handle,[ref]$corner)
+        $title=(Find-Heading $Heading).Current.BoundingRectangle;$left=[int]$title.Left-14;$top=[int]$title.Bottom
+        $bitmap=[Drawing.Bitmap]::new($corner.X+$rect.Right-$left-14,$corner.Y+$rect.Bottom-$top-2);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+        try{$canvas.CopyFromScreen($left,$top,0,0,$bitmap.Size);$lines=@([NavigationWindow]::IdleLines($bitmap,[bool]$ToEnd))}finally{$canvas.Dispose();$bitmap.Dispose()}
+        if(-not $lines.Count){return}
+    }
+    $lines
 }
 function Set-Scroll($Element,[double]$Percent){
     $walker=[Windows.Automation.TreeWalker]::ControlViewWalker;$scroll=$null
