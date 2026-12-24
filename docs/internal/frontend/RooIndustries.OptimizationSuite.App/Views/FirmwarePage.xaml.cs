@@ -18,7 +18,7 @@ public sealed partial class FirmwarePage : Page
     {
         FirmwareViewModel.WriteTestsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "firmware-write-tests.json") : null;
         InitializeComponent();
-        foreach (var part in new FrameworkElement[] { Layout, Header, Tools, Steps, SetupContent, EditContent, ReviewContent, ResultContent }) part.SizeChanged += (_, _) => PlaceHeader();
+        foreach (var part in new FrameworkElement[] { Layout, Header, Message, Tools, Steps, SetupContent, EditContent, ReviewContent, ResultContent }) part.SizeChanged += (_, _) => PlaceHeader();
         ViewModel.PropertyChanged += ViewModelChanged;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) => await ViewModel.InitializeAsync();
@@ -28,7 +28,8 @@ public sealed partial class FirmwarePage : Page
         var (content, header) = ViewModel.IsSetup ? (SetupContent, SetupHeader) : ViewModel.IsEditing ? (EditContent, EditHeader) : ViewModel.IsReview ? (ReviewContent, ReviewHeader) : ((FrameworkElement)ResultContent, ResultHeader);
         var space = Layout.ActualHeight - Layout.Padding.Top - Layout.Padding.Bottom - Tools.ActualHeight - (ViewModel.CanOpenFiles ? OpenFilesButton.ActualHeight + 35 : 0);
         ExperimentalArea.MaxHeight = Math.Max(0, space - ReviewBar.ActualHeight - 20);
-        var pinned = space - Header.ActualHeight - (Steps.ActualHeight - content.ActualHeight) >= 100 * _uiSettings.TextScaleFactor + (PinnedHeader.Child is null ? 1 : 0);
+        var message = ViewModel.CanOpenFiles && Stacks(Layout.ActualWidth - Layout.Padding.Left - Layout.Padding.Right) ? Message.ActualHeight + 8 : 0;
+        var pinned = space - message - Header.ActualHeight - (Steps.ActualHeight - content.ActualHeight) >= 100 * _uiSettings.TextScaleFactor + (PinnedHeader.Child is null ? 1 : 0);
         Move(Intro, pinned ? PinnedHeader : header, PinnedHeader, SetupHeader, EditHeader, ReviewHeader, ResultHeader);
         Move(Message, pinned ? FooterMessage : HeaderMessage, FooterMessage, HeaderMessage);
         HeaderMessage.Visibility = pinned ? Visibility.Collapsed : Visibility.Visible;
@@ -41,17 +42,35 @@ public sealed partial class FirmwarePage : Page
         host.Child = element;
     }
     private string _messageStage = "setup";
+    private bool _newMessage;
     private void ViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(ViewModel.HasFooter)) PlaceHeader();
-        if (args.PropertyName != nameof(ViewModel.Message)) return;
-        if (_messageStage == ViewModel.Stage) DispatcherQueue.TryEnqueue(() => HeaderMessage.StartBringIntoView());
-        _messageStage = ViewModel.Stage;
+        if (args.PropertyName == nameof(ViewModel.Message))
+        {
+            _newMessage = _messageStage == ViewModel.Stage;
+            _messageStage = ViewModel.Stage;
+        }
+        if (!_newMessage || ViewModel.Busy) return;
+        _newMessage = false;
+        DispatcherQueue.TryEnqueue(ShowMessage);
     }
+    private void ShowMessage()
+    {
+        UpdateLayout();
+        if (HeaderMessage.Visibility == Visibility.Collapsed) return;
+        if ((ViewModel.IsEditing ? EditContent : ReviewContent) is { Items.Count: > 0 } list)
+        {
+            list.ScrollIntoView(list.Items[0]);
+            UpdateLayout();
+        }
+        HeaderMessage.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
+    }
+    private bool Stacks(double width) => width < 370 + 190 * _uiSettings.TextScaleFactor;
     private void RowSizeChanged(object sender, SizeChangedEventArgs args)
     {
         var row = (Grid)sender;
-        var stacked = args.NewSize.Width < 370 + 190 * _uiSettings.TextScaleFactor;
+        var stacked = Stacks(args.NewSize.Width);
         row.RowSpacing = stacked ? 8 : 0;
         var cells = row.Children.Cast<FrameworkElement>().ToArray();
         Grid.SetColumnSpan(cells[0], stacked ? row.ColumnDefinitions.Count : 1);
