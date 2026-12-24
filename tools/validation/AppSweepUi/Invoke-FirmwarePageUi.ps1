@@ -210,7 +210,7 @@ try {
     Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
-    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' -and (Get-Text 'FirmwarePackageStatus') -notlike 'First time*' } 'the SCEWIN package status' 150)
+    [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' } 'the SCEWIN package status' 150)
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 
@@ -277,7 +277,7 @@ try {
         Invoke-Control (Find-DialogButton 'Discard changes')
         [void](Wait-For { Test-Shown 'LoadFirmwareSettings' } 'the first step')
         $discarded = Add-Checkpoint '09-discarded'
-        Add-Check 'Start over discards picks on purpose' ($discarded.step -like '1  Set up*' -and $discarded.loadShown -and (Get-Calls '/i') -eq 1)
+        Add-Check 'Start over discards picks on purpose' (($discarded.step -replace '\u00a0', ' ') -like '1  Set up*' -and $discarded.loadShown -and (Get-Calls '/i') -eq 1)
     }
 }
 catch {

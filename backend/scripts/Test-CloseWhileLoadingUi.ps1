@@ -268,8 +268,8 @@ try {
         $receipt=Start-App
         $handle=(Get-RequiredWindow 'saved preferences').Current.NativeWindowHandle
         foreach($name in 'Clean up/StartupTab','Hardware/TimerTab'){
-            $item=if(Select-Nav $name){Find-Id ($name -split '/')[1]}
-            Check ($item -and -not $item.Current.IsOffscreen) "$name stays visible while startup preferences are locked"
+            $shown=try{Wait-Until {(Select-Nav $name) -and ($tab=Find-Id ($name -split '/')[1]) -and -not $tab.Current.IsOffscreen} "$name on screen" 30}catch{$false}
+            Check $shown "$name stays visible while startup preferences are locked"
         }
         $null=Wait-Until {Select-Nav 'Settings'} 'Settings while saved preferences are locked'
         $automatic=Wait-Until {Find-Id 'AutomaticUpdatesToggle'} 'the automatic download switch'

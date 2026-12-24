@@ -343,6 +343,8 @@ public partial class ProcessControlsViewModel : ObservableObject
     public bool CanEditAffinity => CanEdit && AffinityAvailable;
     public bool CanEditCpuChoices => CanEdit && (SelectedCpuMode.Kind == "logical" && CpuSetsAvailable || SetHardAffinity && AffinityAvailable);
     public bool HasProcess => _snapshot is not null;
+    private bool _coresOpen;
+    public bool CoresOpen { get => HasProcess && _coresOpen; set { if (HasProcess) _coresOpen = value; } }
     public bool ShowLogicalCpus => SelectedCpuMode.Kind == "logical" || SetHardAffinity;
     public bool ShowTopology => SelectedCpuMode.Kind is "core" or "cache" or "numa";
     public bool CanPreview => CanEdit && _snapshot is not null &&
@@ -395,7 +397,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     {
         _snapshot = null;
         Invalidate();
-        if (value is not null) (Status, Detail) = ("Settings for " + value.Name, "");
+        (Status, Detail) = (value is null ? "" : "Settings for " + value.Name, "");
         _readTask = ReadProcessAsync(value, ++_selectionVersion);
     }
     partial void OnSelectedRuleChanged(SavedRuleChoice? value)
@@ -993,7 +995,7 @@ public partial class ProcessControlsViewModel : ObservableObject
     }
     private void NotifyState()
     {
-        foreach (var property in new[] { nameof(CanEdit), nameof(CanEditCpuSelection), nameof(CanEditAffinity), nameof(CanEditCpuChoices), nameof(HasProcess), nameof(ShowLogicalCpus), nameof(ShowTopology), nameof(CanPreview), nameof(CanApply), nameof(CanRestore), nameof(HasReview), nameof(RuleBlocker), nameof(HasRuleBlocker), nameof(CanSaveRule), nameof(CanManageRule), nameof(CanPauseGovernor), nameof(CanStartGovernor), nameof(CanRetryRestore), nameof(CanRemoveDamagedRule) }) OnPropertyChanged(property);
+        foreach (var property in new[] { nameof(CanEdit), nameof(CanEditCpuSelection), nameof(CanEditAffinity), nameof(CanEditCpuChoices), nameof(HasProcess), nameof(CoresOpen), nameof(ShowLogicalCpus), nameof(ShowTopology), nameof(CanPreview), nameof(CanApply), nameof(CanRestore), nameof(HasReview), nameof(RuleBlocker), nameof(HasRuleBlocker), nameof(CanSaveRule), nameof(CanManageRule), nameof(CanPauseGovernor), nameof(CanStartGovernor), nameof(CanRetryRestore), nameof(CanRemoveDamagedRule) }) OnPropertyChanged(property);
     }
     private static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value, OperationFiles.Json);
     private static ControlOption Option<T>(string label, T value) => new(label, Value(value));

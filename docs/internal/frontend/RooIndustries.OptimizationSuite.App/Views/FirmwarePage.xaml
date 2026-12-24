@@ -37,7 +37,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="{x:Bind ViewModel.StepText, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AutomationId="FirmwareStep" />
+            <TextBlock Text="{x:Bind ViewModel.StepText, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="FirmwareStep" />
             <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Width="22" Height="22" AutomationProperties.AutomationId="FirmwareBusy" />
             <Button Grid.Column="2" Content="Start over" Click="StartOver" IsEnabled="{x:Bind ViewModel.CanStartOver, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" AutomationProperties.AutomationId="FirmwareStartOver" />
         </Grid>
@@ -47,9 +47,15 @@
                     <Border Style="{StaticResource PanelBorderStyle}">
                         <StackPanel Spacing="12">
                             <TextBlock Text="Load your BIOS settings" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                            <TextBlock Text="{x:Bind ViewModel.PackageText, Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="FirmwarePackageStatus" />
+                            <TextBlock Text="{x:Bind ViewModel.PackageText, Mode=OneWay}" Visibility="{x:Bind ViewModel.PackageText, Mode=OneWay, Converter={StaticResource StringToVisibility}}" TextWrapping="Wrap" AutomationProperties.AutomationId="FirmwarePackageStatus" />
                             <views:AdaptivePanel MinColumnWidth="280" MaxColumns="2" Compact="True">
-                                <Button Content="{x:Bind ViewModel.LoadLabel, Mode=OneWay}" Click="LoadSettings" IsEnabled="{x:Bind ViewModel.CanLoad, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="LoadFirmwareSettings" />
+                                <Button Content="{x:Bind ViewModel.LoadLabel, Mode=OneWay}" Click="LoadSettings" IsEnabled="{x:Bind ViewModel.CanLoad, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="LoadFirmwareSettings">
+                                    <Button.ContentTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center" />
+                                        </DataTemplate>
+                                    </Button.ContentTemplate>
+                                </Button>
                                 <Button Content="Cancel download" Click="CancelSetup" Visibility="{x:Bind ViewModel.CanCancelSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="CancelFirmwareSetup" />
                             </views:AdaptivePanel>
                             <Expander Header="Use your own SCEWIN folder" HorizontalAlignment="Stretch">
@@ -152,10 +158,9 @@
                     <Button Content="Review undo" Click="Undo" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" />
                     <Button Content="Open settings" Click="OpenSettings" IsEnabled="{x:Bind ViewModel.CanVerify, Mode=OneWay}" />
                 </views:AdaptivePanel>
-                <TextBlock Text="After restarting, reopen BIOS and pick this saved session to check your changes." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
             </StackPanel>
         </Grid>
-        <Border Grid.Row="3" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+        <Border Grid.Row="3" Visibility="{x:Bind ViewModel.HasFooter, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
             <Grid ColumnSpacing="14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
