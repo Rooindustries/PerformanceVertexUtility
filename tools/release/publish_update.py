@@ -474,6 +474,9 @@ def list_store():
     broken = url and missing_live_installer(feed, url, files)
     if broken:
         print(broken)
+    elif url and live not in {blob_path(item["url"]) for item in files}:
+        print("The live installer " + live + " is not in this list, but its URL still answers. It may have been uploaded "
+              "while the list was read, or a cache may still serve a deleted file. Run list-store again in a few minutes.")
 
 
 def check_deleted(url, results):

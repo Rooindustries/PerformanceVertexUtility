@@ -529,7 +529,8 @@ try:
         return check
     listing = '\n'.join([line(old[0]), line(old[1]), line(other), line(live_path) + '  <- live installer',
                          line(store_feed_path) + '  <- live feed', '5 files in the store.'])
-    run('store-list-shows-every-file', tool, ['list-store'], 0, listing, store_kept(), store_env)
+    run('store-list-shows-every-file', tool, ['list-store'], 0, listing, store_kept(), store_env,
+        absent='The live installer')
     redirects.append(origin + '/elsewhere')
     redirected = lambda: 'the redirect was not served' if redirects else store_kept()()
     run('store-token-not-sent-to-a-redirect', tool, ['list-store'], 1, 'HTTP Error 404', redirected, store_env)
@@ -697,8 +698,16 @@ runpy.run_path(tool, run_name='__main__')
         put(newer, dummy.read_bytes(), '2026-11-05T10:00:00.000Z')
         served[feed_key] = newer_feed
     after_listing.append(publish_newer)
-    run('store-list-publish-during-listing-asks-no-repair', tool, ['list-store'], 0, '5 files in the store.',
+    unlisted = ' is not in this list, but its URL still answers.'
+    run('store-list-publish-during-listing-asks-no-repair', tool, ['list-store'], 0,
+        ['5 files in the store.', 'The live installer ' + newer + unlisted, 'Run list-store again in a few minutes.'],
         store_kept(everything | {newer}, (), newer_feed), store_env, absent='Repair the feed now')
+    reset()
+    served[feed_key] = rollback
+    del store[old[1]]
+    run('store-list-live-installer-answering-only-from-a-cache-asks-to-list-again', tool, ['list-store'], 0,
+        ['The live installer ' + old[1] + unlisted, 'Run list-store again in a few minutes.'],
+        store_kept(everything - {old[1]}, (), rollback), store_env, absent='Repair the feed now')
     reset()
     after_listing.append(publish_newer)
     run('store-delete-publish-during-listing-still-deletes', tool, delete_old, 0,
