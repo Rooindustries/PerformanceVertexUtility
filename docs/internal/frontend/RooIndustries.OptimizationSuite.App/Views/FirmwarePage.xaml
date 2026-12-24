@@ -126,7 +126,7 @@
                         <Border x:Name="EditHeader" />
                     </ListView.Header>
                 </ListView>
-                <ScrollViewer x:Name="ExperimentalArea" Grid.Row="1">
+                <ScrollViewer x:Name="ExperimentalArea" Grid.Row="1" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
                     <Expander Header="{x:Bind ViewModel.ExperimentalSummary, Mode=OneWay}" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasExperimentalSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="FirmwareExperimentalSettings">
                         <StackPanel Spacing="8">
                             <TextBlock Text="These settings were refused, did not change, change other settings as a side effect, or were too risky to test. They are kept out of the main list." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />

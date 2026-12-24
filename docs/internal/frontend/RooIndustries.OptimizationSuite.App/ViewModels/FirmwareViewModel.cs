@@ -220,6 +220,7 @@ public partial class FirmwareViewModel : ObservableObject
                 row.SetVerification("Not tested", "This selected value has not been tested.", false);
             else if (_verificationMatches.TryGetValue(row.Question.Id, out var match))
                 ApplyVerification(row, match);
+            row.CanEdit = !row.IsReadOnly && (AllowExperimentalEdits || !IsExperimentalRow(row));
         }
     }
     private void Filter()
@@ -286,6 +287,7 @@ public partial class FirmwareViewModel : ObservableObject
     public async Task ReviewAsync() => await RunAsync(async () =>
     {
         if (_sessionDirectory is null) return;
+        Message = "";
         var workflow = Workflow();
         var script = workflow.Read(_sessionDirectory);
         var selected = ReviewSelections(_all, r => script.Validate(r.Question, r.Selection) != script.Validate(r.Question, r.Question.Current), AllowExperimentalEdits);
