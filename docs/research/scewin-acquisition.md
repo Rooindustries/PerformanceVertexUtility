@@ -1,12 +1,12 @@
 # SCEWIN acquisition
 
-Verified 2026-09-20. This investigation downloaded and unpacked vendor archives on Linux. It did not execute SCEWIN, install its drivers, change firmware, or restart Windows.
+Verified 2026-09-20 and 2026-12-24. This investigation downloaded and unpacked vendor archives on Linux. It did not execute SCEWIN, install its drivers, change firmware, or restart Windows.
 
 ## Working source
 
-The official [MSI Center download](https://download.msi.com/uti_exe/desktop/MSI-Center.zip) contains SCEWIN and its matching drivers. The request currently redirects to `download-2.msi.com` and returns MSI Center **2.0.74.0**, 584,849,764 bytes. MSI presents Center on its [product page](https://www.msi.com/Landing/MSI-Center). Acquisition can download this archive and extract the required files without installing MSI Center.
+The official [MSI Center download](https://download.msi.com/uti_exe/desktop/MSI-Center.zip) contains SCEWIN and its matching drivers. The request redirects to `download-2.msi.com`. MSI replaces the file at this address: it was MSI Center **2.0.74.0** (584,849,764 bytes) in September and **2.0.78.0** (595,884,420 bytes) since 2026-12-22. MSI presents Center on its [product page](https://www.msi.com/Landing/MSI-Center). Acquisition can download this archive and extract the required files without installing MSI Center.
 
-The tested extraction chain is:
+The names below are from 2.0.74.0. In 2.0.78.0 the order is the same, with `Engine Lib_3.0.0.77.exe`. The extraction chain is:
 
 | Container | Selected child |
 | --- | --- |
@@ -29,21 +29,20 @@ The same directory also contains `BIOSData.db`, `BIOSData.txt`, and `SCEWIN.bat`
 
 All three required files have an x64 PE machine type (`0x8664`). On the the i5-14600K test PCXT machine, `Get-AuthenticodeSignature` returned **Valid** for all three, with hashes matching the table. SCEWIN's publisher is `AMI US HOLDINGS INC`, issued by COMODO RSA Extended Validation Code Signing CA. Both drivers' publisher is `American Megatrends, Inc.`, issued by DigiCert EV Code Signing CA (SHA2). This establishes signature validation on that Windows installation, not whether Memory Integrity permits loading those drivers or whether this firmware supports the helper.
 
-## Extraction tool
+## Extraction
 
-[innoextract](https://constexpr.org/innoextract/) extracts Inno installer data without executing the installer or its scripts. The upstream **1.9** Linux release successfully unpacked all three current MSI installers. `--include` accepts a path or directory prefix, not a filename wildcard. For the final installer, the tested filter is:
+The app unpacks the package itself, in managed code, and starts no other program for that. Checking the signatures afterwards starts Windows PowerShell. The outer installer uses Inno Setup 5.4.2; in 2.0.78.0 the SDK installer uses 6.7.0 and the Engine Lib installer 7.1.1. The reader (`ScewinPackage.cs`) doesn't depend on those versions:
 
-```text
-innoextract --silent --include app/Lib/SCEWIN --output-dir <staging> <Engine Lib installer>
-```
+1. It finds the installer in the zip and the SDK installer in the app package by their zip entry headers.
+2. It finds the compressed blocks in an installer by their `zlb\x1a` marker and unpacks them as LZMA (`LzmaStream.cs`).
+3. It undoes the call-address filter Inno Setup uses on programs.
+4. In the Engine Lib contents it takes a program only when its size and SHA-256 match one of the three files above.
 
-Windows acquisition can use the upstream [innoextract 1.9 Windows archive](https://constexpr.org/innoextract/files/innoextract-1.9-windows.zip). The archive is 520,705 bytes with SHA-256 `6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065`; `innoextract.exe` is 1,218,560 bytes with SHA-256 `946bd06d8b3722a791fea4d84f496139eef6faef61640924cb72f5f1998a68e1`.
-
-The [detached signature](https://constexpr.org/innoextract/files/innoextract-1.9-windows.zip.sig) verified against the author's [published key](https://constexpr.org/dscharrer.asc), fingerprint `ADE9653703D4ADE0E997758128555A66D7E1DEC9`. The key was obtained from the same publisher over HTTPS; this is not an independent identity attestation. The archive includes the extractor's zlib license and dependency notices; retain them with the extractor.
+This stops working if MSI changes the compression, the nesting or the SDK installer's name in the app package, or ships another SCEWIN version. Setup then fails with a message that points to **Pick package folder**.
 
 ## Version handling
 
-`MSI-Center.zip` is a mutable vendor URL. On this inspection its outer SHA-256 was `fbfa35a0cd8b4a71f6f0cac5090c50a97d082e1f5f93d5b95493526a34032e96`. Relevant nested hashes:
+`MSI-Center.zip` is a mutable vendor URL. In September its outer SHA-256 was `fbfa35a0cd8b4a71f6f0cac5090c50a97d082e1f5f93d5b95493526a34032e96`. It is now `60cad87acf03234bf24b602d1e72ddb1a63830c7e525be3b219e0b78ee0a0e3a`. The three SCEWIN files are identical in both. Nested hashes in 2.0.74.0:
 
 | Container | SHA-256 |
 | --- | --- |
@@ -51,9 +50,13 @@ The [detached signature](https://constexpr.org/innoextract/files/innoextract-1.9
 | `MSI%20Center%20SDK.exe` | `fd8847f2ec110863a8bb69e98e5fe13edd2e5ffa48e55d88d5372db1c2ebdc36` |
 | `Engine Lib_3.0.0.74.exe` | `b0891826df80c988c6502c8cc78761247e7b75d7aef9716c481790b738361525` |
 
-The Engine Lib installer is 32,399,704 bytes, but a usable direct official download URL was not found. Versioned MSI Center archive candidates and exact Engine Lib names under the observed MSI download/update bases returned HTTP 404. This is a bounded search result, not proof that no smaller source exists.
+The Engine Lib installer in the September package (2.0.74.0) is 32,399,704 bytes, but a usable direct official download URL was not found. Versioned MSI Center archive candidates and exact Engine Lib names under the observed MSI download/update bases returned HTTP 404. This is a bounded search result, not proof that no smaller source exists.
 
-Pin the outer archive, extractor, and selected SCEWIN component hashes. Cache only a complete, validated package. If the upstream archive changes, report the precise acquisition failure and retain the prior validated package until the new source is reviewed. Do not silently select an arbitrary similarly named binary or reuse a partially extracted package.
+The app pins the three SCEWIN files (size, SHA-256, valid signature, publisher), not the archive. It caches only a complete, validated package and never reuses a partly extracted one. A cancel at the very last moment can still leave the finished, complete package installed.
+
+### What someone who controls the download can do
+
+At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, the size of the download for the unpacked SDK installer, 512 MB for everything unpacked while searching that installer (2.0.78.0 needs 253 MB), 64 MB for an LZMA dictionary, and five minutes for unpacking. Setup starts writing only if the drive has twice the download's size free, or 2 GB when the server doesn't state the size. The temporary folder is removed afterwards. If the app is closed during setup, the folder stays and the next setup tries to remove it. Redirects are followed only over HTTPS to msi.com and its subdomains.
 
 ## Motherboard compatibility
 
@@ -73,4 +76,4 @@ The Intel download page's displayed agreement includes product-specific and conf
 
 ## Evidence
 
-The private acquisition evidence directory contains the downloaded MSI archive, extracted containers/components, `source-hashes.json`, installer file lists, and innoextract signature material. The integration task's `signatures.json` records the Windows results. Linux extraction, PE inspection, upstream extractor signature verification, and Windows Authenticode validation are verified. In the subsequent approved integration test, SCEWIN exported the actual Gigabyte BIOS with exit status zero while Secure Boot and Memory Integrity stayed enabled; no AMI driver services remained afterward. The original export contains 4,693 supported settings. No actual BIOS import or restart was performed.
+The private acquisition evidence directory contains the downloaded MSI archive, extracted containers/components, `source-hashes.json`, and installer file lists. The integration task's `signatures.json` records the Windows results. Linux extraction, PE inspection, and Windows Authenticode validation are verified. In the subsequent approved integration test, SCEWIN exported the actual Gigabyte BIOS with exit status zero while Secure Boot and Memory Integrity stayed enabled; no AMI driver services remained afterward. The original export contains 4,693 supported settings. No actual BIOS import or restart was performed.

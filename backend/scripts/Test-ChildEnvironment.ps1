@@ -1,4 +1,4 @@
-﻿param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','registry-hook','test-modules','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','app-script-constrained','app-host-constrained')][string]$Scenario='all',[switch]$Release)
+﻿param([string]$DotNetPath=$env:ROO_INDUSTRIES_DOTNET_EXE,[ValidateSet('all','control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','registry-hook','test-modules','firmware-provider','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','app-script-constrained','app-host-constrained')][string]$Scenario='all',[switch]$Release)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Validation.Common.ps1')
 $createdGovernorRoots=@(Get-RooIndustriesGovernorRootsCreatedLevels)
@@ -14,7 +14,7 @@ $properties=@();if($Release){$properties+='-p:RooIndustriesRelease=true'}
 $hooks=@();if(-not$Release){$hooks+='-p:GovernorTestHooks=true'}
 $core=Join-Path $root 'tools\validation\OptimizerCore\OptimizerCore.csproj'
 $boundary=Join-Path $root 'tools\validation\ClientBoundary\ClientBoundary.csproj'
-$scenarios=if($Scenario -eq 'all'){@('control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','firmware-provider','firmware-extractor','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','registry-hook','test-modules','app-script-constrained','app-host-constrained')}else{@($Scenario)}
+$scenarios=if($Scenario -eq 'all'){@('control-helper','restart','hibernation','cleanup-temp-root','data-folder-schtasks','leftover-temp','data-root-profile','firmware-provider','host-script','host-watcher','session-host-watcher','app-host','app-script','app-live-script','registry-hook','test-modules','app-script-constrained','app-host-constrained')}else{@($Scenario)}
 $work=Join-Path $(if($Release){[IO.Path]::GetPathRoot([Environment]::SystemDirectory)}else{[IO.Path]::GetTempPath()}) ('roo-industries-child-env-run-'+[Guid]::NewGuid().ToString('N'))
 if($Release){$adminOnly=New-Object Security.AccessControl.DirectorySecurity;$adminOnly.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)');[IO.Directory]::CreateDirectory($work,$adminOnly)|Out-Null}
 else{[IO.Directory]::CreateDirectory($work)|Out-Null}

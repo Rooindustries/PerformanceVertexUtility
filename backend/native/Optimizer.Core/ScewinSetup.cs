@@ -1,31 +1,36 @@
 #nullable enable
+using System.ComponentModel;
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 
 namespace RooIndustries.Optimizer;
 
-internal sealed record ScewinDownload(string Url, string Hash, long Length);
-
 public sealed class ScewinSetup
 {
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(30) };
-    private static readonly ScewinDownload Extractor = new("https://constexpr.org/innoextract/files/innoextract-1.9-windows.zip",
-        "6989342C9B026A00A72A38F23B62A8E6A22CC5DE69805CF47D68AC2FEC993065", 520705);
-    private static readonly ScewinDownload Package = new("https://download.msi.com/uti_exe/desktop/MSI-Center.zip",
-        "FBFA35A0CD8B4A71F6F0CAC5090C50A97D082E1F5F93D5B95493526A34032E96", 584849764);
+    internal const string Unusable = "The app couldn't get SCEWIN from MSI's download. If you have SCEWIN, "
+        + "open \"Use your own SCEWIN folder\" and select \"Pick package folder\".";
+    internal const string Interrupted = "The SCEWIN download didn't finish. Check your internet connection and try again.";
+    private static readonly HttpClient Client = new(new SocketsHttpHandler { AllowAutoRedirect = false });
+    private static readonly Uri Package = new("https://download.msi.com/uti_exe/desktop/MSI-Center.zip");
+    private static readonly ScewinFile[] Files =
+    [
+        new("SCEWIN_64.exe", 684912, "2D78E7BB62FCAB44C54FE853F51E8836ADA45EA374027423BCB6D7A5DB46502B", "CN=AMI US HOLDINGS INC"),
+        new("amifldrv64.sys", 29056, "E7CBFB16261DE1C7F009431D374D90E9EB049BA78246E38BC4C8B9E06F324B6F", "CN=\"American Megatrends, Inc.\""),
+        new("amigendrv64.sys", 35200, "FFC72F0BDE21BA20AA97BEE99D9E96870E5AA40CCE9884E44C612757F939494F", "CN=\"American Megatrends, Inc.\"")
+    ];
     private readonly HttpClient _client;
-    private readonly ScewinDownload _extractor;
-    private readonly ScewinDownload _package;
-    private readonly Func<string, string, string, string, CancellationToken, Task> _extract;
+    private readonly ScewinFile[] _files;
+    private readonly long _maximumDownload;
+    private readonly Func<string, long> _freeSpace;
 
-    public ScewinSetup() : this(Client, Extractor, Package, ExtractInstallerAsync) { }
-    internal ScewinSetup(HttpClient client, ScewinDownload extractor, ScewinDownload package,
-        Func<string, string, string, string, CancellationToken, Task> extract)
+    public ScewinSetup() : this(Client, Files, ScewinPackage.MaximumFile) { }
+    internal ScewinSetup(HttpClient client, ScewinFile[] files, long maximumDownload, Func<string, long>? freeSpace = null)
     {
-        _client = client; _extractor = extractor; _package = package; _extract = extract;
+        _client = client; _files = files; _maximumDownload = maximumDownload;
+        _freeSpace = freeSpace ?? (drive => new DriveInfo(drive).AvailableFreeSpace);
     }
 
     public async Task<string> InstallAsync(string packagesRoot, IProgress<string>? progress = null, CancellationToken cancellation = default)
@@ -34,6 +39,7 @@ public sealed class ScewinSetup
             throw new PlatformNotSupportedException("Automatic SCEWIN setup requires Windows on an x64 PC.");
         packagesRoot = Path.GetFullPath(packagesRoot);
         using var operation = OperationFiles.Lock(Path.Combine(packagesRoot, "setup"));
+        RemoveLeftovers(packagesRoot);
         var staging = Path.Combine(packagesRoot, ".setup-" + Guid.NewGuid().ToString("N"));
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(staging);
@@ -41,118 +47,120 @@ public sealed class ScewinSetup
         Directory.CreateDirectory(staging);
         try
         {
-            var extractorZip = Path.Combine(staging, "extractor.zip");
-            await DownloadAsync(_extractor, extractorZip, "Preparing SCEWIN setup", progress, cancellation).ConfigureAwait(false);
-            var extractor = Path.Combine(staging, "innoextract.exe");
-            ExtractZip(extractorZip, e => e.FullName == "innoextract.exe", extractor);
-            var source = Path.Combine(staging, "source.zip");
-            await DownloadAsync(_package, source, "Downloading SCEWIN package", progress, cancellation).ConfigureAwait(false);
+            var archive = Path.Combine(staging, "source.zip");
+            var hash = await DownloadAsync(Package, archive, progress, cancellation).ConfigureAwait(false);
             progress?.Report("Extracting SCEWIN and its matching driver…");
-            var installer = Path.Combine(staging, "center.exe");
-            ExtractZip(source, e => e.Name.StartsWith("MSI Center_", StringComparison.Ordinal) && e.Name.EndsWith(".exe", StringComparison.Ordinal), installer);
-            var center = Path.Combine(staging, "center");
-            await _extract(extractor, installer, center, "app", cancellation).ConfigureAwait(false);
-            var bundle = SingleFile(Path.Combine(center, "app"), "*.appxbundle");
-            var appx = Path.Combine(staging, "center.appx");
-            ExtractZip(bundle, e => e.Name.StartsWith("MSI%20Center_", StringComparison.Ordinal) && e.Name.EndsWith("_x64.appx", StringComparison.Ordinal), appx);
-            var sdk = Path.Combine(staging, "sdk.exe");
-            ExtractZip(appx, e => e.FullName == "DCv2/Package/MSI%20Center%20SDK.exe", sdk);
-            var sdkDirectory = Path.Combine(staging, "sdk");
-            await _extract(extractor, sdk, sdkDirectory, "tmp/PrePackage/Engine Lib_3.0.0.74.exe", cancellation).ConfigureAwait(false);
-            var engine = SingleFile(Path.Combine(sdkDirectory, "tmp", "PrePackage"), "Engine Lib_*.exe");
-            var engineDirectory = Path.Combine(staging, "engine");
-            await _extract(extractor, engine, engineDirectory, "app/Lib/SCEWIN", cancellation).ConfigureAwait(false);
-            var scewinRoot = Path.Combine(engineDirectory, "app", "Lib", "SCEWIN");
-            var versions = Directory.GetDirectories(scewinRoot);
-            if (versions.Length != 1) throw new InvalidDataException("The downloaded SCEWIN package has an unexpected layout. Update the app and try again.");
-            cancellation.ThrowIfCancellationRequested();
-            progress?.Report("Verifying SCEWIN and driver signatures…");
-            var package = await Task.Run(() => ScewinProvider.Inspect(versions[0]), cancellation).ConfigureAwait(false);
-            cancellation.ThrowIfCancellationRequested();
-            var destination = ScewinProvider.SetUp(versions[0], package, packagesRoot);
+            var extracted = Directory.CreateDirectory(Path.Combine(staging, "package")).FullName;
+            await ExtractAsync(archive, Path.Combine(staging, "sdk.exe"), extracted, cancellation).ConfigureAwait(false);
+            var package = await Task.Run(() =>
+            {
+                progress?.Report("Verifying SCEWIN and driver signatures…");
+                return ScewinProvider.Inspect(extracted, _files);
+            }, cancellation).ConfigureAwait(false);
+            var destination = ScewinProvider.SetUp(extracted, package, packagesRoot);
             try
             {
-                OperationFiles.Write(Path.Combine(destination, "source.json"), new { url = _package.Url, sha256 = _package.Hash, acquiredAt = DateTimeOffset.UtcNow });
+                OperationFiles.Write(Path.Combine(destination, "source.json"), new { url = Package, sha256 = hash, acquiredAt = DateTimeOffset.UtcNow });
+                cancellation.ThrowIfCancellationRequested();
                 return destination;
             }
             catch { Directory.Delete(destination, true); throw; }
         }
+        catch (IOException error) when (error.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027))
+        {
+            throw new IOException("Drive " + Drive(staging) + " ran out of space. Free up some space and try again.", error);
+        }
         finally { Directory.Delete(staging, true); }
     }
 
-    internal async Task DownloadAsync(ScewinDownload source, string destination, string label, IProgress<string>? progress, CancellationToken cancellation)
+    private static string Drive(string path) => Path.GetPathRoot(path)!.TrimEnd('\\');
+
+    private static void RemoveLeftovers(string packagesRoot)
     {
-        if (!Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) || uri.Scheme != "https")
-            throw new InvalidDataException("SCEWIN setup requires an HTTPS download source.");
-        progress?.Report(label + "…");
-        using var response = await _client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellation);
-        response.EnsureSuccessStatusCode();
-        if (response.RequestMessage?.RequestUri?.Scheme is { } scheme && scheme != "https")
-            throw new InvalidDataException("The SCEWIN download redirected to an insecure connection.");
-        if (response.Content.Headers.ContentLength is { } length && length != source.Length)
-            throw new InvalidDataException("The SCEWIN download changed. Update the app to use the new package.");
+        foreach (var folder in new DirectoryInfo(packagesRoot).GetDirectories(".setup-*"))
+        {
+            if (!Regex.IsMatch(folder.Name, "^[.]setup-[0-9a-f]{32}$") || folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+            try { FileLease.DeleteTree(folder.FullName); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception) { }
+        }
+    }
+
+    internal async Task ExtractAsync(string archive, string installer, string destination, CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromMinutes(5));
         try
         {
+            if (await Task.Run(() => ScewinPackage.Extract(archive, installer, _files, destination, deadline.Token), deadline.Token)) return;
+        }
+        catch (Exception error) when (error is InvalidDataException || error is OperationCanceledException && !cancellation.IsCancellationRequested)
+        {
+            throw new InvalidDataException(Unusable, error);
+        }
+        throw new InvalidDataException(Unusable);
+    }
+
+    internal async Task<string> DownloadAsync(Uri uri, string destination, IProgress<string>? progress, CancellationToken cancellation)
+    {
+        const string label = "Downloading SCEWIN package";
+        progress?.Report(label + "…");
+        try
+        {
+            using var response = await GetAsync(uri, cancellation);
+            var expected = response.Content.Headers.ContentLength;
+            if (!response.IsSuccessStatusCode || expected > _maximumDownload) throw new InvalidDataException(Unusable);
+            var needed = 2 * (expected ?? _maximumDownload);
+            if (needed > _freeSpace(Path.GetPathRoot(destination)!))
+                throw new IOException($"Free at least {Math.Ceiling(needed / 107374182.4) / 10} GB on drive {Drive(destination)} and try again.");
+            using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             await using var input = await response.Content.ReadAsStreamAsync(cancellation);
             await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[131072];
             long received = 0;
             var reported = Stopwatch.StartNew();
-            int read;
-            while ((read = await input.ReadAsync(buffer, cancellation)) != 0)
+            while (true)
             {
+                stalled.CancelAfter(TimeSpan.FromMinutes(2));
+                int read;
+                try { read = await input.ReadAsync(buffer, stalled.Token); }
+                catch (IOException error) { throw new HttpRequestException(null, error); }
+                if (read == 0) break;
                 received += read;
-                if (received > source.Length) throw new InvalidDataException("The SCEWIN download exceeded its verified size.");
+                if (received > _maximumDownload) throw new InvalidDataException(Unusable);
                 hash.AppendData(buffer, 0, read);
                 await output.WriteAsync(buffer.AsMemory(0, read), cancellation);
                 if (reported.ElapsedMilliseconds >= 500)
                 {
-                    var size = source.Length < 1048576 ? "" : $" ({received / 1048576} / {source.Length / 1048576} MB)";
-                    progress?.Report($"{label} · {received * 100 / source.Length}%{size}");
+                    var size = expected is > 0 ? $"{received * 100 / expected}% ({received / 1048576} / {expected / 1048576} MB)" : $"{received / 1048576} MB";
+                    progress?.Report($"{label} · {size}");
                     reported.Restart();
                 }
             }
-            if (received != source.Length || !Convert.ToHexString(hash.GetHashAndReset()).Equals(source.Hash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The SCEWIN download is incomplete or differs from the verified package. No helper was installed. Try again.");
+            if (expected is not null && received != expected) throw new HttpRequestException();
+            return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException)
+        {
+            File.Delete(destination);
+            cancellation.ThrowIfCancellationRequested();
+            throw new IOException(Interrupted, error);
         }
         catch { File.Delete(destination); throw; }
     }
 
-    internal static void ExtractZip(string archive, Func<ZipArchiveEntry, bool> select, string destination)
+    private async Task<HttpResponseMessage> GetAsync(Uri uri, CancellationToken cancellation)
     {
-        using var zip = ZipFile.OpenRead(archive);
-        var entries = zip.Entries.Where(select).ToArray();
-        if (entries.Length != 1 || entries[0].Length <= 0 || entries[0].Length > 1073741824)
-            throw new InvalidDataException("The SCEWIN archive has missing, duplicate or oversized components. Update the app and try again.");
-        entries[0].ExtractToFile(destination);
-    }
-
-    private static string SingleFile(string directory, string pattern)
-    {
-        var files = Directory.GetFiles(directory, pattern);
-        return files.Length == 1 ? files[0] : throw new InvalidDataException("The SCEWIN archive has an unexpected layout. Update the app and try again.");
-    }
-
-    private static async Task ExtractInstallerAsync(string extractor, string installer, string directory, string include, CancellationToken cancellation)
-    {
-        var start = new ProcessStartInfo(extractor) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(extractor)! };
-        RuntimeEnvironment.Apply(start);
-        foreach (var argument in new[] { "--silent", "--extract", "--test", "--include", include.Replace('/', Path.DirectorySeparatorChar), "--output-dir", directory, installer }) start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("The package extractor did not start.");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromMinutes(5));
-        try { await process.WaitForExitAsync(deadline.Token); }
-        catch (OperationCanceledException)
+        for (var redirects = 0; redirects <= 5; redirects++)
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync(CancellationToken.None);
-            cancellation.ThrowIfCancellationRequested();
-            throw new TimeoutException("SCEWIN package extraction timed out. Try loading settings again.");
+            var host = uri.IdnHost;
+            if (uri.Scheme != "https" || !uri.IsDefaultPort
+                || !host.Equals("msi.com", StringComparison.OrdinalIgnoreCase) && !host.EndsWith(".msi.com", StringComparison.OrdinalIgnoreCase)) break;
+            var response = await _client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellation);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) || response.Headers.Location is not { } next) return response;
+            response.Dispose();
+            uri = new Uri(uri, next);
         }
-        var stdout = await output; var stderr = await error;
-        if (process.ExitCode != 0) throw new InvalidOperationException("SCEWIN package extraction exited " + process.ExitCode + ": " + stdout.Trim() + " " + stderr.Trim());
+        throw new InvalidDataException(Unusable);
     }
 }
