@@ -3,8 +3,11 @@ param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges','lay
 Assert-RooIndustriesDisposableMachine
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
-Add-Type @'
+Add-Type -ReferencedAssemblies System.Drawing @'
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 public static class NavigationWindow {
     public struct Point { public int X, Y; }
@@ -21,6 +24,29 @@ public static class NavigationWindow {
     [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
     public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    static int Gap(int one, int two) { int sum = 0; for (int shift = 0; shift < 24; shift += 8) sum += Math.Abs((one >> shift & 255) - (two >> shift & 255)); return sum; }
+    public static string[] IdleLines(Bitmap bitmap, bool toEnd) {
+        int width = bitmap.Width, height = bitmap.Height; var pixels = new int[width * height];
+        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); } finally { bitmap.UnlockBits(data); }
+        Func<int, int, bool> thin = (x, y) => Gap(pixels[y * width + x], pixels[(y - 2) * width + x]) > 12 && Gap(pixels[y * width + x], pixels[(y + 2) * width + x]) > 12;
+        var lines = new List<Rectangle>();
+        for (int y = 8; y < height - 8; y++) for (int x = 0, start = 0; x <= width; x++) {
+            if (x < width && thin(x, y)) continue;
+            int from = start, length = x - start; start = x + 1;
+            if (length < 150) continue;
+            bool box = false;
+            foreach (int row in new[] { y - 7, y + 7 }) for (int side = Math.Max(1, from - 12); side <= from + 1; side++) if (Gap(pixels[row * width + side], pixels[row * width + side - 1]) > 12) box = true;
+            if (!box && (lines.Count == 0 || y - lines[lines.Count - 1].Y > 2)) lines.Add(new Rectangle(from, y, length, 1));
+        }
+        var idle = new List<string>();
+        foreach (var line in lines) {
+            int below = line.Y + 3; bool ink = false;
+            for (; below < height - 2 && !ink; below++) for (int x = line.X; x < line.Right && !ink; x++) ink = Gap(pixels[below * width + x], pixels[(below - 2) * width + x]) > 12;
+            if (!ink ? toEnd : lines.Exists(next => next.Y > line.Y && next.Y - below <= 2 && next.Y >= below - 3 && next.X < line.Right && next.Right > line.X)) idle.Add(line.Y + " px down");
+        }
+        return idle.ToArray();
+    }
     public static int ClientWidth(IntPtr window) { Rect rect; GetClientRect(window, out rect); return rect.Right; }
     public static int ClientRight(IntPtr window) { Rect rect; GetClientRect(window, out rect); var point = new Point { X = rect.Right }; ClientToScreen(window, ref point); return point.X; }
 }
@@ -183,6 +209,13 @@ function Get-EdgeColor($Element,[switch]$Right){
     try{$canvas.CopyFromScreen([int]$(if($Right){$box.Right-1}else{$box.Left}),[int]($box.Top+20*$script:scale),0,0,$bitmap.Size);$bitmap.GetPixel(0,0)}finally{$canvas.Dispose();$bitmap.Dispose()}
 }
 function Test-SameColor($First,$Second){[Math]::Abs($First.R-$Second.R)+[Math]::Abs($First.G-$Second.G)+[Math]::Abs($First.B-$Second.B) -le 6}
+function Get-IdleLines([string]$Heading,[switch]$ToEnd){
+    [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+    $rect=[NavigationWindow+Rect]::new();$corner=[NavigationWindow+Point]::new();[void][NavigationWindow]::GetClientRect($script:handle,[ref]$rect);[void][NavigationWindow]::ClientToScreen($script:handle,[ref]$corner)
+    $title=(Find-Heading $Heading).Current.BoundingRectangle;$left=[int]$title.Left-14;$top=[int]$title.Bottom
+    $bitmap=[Drawing.Bitmap]::new($corner.X+$rect.Right-$left-14,$corner.Y+$rect.Bottom-$top-2);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+    try{$canvas.CopyFromScreen($left,$top,0,0,$bitmap.Size);[NavigationWindow]::IdleLines($bitmap,[bool]$ToEnd)}finally{$canvas.Dispose();$bitmap.Dispose()}
+}
 function Set-Scroll($Element,[double]$Percent){
     $walker=[Windows.Automation.TreeWalker]::ControlViewWalker;$scroll=$null
     while(($Element=$walker.GetParent($Element)) -and -not ($Element.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$scroll) -and $scroll.Current.VerticallyScrollable)){}
@@ -239,8 +272,19 @@ function Test-Layout{
     foreach($percent in 0..10){Set-Scroll $load (10*$percent);$box=$load.Current.BoundingRectangle;if($box.Height -gt $tall){$tall=$box.Height;$have=[Math]::Round($box.Width)}}
     $need=[Math]::Round($line.Right-$line.Left);$taller=[Math]::Round($tall-$line.Bottom+$line.Top)
     Check "520 wide: the BIOS button shows its whole text ($have of $need px wide, $taller px taller)" ($have -ge $need -or $taller -ge 14*$text)
+    Set-Scroll $load 100;$idle=@(Get-IdleLines 'Hardware' -ToEnd)
+    Check "520 wide: no line on BIOS separates nothing ($($idle -join ', '))" (-not $idle.Count)
     Set-Size 1366 768
     Open-Page 'Clean up';[void](Test-Soon {Find 'ShowAdvancedTabs'} 60);Set-Advanced $true
+    foreach($group in $groups.Keys){
+        Open-Page $group
+        foreach($tab in $groups[$group]){
+            [void](Test-Soon {Find $tab} 60);Select-Element (Find $tab);Start-Sleep -Milliseconds 700;[void](Test-Soon {Test-Loaded} 120)
+            foreach($width in 1366,520){Set-Size $width 900;$idle=@(Get-IdleLines $group);Check "$width wide: no two lines on $tab have nothing between them ($($idle -join ', '))" (-not $idle.Count)}
+            Set-Size 1366 768
+        }
+    }
+    Open-Page 'Clean up'
     [void](Test-Soon {Test-Shown 'LeftoversTab'} 5);Select-Element (Find 'LeftoversTab')
     [void](Test-Soon {(Find 'AppsCleanupInstalledAppsList') -and @(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem).Count} 120)
     $rows=@(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem)
@@ -266,6 +310,7 @@ function Test-Layout{
         Set-Size 1366 768;Open-Page $name
         [void](Test-Soon {Test-Title $name} 60);Set-Size 700 900
         Check-MenuButton $name
+        [void](Test-Soon {Test-Loaded} 120);$idle=@(Get-IdleLines $name);Check "700 wide: no two lines on $name have nothing between them ($($idle -join ', '))" (-not $idle.Count)
     }
     Set-Size 1366 768;Open-Page 'Windows';[void](Test-Soon {($found=Find 'WindowsTweaksRefresh') -and $found.Current.IsEnabled} 60)
     Set-Size 1366 768

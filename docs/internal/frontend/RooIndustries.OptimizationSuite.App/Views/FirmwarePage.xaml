@@ -160,7 +160,7 @@
                 </views:AdaptivePanel>
             </StackPanel>
         </Grid>
-        <Border Grid.Row="3" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+        <Border Grid.Row="3" Visibility="{x:Bind ViewModel.HasFooter, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
             <Grid ColumnSpacing="14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
