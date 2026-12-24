@@ -94,7 +94,7 @@ public sealed partial class FirmwarePage : Page
             }
             await ViewModel.StartOverAsync();
         }
-        catch (Exception ex) { ViewModel.Message = ex.Message; }
+        catch (Exception ex) { ViewModel.ShowError(ex.Message); }
     }
     private async void ChoosePackage(object sender, RoutedEventArgs e)
     {
@@ -114,7 +114,7 @@ public sealed partial class FirmwarePage : Page
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Use this SCEWIN package?", Content = new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, MaxWidth = 550 }, PrimaryButtonText = "Use this package", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ViewModel.SetUpAsync(folder.Path, package);
         }
-        catch (Exception ex) { ViewModel.Message = ex.Message; }
+        catch (Exception ex) { ViewModel.ShowError(ex.Message); }
     }
     private async void LoadSettings(object sender, RoutedEventArgs e) => await ViewModel.LoadAsync();
     private void CancelSetup(object sender, RoutedEventArgs e) => ViewModel.CancelSetup();
@@ -142,7 +142,7 @@ public sealed partial class FirmwarePage : Page
     {
         if (ViewModel.SessionDirectory is not { } directory) return;
         try { await RooIndustries.Optimizer.RuntimeEnvironment.OpenInExplorer(directory); }
-        catch (Exception ex) { ViewModel.Message = ex.Message; }
+        catch (Exception ex) { ViewModel.ShowError(ex.Message); }
     }
     private bool _restarting;
     private async void Restart(object sender, RoutedEventArgs e)
@@ -158,6 +158,6 @@ public sealed partial class FirmwarePage : Page
             AppLog.Write("firmware-restart", "Restart now confirmed on the BIOS session page; restarting Windows.");
             await Task.Run(() => SystemRestart.Restart((command, error) => AppLog.Write("firmware-restart", Path.GetFileName(command.FileName) + " boot target skipped: " + error.Message), message => AppLog.Write("firmware-restart", message)));
         }
-        catch (Exception ex) { AppLog.Write("firmware-restart", "Restart failed: " + ex.Message); _restarting = false; ViewModel.Message = ex.Message; }
+        catch (Exception ex) { AppLog.Write("firmware-restart", "Restart failed: " + ex.Message); _restarting = false; ViewModel.ShowError(ex.Message); }
     }
 }

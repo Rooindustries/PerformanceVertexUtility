@@ -100,6 +100,11 @@ public partial class FirmwareViewModel : ObservableObject
         AppLog.Write("firmware", value);
         Message = refusal;
     }
+    public void ShowError(string message)
+    {
+        if (message == Message) OnPropertyChanged(nameof(Message));
+        else Message = message;
+    }
     private void RefreshActions()
     {
         foreach (var name in new[] { nameof(CanLoad), nameof(CanCancelSetup), nameof(LoadLabel), nameof(CanReview), nameof(CanApply), nameof(CanRestart), nameof(CanVerify), nameof(CanOpenFiles), nameof(HasFooter), nameof(CanStartOver), nameof(HasUnsavedPicks), nameof(ApplyLabel) }) OnPropertyChanged(name);
@@ -110,6 +115,7 @@ public partial class FirmwareViewModel : ObservableObject
     {
         if (_initialized) return;
         var identityRead = false;
+        string? refusal = null;
         try
         {
             var identity = await Task.Run(ScewinProvider.CurrentIdentity);
@@ -125,7 +131,7 @@ public partial class FirmwareViewModel : ObservableObject
             AppLog.Write("Motherboard details", error.Message);
             _boardUnreadable = true;
             Board = "Couldn't read your motherboard details";
-            Message = AppLog.Refusal(error.Message) ?? "";
+            refusal = AppLog.Refusal(error.Message);
         }
         var config = Path.Combine(Root, "workspace.json");
         var workspace = await Task.Run(() =>
@@ -142,8 +148,9 @@ public partial class FirmwareViewModel : ObservableObject
             RefreshActions();
         }
         await LoadHistoryAsync();
+        if (refusal is not null) Message = refusal;
         _initialized = identityRead;
-    });
+    }, repeatErrors: false);
 
     public async Task SetUpAsync(string directory, FirmwarePackage reviewed) => await RunAsync(async () =>
     {
@@ -287,7 +294,6 @@ public partial class FirmwareViewModel : ObservableObject
     public async Task ReviewAsync() => await RunAsync(async () =>
     {
         if (_sessionDirectory is null) return;
-        Message = "";
         var workflow = Workflow();
         var script = workflow.Read(_sessionDirectory);
         var selected = ReviewSelections(_all, r => script.Validate(r.Question, r.Selection) != script.Validate(r.Question, r.Question.Current), AllowExperimentalEdits);
@@ -471,12 +477,13 @@ public partial class FirmwareViewModel : ObservableObject
         foreach (var row in rows) History.Add(row);
         OnPropertyChanged(nameof(HistoryHelp));
     }
-    private async Task RunAsync(Func<Task> operation)
+    private async Task RunAsync(Func<Task> operation, bool repeatErrors = true)
     {
         if (Busy) return;
         Busy = true;
         try { await operation(); }
-        catch (OperationCanceledException) { Message = $"Download canceled. Select {LoadLabel} when you're ready to try again."; }
+        catch (OperationCanceledException) { ShowError($"Download canceled. Select {LoadLabel} when you're ready to try again."); }
+        catch (Exception ex) when (repeatErrors) { ShowError(ex.Message); }
         catch (Exception ex) { Message = ex.Message; }
         finally { Busy = false; }
     }
