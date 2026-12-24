@@ -210,12 +210,18 @@ public sealed partial class MainWindow : Window
 
     private void ShowAdvancedTabs_Click(object sender, RoutedEventArgs args) => ShowAdvanced(ShowAdvancedTabs.IsChecked == true);
 
+    private (SelectorBar Tabs, SelectorBarItem Tab)[] AdvancedTabs => [(CleanUpTabs, LeftoversTab), (CleanUpTabs, StartupTab), (HardwareTabs, TimerTab)];
+
     private void ShowAdvanced(bool show)
     {
         ShowAdvancedTabs.IsChecked = show;
-        foreach (var tab in new[] { LeftoversTab, StartupTab, TimerTab }) tab.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var tabs in new[] { CleanUpTabs, HardwareTabs })
-            if (tabs.SelectedItem is not { Visibility: Visibility.Visible }) tabs.SelectedItem = tabs.Items[0];
+        foreach (var (tabs, tab) in AdvancedTabs)
+        {
+            if (tabs.SelectedItem is null || !show && tabs.SelectedItem == tab) tabs.SelectedItem = tabs.Items[0];
+            if (show == tabs.Items.Contains(tab)) continue;
+            if (show) tabs.Items.Add(tab);
+            else tabs.Items.Remove(tab);
+        }
         ShowTabs();
     }
 
@@ -245,16 +251,12 @@ public sealed partial class MainWindow : Window
     public void SelectNav(string tag)
     {
         if (!PageMap.ContainsKey(tag)) return;
-        var bar = new[] { CleanUpTabs, HardwareTabs }.FirstOrDefault(tabs => TabFor(tabs, tag) is not null);
         _syncing = true;
         try
         {
-            if (bar is not null)
-            {
-                var tab = TabFor(bar, tag)!;
-                if (tab.Visibility != Visibility.Visible) ShowAdvanced(true);
-                bar.SelectedItem = tab;
-            }
+            if (AdvancedTabs.Any(advanced => (string)advanced.Tab.Tag == tag && !advanced.Tabs.Items.Contains(advanced.Tab))) ShowAdvanced(true);
+            var bar = new[] { CleanUpTabs, HardwareTabs }.FirstOrDefault(tabs => TabFor(tabs, tag) is not null);
+            if (bar is not null) bar.SelectedItem = TabFor(bar, tag);
             Nav.SelectedItem = tag == "settings" ? Nav.SettingsItem : NavItem((string?)bar?.Tag ?? tag);
         }
         finally { _syncing = false; }
@@ -282,7 +284,7 @@ public sealed partial class MainWindow : Window
         if (open is null) return;
         TabsTitle.Text = open == CleanUpTabs ? "Clean up" : "Hardware";
         foreach (var tabs in new[] { CleanUpTabs, HardwareTabs })
-            tabs.Visibility = tabs == open && tabs.Items.Count(tab => tab.Visibility == Visibility.Visible) > 1 ? Visibility.Visible : Visibility.Collapsed;
+            tabs.Visibility = tabs == open && tabs.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void OpenOwnershipReview(string path)
