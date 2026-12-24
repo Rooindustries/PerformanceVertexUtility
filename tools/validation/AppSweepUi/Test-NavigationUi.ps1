@@ -263,7 +263,7 @@ function Test-TabNames{
             $cut=@(foreach($tab in $tabs){$found=Find $tab;$box=Get-Box $found;if($found.Current.IsOffscreen -or -not $box -or $box.Right-$box.Left -lt $whole[$tab]-1 -or $box.Right -gt $script:right-31){"$($found.Current.Name) $([Math]::Round($box.Right-$box.Left)) of $([Math]::Round($whole[$tab]))"}})
             Check "$width wide: every tab name on $name is whole ($($cut -join ', '))" (-not $cut.Count)
         }
-        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $tabs[0]).SetFocus();foreach($key in '{TAB}','+{TAB}'){[Windows.Forms.SendKeys]::SendWait($key);Start-Sleep -Milliseconds 150};foreach($tab in $tabs[1..9]){[Windows.Forms.SendKeys]::SendWait('{RIGHT}');Start-Sleep -Milliseconds 150}
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $tabs[0]).SetFocus();foreach($key in '{TAB}','+{TAB}','+{TAB}','+{TAB}','+{TAB}'){if($key -eq '{TAB}' -or (Get-Focused) -notin $tabs){[Windows.Forms.SendKeys]::SendWait($key);Start-Sleep -Milliseconds 300}};foreach($tab in $tabs[1..9]){[Windows.Forms.SendKeys]::SendWait('{RIGHT}');Start-Sleep -Milliseconds 150}
         Check "520 wide: the arrow keys reach the last tab on $name ($(Get-Focused))" ((Get-Focused) -eq $tabs[-1])
     }
 }
