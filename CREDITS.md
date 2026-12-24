@@ -31,7 +31,6 @@ The app doesn't include these. It links to them, opens them if you already have 
 | [Display Driver Uninstaller](https://www.wagnardsoft.com/) | Wagnardsoft |
 | [GPU-Z](https://www.techpowerup.com/gpuz/) | TechPowerUp |
 | [HWiNFO](https://www.hwinfo.com/) | Martin Malík (REALiX) |
-| [innoextract](https://constexpr.org/innoextract/) | Daniel Scharrer (zlib license). The app downloads it to unpack SCEWIN from the MSI Center package without running that installer. |
 | [InSpectre](https://www.grc.com/inspectre.htm) | Steve Gibson (Gibson Research Corporation) |
 | [Intel Chipset Device Software](https://www.intel.com/content/www/us/en/download-center/home.html) | Intel |
 | [Intel Ethernet Drivers](https://www.intel.com/content/www/us/en/download-center/home.html) | Intel |
@@ -86,6 +85,7 @@ The app doesn't include these. It links to them, opens them if you already have 
 | [ClrMD](https://github.com/microsoft/clrmd) | Microsoft | MIT | A memory check in the validation tools |
 | [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) | Amer Koleci | MIT | GPU workloads in the validation tools |
 | [Tailwind CSS](https://tailwindcss.com/) 3.4.18 | Tailwind Labs | MIT | The compiled stylesheet in the brand assets (`assets/brand/roo-industries`) |
+| [LZMA SDK](https://www.7-zip.org/sdk.html) reference decoder (`LzmaSpec.cpp`) | Igor Pavlov | Public domain | The app's own C# decoder for the MSI Center package follows the LZMA specification it comes with |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) 6 | Jordan Russell and Martijn Laan | [Inno Setup License](https://jrsoftware.org/files/is/license.txt) | Building the installer. Its setup program runs every install. |
 
 ## Fonts
