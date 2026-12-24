@@ -137,6 +137,20 @@ static class ReviewLabelChecks
             check(numberModel.Changes.Count == 1 && numberModel.Changes[0].Before == number.ToString() && numberModel.Changes[0].After == "Text \"" + number + "\"",
                 "A number that text replaces reads differently from that text: " + string.Join(" | ", numberModel.Changes));
         }
+
+        var note = new ControlAddress("file-ownership", @"selected:C:\Example\notes.txt", "permissions");
+        var noteFixture = new Fixture(Path.Combine(root, "review-labels-ownership"), catalog) { Missing = false, AllowOwnership = true };
+        var notePath = Path.Combine(root, "review-labels-ownership", "windows.json");
+        var noteState = OperationFiles.Read<TweakFixture>(notePath);
+        noteState.Controls[note.Key] = new(note, note.Key, "fixture", ControlValues.From(new { owner = "S-1-5-18", group = "S-1-5-18", flags = 4, dacl = "AgAIAAAAAAA=" }));
+        OperationFiles.Write(notePath, noteState);
+        noteFixture.OwnershipCatalog = CustomTweaks.Merge(catalog, [new("ownership.fixture", "File ownership: notes.txt", "File permissions", "Fixture", 10240, null, ["*"], "none",
+            [new("take", "Take ownership", [], Controls: [new(note, ControlValues.From(new { takeOwnership = true }))])], [new("Built-in", "selected file", "fixture")], Advanced: true)]);
+        App.Operations = noteFixture; var noteModel = Fixture.OpenPage(); await noteModel.RefreshCommand.ExecuteAsync(null);
+        await noteModel.ReviewOwnershipAsync(note.Target[9..]);
+        Print(noteModel);
+        check(noteModel.Changes.Count == 1 && noteModel.Changes[0].Name == "File ownership: notes.txt" && noteModel.Changes[0].Target == @"C:\Example\notes.txt",
+            "A file ownership review line is named after the file: " + string.Join(" | ", noteModel.Changes.Select(change => change.Name + " at " + change.Target)) + " " + noteModel.Detail);
     }
 
     private static void Store(TweakFixture state, RegistryAddress address, uint type, byte[] bytes)

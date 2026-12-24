@@ -615,6 +615,7 @@ def compile_presentation():
     if len(result) != len(catalog['settings']):
         raise ValueError('Setting identity is not unique')
     distinguish(catalog, result)
+    check_quotes(catalog, result)
     return result
 
 
@@ -686,6 +687,19 @@ def distinguish(catalog, result):
             result[identifier]['name'] = (result[identifier].get('name') or settings[identifier]['name']) + ' · ' + (where.get('keyPath') or where.get('property') or identifier)
     if groups():
         raise ValueError('Setting names are not unique within a section')
+
+
+def check_quotes(catalog, result):
+    names = {result[setting['id']].get('name') or setting['name'] for setting in catalog['settings']}
+    names |= {option['name'] for setting in catalog['settings'] if setting['name'].endswith(': MUIVerb') for option in setting['options'] if option['changes'][0].get('value')}
+    for setting in catalog['settings']:
+        entry = result[setting['id']]
+        choices = {entry.get('choices', {}).get(option['id'], option['name']) for option in setting['options']}
+        if choices & {'Remove this override', 'Not configured'}:
+            choices.add('Use Windows default')
+        for quoted in re.findall('"([^"]+)"', ' '.join((entry.get('description', ''), entry.get('summary', '')))):
+            if quoted not in choices | names:
+                raise ValueError('Text names a choice that is not there: ' + setting['id'] + ' ' + quoted)
 
 
 def main():

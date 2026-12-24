@@ -2,7 +2,7 @@ import re
 
 UNTESTED = 'Value meanings have not been verified.'
 SHARED_SERVICE = 'Windows, networking or connected devices depend on this service. Stopping or disabling it can break them until it is turned back on.'
-NAME_ONLY = re.compile(r'Changes .+\. Applies to this (?:PC|user)\.|Windows 11\.')
+NAME_ONLY = re.compile(r'Changes .+\. Applies to this (?:PC|user)\.')
 APP_RULE = 'A rule made for a single app still counts.'
 NOTE_FACTS = {
     'Pro, Enterprise, Education or IoT Enterprise': 'Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions.',
@@ -13,8 +13,8 @@ NOTE_FACTS = {
 RECALL = "This can delete saved Recall snapshots, and undo can't bring them back. Allowing Recall doesn't start recording; you turn that on yourself."
 LAUNCH = "Blocks or allows the start of {}. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
 DOWNLOADS = 'Stops {} software from saving new files in its download folder. Files already there stay. If the folder is missing, the app adds it, and undo removes it only if it is still empty and unchanged.'
-MENU = 'Part of the "{}" entry in the {} menu.'
-MPO = "The app won't apply this together with {}. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing."
+MENU = 'Part of the {} entry in the {} menu.'
+MPO = "The app won't apply this together with {}. In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing."
 
 APP_ACCESS = {
     'App access to account information': 'see your name, picture and other account details',
@@ -103,7 +103,7 @@ TEXTS = {
     'App theme': 'Changes the colors of apps that support light and dark mode.',
     'Windows theme': 'Changes the colors of Windows parts that support light and dark mode.',
     'File Explorer sync-provider suggestions': 'Shows ads and tips from OneDrive and other sync apps in File Explorer.',
-    'File extensions': 'Shows endings such as .txt and .exe after file names.',
+    'File extensions': 'Shows endings such as .txt and .exe after file names. File Explorer windows that are already open may need reopening.',
     'Hidden files': 'Shows files and folders that Windows normally hides. The meaning of the 0 choice is not confirmed.',
     'Internet Explorer improvement program': 'Lets Internet Explorer send usage data to Microsoft. This is an old part of Windows that your PC may not have.',
     'Mouse acceleration': 'Moves the pointer farther when you move the mouse faster.',
@@ -129,7 +129,7 @@ TEXTS = {
     'Search Companion content updates': 'Lets the old Search Companion download updates. Your PC may not have it.',
     'Settings sync': 'Syncs your Windows settings with your other PCs. A separate policy decides whether you can turn it back on yourself.',
     'Share language preferences with websites': 'Lets websites see which languages you use.',
-    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too.",
+    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions and Defender for Endpoint ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too.",
     '0.5 ms timer request': "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't guarantee a faster timer in games.",
     'Start timer at Windows sign-in': 'Starts the 0.5 ms timer request each time you sign in. Turning this on also starts it now.',
     'Adobe network block list': 'Blocks 898 addresses in the Windows hosts file and keeps your other entries. This can stop Adobe services from connecting.',
@@ -144,7 +144,7 @@ TEXTS = {
     'Crash screen technical details': 'Shows technical codes on the Windows crash screen.',
     'Detailed sign-in messages': 'Shows what Windows is doing while you sign in or shut down.',
     'Device name in diagnostic data': "Includes this PC's name in the diagnostic data Windows sends.",
-    'Dynamic timer ticks': 'A Windows timer option made for finding faults. It is not a tested gaming improvement. "Use Windows default" lets Windows choose again and doesn\'t bring back an earlier value.',
+    'Dynamic timer ticks': "A Windows timer option made for finding faults. It is not a tested gaming improvement. Going back to Windows' default lets Windows choose again and doesn't bring back an earlier value.",
     'Hypervisor at startup': 'Starts the Windows hypervisor when the PC starts. It is not a tested gaming improvement.',
     'Fast Startup': 'Saves part of Windows at shutdown so the next start is quicker. Hibernation itself stays as it is.',
     'Hibernation': 'Saves open apps to the drive and turns the PC off.',
@@ -159,10 +159,11 @@ TEXTS = {
     'Scrollbars': 'Keeps scrollbars visible instead of hiding them when you stop scrolling.',
     'SmartScreen response': "Sets whether SmartScreen warns you or blocks the app. It only works while SmartScreen is on, and a warning doesn't turn SmartScreen off.",
     'Steps Recorder': 'Allows the old tool that records your steps for support. Newer Windows versions may not have it.',
+    'Taskbar alignment': 'Needs Windows 11.',
     'Toast notifications': 'Shows the notifications that pop up at the edge of the screen.',
     'Ultimate Performance power plan': 'Adds a copy of the Ultimate Performance power plan and uses it. Undo returns to your previous plan and removes the copy if you did not change it.',
     'Windows SmartScreen': "Checks apps and files from the internet before they open. SmartScreen response sets whether it warns or blocks.",
-    'Windows diagnostic data': 'Sets how much diagnostic data Windows sends to Microsoft. Only Enterprise, Education and Server editions can turn it off completely.',
+    'Windows diagnostic data': "Sets how much diagnostic data Windows sends to Microsoft. Only Enterprise, Education and Server editions can turn it off completely. Going back to Windows' default doesn't turn it off and doesn't bring back an earlier choice.",
     'Windows error reporting': 'Sends reports about app and Windows crashes to Microsoft.',
     'Windows improvement program': 'Sends data about how you use Windows to Microsoft.',
     'Windows reserved storage': 'Keeps some drive space free for Windows updates.',
@@ -170,7 +171,7 @@ TEXTS = {
     'Automatic update policy': 'Lets Windows download and install updates by itself. Your other update settings and active hours still count.',
     'Drivers from Windows Update': 'Lets Windows Update install drivers together with its monthly updates.',
     'Feature update deferral': 'Holds back big Windows updates. Feature update delay sets for how many days.',
-    'Feature update delay': 'Sets how many days Windows waits before it offers big updates.',
+    'Feature update delay': "Sets how many days Windows waits before it offers big updates. Going back to Windows' default doesn't bring back an earlier delay.",
     'Optional updates': 'Sets whether Windows offers optional updates. It only works with "Use optional-update policy" on, and the meaning of the 0 choice is not confirmed.',
     'Update download and installation': 'Sets when Windows downloads and installs updates. It only works while automatic updates are on.',
     'Update notifications': 'Shows notifications from Windows Update. It only works with "Use custom update notification policy" on.',

@@ -21,6 +21,12 @@ static class SectionChecks
         ("per-app exceptions also affect", "a choice made for a single app still counts."),
         ("Either one alone ran without crashing", "Either one alone ran without crashing."),
         ("not whether files are accessed or indexed", "Files still open and show up in search either way."),
+        ("Windows 11.", "Needs Windows 11."),
+        ("not an exact restore of the previous policy", "doesn't bring back an earlier delay."),
+        ("Do not treat the deleted value as zero", "doesn't turn it off and doesn't bring back an earlier choice."),
+        ("Defender for Endpoint", "Defender for Endpoint"),
+        ("in our testing (the graphics driver reset)", "In our testing with both, the graphics driver reset"),
+        ("Existing Explorer windows may need to be reopened", "already open may need reopening."),
         ("Restore removes an app-created folder only when", "undo removes it only if it is still empty and unchanged."),
     ];
     private static void CheckTexts(WindowsTweaksViewModel model, Action<bool, string> check)

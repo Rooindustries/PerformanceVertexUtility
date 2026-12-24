@@ -916,13 +916,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var read = change.Before;
         var claims = profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => claim.Target.Id == read.Id).ToArray();
         var claimed = claims.Length > 0;
+        var file = read.Address.Kind == "file-ownership" ? WindowsTweakPresentation.ProfileName("", null, [read]) : null;
         var rows = claimed ? RowsOf(claims.Select(claim => claim.SettingId))
             : _all.Where(row => ControlsFor(row.Definition, read.Address, false).Any()).ToArray();
         if (ControlValues.Equal(read.Value, change.After))
         {
             var owner = rows.FirstOrDefault(row => row.Definition.Options.All(option => (option.Controls ?? []).All(control => control.Address == read.Address))) ?? rows.FirstOrDefault();
             var current = owner is null ? null : ControlChoice(owner, read, read.Value, claims.Where(claim => claim.SettingId == owner.Id).Select(claim => claim.OptionId).ToArray(), claimed);
-            AddChange(owner?.Id, owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC");
+            AddChange(owner?.Id, file ?? owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC");
             return;
         }
         var shown = false;
@@ -952,7 +953,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (!owned) AddChange(null, read.Address.Kind == "mitigations" ? "Windows security mitigations" : "Windows features", Fields(fields, read.Value), Fields(fields, change.After), scope);
             return;
         }
-        AddChange(rows.FirstOrDefault()?.Id, read.DisplayName ?? rows.FirstOrDefault()?.Name ?? read.Address.Target, DescribeControl(read.Address, read.Value), DescribeControl(read.Address, change.After), scope);
+        AddChange(rows.FirstOrDefault()?.Id, file ?? read.DisplayName ?? rows.FirstOrDefault()?.Name ?? read.Address.Target, DescribeControl(read.Address, read.Value), DescribeControl(read.Address, change.After), scope);
     }
     private static IEnumerable<ControlAssignment> ControlsFor(TweakDefinition definition, ControlAddress address, bool claimed)
         => definition.Options.SelectMany(option => option.Controls ?? []).Where(control => Same(control.Address, address, claimed));

@@ -1087,7 +1087,7 @@
   },
   "explorer.file-extensions": {
     "section": "windows",
-    "description": "Shows endings such as .txt and .exe after file names."
+    "description": "Shows endings such as .txt and .exe after file names. File Explorer windows that are already open may need reopening."
   },
   "windows.0b49273b328b977a": {
     "section": "windows",
@@ -1140,7 +1140,7 @@
     "titles": {
       "choice-950ca1b1a0b488e2": "Set the display overlay test mode to 5"
     },
-    "description": "The app won't apply this together with Multi-Plane Overlay (MPO). With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
+    "description": "The app won't apply this together with Multi-Plane Overlay (MPO). In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
     "untested": true
   },
   "windows.ff9ff1f1dc8c714b": {
@@ -1207,7 +1207,8 @@
     "titles": {
       "left": "Align the taskbar to the left",
       "center": "Center the taskbar"
-    }
+    },
+    "description": "Needs Windows 11."
   },
   "windows.a64761d842b05a5c": {
     "section": "debloat",
@@ -1669,7 +1670,7 @@
     "choices": {
       "choice-6b253977ea5987f3": "Off (1)"
     },
-    "description": "The app won't apply this together with Overlay Test Mode. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
+    "description": "The app won't apply this together with Overlay Test Mode. In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
     "untested": true
   },
   "windows.670228df8894e32e": {
@@ -3358,7 +3359,7 @@
     "titles": {
       "choice-6b253977ea5987f3": "Turn off Microsoft Defender on older Windows versions"
     },
-    "description": "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too."
+    "description": "Asks Windows to turn off Microsoft Defender. Current Windows versions and Defender for Endpoint ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too."
   },
   "windows.bb5569870c963eee": {
     "section": "security",
@@ -4171,32 +4172,32 @@
   "windows.13b6c0d8fb231462": {
     "section": "windows",
     "name": "Take Ownership menu for files: action",
-    "description": "Part of the \"Take ownership\" entry in the right-click menu."
+    "description": "Part of the Take ownership entry in the right-click menu."
   },
   "windows.c26219e8cf004354": {
     "section": "windows",
     "name": "Take Ownership menu for folders: action",
-    "description": "Part of the \"Take ownership\" entry in the right-click menu."
+    "description": "Part of the Take ownership entry in the right-click menu."
   },
   "windows.7718959c45b75640": {
     "section": "windows",
     "name": "Take Ownership menu for files: text",
-    "description": "Part of the \"Take ownership\" entry in the right-click menu."
+    "description": "Part of the Take ownership entry in the right-click menu."
   },
   "windows.77d255299fc9edf3": {
     "section": "windows",
     "name": "Take Ownership menu for folders: text",
-    "description": "Part of the \"Take ownership\" entry in the right-click menu."
+    "description": "Part of the Take ownership entry in the right-click menu."
   },
   "windows.153c5df229829507": {
     "section": "windows",
     "name": "Take Ownership menu for files: one item at a time",
-    "description": "Part of the \"Take ownership\" entry in the right-click menu."
+    "description": "Part of the Take ownership entry in the right-click menu."
   },
   "windows.26f25970a1d80ffb": {
     "section": "windows",
     "name": "Take Ownership menu for folders: one item at a time",
-    "description": "Part of the \"Take ownership\" entry in the right-click menu."
+    "description": "Part of the Take ownership entry in the right-click menu."
   },
   "windows.d5ece40cbef88271": {
     "section": "windows",
@@ -5096,7 +5097,7 @@
   },
   "windows.487406904cd4e971": {
     "section": "gaming",
-    "description": "A Windows timer option made for finding faults. It is not a tested gaming improvement. \"Use Windows default\" lets Windows choose again and doesn't bring back an earlier value."
+    "description": "A Windows timer option made for finding faults. It is not a tested gaming improvement. Going back to Windows' default lets Windows choose again and doesn't bring back an earlier value."
   },
   "windows.15b4500b5894d602": {
     "section": "network",
@@ -6079,7 +6080,7 @@
       "choice-95a6ed84299d0109": "Turn off Windows diagnostic data",
       "choice-6b253977ea5987f3": "Send only required Windows diagnostic data"
     },
-    "description": "Sets how much diagnostic data Windows sends to Microsoft. Only Enterprise, Education and Server editions can turn it off completely."
+    "description": "Sets how much diagnostic data Windows sends to Microsoft. Only Enterprise, Education and Server editions can turn it off completely. Going back to Windows' default doesn't turn it off and doesn't bring back an earlier choice."
   },
   "windows.8d7bb78335c08201": {
     "section": "windows",
@@ -6167,7 +6168,7 @@
     "titles": {
       "choice-73b7a12647b4b7e2": "Delay feature updates by 365 days"
     },
-    "description": "Sets how many days Windows waits before it offers big updates."
+    "description": "Sets how many days Windows waits before it offers big updates. Going back to Windows' default doesn't bring back an earlier delay."
   },
   "windows.5379ec11938b3fbb": {
     "section": "updates",
