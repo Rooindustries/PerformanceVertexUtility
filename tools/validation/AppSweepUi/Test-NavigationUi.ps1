@@ -252,6 +252,15 @@ function Test-CoreReads{
     $seen=Get-CoreChoice 'Get-RooIndustriesBackgroundPlacement -Topology @([pscustomobject]@{group=0;logicalProcessorIndex=0;efficiencyClass=0;lastLevelCacheIndex=0})'
     Check "A CPU without the feature says so at the choice only ($($seen.Reason))" ($seen.Lacks -and -not $seen.Reason -and -not $seen.Usable)
 }
+function Test-TabKeys([string]$Name,[string[]]$Tabs){
+    Set-Size 520 900
+    [void](Test-Soon {[void][NavigationWindow]::SetForegroundWindow($script:handle);Click-Element (Find $Tabs[0]);(Get-Focused) -eq $Tabs[0]} 10)
+    foreach($step in @('{END}',$Tabs[-1]),@('{RIGHT}',$Tabs[-1]),@('{LEFT}',$Tabs[-2]),@('{HOME}',$Tabs[0]),@('{LEFT}',$Tabs[0])+@($Tabs[1..9]|ForEach-Object {,@('{RIGHT}',$_)})){
+        [Windows.Forms.SendKeys]::SendWait($step[0]);$want=$step[1]
+        $there=Test-Soon {(Get-Focused) -eq $want} 5
+        Check "520 wide: $($step[0]) goes to $want on $Name ($(Get-Focused))" ($there -and -not $script:process.HasExited)
+    }
+}
 function Test-TabNames{
     Set-Size 1366 900;Open-Page 'Clean up';[void](Test-Soon {Find 'ShowAdvancedTabs'} 60);Set-Advanced $true
     foreach($page in @(@('Games','GamesTab','ProcessesTab','BackgroundTab'),@(@('Clean up')+$groups['Clean up']),@(@('Hardware')+$groups['Hardware']))){
@@ -263,8 +272,8 @@ function Test-TabNames{
             $cut=@(foreach($tab in $tabs){$found=Find $tab;$box=Get-Box $found;if($found.Current.IsOffscreen -or -not $box -or $box.Right-$box.Left -lt $whole[$tab]-1 -or $box.Right -gt $script:right-31){"$($found.Current.Name) $([Math]::Round($box.Right-$box.Left)) of $([Math]::Round($whole[$tab]))"}})
             Check "$width wide: every tab name on $name is whole ($($cut -join ', '))" (-not $cut.Count)
         }
-        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $tabs[0]).SetFocus();foreach($key in '{TAB}','+{TAB}','+{TAB}','+{TAB}','+{TAB}'){if($key -eq '{TAB}' -or (Get-Focused) -notin $tabs){[Windows.Forms.SendKeys]::SendWait($key);Start-Sleep -Milliseconds 300}};foreach($tab in $tabs[1..9]){[Windows.Forms.SendKeys]::SendWait('{RIGHT}');Start-Sleep -Milliseconds 150}
-        Check "520 wide: the arrow keys reach the last tab on $name ($(Get-Focused))" ((Get-Focused) -eq $tabs[-1])
+        Test-TabKeys $name $tabs
+        if($name -eq 'Hardware'){Set-Advanced $false;Test-TabKeys "$name without its advanced tabs" @($tabs|Where-Object {$_ -notin $hidden});Set-Advanced $true}
     }
 }
 function Test-Layout{
@@ -284,7 +293,7 @@ function Test-Layout{
     [void](Test-Soon {-not $picker.Current.IsEnabled} 5);[void](Test-Soon {$picker.Current.IsEnabled} 60);Start-Sleep -Milliseconds 500
     Check "Refresh with no app picked names no app and keeps the focus ($(Get-Focused))" (-not (Find-Text 'Settings for*') -and (Get-Focused) -eq 'ProcessRefresh')
     Select-Element (Find 'BackgroundTab');[void](Test-Soon {($found=Find 'BackgroundPriorityPreset') -and $found.Current.IsEnabled} 90)
-    $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();Start-Sleep -Milliseconds 700
+    $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();[void](Test-Soon {@(Find-Kind $preset $CT::ListItem)[-1].Current.Name} 10)
     $choice=@(Find-Kind $preset $CT::ListItem)[-1];$usable=$choice.Current.IsEnabled;$name=$choice.Current.Name;$open.Collapse()
     Check "A background choice this CPU lacks says so itself ($name)" ($usable -or $name -like '*Not available here' -and -not (Find-Text 'This CPU has*','*processor group*','Windows did not report*'))
     [void](Test-Soon {Get-Item 'Hardware'});Open-Page 'Hardware';[void](Test-Soon {Find 'BiosTab'} 60);Select-Element (Find 'BiosTab')
@@ -350,7 +359,7 @@ function Test-Layout{
     foreach($width in 1366,700,520){
         Set-Size $width 900
         $seen=@('WindowsTweaksSearch','WindowsTweaksRefresh'|Sort-Object {[Math]::Round((Get-Box (Find $_)).Top/20)},{(Get-Box (Find $_)).Left})
-        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $seen[0]).SetFocus();[Windows.Forms.SendKeys]::SendWait('{TAB}');Start-Sleep -Milliseconds 300
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);(Find $seen[0]).SetFocus();[void](Test-Soon {(Get-Focused) -eq $seen[0]} 5);[Windows.Forms.SendKeys]::SendWait('{TAB}');[void](Test-Soon {(Get-Focused) -eq $seen[1]} 5)
         Check "$width wide: Tab goes from $($seen[0]) to $($seen[1]), as they are seen ($(Get-Focused))" ((Get-Focused) -eq $seen[1])
     }
     Check-ActionBar 'Windows' 'WindowsTweaksPreview'

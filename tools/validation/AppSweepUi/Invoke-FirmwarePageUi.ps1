@@ -36,6 +36,8 @@ $controls = [Windows.Automation.ControlType]
 $writing = "Writing the reviewed changes to the BIOS. Keep the app open until it's done. You can use other pages while it runs."
 $checkpoints = [Collections.Generic.List[object]]::new()
 $checks = [Collections.Generic.List[object]]::new()
+$textScale = (Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor
+if (-not $textScale) { $textScale = 100 }
 $app = $null
 $frameShell = $null
 $frameRun = $null
@@ -180,7 +182,17 @@ function Set-Size([int]$Width, [int]$Height) {
     $handle = [IntPtr](Get-AppWindow).Current.NativeWindowHandle
     $scale = [RooIndustriesFirmwarePageUi]::GetDpiForWindow($handle) / 96
     [void][RooIndustriesFirmwarePageUi]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, [int]($Width * $scale), [int]($Height * $scale), 4)
-    Start-Sleep -Milliseconds 700
+    Wait-Still
+}
+function Wait-Still {
+    $script:places = ''
+    $script:calm = 0
+    [void](Wait-For {
+        $scroll = Get-Scroller
+        $now = @('FirmwareStep', 'FirmwareExperimental', 'FirmwareSearch', 'ReviewFirmwareChanges', 'ApplyFirmwareChanges' | ForEach-Object { $found = Find-Id $_; if ($found) { [string]$found.Current.BoundingRectangle } }) + @(if ($scroll) { [string]$scroll.Current.BoundingRectangle; $scroll.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticalScrollPercent }) -join '|'
+        if ($now -eq $script:places) { $script:calm++ } else { $script:places = $now; $script:calm = 0 }
+        $script:calm -ge 2
+    } 'the page to stop moving')
 }
 function Get-Scroller {
     (Get-AppWindow).FindAll($scope::Descendants, (New-Object Windows.Automation.PropertyCondition($element::IsScrollPatternAvailableProperty, $true))) |
@@ -189,7 +201,7 @@ function Get-Scroller {
 }
 function Set-Scroll([double]$Percent) {
     $scroll = (Get-Scroller).GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
-    if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $Percent); Start-Sleep -Milliseconds 400 }
+    if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $Percent); Wait-Still }
 }
 function Test-Reached([scriptblock]$Find) {
     $tallest = 0
@@ -203,11 +215,95 @@ function Test-Reached([scriptblock]$Find) {
 function Get-TabStops {
     (Find-Id 'HardwareTabs').FindFirst($scope::Descendants, (New-Object Windows.Automation.PropertyCondition($element::IsKeyboardFocusableProperty, $true))).SetFocus()
     foreach ($step in 1..14) {
+        $script:from = $element::FocusedElement.GetRuntimeId() -join '.'
         [Windows.Forms.SendKeys]::SendWait('{TAB}')
-        Start-Sleep -Milliseconds 80
-        $focused = $element::FocusedElement.Current
-        if ($focused.AutomationId) { $focused.AutomationId } else { $focused.Name }
+        [void](Wait-For { ($element::FocusedElement.GetRuntimeId() -join '.') -ne $script:from } 'Tab to move the focus' 10)
+        Get-Focus
     }
+}
+function Get-Focus {
+    $focused = $element::FocusedElement.Current
+    if ($focused.AutomationId) { $focused.AutomationId } else { $focused.Name }
+}
+function Get-Value($Control) { $Control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
+function Get-Caret {
+    $text = (Find-Id 'FirmwareSearch').GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+    $before = $text.DocumentRange.Clone()
+    $before.MoveEndpointByRange([Windows.Automation.Text.TextPatternRangeEndpoint]::End, $text.GetSelection()[0], [Windows.Automation.Text.TextPatternRangeEndpoint]::Start)
+    $before.GetText(-1).Length
+}
+function Test-Soon([scriptblock]$Test) {
+    try { [bool](Wait-For { try { & $Test } catch [Windows.Automation.ElementNotAvailableException] { $false } } 'the page to follow the key' 5) } catch { $false }
+}
+function Test-Pinned { (Find-Id 'FirmwareExperimental').Current.BoundingRectangle.Top -lt (Find-Id 'FirmwareStep').Current.BoundingRectangle.Top }
+function Open-Edit {
+    if ((Get-Text 'FirmwareStep') -ne '2  Edit settings') { Wait-Load }
+    [void](Wait-For { Find-Id 'FirmwareSearch' } 'the search box' 60)
+    [void](Wait-For { Test-Shown 'FirmwareSearch' } 'the search box to show')
+}
+function Set-Focus($Control, [string]$Name) {
+    [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr](Get-AppWindow).Current.NativeWindowHandle)
+    $script:target = $Control
+    [void](Wait-For { $script:target.SetFocus(); (Get-Focus) -eq $Name } "$Name to take the focus" 10)
+}
+function Send-Text([string]$Text, [scriptblock]$Read) {
+    $script:typed = ''
+    foreach ($letter in $Text.ToCharArray()) {
+        $script:typed += $letter
+        [Windows.Forms.SendKeys]::SendWait([string]$letter)
+        if (-not (Test-Soon { (& $Read) -eq $script:typed })) { return $false }
+    }
+    $true
+}
+function Add-KeyCheck {
+    foreach ($size in @(1366, 768), @(520, 900)) {
+        Open-Edit
+        Set-Size $size[0] $size[1]
+        Set-Focus (Find-Id 'FirmwareSearch') 'FirmwareSearch'
+        $whole = Send-Text 'extra set' { $box = Find-Id 'FirmwareSearch'; if ($box) { Get-Value $box } }
+        $caret = if ((Get-Focus) -eq 'FirmwareSearch') { Get-Caret }
+        Add-Check "$($size[0]) wide: 'extra set' can be typed in the BIOS search box (focus $(Get-Focus), caret $caret)" ($whole -and $caret -eq 9 -and (Test-Soon { (Find-Named 'Extra setting 001' $controls::ComboBox) -and -not (Find-Named 'Fixture delay' $controls::Edit) }))
+        Open-Edit
+        (Find-Id 'FirmwareSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
+        Set-Focus (Find-Named 'Changed only' $controls::CheckBox) 'Changed only'
+        foreach ($state in 'On', 'Off') {
+            [Windows.Forms.SendKeys]::SendWait(' ')
+            $toggled = Test-Soon { ($box = Find-Named 'Changed only' $controls::CheckBox) -and [string]$box.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq $state }
+            Add-Check "$($size[0]) wide: Space turns Changed only $($state.ToLowerInvariant()) and keeps the focus ($(Get-Focus))" ($toggled -and (Get-Focus) -eq 'Changed only')
+        }
+        foreach ($number in '15', '51') {
+            Open-Edit
+            Set-Scroll 0
+            foreach ($percent in 0..10) { if (Find-Named 'Fixture delay' $controls::Edit) { break }; Set-Scroll (10 * $percent) }
+            Set-Focus (Wait-For { Find-Named 'Fixture delay' $controls::Edit } 'the number box') 'Fixture delay'
+            [Windows.Forms.SendKeys]::SendWait('^a')
+            $whole = Send-Text $number { Get-Number 'Fixture delay' }
+            Add-Check "$($size[0]) wide: $number can be typed as a BIOS value$(if ($number -eq '51') { ' with Changed only on' }) (focus $(Get-Focus))" ($whole -and (Get-Focus) -eq 'Fixture delay')
+            if ($number -eq '15') { (Find-Named 'Changed only' $controls::CheckBox).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
+        }
+        (Find-Named 'Changed only' $controls::CheckBox).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Set-Number 'Fixture delay' '5'
+    }
+}
+function Add-ResizeCheck {
+    Open-Edit
+    (Find-Id 'FirmwareSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('extra')
+    foreach ($control in 'FirmwareSearch', 'FirmwareStartOver', 'Changed only', 'FirmwareExperimentalSettings') {
+        Set-Size 1366 1000
+        $tall = Test-Pinned
+        $found = if ($control -eq 'Changed only') { Find-Named $control $controls::CheckBox } else { Find-Id $control }
+        if ($control -eq 'FirmwareExperimentalSettings') { $found = $found.FindFirst($scope::Subtree, (New-Object Windows.Automation.PropertyCondition($element::IsKeyboardFocusableProperty, $true))) }
+        $name = if ($found.Current.AutomationId) { $found.Current.AutomationId } else { $found.Current.Name }
+        Set-Focus $found $name
+        if ($control -eq 'FirmwareSearch') { [Windows.Forms.SendKeys]::SendWait('{HOME}{RIGHT 3}'); [void](Wait-For { (Get-Caret) -eq 3 } 'the caret') }
+        Set-Size 1366 560
+        $low = Test-Pinned
+        $kept = (Get-Focus) -eq $name -and ($control -ne 'FirmwareSearch' -or (Get-Caret) -eq 3)
+        Set-Size 1366 1000
+        Add-Check "$control keeps the focus when the window gets lower and taller again ($(Get-Focus))" ($kept -and (Get-Focus) -eq $name -and ($control -ne 'FirmwareSearch' -or (Get-Caret) -eq 3))
+        if ($textScale -eq 100) { Add-Check "The warning moves into the list only in the low window (above the steps: $tall, then $low)" ($tall -and -not $low) }
+    }
+    (Find-Id 'FirmwareSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
 }
 function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
     foreach ($size in @(520, 900), @(1366, 768)) {
@@ -215,13 +311,21 @@ function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
         Set-Scroll 0
         $window = (Get-AppWindow).Current.BoundingRectangle
         $tabs = (Find-Id 'HardwareTabs').Current.BoundingRectangle
-        $area = Get-Scroller
-        $bottom = if ($Action) { (Find-Id $Action).Current.BoundingRectangle.Top } else { $window.Bottom }
-        $share = if ($area) { [Math]::Round(100 * ([Math]::Min($bottom, $area.Current.BoundingRectangle.Bottom) - $area.Current.BoundingRectangle.Top) / ($window.Bottom - $tabs.Bottom)) } else { 0 }
+        $above = @((Find-Id 'FirmwareStep'), (Find-Id 'FirmwareStartOver'), (Find-Named 'New value' $controls::Text), (Find-Named 'Confirm these changes' $controls::Text)) + @(if (Test-Pinned) { Find-Id 'FirmwareExperimental' })
+        $below = @('FirmwareExperimentalSettings', $Action, 'FirmwareMessage' | Where-Object { $_ -and (Test-Shown $_) } | ForEach-Object { (Find-Id $_).Current.BoundingRectangle.Top } | Where-Object { $_ -gt $tabs.Bottom + 200 })
+        $top = ($above | Where-Object { $_ -and -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.BoundingRectangle.Bottom } | Measure-Object -Maximum).Maximum
+        $bottom = (@($below) + $window.Bottom | Measure-Object -Minimum).Minimum
+        $share = [Math]::Round(100 * ($bottom - $top) / ($window.Bottom - $tabs.Bottom))
         Save-Shot "scroll-$Step-$($size[0])"
-        Add-Check "$($size[0]) wide: at least 30% of the BIOS page scrolls in $Step ($share%)" ($share -ge 30)
+        $room = [Math]::Round($bottom - $top)
+        Add-Check "$($size[0]) wide: enough of the BIOS page scrolls in $Step ($room px, $share%)" ($room -ge 100 -and ($textScale -eq 100 -or $share -ge 30))
         Add-Check "$($size[0]) wide: the end of $Step can be reached" (Test-Reached $Last)
         Save-Shot "scroll-$Step-$($size[0])-end"
+        if ($Action -and $size[0] -eq 1366 -and $textScale -eq 100) {
+            $order = @('FirmwareExperimental', 'FirmwareStep') + @(if ($Step -eq 'Edit') { 'FirmwareSearch', 'FirmwareExperimentalSettings' }) + $Action
+            $tops = @($order | ForEach-Object { if (Test-Shown $_) { (Find-Id $_).Current.BoundingRectangle.Top } else { -1 } })
+            Add-Check "1366 wide: in $Step only the list scrolls ($($tops -join ', '))" ($tops[0] -gt 0 -and -not (Compare-Object $tops @($tops | Sort-Object) -SyncWindow 0))
+        }
         Set-Scroll 0
         Add-Check "$($size[0]) wide: $Step shows the warning" (Test-Shown 'FirmwareExperimental')
         if ($Action) {
@@ -257,6 +361,7 @@ try {
     $package = (& $DotNetPath run --no-build --project (Join-Path $root 'tools\validation\AppSweepUi\AppSweepUi.csproj') --configuration Release -- firmware-fixture $fixture $firmwareRoot | Select-Object -Last 1).Trim()
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $package 'package.json'))) { throw 'Could not prepare the fixture SCEWIN package.' }
     $hold = Join-Path $package 'fixture-import-hold.txt'
+    [IO.File]::WriteAllText((Join-Path $package 'fixture-extra-settings.txt'), '300')
     $version = (Get-Content -Raw -LiteralPath (Join-Path $package 'package.json') | ConvertFrom-Json).version
     $expectedPackage = $(if ($version -eq 'Not specified') { 'SCEWIN' } else { 'SCEWIN ' + $version }) + ' ' + [char]0x00B7 + ' Ready'
 
@@ -275,9 +380,11 @@ try {
     Add-ScrollCheck 'Set up' { Find-Named 'Saved BIOS sessions' $controls::Text }
     Wait-Load
     [void](Wait-For { Find-Named 'Fixture option' $controls::ComboBox } 'the loaded settings' 60)
-    Add-ScrollCheck 'Edit' { Find-Named 'Fixture delay' $controls::Edit } 'ReviewFirmwareChanges'
+    Add-ScrollCheck 'Edit' { Find-Named 'Extra setting 300' $controls::ComboBox } 'ReviewFirmwareChanges'
+    Add-KeyCheck
+    Add-ResizeCheck
     [void][RooIndustriesFirmwarePageUi]::SetWindowPos([IntPtr](Get-AppWindow).Current.NativeWindowHandle, [IntPtr]::Zero, [int]$size.Left, [int]$size.Top, [int]$size.Width, [int]$size.Height, 4)
-    Start-Sleep -Milliseconds 700
+    Wait-Still
     Set-Choice 'Fixture option' 'On'
     Set-Number 'Fixture delay' '9'
     Start-Frames
@@ -299,7 +406,7 @@ try {
     [void](Wait-For { $apply = Find-Id 'ApplyFirmwareChanges'; $apply -and $apply.Current.IsEnabled } 'Apply')
     Add-ScrollCheck 'Review' { Find-Named 'Fixture delay' $controls::Text } 'ApplyFirmwareChanges'
     [void][RooIndustriesFirmwarePageUi]::SetWindowPos([IntPtr](Get-AppWindow).Current.NativeWindowHandle, [IntPtr]::Zero, [int]$size.Left, [int]$size.Top, [int]$size.Width, [int]$size.Height, 4)
-    Start-Sleep -Milliseconds 700
+    Wait-Still
     Invoke-Control (Find-Id 'ApplyFirmwareChanges')
     [IO.File]::WriteAllText($hold, 'held by the BIOS page UI run')
     Invoke-Control (Wait-For { Find-DialogButton 'Apply 2 changes' } 'the write confirmation')
