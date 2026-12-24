@@ -24,6 +24,17 @@ public partial class WindowsTweaksViewModel
         Changes[index] = Changes[index] with { Old = [.. Changes[index].Old, before], New = [.. Changes[index].New, after] };
     }
 
+    private void AddValueChanges(IEnumerable<TweakMutation> changes, TweakProfile[] profiles)
+    {
+        foreach (var change in changes.OrderBy(change => change.Before.Address.KeyPath, StringComparer.OrdinalIgnoreCase).ThenBy(change => change.Before.Address.ValueName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(change => change.Before.Address.Hive, StringComparer.Ordinal).ThenBy(change => change.Before.Address.View, StringComparer.Ordinal)) AddValueChange(change, profiles);
+    }
+
+    private void AddNativeChanges(IEnumerable<ControlMutation> changes, TweakProfile[] profiles)
+    {
+        foreach (var change in changes.OrderBy(change => change.Before.Address.Key, StringComparer.Ordinal)) AddNativeChange(change, profiles);
+    }
+
     private void AddValueChange(TweakMutation change, IEnumerable<TweakProfile> profiles)
     {
         var read = change.Before;

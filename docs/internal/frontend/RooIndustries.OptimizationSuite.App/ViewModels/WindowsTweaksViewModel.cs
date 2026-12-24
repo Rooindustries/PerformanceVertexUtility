@@ -809,8 +809,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (revision != _revision) return;
             _review = review;
             var profiles = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).ToArray();
-            foreach (var change in _review.Plan.Changes) AddValueChange(change, profiles);
-            foreach (var change in _review.Plan.Controls?.Changes ?? []) AddNativeChange(change, profiles);
+            AddValueChanges(_review.Plan.Changes, profiles);
+            AddNativeChanges(_review.Plan.Controls?.Changes ?? [], profiles);
             Status = Changes.Count == 0 ? "Selected values already match" : Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
             Detail = restore && state?.Profiles.Length > 1 ? "Shared settings stay active while another profile needs them." : "";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;
@@ -899,12 +899,12 @@ public partial class WindowsTweaksViewModel : ObservableObject
     {
         if (!CanReviewRecovery || _recovery?.Pending is not { } pending) return;
         Invalidate(); _reviewingRecovery = true;
-        if (!CheckingRestart) foreach (var change in pending.Plan.Controls!.Changes.Take(pending.Attempted))
+        if (!CheckingRestart) AddNativeChanges(pending.Plan.Controls!.Changes.Take(pending.Attempted).Select(change =>
         {
             var written = change.Before.Address.PerDevice && change.Before.Value.ValueKind == System.Text.Json.JsonValueKind.Object ? change.Fields : null;
             var shown = written is null ? change : new ControlMutation(change.Before with { Value = ControlValues.Pick(change.Before.Value, written.Contains) }, ControlValues.Pick(change.After, written.Contains));
-            AddNativeChange(new(shown.Before with { Value = shown.After }, shown.Before.Value), (_recovery.State?.Profiles ?? []).Concat(pending.Plan.Profiles));
-        }
+            return new ControlMutation(shown.Before with { Value = shown.After }, shown.Before.Value);
+        }), [.. _recovery.State?.Profiles ?? [], .. pending.Plan.Profiles]);
         Status = CheckingRestart ? "Check Windows feature changes after restarting" : "Review the interrupted change";
         Detail = CheckingRestart ? "Restart Windows first, then check that the Windows feature changes finished." : "Only settings from the interrupted change will be undone. Newer changes stay as they are.";
         Notify();
@@ -1069,7 +1069,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             _catalog = (await App.Operations.ReadWindowsTweakCatalogAsync(true)).Catalog;
             ProfileId = review.Plan.ProfileId; _review = review;
             AcceptOwn(before, own);
-            foreach (var change in review.Plan.Controls?.Changes ?? []) AddNativeChange(change, review.Plan.Profiles);
+            AddNativeChanges(review.Plan.Controls?.Changes ?? [], review.Plan.Profiles);
             Status = "Review file ownership"; Detail = path + "\nChanges this item's permissions only. File contents and child items are not changed.";
         }
         catch (Exception error) { Status = "Couldn't review file ownership. Check the path and try again."; Detail = error.Message; }

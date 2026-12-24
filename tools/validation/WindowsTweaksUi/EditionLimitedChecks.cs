@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RooIndustries.OptimizationSuite;
 using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.ViewModels;
@@ -125,7 +126,7 @@ static class EditionLimitedChecks
             OperationFiles.Write(Path.Combine(folder, "windows.json"), state);
         }
         bool Reset(Fixture fixture) => personalAddresses.All(target => fixture.Windows.Read(target).Value is var data && (target.ValueName == "SoftLandingEnabled" ? data is { Type: 4 } && data.Bytes.SequenceEqual(BitConverter.GetBytes(1u)) : data is null));
-        void ResetLines(WindowsTweaksViewModel model, string step) => check(model.Changes.Count == owners.Length + 1 && model.Changes.Count(line => line.Name == (WindowsTweakPresentation.For(tips).Name ?? tips.Name) && line.Before != line.After && line.After == "Not set, Use Windows default" && line.Target == "This user") == 1 && owners.Select((owner, slot) => model.Changes.Count(line => line.Name == (WindowsTweakPresentation.For(owner).Name ?? owner.Name) && line.Before == "Off (0)" &&
+        void ResetLines(WindowsTweaksViewModel model, string step) => check(model.Changes.Count == owners.Length + 1 && model.Changes.Count(line => line.Name == (WindowsTweakPresentation.For(tips).Name ?? tips.Name) && line.Before != line.After && line.After == "Use Windows default, Not set" && line.Target == "This user") == 1 && owners.Select((owner, slot) => model.Changes.Count(line => line.Name == (WindowsTweakPresentation.For(owner).Name ?? owner.Name) && line.Before == "Off (0)" &&
             line.After == (personalAddresses[slot].ValueName == "SoftLandingEnabled" ? "On (1)" : "Not set") && line.Target == "This user") == 1).All(found => found),
             tips.Name + " " + step + " review puts each Settings switch back as a new profile has it: " + string.Join(" | ", model.Changes.Select(line => line.Name + ": " + line.Before + " → " + line.After + " · " + line.Target)));
         bool Switches(Fixture fixture, uint? value) => personalAddresses.All(target => fixture.Windows.Read(target).Value is var data && (value is null ? data is null : data is { Type: 4 } && data.Bytes.SequenceEqual(BitConverter.GetBytes(value.Value))));
@@ -203,6 +204,45 @@ static class EditionLimitedChecks
                 row.Name + " switched off turns tips back on for this user after they were turned off in Settings: " + edition + ": reset " + Reset(fixture) + ", current " + row.Current + ", switch " + row.ToggleOn + ", applied " + row.IsApplied + ", selected " + row.Selected.Id + ", state " + row.StateLabel);
             await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             check(Switches(fixture, 0) && fixture.Windows.ReadState()!.Profiles.Length == 0, "Undo puts this user's own Settings switches back off: " + edition);
+        }
+        {
+            var folder = Path.Combine(root, "edition-tips-users");
+            var native = catalog.Settings.Where(setting => setting.Options.All(option => option.Controls is [{ Address.Kind: "power-plan" or "defender" }])).ToArray();
+            var fixture = new Fixture(folder, subset with { Settings = [.. subset.Settings, .. owners, .. native] }, 26100, "Professional") { Missing = false };
+            SeedSwitches(folder, 0);
+            var own = fixture.Windows.Context.Owner.UserSid;
+            var state = OperationFiles.Read<TweakFixture>(Path.Combine(folder, "windows.json"));
+            foreach (var target in native.Select(setting => setting.Options[0].Controls![0].Address))
+                state.Controls[target.Key] = target.Kind == "power-plan" ? new(target, "power-selection:" + own, "98472f39-9146-5073-8c16-73ea66ded98f", ControlValues.From(new { active = "381b4222-f694-41f0-9685-ff5bb260df2e", original = "381b4222-f694-41f0-9685-ff5bb260df2e", plan = (string?)null, template = new string('A', 64) }))
+                    : new(target, target.Key, "fixture", ControlValues.From(1));
+            OperationFiles.Write(Path.Combine(folder, "windows.json"), state);
+            var model = await Load(fixture); model.ShowAdvanced = true;
+            model.Rows.Single(item => item.Id == tips.Id).ToggleOn = false;
+            foreach (var setting in native) { var row = model.Rows.Single(item => item.Id == setting.Id); row.Selected = row.Choices.Single(choice => choice.Id == setting.Options[0].Id); }
+            async Task SameForEveryUser(Func<Task> review, string step)
+            {
+                var valueOrders = new HashSet<string>(); var controlOrders = new HashSet<string>(); var texts = new HashSet<string>(); var kept = true;
+                foreach (var user in Enumerable.Range(1001, 16).Select(number => "S-1-5-21-111111111-222222222-333333333-" + number).Prepend(own))
+                {
+                    T As<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, OperationFiles.Json).Replace(own, user), OperationFiles.Json)!;
+                    fixture.TransformStatus = inspection => inspection with { State = As(inspection.State) };
+                    fixture.TransformPlan = plan =>
+                    {
+                        var theirs = As(plan);
+                        theirs = theirs with { Changes = [.. theirs.Changes.OrderBy(change => change.Before.Id, StringComparer.Ordinal)], Controls = theirs.Controls! with { Changes = [.. theirs.Controls.Changes.OrderBy(change => change.Before.Id, StringComparer.Ordinal)] } };
+                        if (user == own) kept = theirs.Changes.Select(change => change.Before.Id).SequenceEqual(plan.Changes.Select(change => change.Before.Id)) && theirs.Controls.Changes.Select(change => change.Before.Id).SequenceEqual(plan.Controls!.Changes.Select(change => change.Before.Id));
+                        valueOrders.Add(string.Join(",", theirs.Changes.Select(change => change.Before.Address.ValueName))); controlOrders.Add(string.Join(",", theirs.Controls.Changes.Select(change => change.Before.Address.Kind)));
+                        return theirs;
+                    };
+                    await review(); texts.Add(string.Join(" | ", model.Changes));
+                }
+                fixture.TransformStatus = null; fixture.TransformPlan = null;
+                check(kept && valueOrders.Count > 1 && controlOrders.Count == 2 && texts.Count == 1 && model.Changes.Count == owners.Length + native.Length + 1,
+                    "The " + step + " review reads the same for every Windows account: " + valueOrders.Count + " value orders, " + controlOrders.Count + " control orders, engine order kept " + kept + ", " + texts.Count + " texts: " + string.Join(" || ", texts));
+            }
+            await SameForEveryUser(() => model.ReviewCommand.ExecuteAsync(null), "apply");
+            await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+            await SameForEveryUser(async () => { await model.RefreshCommand.ExecuteAsync(null); await model.ReviewRestoreCommand.ExecuteAsync(null); }, "undo");
         }
         {
             var folder = Path.Combine(root, "edition-tips-mixed");
