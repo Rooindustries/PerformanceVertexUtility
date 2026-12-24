@@ -64,8 +64,8 @@ public partial class WindowsTweakRow : ObservableObject
         ["CurrentUser"] = "HKEY_CURRENT_USER", ["HKCU"] = "HKEY_CURRENT_USER", ["HKEY_CURRENT_USER"] = "HKEY_CURRENT_USER",
         ["Users"] = "HKEY_USERS", ["HKU"] = "HKEY_USERS", ["HKEY_USERS"] = "HKEY_USERS",
     };
-    public static string RegistryPath(string search) => System.Text.RegularExpressions.Regex.Replace(search, @"^(?:Computer\\)?(\w+):?(?=\\)",
-        match => RegistryRoots.GetValueOrDefault(match.Groups[1].Value, match.Value), System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    public static string RegistryPath(string search) => System.Text.RegularExpressions.Regex.Replace(search, @"^(?:Computer\\)?(HK\w+(?=:?$)|\w+(?=:?\\)):?\\?",
+        match => RegistryRoots.TryGetValue(match.Groups[1].Value, out var root) ? root + "\\" : match.Value, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);

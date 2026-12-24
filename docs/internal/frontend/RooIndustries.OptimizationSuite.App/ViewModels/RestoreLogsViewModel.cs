@@ -280,7 +280,7 @@ public partial class RestoreLogsViewModel : PageViewModelBase
         {
             var changes = entry.Changes.Length + (entry.Controls?.Length ?? 0);
             var active = windows!.State!.Profiles.FirstOrDefault(profile => profile.Id == entry.ProfileId);
-            var targets = active?.Controls?.Select(claim => claim.Target) ?? entry.Controls?.Select(change => change.Before);
+            var targets = entry.Controls is { Length: > 0 } recorded ? recorded.Select(change => change.Before) : active?.Controls?.Select(claim => claim.Target);
             var path = WindowsTweakPresentation.OwnedPaths(targets).FirstOrDefault();
             HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", "Windows",
                 WindowsTweakPresentation.ProfileName(entry.ProfileId, profiles, targets) + " · " + changes + (changes == 1 ? " change" : " changes") + (path is null ? "" : " · " + WindowsTweakPresentation.Folder(path, owned)),

@@ -129,6 +129,16 @@ static class SectionChecks
                 model.Search = spelling;
                 check(model.Rows.Count > 0 && model.Rows.All(row => row.Location.Contains(shown, StringComparison.OrdinalIgnoreCase)), "A registry path is found however it is written: " + spelling + " " + model.Rows.Count);
             }
+        foreach (var hive in new[] { "HKLM", "HKCU", "HKLM:", "hkey_local_machine", "HKEY_CURRENT_USER", @"Computer\HKEY_LOCAL_MACHINE" })
+        {
+            model.Search = hive + "\\"; var inside = model.Rows.Select(row => row.Id).ToArray(); model.Search = hive;
+            check(inside.Length > 0 && model.Rows.Select(row => row.Id).SequenceEqual(inside), "A registry root is found with and without a backslash after it: " + hive + " " + model.Rows.Count + " of " + inside.Length);
+        }
+        foreach (var word in new[] { "Users", "LocalMachine", "CurrentUser" })
+        {
+            model.Search = word;
+            check(model.Rows.All(row => (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources).Contains(word, StringComparison.OrdinalIgnoreCase)), "A plain word is not read as a registry root: " + word + " " + model.Rows.Count);
+        }
         model.Search = "cursorshadow";
         check(model.Rows.Count == 0, "A search without a backslash leaves the registry path out: " + model.Rows.Count);
         model.Search = "";

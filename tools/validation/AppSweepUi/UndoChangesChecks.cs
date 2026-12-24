@@ -81,6 +81,7 @@ static class UndoChangesChecks
         var file = new ControlAddress("file-ownership", "selected:" + Folder + "game.cfg", "owner");
         var twinPath = Path.Combine(Folder, "Old", Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder)), "game.cfg");
         var twin = file with { Target = "selected:" + twinPath };
+        var earlierPath = Path.Combine(Folder, "Earlier", "first.cfg");
         var place = Path.TrimEndingDirectorySeparator(Folder).Replace('/', '\\');
         var twinPlace = @"…\Old\" + Path.GetFileName(Path.TrimEndingDirectorySeparator(Folder));
         App.Operations.WindowsChoices = new(1, FakeOptimizerService.WindowsContext.Owner, null, []);
@@ -98,7 +99,9 @@ static class UndoChangesChecks
             [
                 History("a", "old-tweaks", 4, null),
                 History("b", "my-settings", 3, null),
+                History("moved", "file-permissions-0123456789abcdef", 0, Read(file with { Target = "selected:" + earlierPath })),
                 History("c", "file-permissions-0123456789abcdef", 0, Read(file)),
+                History("unrecorded", "file-permissions-fedcba9876543210", 1, null),
                 History("d", "restore-point-0123456789abcdef", 1, null),
             ],
         }, null, null);
@@ -134,9 +137,14 @@ static class UndoChangesChecks
         check(history.Contains(("Background limits", "2 background apps", "Lower priority while your game runs", "Undo in Background limits")), "Background limits history says how many background apps it lowered and where to undo it");
         check(history.Where(row => row.Action == "Windows").Select(row => (row.Target, row.Change, row.RestoreText)).SequenceEqual(new[]
             {
-                ("Windows", "Restore point time limit · 1 change", "Undo in Windows"), ("Windows", "File ownership: game.cfg · 1 change · " + place, "Undo in Windows"),
+                ("Windows", "Restore point time limit · 1 change", "Undo in Windows"), ("Windows", "File ownership: game.cfg · 1 change · " + twinPlace, "Undo in Windows"),
+                ("Windows", "File ownership: game.cfg · 1 change · " + place, "Undo in Windows"), ("Windows", @"File ownership: first.cfg · 1 change · …\Earlier", "Undo in Windows"),
                 ("Windows", "Windows settings · 3 changes", "Undo in Windows"), ("Windows", "old-tweaks · 4 changes", "Nothing to undo"),
             }), "Windows history names each profile in words, counts its changes and says whether it can still be undone\n    got: " + string.Join("\n      ", history.Select(Show)));
+
+        check(page.HistoryRows.Where(row => row.Path is not null).Select(row => row.Path).SequenceEqual([twinPath, Folder + "game.cfg", earlierPath])
+            && page.HistoryRows.Where(row => row.Path is not null).All(row => row.ChangeName.EndsWith(", " + row.Path, StringComparison.Ordinal)),
+            "Past changes read out the path a file had at the time, also after it was moved: " + string.Join(" | ", page.HistoryRows.Where(row => row.Path is not null).Select(row => row.ChangeName)));
 
         var owned = page.RestoreRows.Where(row => row.Label == "File ownership: game.cfg").ToArray();
         check(owned.Select(row => row.Path).SequenceEqual([Folder + "game.cfg", twinPath]) && owned.All(row => row.ActionName == "Review undo File ownership: game.cfg, " + row.Path && row.ValueName.EndsWith(", " + row.Path, StringComparison.Ordinal)),
