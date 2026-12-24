@@ -50,6 +50,27 @@ jobs:
           restore-keys: |
             nuget-${{ runner.os }}-linux-
             nuget-${{ runner.os }}-
+      - id: pip
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python -m pip install -r tools/validation/requirements.txt
+      - name: Contracts
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.dotnet.outcome == 'success' }}
+        run: python tools/validation/check_baseline.py
+      - name: Build .NET projects
+        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.dotnet.outcome == 'success' }}
+        run: python tools/validation/build_dotnet.py
+  python-tests:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.windows_only }}
+    runs-on: ${{ github.actor == 'serviroo' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-24.04' }}
+    steps:
+      - id: checkout
+        uses: actions/checkout@v4
+      - id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: tools/validation/requirements.txt
       - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: actions/cache@v4
         with:
@@ -58,9 +79,6 @@ jobs:
       - id: pip
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: python -m pip install -r tools/validation/requirements.txt
-      - name: Contracts
-        if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.dotnet.outcome == 'success' }}
-        run: python tools/validation/check_baseline.py
       - name: Python tests
         if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
         run: |
@@ -96,9 +114,6 @@ jobs:
         if: ${{ !cancelled() && steps.pssa.outcome == 'success' }}
         shell: pwsh
         run: ./tools/validation/check_powershell.ps1
-      - name: Build .NET projects
-        if: ${{ !cancelled() && steps.python.outcome == 'success' && steps.dotnet.outcome == 'success' }}
-        run: python tools/validation/build_dotnet.py
   windows:
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.shard == '' && inputs.test_name == '') || (github.event_name == 'push' && vars.HOSTED_WINDOWS_CI == 'true') }}
     name: windows (${{ matrix.shard }})
