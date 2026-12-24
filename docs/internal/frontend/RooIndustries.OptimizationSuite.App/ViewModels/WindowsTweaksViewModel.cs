@@ -48,9 +48,9 @@ public partial class WindowsTweakRow : ObservableObject
     }
     public string Context => Topic + " · " + Scope;
     public string Description => Presentation.Summary ?? Presentation.Description ?? "";
-    public string Help => Presentation.Description ?? Definition.Description;
+    public string Help => WindowsTweakPresentation.Help(Definition);
     public string Sources => string.Join(" · ", Definition.Sources.Select(source => source.Product).Distinct());
-    public string Refresh => Definition.Refresh.StartsWith("Policy supports live refresh", StringComparison.OrdinalIgnoreCase) ? "" : Definition.Refresh switch { "none" => "", "restart" => "Restart Windows after applying", "sign-out" => "Sign out after applying", "reopen affected apps" => "Reopen affected apps after applying", "explorer-refresh" => "Reopen Explorer after applying", "new-windows-or-sign-out" => "Reopen affected apps or sign out", _ => Definition.Refresh };
+    public string Refresh => WindowsTweakPresentation.Refresh(Definition.Refresh);
     public bool NeedsRestart => Definition.Refresh is "restart" or "Restart Windows." or "Restart Windows to activate adapter DNS settings.";
     public string RestartNote => NeedsRestart ? "Restart needed" : "";
     public string DetailsAccessibleName => Name + " details";
@@ -470,6 +470,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (!_loading && ShowProfileName) _changedProfile = null;
         Invalidate();
         if (!_loading) SetSelectionStatus("Profile name changed");
+        if (SelectedProfile is { } listed && listed.Id != value.Trim()) SelectedProfile = null;
     }
     partial void OnSelectedProfileChanged(WindowsProfileChoice? value)
     {
@@ -702,9 +703,9 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private void LoadProfile()
     {
         if (_inspection is not null && _inspection.State?.Profiles.Any(profile => profile.Id == _changedProfile) != true) _changedProfile = null;
-        LeaveUndoOnlyProfile();
-        _loading = true; _profileLoaded = ProfileId.Trim();
-        var selected = _savedChoices?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? _inspection?.State?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections ?? [];
+        if (!ShowAdvanced || !ShowProfileName) LeaveUndoOnlyProfile();
+        _loading = true; if (!string.IsNullOrWhiteSpace(ProfileId)) _profileLoaded = ProfileId.Trim();
+        var selected = _savedChoices?.Profiles.SingleOrDefault(profile => profile.Id == _profileLoaded)?.Selections ?? _inspection?.State?.Profiles.SingleOrDefault(profile => profile.Id == _profileLoaded)?.Selections ?? [];
         foreach (var row in _all) row.Load(row.Choices.FirstOrDefault(choice => selected.Any(item => item.SettingId == row.Id && row.ChoiceId(item.OptionId) == choice.Id)) ?? row.Choices[0]);
         _loading = false; Invalidate(); Notify();
     }
@@ -915,13 +916,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var read = change.Before;
         var claims = profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => claim.Target.Id == read.Id).ToArray();
         var claimed = claims.Length > 0;
+        var file = read.Address.Kind == "file-ownership" ? WindowsTweakPresentation.ProfileName("", null, [read]) : null;
         var rows = claimed ? RowsOf(claims.Select(claim => claim.SettingId))
             : _all.Where(row => ControlsFor(row.Definition, read.Address, false).Any()).ToArray();
         if (ControlValues.Equal(read.Value, change.After))
         {
             var owner = rows.FirstOrDefault(row => row.Definition.Options.All(option => (option.Controls ?? []).All(control => control.Address == read.Address))) ?? rows.FirstOrDefault();
             var current = owner is null ? null : ControlChoice(owner, read, read.Value, claims.Where(claim => claim.SettingId == owner.Id).Select(claim => claim.OptionId).ToArray(), claimed);
-            AddChange(owner?.Id, owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC");
+            AddChange(owner?.Id, file ?? owner?.Name ?? read.DisplayName ?? read.Address.Target, current ?? (owner is null ? DescribeControl(read.Address, read.Value) : ControlFallback(owner, read, read.Value, claimed)), read.NeedsRepair is null ? OwnershipRefresh : "Needs repair", owner?.Scope ?? "Entire PC");
             return;
         }
         var shown = false;
@@ -951,7 +953,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (!owned) AddChange(null, read.Address.Kind == "mitigations" ? "Windows security mitigations" : "Windows features", Fields(fields, read.Value), Fields(fields, change.After), scope);
             return;
         }
-        AddChange(rows.FirstOrDefault()?.Id, read.DisplayName ?? rows.FirstOrDefault()?.Name ?? read.Address.Target, DescribeControl(read.Address, read.Value), DescribeControl(read.Address, change.After), scope);
+        AddChange(rows.FirstOrDefault()?.Id, file ?? read.DisplayName ?? rows.FirstOrDefault()?.Name ?? read.Address.Target, DescribeControl(read.Address, read.Value), DescribeControl(read.Address, change.After), scope);
     }
     private static IEnumerable<ControlAssignment> ControlsFor(TweakDefinition definition, ControlAddress address, bool claimed)
         => definition.Options.SelectMany(option => option.Controls ?? []).Where(control => Same(control.Address, address, claimed));
@@ -1053,7 +1055,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         ShowSections();
         var searching = Searching;
         Rows = new(_all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && Listed(row) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
-            (!searching || (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)))
+            (!searching || (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources + (Search.Contains('\\') ? " " + row.Location : "")).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)))
             .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => ShowAdvanced ? row.Name : row.Title, StringComparer.OrdinalIgnoreCase));
         OnPropertyChanged(nameof(HasRows)); OnPropertyChanged(nameof(ShowEmpty)); OnPropertyChanged(nameof(Searching)); OnPropertyChanged(nameof(SectionTitle)); OnPropertyChanged(nameof(SearchHint));
     }

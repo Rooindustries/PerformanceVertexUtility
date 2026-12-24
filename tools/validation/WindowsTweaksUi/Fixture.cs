@@ -73,7 +73,7 @@ namespace RooIndustries.OptimizationSuite.Services
                 base.Write(data, before, after, created);
             }
         }
-        public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) => Task.FromResult(new TweakCatalogResult(Catalog, Catalog.Digest));
+        public Task<TweakCatalogResult> ReadWindowsTweakCatalogAsync(bool fresh = false) { var catalog = OwnershipPreviews > 0 && OwnershipCatalog is { } owned ? owned : Catalog; return Task.FromResult(new TweakCatalogResult(catalog, catalog.Digest)); }
         public Func<Task>? BeforeChoices { get; set; }
         public async Task<TweakChoiceFile> ReadWindowsChoicesAsync()
         {
@@ -112,6 +112,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Func<TweakPlan, TweakPlan>? TransformPlan { get; set; }
         public int StatusReads { get; private set; }
         public bool AllowOwnership { get; set; }
+        public TweakCatalog? OwnershipCatalog { get; set; }
         public string OwnershipId { get; set; } = "file-permissions-0123456789abcdef";
         public void RaisePartial(TweakInspection partial, long generation) { PendingWindowsTweaks = (partial, generation); WindowsTweaksPartial?.Invoke(partial, generation); }
         public async Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool streamed = true)
@@ -148,7 +149,7 @@ namespace RooIndustries.OptimizationSuite.Services
             if (!AllowOwnership) throw new InvalidOperationException("Unexpected ownership call");
             using (DataGeneration.BeginChange())
             {
-                var plan = Engine.Preview(OwnershipId, [new("setting", "on")]); var file = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(file, plan);
+                var plan = OwnershipCatalog is { } owned ? EngineFor(owned).Preview(OwnershipId, owned.Presets[^1].Selections) : Engine.Preview(OwnershipId, [new("setting", "on")]); var file = Path.Combine(_root, plan.OperationId + ".json"); OperationFiles.Write(file, plan);
                 return Task.FromResult(new WindowsTweakReview(plan, file, OperationFiles.HashFile(file)));
             }
         }
