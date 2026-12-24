@@ -52,7 +52,7 @@ $debug=$null
 try{
     [IO.Directory]::CreateDirectory($base)|Out-Null
     $standIn=Join-Path $base 'stand-in.exe'
-    Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition 'public static class StandIn { public static void Main() { System.Threading.Thread.Sleep(600000); } }'
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $standIn -TypeDefinition 'public static class StandIn { static byte[][] held; public static void Main(string[] arguments) { held = new byte[arguments.Length > 1 ? int.Parse(arguments[1]) : 0][]; for (int i = 0; i < held.Length; i++) { held[i] = new byte[1 << 26]; for (int at = 0; at < held[i].Length; at += 4096) held[i][at] = 1; } System.Threading.Thread.Sleep(600000); } }'
     $hostExe=Join-Path $base 'Optimizer.Host.exe';Copy-Item -LiteralPath $standIn -Destination $hostExe
     $helper=Join-Path $base 'stand-in-helper.exe';Copy-Item -LiteralPath $standIn -Destination $helper
     . (Read-Function 'Invoke-GovernorSetup.ps1' 'Stop-GovernorIdentity','Stop-Leftovers','Get-Workers','Get-GovernorArguments')
@@ -321,6 +321,29 @@ try{
         if($exits[0] -eq 3000){Expect ($null -eq $thrown -and $spent -lt 4500 -and $spread -lt 1000 -and @($pair|Where-Object {-not $_.WaitForExit(5000)}).Count -eq 0) ('Setup asks every leftover governor to stop before it waits (two workers, each taking 3 s to exit): second request after '+$spread+' ms, done in '+$spent+' ms '+$thrown.Message)}
         else{Expect ($null -ne $thrown -and $spent -ge 9000 -and $spent -lt 11500 -and $spread -lt 1000) ('Setup gives leftover governors one ten-second wait in all (one still listed after 25 s): second request after '+$spread+' ms, gave up after '+$spent+' ms: '+$thrown.Message)}
     }
+    $closing=@((Start-Held $hostExe @('wait')),(Start-Held $hostExe @('wait')))
+    $targets=@($closing|ForEach-Object {$identity=Identity $_;[pscustomobject]@{processId=$_.Id;created=$identity.creationTimeFileTimeUtc;precision=1;image=$identity.executablePath}})
+    [RooIndustriesProcessFixture]::KeepClosing($closing[0].Id,8000)
+    [RooIndustriesProcessFixture]::KeepClosing($closing[1].Id,2000)
+    $before=@($closing|ForEach-Object {$_.WaitForExit(0)}) -join ','
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $outcomes=@(Stop-RooIndustriesProcesses $targets 4000)
+    $spent=$clock.ElapsedMilliseconds
+    $seen=(@($outcomes|ForEach-Object {$_.result+' '+$_.code}) -join ', ')+' after '+$spent+' ms, ended before the stop '+$before
+    Expect ($before -eq 'False,False' -and $outcomes[1].result -eq 'Stopped' -and $outcomes[1].code -eq 0) ('A process that is already closing and then ends counts as stopped: '+$seen)
+    Expect ($before -eq 'False,False' -and $outcomes[0].result -eq 'Error' -and $outcomes[0].code -eq 1460 -and $spent -ge 3900 -and $spent -lt 5500) ('A process that does not finish closing is an error once the one wait for the whole list is over: '+$seen)
+    $large=Start-Held $hostExe @('wait','8')
+    $identity=Identity $large
+    $deadline=[DateTime]::UtcNow.AddSeconds(30)
+    while($large.WorkingSet64 -lt 512MB){if([DateTime]::UtcNow -gt $deadline){throw 'The large fixture did not fill its memory'};Start-Sleep -Milliseconds 50;$large.Refresh()}
+    $global:RooIndustriesLarge=$large;$global:RooIndustriesUnreadable=''
+    if($stopType){$stopType::AfterOpenForTests=[Action[int]]{param($Id)
+        $global:RooIndustriesLarge.Kill()
+        do{$global:RooIndustriesUnreadable=[RooIndustriesProcessFixture]::ImageName($Id)}while($global:RooIndustriesUnreadable -notlike 'unreadable*')
+    }}
+    try{$outcome=@(Stop-RooIndustriesProcesses @([pscustomobject]@{processId=$large.Id;created=$identity.creationTimeFileTimeUtc;precision=1;image=$identity.executablePath}) 10000)[0]}
+    finally{Set-StopHooks 0 0 0}
+    Expect ($outcome.result -in 'Stopped','Gone' -and $outcome.code -eq 0 -and $large.WaitForExit(0)) ('A process whose program can no longer be read because it is closing counts as stopped: '+$outcome.result+' '+$outcome.code+', program '+$global:RooIndustriesUnreadable)
     $loadCheck=Join-Path $base 'stop-helper-load.ps1'
     Set-Content -LiteralPath $loadCheck -Encoding ASCII -Value @'
 param([string]$Setup,[string]$Common,[string]$Scenario,[string]$Worker,[string]$Hooks,[string]$Fixture,[string]$Policy)

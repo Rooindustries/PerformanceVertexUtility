@@ -40,7 +40,7 @@ namespace RooIndustries.Optimization.ProcessOutput
             KillHook(processId);
             using (SafeProcessHandle terminate = OpenProcess(0x0001, false, processId))
             {
-                if (terminate.IsInvalid || !TerminateProcess(terminate, 1)) return Failed(process, out error);
+                if (terminate.IsInvalid || !TerminateProcess(terminate, 1) && !Closing(process)) return Failed(process, out error);
             }
             error = 0;
             return ProcessStopResult.Running;
@@ -73,7 +73,7 @@ namespace RooIndustries.Optimization.ProcessOutput
             if (created > 0 && start - start % precision != created - created % precision || Exited(process)) return ProcessStopResult.Gone;
             StringBuilder path = new StringBuilder(32768);
             int size = path.Capacity;
-            if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return Failed(process, out error);
+            if (!QueryFullProcessImageNameW(process, 0, path, ref size)) return created > 0 && Closing(process) ? ProcessStopResult.Running : Failed(process, out error);
             int same = SameFile(path.ToString(), image);
             if (same == 0 && created > 0) return ProcessStopResult.Running;
             if (Exited(process)) return ProcessStopResult.Gone;
@@ -125,6 +125,12 @@ namespace RooIndustries.Optimization.ProcessOutput
             }
         }
 
+        private static bool Closing(SafeProcessHandle process)
+        {
+            uint code;
+            return Marshal.GetLastWin32Error() == 5 && GetExitCodeProcess(process, out code) && code != 259 && !Exited(process);
+        }
+
         private static bool Exited(SafeProcessHandle process)
         {
             return WaitForSingleObject(process, 0) == 0;
@@ -139,6 +145,7 @@ namespace RooIndustries.Optimization.ProcessOutput
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder path, ref int size);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+        [DllImport("kernel32.dll")] private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out FileIdInfo information, uint size);
