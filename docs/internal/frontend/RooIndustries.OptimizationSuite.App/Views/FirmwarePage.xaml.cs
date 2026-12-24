@@ -18,26 +18,35 @@ public sealed partial class FirmwarePage : Page
     {
         FirmwareViewModel.WriteTestsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "firmware-write-tests.json") : null;
         InitializeComponent();
-        SizeChanged += PlaceHeader;
-        StepLine.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => PlaceHeader());
+        foreach (var part in new FrameworkElement[] { Layout, Header, Tools, Steps, SetupContent, EditContent, ReviewContent, ResultContent }) part.SizeChanged += (_, _) => PlaceHeader();
+        ViewModel.PropertyChanged += ViewModelChanged;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
-    private void PlaceHeader(object sender, SizeChangedEventArgs args) => PlaceHeader();
     private void PlaceHeader()
     {
-        var pinned = Header.ActualHeight <= ActualHeight * 0.4;
-        Move(Header, pinned ? PinnedHeader : ViewModel.IsSetup ? SetupHeader : ViewModel.IsEditing ? EditHeader : ViewModel.IsReview ? ReviewHeader : ResultHeader,
-            PinnedHeader, SetupHeader, EditHeader, ReviewHeader, ResultHeader);
-        MessageArea.MaxHeight = pinned ? double.PositiveInfinity : ActualHeight / 5;
-        MessageArea.IsTabStop = !pinned;
-        Move(Experimental, pinned ? PinnedExperimental : EditFooter, PinnedExperimental, EditFooter);
+        var (content, header) = ViewModel.IsSetup ? (SetupContent, SetupHeader) : ViewModel.IsEditing ? (EditContent, EditHeader) : ViewModel.IsReview ? (ReviewContent, ReviewHeader) : ((FrameworkElement)ResultContent, ResultHeader);
+        var space = Layout.ActualHeight - Layout.Padding.Top - Layout.Padding.Bottom - Tools.ActualHeight - (ViewModel.CanOpenFiles ? OpenFilesButton.ActualHeight + 35 : 0);
+        ExperimentalArea.MaxHeight = Math.Max(0, space - ReviewBar.ActualHeight - 20);
+        var pinned = space - Header.ActualHeight - (Steps.ActualHeight - content.ActualHeight) >= 100 * _uiSettings.TextScaleFactor + (PinnedHeader.Child is null ? 1 : 0);
+        Move(Intro, pinned ? PinnedHeader : header, PinnedHeader, SetupHeader, EditHeader, ReviewHeader, ResultHeader);
+        Move(Message, pinned ? FooterMessage : HeaderMessage, FooterMessage, HeaderMessage);
+        HeaderMessage.Visibility = pinned ? Visibility.Collapsed : Visibility.Visible;
+        Footer.Visibility = (pinned ? ViewModel.HasFooter : ViewModel.CanOpenFiles) ? Visibility.Visible : Visibility.Collapsed;
     }
     private static void Move(UIElement element, Border host, params Border[] hosts)
     {
         if (host.Child == element) return;
         hosts.Single(other => other.Child == element).Child = null;
         host.Child = element;
+    }
+    private string _messageStage = "setup";
+    private void ViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(ViewModel.HasFooter)) PlaceHeader();
+        if (args.PropertyName != nameof(ViewModel.Message)) return;
+        if (_messageStage == ViewModel.Stage) DispatcherQueue.TryEnqueue(() => HeaderMessage.StartBringIntoView());
+        _messageStage = ViewModel.Stage;
     }
     private void RowSizeChanged(object sender, SizeChangedEventArgs args)
     {

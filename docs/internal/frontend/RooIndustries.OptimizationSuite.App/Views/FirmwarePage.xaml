@@ -23,58 +23,62 @@
             </Grid>
         </DataTemplate>
     </Page.Resources>
-    <Grid Padding="{StaticResource RooIndustriesPageMargin}">
+    <Grid x:Name="Layout" Padding="{StaticResource RooIndustriesPageMargin}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Border x:Name="PinnedHeader">
-            <StackPanel x:Name="Header" Spacing="14" Padding="0,0,0,14" SizeChanged="PlaceHeader">
-                <StackPanel Spacing="3">
+            <StackPanel x:Name="Intro">
+                <StackPanel x:Name="Header" Spacing="3" Padding="0,0,0,14">
                     <TextBlock Text="{x:Bind ViewModel.Board, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" />
                     <TextBlock Text="{x:Bind ViewModel.Bios, Mode=OneWay}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" TextWrapping="Wrap" />
                     <InfoBar HighContrastAdjustment="None" IsOpen="True" IsClosable="False" Severity="Warning" Title="Experimental" Message="A wrong BIOS setting can stop your PC from starting. Before you apply changes, make sure you know how to reset the BIOS on your motherboard." Margin="0,8,0,0" AutomationProperties.AutomationId="FirmwareExperimental" />
                 </StackPanel>
+                <Border x:Name="HeaderMessage" Padding="0,0,0,14" Visibility="Collapsed" />
+            </StackPanel>
+        </Border>
+        <StackPanel x:Name="Tools" Grid.Row="1" Spacing="14" Padding="0,0,0,14">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{x:Bind ViewModel.StepText, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="FirmwareStep" />
+                <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Width="22" Height="22" AutomationProperties.AutomationId="FirmwareBusy" />
+                <Button Grid.Column="2" Content="Start over" Click="StartOver" IsEnabled="{x:Bind ViewModel.CanStartOver, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" AutomationProperties.AutomationId="FirmwareStartOver" />
+            </Grid>
+            <StackPanel Spacing="10" Margin="0,0,0,-4" Visibility="{x:Bind ViewModel.IsEditing, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="StepLine" Text="{x:Bind ViewModel.StepText, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="FirmwareStep" />
-                    <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.Busy, Mode=OneWay}" Width="22" Height="22" AutomationProperties.AutomationId="FirmwareBusy" />
-                    <Button Grid.Column="2" Content="Start over" Click="StartOver" IsEnabled="{x:Bind ViewModel.CanStartOver, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" AutomationProperties.AutomationId="FirmwareStartOver" />
+                    <TextBox Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Search BIOS settings" AutomationProperties.AutomationId="FirmwareSearch" />
+                    <CheckBox Grid.Column="1" Content="Changed only" IsChecked="{x:Bind ViewModel.ChangedOnly, Mode=TwoWay}" />
                 </Grid>
-                <StackPanel Spacing="10" Margin="0,0,0,-4" Visibility="{x:Bind ViewModel.IsEditing, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox Text="{x:Bind ViewModel.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Search BIOS settings" AutomationProperties.AutomationId="FirmwareSearch" />
-                        <CheckBox Grid.Column="1" Content="Changed only" IsChecked="{x:Bind ViewModel.ChangedOnly, Mode=TwoWay}" />
-                    </Grid>
-                    <Grid ColumnSpacing="14" SizeChanged="RowSizeChanged">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="150" />
-                            <ColumnDefinition Width="190" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="Setting" Style="{StaticResource PanelLabelTextBlockStyle}" />
-                        <TextBlock Grid.Column="1" Text="Current" Style="{StaticResource PanelLabelTextBlockStyle}" />
-                        <TextBlock Grid.Column="2" Text="New value" Style="{StaticResource PanelLabelTextBlockStyle}" />
-                    </Grid>
-                </StackPanel>
-                <TextBlock Text="Confirm these changes" Margin="0,0,0,-2" Style="{StaticResource SectionHeaderTextBlockStyle}" Visibility="{x:Bind ViewModel.IsReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                <Grid ColumnSpacing="14" SizeChanged="RowSizeChanged">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="150" />
+                        <ColumnDefinition Width="190" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Setting" Style="{StaticResource PanelLabelTextBlockStyle}" />
+                    <TextBlock Grid.Column="1" Text="Current" Style="{StaticResource PanelLabelTextBlockStyle}" />
+                    <TextBlock Grid.Column="2" Text="New value" Style="{StaticResource PanelLabelTextBlockStyle}" />
+                </Grid>
             </StackPanel>
-        </Border>
-        <Grid Grid.Row="1">
-            <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Text="Confirm these changes" Margin="0,0,0,-2" Style="{StaticResource SectionHeaderTextBlockStyle}" Visibility="{x:Bind ViewModel.IsReview, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+        <Grid x:Name="Steps" Grid.Row="2">
+            <ScrollViewer x:Name="SetupContent" Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsSetup, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel>
                     <Border x:Name="SetupHeader" />
                     <StackPanel Spacing="16">
@@ -117,24 +121,21 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <ListView ItemsSource="{x:Bind ViewModel.Settings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
+                <ListView x:Name="EditContent" ItemsSource="{x:Bind ViewModel.Settings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
                     <ListView.Header>
                         <Border x:Name="EditHeader" />
                     </ListView.Header>
-                    <ListView.Footer>
-                        <Border x:Name="EditFooter" />
-                    </ListView.Footer>
                 </ListView>
-                <Border x:Name="PinnedExperimental" Grid.Row="1">
-                    <Expander x:Name="Experimental" Header="{x:Bind ViewModel.ExperimentalSummary, Mode=OneWay}" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasExperimentalSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="FirmwareExperimentalSettings">
+                <ScrollViewer x:Name="ExperimentalArea" Grid.Row="1">
+                    <Expander Header="{x:Bind ViewModel.ExperimentalSummary, Mode=OneWay}" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasExperimentalSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="FirmwareExperimentalSettings">
                         <StackPanel Spacing="8">
                             <TextBlock Text="These settings were refused, did not change, change other settings as a side effect, or were too risky to test. They are kept out of the main list." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                             <CheckBox Content="Let me try these anyway" IsChecked="{x:Bind ViewModel.AllowExperimentalEdits, Mode=TwoWay}" AutomationProperties.AutomationId="FirmwareExperimentalOptIn" />
                             <ListView MaxHeight="320" ItemsSource="{x:Bind ViewModel.ExperimentalSettings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" />
                         </StackPanel>
                     </Expander>
-                </Border>
-                <Grid Grid.Row="2">
+                </ScrollViewer>
+                <Grid x:Name="ReviewBar" Grid.Row="2">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -148,7 +149,7 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <ListView ItemsSource="{x:Bind ViewModel.Changes}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}">
+                <ListView x:Name="ReviewContent" ItemsSource="{x:Bind ViewModel.Changes}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}">
                     <ListView.Header>
                         <Border x:Name="ReviewHeader" />
                     </ListView.Header>
@@ -178,7 +179,7 @@
                     <Button Content="{x:Bind ViewModel.ApplyLabel, Mode=OneWay}" Click="Apply" IsEnabled="{x:Bind ViewModel.CanApply, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="ApplyFirmwareChanges" />
                 </views:AdaptivePanel>
             </Grid>
-            <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+            <ScrollViewer x:Name="ResultContent" Margin="0,0,-32,0" Padding="0,0,32,0" Visibility="{x:Bind ViewModel.IsResult, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel>
                     <Border x:Name="ResultHeader" />
                     <StackPanel Spacing="14">
@@ -194,21 +195,21 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
-        <Border Grid.Row="2" Margin="0,14,0,0" Visibility="{x:Bind ViewModel.HasFooter, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
-            <ScrollViewer x:Name="MessageArea" AutomationProperties.Name="Message">
-                <Grid ColumnSpacing="14" SizeChanged="RowSizeChanged">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="{x:Bind ViewModel.Message, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsResult, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" TextWrapping="Wrap" FontSize="12" AutomationProperties.AutomationId="FirmwareMessage" />
-                    <Button Grid.Column="1" Content="Open saved files" Click="OpenFiles" Visibility="{x:Bind ViewModel.CanOpenFiles, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanOpenFiles, Mode=OneWay}" />
-                </Grid>
-            </ScrollViewer>
+        <Border x:Name="Footer" Grid.Row="3" Margin="0,14,0,0" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+            <Grid ColumnSpacing="14" SizeChanged="RowSizeChanged">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="FooterMessage">
+                    <TextBlock x:Name="Message" Text="{x:Bind ViewModel.Message, Mode=OneWay}" Visibility="{x:Bind ViewModel.IsResult, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}" TextWrapping="Wrap" FontSize="12" AutomationProperties.AutomationId="FirmwareMessage" />
+                </Border>
+                <Button x:Name="OpenFilesButton" Grid.Column="1" Content="Open saved files" Click="OpenFiles" Visibility="{x:Bind ViewModel.CanOpenFiles, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanOpenFiles, Mode=OneWay}" />
+            </Grid>
         </Border>
     </Grid>
 </Page>

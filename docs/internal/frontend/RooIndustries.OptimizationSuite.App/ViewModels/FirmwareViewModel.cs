@@ -221,7 +221,6 @@ public partial class FirmwareViewModel : ObservableObject
             else if (_verificationMatches.TryGetValue(row.Question.Id, out var match))
                 ApplyVerification(row, match);
         }
-        Filter();
     }
     private void Filter()
     {
@@ -233,8 +232,8 @@ public partial class FirmwareViewModel : ObservableObject
             if (IsExperimentalRow(row)) experimental.Add(row);
             else settings.Add(row);
         }
-        Settings = new(settings);
-        ExperimentalSettings = new(experimental);
+        if (!Settings.SequenceEqual(settings)) Settings = new(settings);
+        if (!ExperimentalSettings.SequenceEqual(experimental)) ExperimentalSettings = new(experimental);
         OnPropertyChanged(nameof(HasExperimentalSettings));
         OnPropertyChanged(nameof(ExperimentalSummary));
     }
