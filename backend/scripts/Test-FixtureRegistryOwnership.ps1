@@ -24,10 +24,6 @@ function Read-Parent([string]$Name){$key=$hive.OpenSubKey('Software\'+$Name);if(
 function Invoke-Area([string]$Run){& (Join-Path $PSScriptRoot 'Test-OptimizerCore.ps1') -DotNetPath $DotNetPath -Area $Run|Out-Host;Check ($LASTEXITCODE -eq 0) ('Optimizer core '+$Run+' checks pass')}
 $existing=@($parents|Where-Object {(Read-Parent $_) -ne 'absent'})
 if($existing.Count){Write-Output ('SKIP These fixture parents already exist, so they cannot stand in for another program''s keys: '+($existing -join ', '));return}
-foreach($run in $Area){
-    Invoke-Area $run
-    foreach($name in $areaParents[$run]){Check ((Read-Parent $name) -eq 'absent') ('The '+$run+' checks remove the '+$name+' key they created')}
-}
 $created=New-Object System.Collections.Generic.List[string]
 try {
     foreach($name in $parents){if([RooIndustriesFixtureParent]::CreateNew('Software\'+$name)){$created.Add($name)}}

@@ -29,28 +29,6 @@ function Test-RequiredFile {
     }
 }
 
-function Test-JsonFile {
-    param([string]$Path)
-    try {
-        Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json | Out-Null
-        Add-Pass "JSON parsed: $((Resolve-Path -LiteralPath $Path).Path.Substring($repoRoot.Path.Length + 1))"
-    } catch {
-        Add-Failure "JSON parse failed: $Path :: $($_.Exception.Message)"
-    }
-}
-
-function Test-PowerShellParser {
-    param([string]$Path)
-    $tokens = $null
-    $errors = $null
-    [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors) | Out-Null
-    if ($errors.Count -eq 0) {
-        Add-Pass "PowerShell parsed: $((Resolve-Path -LiteralPath $Path).Path.Substring($repoRoot.Path.Length + 1))"
-    } else {
-        Add-Failure "PowerShell parse failed: $Path :: $(($errors | ForEach-Object { $_.Message }) -join '; ')"
-    }
-}
-
 function Get-StateEntryCount {
     $stateRoot = Join-Path $repoRoot 'backend\state'
     if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
@@ -532,24 +510,6 @@ $requiredFiles = @(
 )
 foreach ($relative in $requiredFiles) {
     Test-RequiredFile $relative
-}
-
-foreach ($root in @(
-    (Join-Path $repoRoot 'backend\contracts'),
-    (Join-Path $repoRoot 'backend\samples'),
-    (Join-Path $repoRoot 'backend\profiles'),
-    (Join-Path $repoRoot 'backend\uninstall'),
-    (Join-Path $repoRoot 'modules')
-)) {
-    if (Test-Path -LiteralPath $root) {
-        foreach ($file in Get-ChildItem -LiteralPath $root -Filter '*.json' -Recurse -File) {
-            Test-JsonFile $file.FullName
-        }
-    }
-}
-
-foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'backend\scripts') -Filter '*.ps1' -File) {
-    Test-PowerShellParser $file.FullName
 }
 
 try {

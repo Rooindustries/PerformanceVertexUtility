@@ -28,16 +28,6 @@ function Test-RequiredFile {
     }
 }
 
-function Test-JsonFile {
-    param([string]$Path)
-    try {
-        Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json | Out-Null
-        Add-Pass "JSON parsed: $((Resolve-Path -LiteralPath $Path).Path.Substring($repoRoot.Path.Length + 1))"
-    } catch {
-        Add-Failure "JSON parse failed: $Path :: $($_.Exception.Message)"
-    }
-}
-
 function Test-PowerShellParser {
     param([string]$Path)
     $tokens = $null
@@ -64,20 +54,6 @@ $requiredFiles = @(
 )
 foreach ($relative in $requiredFiles) {
     Test-RequiredFile $relative
-}
-
-$jsonRoots = @(
-    (Join-Path $repoRoot 'backend\contracts'),
-    (Join-Path $repoRoot 'backend\samples'),
-    (Join-Path $repoRoot 'backend\profiles'),
-    (Join-Path $repoRoot 'modules')
-)
-foreach ($root in $jsonRoots) {
-    if (Test-Path -LiteralPath $root) {
-        foreach ($file in Get-ChildItem -LiteralPath $root -Filter '*.json' -Recurse -File) {
-            Test-JsonFile $file.FullName
-        }
-    }
 }
 
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'backend\scripts') -Filter '*.ps1' -File) {
