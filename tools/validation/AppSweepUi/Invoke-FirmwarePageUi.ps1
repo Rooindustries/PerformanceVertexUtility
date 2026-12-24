@@ -199,6 +199,7 @@ function Get-Scroller {
         Where-Object { -not $_.Current.IsOffscreen -and -not $_.Current.BoundingRectangle.IsEmpty -and $_.Current.AutomationId -notin 'MenuItemsScrollViewer', 'FooterItemsScrollViewer' -and $_.Current.ControlType -ne $controls::ComboBox } |
         Sort-Object { $_.Current.BoundingRectangle.Height } -Descending | Select-Object -First 1
 }
+function Get-ScrollPercent { (Get-Scroller).GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticalScrollPercent }
 function Set-Scroll([double]$Percent) {
     $scroll = (Get-Scroller).GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
     if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $Percent); Wait-Still }
@@ -217,7 +218,7 @@ function Get-TabStops {
     foreach ($step in 1..14) {
         $script:from = $element::FocusedElement.GetRuntimeId() -join '.'
         [Windows.Forms.SendKeys]::SendWait('{TAB}')
-        [void](Wait-For { ($element::FocusedElement.GetRuntimeId() -join '.') -ne $script:from } 'Tab to move the focus' 10)
+        [void](Wait-For { ($now = $element::FocusedElement) -and ($now.GetRuntimeId() -join '.') -ne $script:from } 'Tab to move the focus' 10)
         Get-Focus
     }
 }
@@ -381,6 +382,49 @@ function Add-SetupErrorCheck {
     }
     foreach ($percent in 0..10) { if (Test-Shown 'LoadFirmwareSettings') { break }; Set-Scroll (10 * $percent) }
 }
+function Add-RevisitCheck {
+    $manifest = Join-Path $package 'package.json'
+    [void](Wait-For { (Get-Text 'FirmwareMessage') -like '*package.json*' -and (Find-Id 'LoadFirmwareSettings').Current.IsEnabled } 'the missing package error' 150)
+    Set-Size 760 450
+    Set-Scroll 100
+    $away = -not (Test-Shown 'FirmwareMessage')
+    $before = Get-ScrollPercent
+    Open-Nav 'Home'
+    [void](Wait-For { -not (Find-Id 'FirmwareStep') } 'leaving the BIOS page')
+    Open-Nav 'Hardware'
+    [void](Wait-For { Find-Id 'FirmwareStep' } 'the BIOS page')
+    Start-Sleep -Milliseconds $PauseMs
+    [void](Wait-For { (Find-Id 'LoadFirmwareSettings').Current.IsEnabled } 'the package to be read again' 150)
+    Wait-Still
+    $after = Get-ScrollPercent
+    Add-Check "Coming back to the BIOS page with the same error keeps the scroll position (message out of view: $away, $before% then $after%)" ($away -and $before -gt 0 -and [Math]::Abs($after - $before) -lt 1 -and (Get-Text 'FirmwareMessage') -like '*package.json*')
+    Set-Scroll 0
+    Open-Nav 'Home'
+    [void](Wait-For { -not (Find-Id 'FirmwareStep') } 'leaving the BIOS page')
+    Move-Item -LiteralPath "$manifest.away" $manifest
+    Open-Firmware
+}
+function Add-RepeatCheck {
+    $backups = (Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\original.txt')).FullName
+    $backups | ForEach-Object { Move-Item -LiteralPath $_ "$_.away" }
+    try {
+        foreach ($size in @(520, 600), @(1366, 500)) {
+            Set-Size $size[0] $size[1]
+            foreach ($press in 1, 2) {
+                Set-Scroll 100
+                $away = -not (Test-Shown 'FirmwareMessage')
+                Invoke-Control (Wait-For { Find-Session } 'a saved BIOS session')
+                Wait-Still
+                $shown = (Get-Text 'FirmwareMessage') -like '*original.txt*' -and (Test-Shown 'FirmwareMessage')
+            }
+            Add-Check "$($size[0])x$($size[1]): the same error comes into view again in Set up (out of view before: $away)" ($away -and $shown)
+        }
+    } finally { $backups | ForEach-Object { Move-Item -LiteralPath "$_.away" $_ } }
+}
+function Find-Session {
+    (Get-AppWindow).FindAll($scope::Descendants, (New-Object Windows.Automation.PropertyCondition($element::ControlTypeProperty, $controls::ListItem))) |
+        Where-Object { $_.Current.Name -like '*Restart pending' -and -not $_.Current.IsOffscreen } | Select-Object -First 1
+}
 function Add-MessageCheck {
     $backup = (Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\original.txt')).FullName
     foreach ($size in @(600, 810), @(520, 810), @(1366, 768)) {
@@ -455,15 +499,17 @@ try {
     [void](Wait-For { -not (Get-Process -Name 'RooIndustries.OptimizationSuite.App' -ErrorAction SilentlyContinue) } 'another app window to close' 600)
     $env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT = $firmwareRoot
     $env:ROO_INDUSTRIES_INITIAL_NAV = 'bios'
+    Move-Item -LiteralPath (Join-Path $package 'package.json') (Join-Path $package 'package.json.away')
     $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
     Remove-Item Env:ROO_INDUSTRIES_TEST_FIRMWARE_ROOT, Env:ROO_INDUSTRIES_INITIAL_NAV
     $window = Wait-For { Get-AppWindow } 'the app window' 90
     [void][RooIndustriesFirmwarePageUi]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
+    $size = (Get-AppWindow).Current.BoundingRectangle
+    Add-RevisitCheck
     [void](Wait-For { (Get-Text 'FirmwarePackageStatus') -ne '' } 'the SCEWIN package status' 150)
     $shownPackage = Get-Text 'FirmwarePackageStatus'
     if ($shownPackage -ne $expectedPackage) { throw "The BIOS page is not using the fixture package (shows '$shownPackage'). Nothing was loaded." }
 
-    $size = (Get-AppWindow).Current.BoundingRectangle
     Add-ScrollCheck 'Set up' { Find-Named 'Saved BIOS sessions' $controls::Text }
     Add-SetupErrorCheck
     Wait-Load
@@ -542,6 +588,7 @@ try {
         [void](Wait-For { Test-Shown 'LoadFirmwareSettings' } 'the first step')
         $discarded = Add-Checkpoint '09-discarded'
         Add-Check 'Start over discards picks on purpose' (($discarded.step -replace '\u00a0', ' ') -like '1  Set up*' -and $discarded.loadShown -and (Get-Calls '/i') -eq 1)
+        Add-RepeatCheck
     }
 }
 catch {
