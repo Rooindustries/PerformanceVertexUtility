@@ -51,7 +51,7 @@ function Uninstall-App {
 }
 
 function Get-GovernorWorkerKey($Row) {
-    if ($Row.ExecutablePath -and $Row.ExecutablePath.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) -and $Row.CommandLine -match ' policy-run ') { "$($Row.ProcessId) $($Row.CreationDate.Ticks)" }
+    if ($Row.ExecutablePath -and $Row.ExecutablePath.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) -and ([regex]::Matches($Row.CommandLine, '(?:"[^"]*"|[^\s"])+').Value -replace '"') -contains 'policy-run') { "$($Row.ProcessId) $($Row.CreationDate.Ticks)" }
 }
 
 function Report-UnownedLoadTimesResources {

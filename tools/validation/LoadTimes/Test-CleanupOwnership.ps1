@@ -244,15 +244,14 @@ try {
   $file=Copy-OwnedProbe (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') (Join-Path $OutDir 'Optimizer.Host.exe')
   $hosts=@()
   try{
-   foreach($arguments in '/d /k rem policy-run before','/d /k rem policy-run after','/d /k rem run before'){
+   foreach($arguments in '/d /k rem policy-run before','/d /k rem "policy-run" before','/d /k rem "policy-run" after','/d /k rem run before','/d /k rem policy-runner "C:\my policy-run rules\before.json"'){
     $hosts+=New-OwnedProcess (Start-Process $file.Identity.path -ArgumentList $arguments -WindowStyle Hidden -PassThru)
    }
-   $before=@(foreach($index in 0,2){Get-CimInstance Win32_Process -Filter ('ProcessId='+$hosts[$index].Identity.pid)})
+   $before=@(foreach($index in 0,1,3,4){Get-CimInstance Win32_Process -Filter ('ProcessId='+$hosts[$index].Identity.pid)})
    $script:governorsBefore=@($before|ForEach-Object {Get-GovernorWorkerKey $_})
    $report=(@(Report-UnownedLoadTimesResources) -join ';')
-   $reported=@($hosts|ForEach-Object {$report.Contains('retained installed process '+$_.Identity.pid+' ')})
-   Assert (-not$reported[0]) ('The governor worker from before was reported '+$report)
-   Assert ($reported[1] -and $reported[2]) ('A new worker or another earlier host was not reported '+$report)
+   $reported=@($hosts|ForEach-Object {$report.Contains('retained installed process '+$_.Identity.pid+' ')}) -join ' '
+   Assert ($reported -ceq 'False False True True True') ('Only the two governor workers from before may go unreported: '+$reported+' '+$report)
   }finally{foreach($item in $hosts){Stop-OwnedProcess $item};Remove-OwnedProbe $file;$file.Dispose()}
  }
 
