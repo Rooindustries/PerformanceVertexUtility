@@ -1937,7 +1937,7 @@
   },
   "windows.6e004d12fb8fbf31": {
     "section": "network",
-    "name": "Local computer discovery · whole value · SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient",
+    "name": "Local computer discovery (policy)",
     "description": "Find nearby computers by name. Some local sharing setups need this feature.",
     "topic": "Local network",
     "choices": {
@@ -2397,7 +2397,8 @@
     "section": "privacy"
   },
   "windows.620784a60cb8b67d": {
-    "section": "privacy"
+    "section": "privacy",
+    "name": "Application telemetry (policy)"
   },
   "windows.3573508cff572fb6": {
     "section": "privacy"
@@ -2733,7 +2734,7 @@
   },
   "windows.7c879da8cd8b0870": {
     "section": "privacy",
-    "name": "Windows Error Reporting · Disabled · SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting",
+    "name": "Windows Error Reporting",
     "choices": {
       "choice-6b253977ea5987f3": "Off (1)"
     },
@@ -2741,8 +2742,8 @@
   },
   "windows.2569c61643c6be82": {
     "section": "privacy",
-    "titleName": "Windows error reporting",
-    "name": "Windows error reporting · Disabled · SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting"
+    "name": "Windows error reporting (policy)",
+    "titleName": "Windows error reporting"
   },
   "windows.b8a8747c56c88065": {
     "section": "privacy",
@@ -4556,7 +4557,8 @@
     "summary": "Trade off connection delay and CPU use."
   },
   "windows.23108c069ccef14f": {
-    "section": "windows"
+    "section": "windows",
+    "name": "Snipping Tool notice"
   },
   "windows.553b5f6e978fe382": {
     "section": "gaming",
@@ -4579,7 +4581,7 @@
   },
   "windows.06a9c4e83ddd7585": {
     "section": "network",
-    "name": "Local computer discovery · whole value · SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters",
+    "name": "Local computer discovery",
     "description": "Find nearby computers by name. Some local sharing setups need this feature.",
     "topic": "Local network",
     "choices": {
@@ -4837,7 +4839,8 @@
     "section": "windows"
   },
   "windows.7624ffa91ac7eb6d": {
-    "section": "windows"
+    "section": "windows",
+    "name": "Power saving: ultra low power mode"
   },
   "windows.fa20d77fa97e6954": {
     "section": "windows"
@@ -5385,6 +5388,7 @@
   },
   "windows.bdc41efe78544606": {
     "section": "updates",
+    "name": "Automatic update downloads (this user)",
     "titleName": "automatic update downloads (this user)"
   },
   "windows.a550d8f52be3bc63": {

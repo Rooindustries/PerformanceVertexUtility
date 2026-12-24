@@ -870,7 +870,7 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Windows settings undone','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
@@ -923,7 +923,7 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Windows settings undone','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
@@ -970,7 +970,7 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Windows settings undone','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App
@@ -1096,7 +1096,7 @@ try {
             $waited=Wait-Result {
                 if(-not $script:clicked){$script:clicked=Invoke-ById 'WindowsTweaksApply'}
                 $script:status=Get-Name 'WindowsTweaksStatus'
-                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
+                $script:clicked -and $script:status -cne $earlier -and ($script:status -cin 'Windows settings saved','Windows settings undone','Profile saved' -or $script:status -clike "Couldn't *" -or $script:status -clike '*need attention' -or $script:status -clike '*not confirmed')
             } {'Clicked: '+$script:clicked+' || status: '+$script:status}
             $detail=Get-Name 'WindowsTweaksDetail'
             Close-App

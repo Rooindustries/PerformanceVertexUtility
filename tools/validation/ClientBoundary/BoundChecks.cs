@@ -386,6 +386,20 @@ static class BoundChecks
                 }
                 return Task.FromResult(found.All(item => item));
             });
+            foreach (var (action, read) in new (string, Func<OptimizerService, Task>)[] { ("tweak-recovery", service => service.ReadWindowsRecoveryAsync(background: true)), ("tweak-status", service => service.ReadWindowsTweaksAsync(background: true)) })
+                await Scenario("home-reads share one " + action + " until 10 s after it ended, then read again", async () =>
+                {
+                    var state = NewState("home-reads"); var slow = Path.Combine(state, "host-slow"); var service = Service(state);
+                    async Task<int> Calls(int wait)
+                    {
+                        await Task.Delay(wait); await read(service);
+                        return FixtureCallLog.Read(Path.Combine(state, "host-calls.log")).Count(call => call.EndsWith(" " + action, StringComparison.Ordinal));
+                    }
+                    File.WriteAllText(slow, "6000");
+                    int first = await Calls(0), shared = await Calls(5000), later = await Calls(6500);
+                    Console.WriteLine("  " + action + " calls: " + first + ", " + shared + ", " + later);
+                    return (first, shared, later) == (1, 1, 2);
+                });
             await Scenario("cleanup-identity preserves a reused PID and terminates only a matching owned process", async () =>
             {
                 var state = NewState("cleanup-identity");

@@ -26,6 +26,7 @@
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/UninstallCleanupViewModel.cs" Link="UninstallCleanupViewModel.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/UiModels.cs" Link="UiModels.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/WindowsTweaksViewModel.cs" Link="WindowsTweaksViewModel.cs" />
+    <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/WindowsTweakReviewLines.cs" Link="WindowsTweakReviewLines.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/WindowsTweakPresentation.cs" Link="WindowsTweakPresentation.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/CpuSetsViewModel.cs" Link="CpuSetsViewModel.cs" />
     <Compile Include="../../../docs/internal/frontend/RooIndustries.OptimizationSuite.App/ViewModels/GameSessionViewModel.cs" Link="GameSessionViewModel.cs" />

@@ -1,0 +1,93 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using RooIndustries.Optimizer;
+
+namespace RooIndustries.OptimizationSuite.ViewModels;
+
+public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target)
+{
+    public string Before => string.Join(", ", Old.Distinct());
+    public string After => string.Join(", ", New.Distinct());
+    public override string ToString() => Name + ": " + Before + " → " + After;
+}
+
+public partial class WindowsTweaksViewModel
+{
+    private void AddChange(string? settingId, string name, string before, string after, string target)
+    {
+        if (!ShowAdvanced) { before = WindowsTweakPresentation.PlainChoice(before); after = WindowsTweakPresentation.PlainChoice(after); }
+        var index = settingId is null ? -1 : Changes.Select(change => change.SettingId).ToList().IndexOf(settingId);
+        if (index < 0) { Changes.Add(new(settingId, name, [before], [after], target)); return; }
+        Changes[index] = Changes[index] with { Old = [.. Changes[index].Old, before], New = [.. Changes[index].New, after] };
+    }
+
+    private void AddValueChanges(IEnumerable<TweakMutation> changes, TweakProfile[] profiles)
+    {
+        foreach (var change in changes.OrderBy(change => change.Before.Address.KeyPath, StringComparer.OrdinalIgnoreCase).ThenBy(change => change.Before.Address.ValueName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(change => change.Before.Address.Hive, StringComparer.Ordinal).ThenBy(change => change.Before.Address.View, StringComparer.Ordinal)) AddValueChange(change, profiles);
+    }
+
+    private void AddNativeChanges(IEnumerable<ControlMutation> changes, TweakProfile[] profiles)
+    {
+        foreach (var change in changes.OrderBy(change => change.Before.Address.Key, StringComparer.Ordinal)) AddNativeChange(change, profiles);
+    }
+
+    private void AddValueChange(TweakMutation change, IEnumerable<TweakProfile> profiles)
+    {
+        var read = change.Before;
+        var claims = profiles.SelectMany(profile => profile.Claims).Where(claim => claim.Target.Id == read.Id).ToArray();
+        bool Here(TweakAssignment assignment) => assignment.Address.Hive == read.Address.Hive
+            && string.Equals(assignment.Address.KeyPath, read.Address.KeyPath, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(assignment.Address.ValueName, read.Address.ValueName, StringComparison.OrdinalIgnoreCase);
+        var shown = false;
+        foreach (var row in WithCovered(RowsOf(claims.Select(claim => claim.SettingId)), option => option.Changes, Here))
+        {
+            var own = claims.Where(claim => claim.SettingId == row.Id).ToArray();
+            var before = DescribeSetting(row.Definition, claims[0], own, read, read.Value);
+            var after = DescribeSetting(row.Definition, claims[0], own, read, change.After);
+            if (before == after && own.All(claim => claim.Token is not null || claim.Bits is not null)) continue;
+            AddChange(row.Id, row.Name, before, after, row.Scope);
+            shown = true;
+        }
+        if (shown || (claims.Length > 0 && claims.All(claim => claim.Token is not null) && Parts(read.Value).SequenceEqual(Parts(change.After)))) return;
+        var id = claims.FirstOrDefault()?.SettingId;
+        AddChange(id, SettingName(id), Describe(read.Value), Describe(change.After), read.Address.Hive == "CurrentUser" ? "This user" : "Entire PC");
+    }
+
+    private WindowsTweakRow[] RowsOf(IEnumerable<string> ids) => ids.Distinct().Select(id => _all.FirstOrDefault(row => row.Id == id)).OfType<WindowsTweakRow>().ToArray();
+
+    private WindowsTweakRow[] WithCovered<T>(WindowsTweakRow[] rows, Func<TweakOption, IEnumerable<T>> writes, Func<T, bool> here)
+    {
+        if (!rows.Any(row => row.Definition.Options.Any(option => writes(option).Count() > 1))) return rows;
+        return [.. rows, .. _all.Where(row => !rows.Contains(row) && row.Definition.Options.All(option => writes(option).Any() && writes(option).All(here)))];
+    }
+
+    private string SettingName(string? id) => _all.FirstOrDefault(row => row.Id == id)?.Name ?? (id == "restore-point-frequency" ? WindowsTweakPresentation.RestorePointLimit : "Windows setting");
+
+    private static string DescribeSetting(TweakDefinition definition, TweakClaim any, TweakClaim[] claims, TweakRead read, RegistryValueData? value)
+    {
+        if (value is null) return "Not set";
+        var field = claims.FirstOrDefault() ?? any;
+        try
+        {
+            var part = field.Token is { } token ? TweakTokens.Get(value, token.Name) : null;
+            if (field.Token is not null && part is null) return "Not set";
+            var chosen = claims.FirstOrDefault(claim => TweakComposition.Matches(claim, value))?.OptionId;
+            var option = definition.Options.FirstOrDefault(option => option.Id == chosen) ?? definition.Options.FirstOrDefault(option => option.SameAs is null && option.Changes.Any(assignment =>
+                string.Equals(assignment.Address.ValueName, read.Address.ValueName, StringComparison.OrdinalIgnoreCase)
+                && TweakComposition.Matches(field with { Desired = TweakEngine.Desired(assignment), Token = assignment.Token, Bits = assignment.Bits }, value)));
+            if (option is not null) return WindowsTweakRow.DisplayChoice(WindowsTweakPresentation.Choice(definition, option));
+            if (part is not null) return part;
+        }
+        catch (InvalidDataException) { return "Custom value"; }
+        return field.Bits is not null ? "Custom value" : Describe(value);
+    }
+
+    private static IEnumerable<string> Parts(RegistryValueData? value) => Describe(value).Split(';', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal);
+
+    private static string Describe(RegistryValueData? value) => value is null ? "Not set" : value.Type == 4 ? BitConverter.ToUInt32(value.Bytes).ToString()
+        : value.Type is 1 or 2 ? System.Text.Encoding.Unicode.GetString(value.Bytes).TrimEnd('\0') : "Bytes " + BitConverter.ToString(value.Bytes).Replace('-', ' ');
+}
