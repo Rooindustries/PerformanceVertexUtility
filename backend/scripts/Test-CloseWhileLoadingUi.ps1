@@ -77,12 +77,16 @@ function Wait-Settled([DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds(300)){
     Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^(No changes|\d+ changes?) picked$'} 'the Windows page to finish reading' -Deadline $Deadline|Out-Null
 }
 function Start-Read{
-    (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $found=Wait-Until {Get-Helper} 'the Windows tweaks read to start' 60
-    $script:helpers.Add($found)
-    $process=Get-Process -Id $found.ProcessId
-    $null=$process.Handle
-    $process
+    Wait-Until {
+        $refresh=Find-Id 'WindowsTweaksRefresh'
+        if($refresh.Current.IsEnabled){$refresh.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+        if($found=Get-Helper){
+            $process=Get-Process -Id $found.ProcessId
+            $null=$process.Handle
+            $script:helpers.Add($found)
+            $process
+        }
+    } 'the Windows tweaks read to start' 60
 }
 function Stop-Helpers{
     foreach($helper in $script:helpers){
