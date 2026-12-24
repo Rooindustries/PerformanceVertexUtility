@@ -1054,7 +1054,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         ShowSections();
         var searching = Searching;
         Rows = new(_all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && Listed(row) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
-            (!searching || (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)))
+            (!searching || (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources + (Search.Contains('\\') ? " " + row.Location : "")).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase)))
             .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => ShowAdvanced ? row.Name : row.Title, StringComparer.OrdinalIgnoreCase));
         OnPropertyChanged(nameof(HasRows)); OnPropertyChanged(nameof(ShowEmpty)); OnPropertyChanged(nameof(Searching)); OnPropertyChanged(nameof(SectionTitle)); OnPropertyChanged(nameof(SearchHint));
     }

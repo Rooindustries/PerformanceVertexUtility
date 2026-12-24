@@ -1,42 +1,42 @@
 {
   "windows.e2c95b16cecfc711": {
     "section": "privacy",
-    "description": "Lets Edge use AI to search the pages you visited. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge use AI to search the pages you visited. Needs Edge 138 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "AI search of browsing history (this user)"
   },
   "windows.ebf4b29b6f2d80a2": {
     "section": "privacy",
-    "description": "Lets Edge use AI to search the pages you visited. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge use AI to search the pages you visited. Needs Edge 138 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "AI search of browsing history (all users)"
   },
   "windows.447cb476fb1e7015": {
     "section": "debloat",
-    "description": "Lets you make Edge themes with AI. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets you make Edge themes with AI. Needs Edge 122 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "AI-generated themes in Edge (all users)"
   },
   "windows.6195a41a25475f51": {
     "section": "debloat",
-    "description": "Lets you make Edge themes with AI. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets you make Edge themes with AI. Needs Edge 122 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "AI-generated themes in Edge (this user)"
   },
   "windows.48ec5642c5fc6917": {
     "section": "apps",
-    "description": "Lets Edge save addresses and fill them in for you. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge save addresses and fill them in for you. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Address autofill in Edge (this user)"
   },
   "windows.a595bd2d751719e2": {
     "section": "apps",
-    "description": "Lets Edge save addresses and fill them in for you. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge save addresses and fill them in for you. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Address autofill in Edge (all users)"
   },
   "windows.1e72211eb6d5298e": {
     "section": "debloat",
-    "description": "Shows an Adobe Acrobat subscription button in Edge's PDF viewer. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows an Adobe Acrobat subscription button in Edge's PDF viewer. Needs Edge 111 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Adobe subscription button in Edge (this user)"
   },
   "windows.f6ffcc0b282f5cce": {
     "section": "debloat",
-    "description": "Shows an Adobe Acrobat subscription button in Edge's PDF viewer. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows an Adobe Acrobat subscription button in Edge's PDF viewer. Needs Edge 111 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Adobe subscription button in Edge (all users)"
   },
   "windows.4dcb153f87654097": {
@@ -45,12 +45,12 @@
   },
   "windows.916d599f77a7d5a9": {
     "section": "debloat",
-    "description": "Shows links to Bing Chat on the new tab page. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows links to Bing Chat on the new tab page. Needs Edge 117 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Bing Chat links on new tabs (this user)"
   },
   "windows.da25caceaf15204e": {
     "section": "debloat",
-    "description": "Shows links to Bing Chat on the new tab page. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows links to Bing Chat on the new tab page. Needs Edge 117 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Bing Chat links on new tabs (all users)"
   },
   "windows.87e3c0d51161c726": {
@@ -142,23 +142,23 @@
   "windows.2dc8cb3bbd80b67d": {
     "section": "apps",
     "titleName": "personalization from browsing data (all users)",
-    "description": "Lets Microsoft use your Edge browsing data to personalize ads, search and news.",
+    "description": "Lets Microsoft use your Edge browsing data to personalize ads, search and news. Needs Edge 80 or later.",
     "name": "Browsing data for personalization (all users)"
   },
   "windows.7de1195d39166274": {
     "section": "apps",
     "titleName": "personalization from browsing data (this user)",
-    "description": "Lets Microsoft use your Edge browsing data to personalize ads, search and news.",
+    "description": "Lets Microsoft use your Edge browsing data to personalize ads, search and news. Needs Edge 80 or later.",
     "name": "Browsing data for personalization (this user)"
   },
   "windows.1946a0092224ebc5": {
     "section": "apps",
-    "description": "Lets websites use the AI models built into Edge. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets websites use the AI models built into Edge. Needs Edge 138 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Built-in AI access for websites (this user)"
   },
   "windows.280e9078b7513c41": {
     "section": "apps",
-    "description": "Lets websites use the AI models built into Edge. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets websites use the AI models built into Edge. Needs Edge 138 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Built-in AI access for websites (all users)"
   },
   "windows.f0f38d011623934f": {
@@ -167,32 +167,32 @@
   },
   "windows.095160b4a46684a9": {
     "section": "debloat",
-    "description": "Shows the Copilot Chat button in the Edge toolbar. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows the Copilot Chat button in the Edge toolbar. Needs Edge 139 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Copilot Chat toolbar button (all users)"
   },
   "windows.fd89690969c8088a": {
     "section": "debloat",
-    "description": "Shows the Copilot Chat button in the Edge toolbar. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows the Copilot Chat button in the Edge toolbar. Needs Edge 139 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Copilot Chat toolbar button (this user)"
   },
   "windows.866ba99f43849189": {
     "section": "debloat",
-    "description": "Lets Copilot in Edge read the page you have open. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Copilot in Edge read the page you have open. Needs Edge 124 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Copilot access to page content (this user)"
   },
   "windows.f5cc12ccd150df04": {
     "section": "debloat",
-    "description": "Lets Copilot in Edge read the page you have open. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Copilot in Edge read the page you have open. Needs Edge 124 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Copilot access to page content (all users)"
   },
   "windows.06eb0a1d9bc5c633": {
     "section": "debloat",
-    "description": "Lets Copilot help you write text on websites. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Copilot help you write text on websites. Needs Edge 115 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Copilot writing assistance in Edge (all users)"
   },
   "windows.9aa56478632ece24": {
     "section": "debloat",
-    "description": "Lets Copilot help you write text on websites. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Copilot help you write text on websites. Needs Edge 115 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Copilot writing assistance in Edge (this user)"
   },
   "windows.aba86c73d2ecc9d9": {
@@ -205,22 +205,22 @@
   },
   "windows.040d310c77bf8525": {
     "section": "apps",
-    "description": "Lets Edge ask you to make it the default browser and Bing the default search.",
+    "description": "Lets Edge ask you to make it the default browser and Bing the default search. Needs Edge 113 or later.",
     "name": "Default browser and search prompts (this user)"
   },
   "windows.83d280faf1b4c217": {
     "section": "apps",
-    "description": "Lets Edge ask you to make it the default browser and Bing the default search.",
+    "description": "Lets Edge ask you to make it the default browser and Bing the default search. Needs Edge 113 or later.",
     "name": "Default browser and search prompts (all users)"
   },
   "windows.07accde5aed0d526": {
     "section": "apps",
-    "description": "Shows the preset top sites on the new tab page. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows the preset top sites on the new tab page. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Default top sites on new tabs (all users)"
   },
   "windows.e250acb00878bec0": {
     "section": "apps",
-    "description": "Shows the preset top sites on the new tab page. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows the preset top sites on the new tab page. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Default top sites on new tabs (this user)"
   },
   "windows.38251a8ec07d237c": {
@@ -228,7 +228,7 @@
     "titles": {
       "choice-6b253977ea5987f3": "Send Do Not Track requests (all users)"
     },
-    "description": "Asks websites not to track you. Websites can ignore this. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Asks websites not to track you. Websites can ignore this. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Do Not Track requests (all users)"
   },
   "windows.ce4c770ee541abcb": {
@@ -236,7 +236,7 @@
     "titles": {
       "choice-6b253977ea5987f3": "Send Do Not Track requests (this user)"
     },
-    "description": "Asks websites not to track you. Websites can ignore this. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Asks websites not to track you. Websites can ignore this. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Do Not Track requests (this user)"
   },
   "windows.1aba5d3678f141eb": {
@@ -256,12 +256,12 @@
   },
   "windows.0e29582612b9ff5d": {
     "section": "apps",
-    "description": "Warns you about dangerous websites and downloads in Edge.",
+    "description": "Warns you about dangerous websites and downloads in Edge. Needs Edge 77 or later.",
     "name": "Edge SmartScreen (this user)"
   },
   "windows.3c49771ddf437bdd": {
     "section": "apps",
-    "description": "Warns you about dangerous websites and downloads in Edge.",
+    "description": "Warns you about dangerous websites and downloads in Edge. Needs Edge 77 or later.",
     "name": "Edge SmartScreen (all users)"
   },
   "windows.c2dadf9417c22858": {
@@ -276,42 +276,42 @@
   },
   "windows.4852ffda155a5221": {
     "section": "privacy",
-    "description": "Sets how much diagnostic data Edge sends to Microsoft.",
+    "description": "Sets how much diagnostic data Edge sends to Microsoft. Needs Edge 122 or later.",
     "name": "Edge diagnostic data (all users)"
   },
   "windows.49d76828a1fab446": {
     "section": "privacy",
-    "description": "Sets how much diagnostic data Edge sends to Microsoft.",
+    "description": "Sets how much diagnostic data Edge sends to Microsoft. Needs Edge 122 or later.",
     "name": "Edge diagnostic data (this user)"
   },
   "windows.86de99f56a36d087": {
     "section": "debloat",
-    "description": "Lets Edge suggest its own features while you browse. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge suggest its own features while you browse. Needs Edge 89 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge feature suggestions (all users)"
   },
   "windows.f381a35b70245c7e": {
     "section": "debloat",
-    "description": "Lets Edge suggest its own features while you browse. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge suggest its own features while you browse. Needs Edge 89 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge feature suggestions (this user)"
   },
   "windows.073ad206c8b209ae": {
     "section": "apps",
-    "description": "Shows the welcome screen the first time Edge opens.",
+    "description": "Shows the welcome screen the first time Edge opens. Needs Edge 80 or later.",
     "name": "Edge first-run welcome screen (this user)"
   },
   "windows.703f710379b17b7e": {
     "section": "apps",
-    "description": "Shows the welcome screen the first time Edge opens.",
+    "description": "Shows the welcome screen the first time Edge opens. Needs Edge 80 or later.",
     "name": "Edge first-run welcome screen (all users)"
   },
   "windows.417b00812daaed24": {
     "section": "apps",
-    "description": "Lets Edge load pages it expects you to open next.",
+    "description": "Lets Edge load pages it expects you to open next. Needs Edge 77 or later.",
     "name": "Edge page preloading (all users)"
   },
   "windows.99c2a1357cd857d7": {
     "section": "apps",
-    "description": "Lets Edge load pages it expects you to open next.",
+    "description": "Lets Edge load pages it expects you to open next. Needs Edge 77 or later.",
     "name": "Edge page preloading (this user)"
   },
   "windows.286e378b3dc1b4a3": {
@@ -326,42 +326,42 @@
   },
   "windows.0648f5f8cc4a96ff": {
     "section": "debloat",
-    "description": "Shows search suggestions while you type in the address bar. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows search suggestions while you type in the address bar. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge search suggestions (all users)"
   },
   "windows.7c16faecacd490a8": {
     "section": "debloat",
-    "description": "Shows search suggestions while you type in the address bar. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows search suggestions while you type in the address bar. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge search suggestions (this user)"
   },
   "windows.1378c5006588dcdc": {
     "section": "apps",
-    "description": "Shows price comparisons, coupons and other shopping help in Edge. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows price comparisons, coupons and other shopping help in Edge. Needs Edge 87 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge shopping assistance (this user)"
   },
   "windows.43b4a7d53fb76bec": {
     "section": "apps",
-    "description": "Shows price comparisons, coupons and other shopping help in Edge. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows price comparisons, coupons and other shopping help in Edge. Needs Edge 87 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge shopping assistance (all users)"
   },
   "windows.838702eeefd284c1": {
     "section": "debloat",
-    "description": "Shows the sidebar at the edge of the browser window. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows the sidebar at the edge of the browser window. Needs Edge 99 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge sidebar (this user)"
   },
   "windows.f9e7f70de6e2a322": {
     "section": "debloat",
-    "description": "Shows the sidebar at the edge of the browser window. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows the sidebar at the edge of the browser window. Needs Edge 99 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge sidebar (all users)"
   },
   "windows.0e88a09019f278b2": {
     "section": "apps",
-    "description": "Lets you sign in to Edge with an account.",
+    "description": "Lets you sign in to Edge with an account. Needs Edge 77 or later.",
     "name": "Edge sign-in (all users)"
   },
   "windows.213a1f1d224879a7": {
     "section": "apps",
-    "description": "Lets you sign in to Edge with an account.",
+    "description": "Lets you sign in to Edge with an account. Needs Edge 77 or later.",
     "name": "Edge sign-in (this user)"
   },
   "windows.00c26b935df2a291": {
@@ -376,32 +376,32 @@
   },
   "windows.73ac466e780e740f": {
     "section": "apps",
-    "description": "Keeps parts of Edge running in the background so it opens faster.",
+    "description": "Keeps parts of Edge running in the background so it opens faster. Needs Edge 88 or later.",
     "name": "Edge startup boost (all users)"
   },
   "windows.933cbdfc946536bc": {
     "section": "apps",
-    "description": "Keeps parts of Edge running in the background so it opens faster.",
+    "description": "Keeps parts of Edge running in the background so it opens faster. Needs Edge 88 or later.",
     "name": "Edge startup boost (this user)"
   },
   "windows.05ee423e1b299c2d": {
     "section": "apps",
-    "description": "Suggests the next words while you type on websites. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Suggests the next words while you type on websites. Needs Edge 104 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge text prediction (this user)"
   },
   "windows.99ea59826b5ace8d": {
     "section": "apps",
-    "description": "Suggests the next words while you type on websites. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Suggests the next words while you type on websites. Needs Edge 104 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge text prediction (all users)"
   },
   "windows.58032136455749d2": {
     "section": "debloat",
-    "description": "Shows tips, backgrounds and recommendations from Microsoft in Edge.",
+    "description": "Shows tips, backgrounds and recommendations from Microsoft in Edge. Needs Edge 86 or later.",
     "name": "Edge tips and recommendations (this user)"
   },
   "windows.a0168cf74cef3bbb": {
     "section": "debloat",
-    "description": "Shows tips, backgrounds and recommendations from Microsoft in Edge.",
+    "description": "Shows tips, backgrounds and recommendations from Microsoft in Edge. Needs Edge 86 or later.",
     "name": "Edge tips and recommendations (all users)"
   },
   "windows.c075970f84ec328b": {
@@ -416,12 +416,12 @@
   },
   "windows.a425bad7d74aa454": {
     "section": "apps",
-    "description": "Lets you search for more about a picture on a website. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets you search for more about a picture on a website. Needs Edge 95 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge visual search (all users)"
   },
   "windows.d690124dd0627ac2": {
     "section": "apps",
-    "description": "Lets you search for more about a picture on a website. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets you search for more about a picture on a website. Needs Edge 95 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Edge visual search (this user)"
   },
   "windows.347167ceccbc6470": {
@@ -450,22 +450,22 @@
   },
   "windows.356708314386d957": {
     "section": "apps",
-    "description": "Lets Edge download an AI model to this PC.",
+    "description": "Lets Edge download an AI model to this PC. Needs Edge 132 or later.",
     "name": "Local AI model download in Edge (this user)"
   },
   "windows.6421eda76fe38b52": {
     "section": "apps",
-    "description": "Lets Edge download an AI model to this PC.",
+    "description": "Lets Edge download an AI model to this PC. Needs Edge 132 or later.",
     "name": "Local AI model download in Edge (all users)"
   },
   "windows.355df69f0addd1b9": {
     "section": "debloat",
-    "description": "Shows your own history and favorites as suggestions in the address bar. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows your own history and favorites as suggestions in the address bar. Needs Edge 83 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Local history and favorites suggestions (this user)"
   },
   "windows.97e9968637a9d4c8": {
     "section": "debloat",
-    "description": "Shows your own history and favorites as suggestions in the address bar. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows your own history and favorites as suggestions in the address bar. Needs Edge 83 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Local history and favorites suggestions (all users)"
   },
   "windows.6479a5bd8e9e5d9a": {
@@ -534,12 +534,12 @@
   },
   "windows.9ac78d838552487d": {
     "section": "apps",
-    "description": "Checks spelling and grammar on websites with Microsoft Editor. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Checks spelling and grammar on websites with Microsoft Editor. Needs Edge 105 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Microsoft Editor spell checking (this user)"
   },
   "windows.cae2c84b6fa9467a": {
     "section": "apps",
-    "description": "Checks spelling and grammar on websites with Microsoft Editor. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Checks spelling and grammar on websites with Microsoft Editor. Needs Edge 105 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Microsoft Editor spell checking (all users)"
   },
   "windows.3da77fb1035a066a": {
@@ -558,22 +558,22 @@
   },
   "windows.89995b6f4fcb8188": {
     "section": "apps",
-    "description": "Shows Microsoft Rewards and its notifications in Edge. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows Microsoft Rewards and its notifications in Edge. Needs Edge 88 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Microsoft Rewards in Edge (all users)"
   },
   "windows.b8495a424da102fa": {
     "section": "apps",
-    "description": "Shows Microsoft Rewards and its notifications in Edge. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows Microsoft Rewards and its notifications in Edge. Needs Edge 88 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Microsoft Rewards in Edge (this user)"
   },
   "windows.192bb156ce56a609": {
     "section": "apps",
-    "description": "Shows news and other Microsoft content on the new tab page. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows news and other Microsoft content on the new tab page. Needs Edge 91 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Microsoft content on new tabs (all users)"
   },
   "windows.aa70e8c8b4d290db": {
     "section": "apps",
-    "description": "Shows news and other Microsoft content on the new tab page. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Shows news and other Microsoft content on the new tab page. Needs Edge 91 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Microsoft content on new tabs (this user)"
   },
   "windows.c7adec178e29f944": {
@@ -602,7 +602,7 @@
     "titles": {
       "choice-dc6b5cc8eae3dd25": "Send no Office diagnostic data"
     },
-    "description": "Sets the diagnostic data Office sends to Microsoft. Data that Office services need may still be sent."
+    "description": "Sets the diagnostic data Office sends to Microsoft. Data that Office services need may still be sent. Needs a supported Office version and license."
   },
   "windows.8c7083a823121bf9": {
     "section": "privacy",
@@ -613,12 +613,12 @@
   },
   "windows.a42538e5963cd812": {
     "section": "apps",
-    "description": "Lets Edge use a Microsoft service to help when a page won't load. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge use a Microsoft service to help when a page won't load. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Online help for browser errors (all users)"
   },
   "windows.e4584ea53ad4e467": {
     "section": "apps",
-    "description": "Lets Edge use a Microsoft service to help when a page won't load. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge use a Microsoft service to help when a page won't load. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Online help for browser errors (this user)"
   },
   "windows.a0f0376664a7f854": {
@@ -643,22 +643,22 @@
   },
   "windows.8ad434232b2bc20b": {
     "section": "apps",
-    "description": "Lets Edge save payment cards and fill them in for you. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge save payment cards and fill them in for you. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Payment autofill in Edge (this user)"
   },
   "windows.e31751e63b55a150": {
     "section": "apps",
-    "description": "Lets Edge save payment cards and fill them in for you. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge save payment cards and fill them in for you. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Payment autofill in Edge (all users)"
   },
   "windows.2632d6968d10c632": {
     "section": "apps",
-    "description": "Lets Edge save your passwords. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge save your passwords. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Saving passwords in Edge (this user)"
   },
   "windows.f98cc25908828a2b": {
     "section": "apps",
-    "description": "Lets Edge save your passwords. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge save your passwords. Needs Edge 77 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Saving passwords in Edge (all users)"
   },
   "windows.5f5dd02ad5d0a5ef": {
@@ -667,12 +667,12 @@
   },
   "windows.2bd0260dde33b8a2": {
     "section": "apps",
-    "description": "Lets you send feedback about Edge to Microsoft.",
+    "description": "Lets you send feedback about Edge to Microsoft. Needs Edge 77 or later.",
     "name": "Sending feedback from Edge (this user)"
   },
   "windows.3430344b187dc5d0": {
     "section": "apps",
-    "description": "Lets you send feedback about Edge to Microsoft.",
+    "description": "Lets you send feedback about Edge to Microsoft. Needs Edge 77 or later.",
     "name": "Sending feedback from Edge (all users)"
   },
   "windows.7a5a7438fd4441bd": {
@@ -718,22 +718,22 @@
   },
   "windows.83929f5248ff232b": {
     "section": "debloat",
-    "description": "Suggests similar pages when Edge can't find a website. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Suggests similar pages when Edge can't find a website. Needs Edge 80 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Suggestions for missing web pages (all users)"
   },
   "windows.c8b5e2ce7d99478a": {
     "section": "debloat",
-    "description": "Suggests similar pages when Edge can't find a website. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Suggests similar pages when Edge can't find a website. Needs Edge 80 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Suggestions for missing web pages (this user)"
   },
   "windows.504c0fc08dcf1b6c": {
     "section": "debloat",
-    "description": "Lets Edge suggest names and groups for your tabs. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge suggest names and groups for your tabs. Needs Edge 113 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Tab organization suggestions (this user)"
   },
   "windows.7107ec0d810b827d": {
     "section": "debloat",
-    "description": "Lets Edge suggest names and groups for your tabs. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets Edge suggest names and groups for your tabs. Needs Edge 113 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Tab organization suggestions (all users)"
   },
   "windows.3be7901c508eaf73": {
@@ -771,22 +771,22 @@
   },
   "windows.715fdaa011d9d01b": {
     "section": "apps",
-    "description": "Lets a sign-in on a Microsoft website also sign you in to Edge.",
+    "description": "Lets a sign-in on a Microsoft website also sign you in to Edge. Needs Edge 133 or later.",
     "name": "Web-to-browser sign-in (all users)"
   },
   "windows.792e7aa52c2c8f54": {
     "section": "apps",
-    "description": "Lets a sign-in on a Microsoft website also sign you in to Edge.",
+    "description": "Lets a sign-in on a Microsoft website also sign you in to Edge. Needs Edge 133 or later.",
     "name": "Web-to-browser sign-in (this user)"
   },
   "windows.193cbbce6c82b9b6": {
     "section": "apps",
-    "description": "Warns you when a mistyped address may lead to a harmful website.",
+    "description": "Warns you when a mistyped address may lead to a harmful website. Needs Edge 96 or later.",
     "name": "Website typo protection (this user)"
   },
   "windows.c64a4368b6d3a0f4": {
     "section": "apps",
-    "description": "Warns you when a mistyped address may lead to a harmful website.",
+    "description": "Warns you when a mistyped address may lead to a harmful website. Needs Edge 96 or later.",
     "name": "Website typo protection (all users)"
   },
   "windows.76d8992215c6e9f8": {
@@ -794,7 +794,7 @@
     "titles": {
       "choice-95a6ed84299d0109": "Stop websites checking for saved payment methods (this user)"
     },
-    "description": "Lets websites check whether you have saved payment methods. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets websites check whether you have saved payment methods. Needs Edge 80 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Websites checking saved payment methods (this user)"
   },
   "windows.93762bc523740601": {
@@ -802,7 +802,7 @@
     "titles": {
       "choice-95a6ed84299d0109": "Stop websites checking for saved payment methods (all users)"
     },
-    "description": "Lets websites check whether you have saved payment methods. It has no effect if you're signed in to Edge with a personal Microsoft account.",
+    "description": "Lets websites check whether you have saved payment methods. Needs Edge 80 or later. It has no effect if you're signed in to Edge with a personal Microsoft account.",
     "name": "Websites checking saved payment methods (all users)"
   },
   "windows.a48245dd81ad617c": {
@@ -1140,7 +1140,7 @@
     "titles": {
       "choice-950ca1b1a0b488e2": "Set the display overlay test mode to 5"
     },
-    "description": "The app won't apply this together with Multi-Plane Overlay (MPO). With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT.",
+    "description": "The app won't apply this together with Multi-Plane Overlay (MPO). With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
     "untested": true
   },
   "windows.ff9ff1f1dc8c714b": {
@@ -1277,12 +1277,12 @@
   },
   "windows.390a641655997ac5": {
     "section": "devices",
-    "description": "Lets apps use your calendar. A rule made for a single app still counts.",
+    "description": "Lets apps use your calendar.",
     "untested": true
   },
   "windows.8094fa90aef667a2": {
     "section": "devices",
-    "description": "Lets apps use your call history. A rule made for a single app still counts.",
+    "description": "Lets apps use your call history.",
     "untested": true
   },
   "windows.27dceacfb5f3bad8": {
@@ -1291,7 +1291,7 @@
   },
   "windows.f4f3fe6eec4af4da": {
     "section": "devices",
-    "description": "Lets apps use your contacts. A rule made for a single app still counts.",
+    "description": "Lets apps use your contacts.",
     "untested": true
   },
   "windows.e5bc23aaf240501d": {
@@ -1300,7 +1300,7 @@
   },
   "windows.0ff20ccca85cc838": {
     "section": "devices",
-    "description": "Lets apps use your email. A rule made for a single app still counts.",
+    "description": "Lets apps use your email.",
     "untested": true
   },
   "windows.06855e52439422dc": {
@@ -1669,12 +1669,12 @@
     "choices": {
       "choice-6b253977ea5987f3": "Off (1)"
     },
-    "description": "The app won't apply this together with Overlay Test Mode. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT.",
+    "description": "The app won't apply this together with Overlay Test Mode. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
     "untested": true
   },
   "windows.670228df8894e32e": {
     "section": "gaming",
-    "description": "Lets Windows use variable refresh rate in games. The display, graphics driver and game must support it."
+    "description": "Lets Windows use variable refresh rate in games. Windows, the display, the graphics driver and the game must support it."
   },
   "windows.dadbb9f2b31a9392": {
     "section": "security",
@@ -1686,7 +1686,7 @@
   },
   "windows.2d6f1c41f1387e03": {
     "section": "gaming",
-    "description": "Uses newer display features for games in a window. The display, graphics driver and game must support it, and Auto HDR can turn it on by itself."
+    "description": "Uses newer display features for games in a window. Windows, the display, the graphics driver and the game must support it. Auto HDR can turn it on by itself, and a choice made for a single app still counts."
   },
   "windows.f9418f64128dd350": {
     "section": "gaming",
@@ -2455,41 +2455,41 @@
   },
   "windows.882d304d8d3d810b": {
     "section": "privacy",
-    "description": "Lets apps see your name, picture and other account details. A rule made for a single app still counts."
+    "description": "Lets apps see your name, picture and other account details. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.a86666cd548bdbbf": {
     "section": "privacy",
-    "description": "Lets apps use your calendar. A rule made for a single app still counts.",
+    "description": "Lets apps use your calendar.",
     "untested": true,
     "name": "App access to calendar (all users) · Value"
   },
   "windows.be67257ae643130f": {
     "section": "privacy",
     "titleName": "app access to your calendar (all users)",
-    "description": "Lets apps use your calendar. A rule made for a single app still counts.",
+    "description": "Lets apps use your calendar. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions.",
     "name": "App access to calendar (all users) · Let Apps Access Calendar"
   },
   "windows.e91947068766d265": {
     "section": "privacy",
-    "description": "Lets apps use your calendar. A rule made for a single app still counts.",
+    "description": "Lets apps use your calendar.",
     "untested": true,
     "name": "App access to calendar (this user)"
   },
   "windows.1388ad1824605ce8": {
     "section": "privacy",
-    "description": "Lets apps use your call history. A rule made for a single app still counts.",
+    "description": "Lets apps use your call history.",
     "untested": true,
     "name": "App access to call history (this user)"
   },
   "windows.1d1c29f00646cf6d": {
     "section": "privacy",
     "titleName": "app access to your call history (all users)",
-    "description": "Lets apps use your call history. A rule made for a single app still counts.",
+    "description": "Lets apps use your call history. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions.",
     "name": "App access to call history (all users) · Let Apps Access Call History"
   },
   "windows.bc15bdfb263a052e": {
     "section": "privacy",
-    "description": "Lets apps use your call history. A rule made for a single app still counts.",
+    "description": "Lets apps use your call history.",
     "untested": true,
     "name": "App access to call history (all users) · Value"
   },
@@ -2505,20 +2505,20 @@
   },
   "windows.9fd456871e2a6e02": {
     "section": "privacy",
-    "description": "Lets apps use your contacts. A rule made for a single app still counts.",
+    "description": "Lets apps use your contacts.",
     "untested": true,
     "name": "App access to contacts (all users) · Value"
   },
   "windows.befaee1429ff3376": {
     "section": "privacy",
-    "description": "Lets apps use your contacts. A rule made for a single app still counts.",
+    "description": "Lets apps use your contacts.",
     "untested": true,
     "name": "App access to contacts (this user)"
   },
   "windows.e0b7a561e07c8967": {
     "section": "privacy",
     "titleName": "app access to your contacts (all users)",
-    "description": "Lets apps use your contacts. A rule made for a single app still counts.",
+    "description": "Lets apps use your contacts. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions.",
     "name": "App access to contacts (all users) · Let Apps Access Contacts"
   },
   "windows.035280203d64209a": {
@@ -2563,20 +2563,20 @@
   },
   "windows.a36483ebf2ff7361": {
     "section": "privacy",
-    "description": "Lets apps use your email. A rule made for a single app still counts.",
+    "description": "Lets apps use your email.",
     "untested": true,
     "name": "App access to email (this user)"
   },
   "windows.c32fa71867cd3b25": {
     "section": "privacy",
-    "description": "Lets apps use your email. A rule made for a single app still counts.",
+    "description": "Lets apps use your email.",
     "untested": true,
     "name": "App access to email (all users) · Value"
   },
   "windows.f141a691cb4d08a1": {
     "section": "privacy",
     "titleName": "app access to your email (all users)",
-    "description": "Lets apps use your email. A rule made for a single app still counts.",
+    "description": "Lets apps use your email. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions.",
     "name": "App access to email (all users) · Let Apps Access Email"
   },
   "windows.a21af2181c4b3168": {
@@ -2764,7 +2764,7 @@
   "windows.441f950c394a9816": {
     "section": "privacy",
     "titleName": "app access to details about other apps",
-    "description": "Lets apps see diagnostic information about other apps. A rule made for a single app still counts."
+    "description": "Lets apps see diagnostic information about other apps. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.2ce08c8197c4bfe6": {
     "section": "privacy",
@@ -2780,11 +2780,11 @@
   },
   "windows.3573508cff572fb6": {
     "section": "privacy",
-    "description": "Lets apps keep running in the background. A rule made for a single app still counts."
+    "description": "Lets apps keep running in the background. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.73784935c80d1e84": {
     "section": "privacy",
-    "description": "Lets apps follow movement while they run in the background. Only HoloLens 2 uses this. A rule made for a single app still counts."
+    "description": "Lets apps follow movement while they run in the background. Only HoloLens 2 uses this. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.993f7724a331b009": {
     "section": "privacy",
@@ -2796,7 +2796,7 @@
   },
   "windows.3b7506aee9968d0e": {
     "section": "privacy",
-    "description": "Lets apps use the camera. A rule made for a single app still counts."
+    "description": "Lets apps use the camera. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.e07ab726e81b26fd": {
     "section": "privacy",
@@ -2892,7 +2892,7 @@
   },
   "windows.4707561753c300c6": {
     "section": "privacy",
-    "description": "Lets apps use an eye tracker. A rule made for a single app still counts."
+    "description": "Lets apps use an eye tracker. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "privacy.feedback-prompts": {
     "section": "privacy",
@@ -2944,14 +2944,14 @@
     "titles": {
       "choice-959723ea7b62f95c": "Block apps from using presence sensing"
     },
-    "description": "Lets apps tell whether you're at the PC. A rule made for a single app still counts."
+    "description": "Lets apps tell whether you're at the PC. A rule made for a single app still counts. Another policy may have to be on too."
   },
   "windows.3e245b699c965e1b": {
     "section": "privacy",
     "titles": {
       "choice-959723ea7b62f95c": "Block apps from using Windows text and image generation"
     },
-    "description": "Lets apps use the text and image generation in Windows. A rule made for a single app still counts."
+    "description": "Lets apps use the text and image generation in Windows. A rule made for a single app still counts. Another policy may have to be on too."
   },
   "windows.d2bfe18a6b3f5d99": {
     "section": "privacy",
@@ -2974,7 +2974,7 @@
   },
   "windows.87d0b67905984a8c": {
     "section": "privacy",
-    "description": "Lets apps read or send text messages. A rule made for a single app still counts."
+    "description": "Lets apps read or send text messages. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.f71631d418697ad5": {
     "section": "privacy",
@@ -2983,15 +2983,15 @@
   },
   "windows.fdc84180952cce98": {
     "section": "privacy",
-    "description": "Lets apps use the microphone. A rule made for a single app still counts."
+    "description": "Lets apps use the microphone. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.b592efe89b54a461": {
     "section": "privacy",
-    "description": "Lets apps use motion data. A rule made for a single app still counts."
+    "description": "Lets apps use motion data. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.d416ee4bae8ba18f": {
     "section": "privacy",
-    "description": "Lets apps read your notifications. A rule made for a single app still counts."
+    "description": "Lets apps read your notifications. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.b49fb692142135f1": {
     "section": "privacy"
@@ -3014,20 +3014,20 @@
   },
   "windows.9e7d9d9036a1bfcd": {
     "section": "privacy",
-    "description": "Lets apps make phone calls. A rule made for a single app still counts."
+    "description": "Lets apps make phone calls. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.ad3e95d5a579ca29": {
     "section": "privacy",
-    "description": "Lets apps turn Bluetooth and other radios on or off. A rule made for a single app still counts."
+    "description": "Lets apps turn Bluetooth and other radios on or off. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.e2c2d2eb065e5509": {
     "section": "privacy",
-    "description": "Lets apps capture the screen. A rule made for a single app still counts."
+    "description": "Lets apps capture the screen. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions. Needs Windows 11."
   },
   "windows.0d245bad7bd32c01": {
     "section": "privacy",
     "titleName": "screen capture without a border",
-    "description": "Lets apps capture the screen without the colored border. A rule made for a single app still counts."
+    "description": "Lets apps capture the screen without the colored border. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions. Needs Windows 11."
   },
   "windows.78a57719454b0c2e": {
     "section": "privacy",
@@ -3109,7 +3109,7 @@
   },
   "windows.16a03834f6220999": {
     "section": "privacy",
-    "description": "Lets apps use your task list. A rule made for a single app still counts."
+    "description": "Lets apps use your task list. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.fe8867148d4e1c76": {
     "section": "privacy",
@@ -3165,7 +3165,7 @@
   },
   "windows.fe30793714ff504a": {
     "section": "privacy",
-    "description": "Lets apps use devices you already trust. A rule made for a single app still counts."
+    "description": "Lets apps use devices you already trust. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.f95f10f6a0cf2296": {
     "section": "privacy",
@@ -3173,15 +3173,15 @@
   },
   "windows.1d5804d97f121868": {
     "section": "privacy",
-    "description": "Lets apps share data with wireless devices that aren't paired. A rule made for a single app still counts."
+    "description": "Lets apps share data with wireless devices that aren't paired. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.a8ba538fb8b2093b": {
     "section": "privacy",
-    "description": "Lets apps start when you speak to them. A rule made for a single app still counts."
+    "description": "Lets apps start when you speak to them. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.db6e3761767b28c6": {
     "section": "privacy",
-    "description": "Lets apps start by voice while the PC is locked. A rule made for a single app still counts."
+    "description": "Lets apps start by voice while the PC is locked. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.ae822398a59f3c91": {
     "section": "privacy",
@@ -3358,7 +3358,7 @@
     "titles": {
       "choice-6b253977ea5987f3": "Turn off Microsoft Defender on older Windows versions"
     },
-    "description": "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running."
+    "description": "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too."
   },
   "windows.bb5569870c963eee": {
     "section": "security",
@@ -4208,7 +4208,7 @@
   },
   "windows.05ad0f0f96ac0c21": {
     "section": "privacy",
-    "description": "Blocks or allows the start of the program that sends app usage data. Only the permission on that file changes, and undo puts it back."
+    "description": "Blocks or allows the start of the program that sends app usage data. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
   },
   "windows.11ccefd8a5ecdb61": {
     "section": "windows",
@@ -4323,7 +4323,7 @@
   },
   "windows.c104f89ba4e1b71b": {
     "section": "privacy",
-    "description": "Blocks or allows the start of the program that checks app compatibility. Only the permission on that file changes, and undo puts it back."
+    "description": "Blocks or allows the start of the program that checks app compatibility. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
   },
   "windows.f1a56afdb6eea613": {
     "section": "gaming",
@@ -4502,7 +4502,7 @@
   },
   "windows.a8268996c3eb9072": {
     "section": "debloat",
-    "description": "Shows suggested apps and promotions in Windows. Only Enterprise and Education editions follow this."
+    "description": "Shows suggested apps and promotions in Windows. Only Enterprise, IoT Enterprise and Education editions follow this."
   },
   "windows.d80fc3dc4f84a8a2": {
     "section": "windows",
@@ -5048,7 +5048,7 @@
   },
   "windows.96591faa81a94b46": {
     "section": "windows",
-    "description": "Blocks or allows the start of the program that collects device information. Only the permission on that file changes, and undo puts it back."
+    "description": "Blocks or allows the start of the program that collects device information. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
   },
   "windows.fe3ec1ee9e1be966": {
     "section": "privacy",
@@ -5063,7 +5063,7 @@
   },
   "windows.153689e9c6791b27": {
     "section": "windows",
-    "description": "Blocks or allows the start of the Windows diagnostics program. Only the permission on that file changes, and undo puts it back."
+    "description": "Blocks or allows the start of the Windows diagnostics program. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
   },
   "windows.e1226e6265b7dfce": {
     "section": "network",
@@ -5096,7 +5096,7 @@
   },
   "windows.487406904cd4e971": {
     "section": "gaming",
-    "description": "A Windows timer option made for finding faults. It is not a tested gaming improvement."
+    "description": "A Windows timer option made for finding faults. It is not a tested gaming improvement. \"Use Windows default\" lets Windows choose again and doesn't bring back an earlier value."
   },
   "windows.15b4500b5894d602": {
     "section": "network",
@@ -5324,7 +5324,7 @@
   },
   "windows.502838d154ef3c8b": {
     "section": "windows",
-    "description": "Lets apps use your location. A rule made for a single app still counts."
+    "description": "Lets apps use your location. A rule made for a single app still counts. Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions."
   },
   "windows.3c1b3b1e527115f3": {
     "section": "windows",
@@ -5405,7 +5405,7 @@
       "choice-88665aca77848447": "Blocked",
       "choice-01c43a1bb3484ba2": "Allowed"
     },
-    "description": "Stops Logitech software from saving new files in its download folder. Files already there stay."
+    "description": "Stops Logitech software from saving new files in its download folder. Files already there stay. If the folder is missing, the app adds it, and undo removes it only if it is still empty and unchanged."
   },
   "windows.5abdb03e30b7ebc9": {
     "section": "windows",
@@ -5433,7 +5433,7 @@
   },
   "windows.8a056ef3cb1f5187": {
     "section": "windows",
-    "description": "Blocks or allows access to the Microsoft Store's search database. Only the permission on that file changes, and undo puts it back."
+    "description": "Blocks or allows access to the Microsoft Store's search database. Apps that already have it open keep their access. Only the permission on that file changes, and undo puts it back."
   },
   "windows.208f277331a01853": {
     "section": "windows",
@@ -5472,7 +5472,7 @@
       "choice-8a82bd73e2e93338": "Update the last-opened time on files",
       "choice-5bcd1ae8bde75d17": "Stop updating the last-opened time on files"
     },
-    "description": "Lets Windows note when a file was last opened."
+    "description": "Lets Windows note when a file was last opened. Files still open and show up in search either way."
   },
   "windows.b6042cd24df652b4": {
     "section": "windows",
@@ -5661,7 +5661,7 @@
       "choice-88665aca77848447": "Blocked",
       "choice-01c43a1bb3484ba2": "Allowed"
     },
-    "description": "Stops Razer software from saving new files in its download folder. Files already there stay."
+    "description": "Stops Razer software from saving new files in its download folder. Files already there stay. If the folder is missing, the app adds it, and undo removes it only if it is still empty and unchanged."
   },
   "windows.03b826347901331c": {
     "section": "debloat",
@@ -6071,7 +6071,7 @@
   },
   "windows.3c9ad96209a9da2f": {
     "section": "windows",
-    "description": "Blocks or allows the start of the Windows customer experience program. Only the permission on that file changes, and undo puts it back."
+    "description": "Blocks or allows the start of the Windows customer experience program. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
   },
   "windows.677967b3c07b235d": {
     "section": "privacy",

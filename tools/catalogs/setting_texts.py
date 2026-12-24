@@ -3,13 +3,18 @@ import re
 UNTESTED = 'Value meanings have not been verified.'
 SHARED_SERVICE = 'Windows, networking or connected devices depend on this service. Stopping or disabling it can break them until it is turned back on.'
 NAME_ONLY = re.compile(r'Changes .+\. Applies to this (?:PC|user)\.|Windows 11\.')
-PERSONAL_ACCOUNT = 'Does not apply to profiles signed in with a personal Microsoft account.'
 APP_RULE = 'A rule made for a single app still counts.'
+NOTE_FACTS = {
+    'Pro, Enterprise, Education or IoT Enterprise': 'Microsoft supports this only on the Pro, Enterprise, IoT Enterprise and Education editions.',
+    'Windows 11 21H2 or later': 'Needs Windows 11.',
+    'parent policy and other elements may be required': 'Another policy may have to be on too.',
+    'Does not apply to profiles signed in with a personal Microsoft account.': "It has no effect if you're signed in to Edge with a personal Microsoft account.",
+}
 RECALL = "This can delete saved Recall snapshots, and undo can't bring them back. Allowing Recall doesn't start recording; you turn that on yourself."
-LAUNCH = 'Blocks or allows the start of {}. Only the permission on that file changes, and undo puts it back.'
-DOWNLOADS = 'Stops {} software from saving new files in its download folder. Files already there stay.'
+LAUNCH = "Blocks or allows the start of {}. It doesn't stop one that is already running. Only the permission on that file changes, and undo puts it back."
+DOWNLOADS = 'Stops {} software from saving new files in its download folder. Files already there stay. If the folder is missing, the app adds it, and undo removes it only if it is still empty and unchanged.'
 MENU = 'Part of the "{}" entry in the {} menu.'
-MPO = "The app won't apply this together with {}. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT."
+MPO = "The app won't apply this together with {}. With both, Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing."
 
 APP_ACCESS = {
     'App access to account information': 'see your name, picture and other account details',
@@ -79,7 +84,7 @@ TEXTS = {
     'New Outlook switch': 'Shows the switch to the new Outlook in classic Outlook.',
     'Office connected experiences that analyze content': 'Lets Office send your content to Microsoft for help such as suggestions. Needs a supported Office 16 version.',
     'Office connected experiences that download content': 'Lets Office download templates, pictures and other online content. Needs a supported Office 16 version.',
-    'Office diagnostic data': 'Sets the diagnostic data Office sends to Microsoft. Data that Office services need may still be sent.',
+    'Office diagnostic data': 'Sets the diagnostic data Office sends to Microsoft. Data that Office services need may still be sent. Needs a supported Office version and license.',
     'Office personal information sharing': 'Lets older Office versions send personal information to Microsoft. Microsoft 365 apps ignore this from version 1904.',
     'Online help for browser errors': "Lets Edge use a Microsoft service to help when a page won't load.",
     'Optional connected experiences in Office': 'Lets Office use optional online features. Needs a supported Office 16 version.',
@@ -104,13 +109,13 @@ TEXTS = {
     'Mouse acceleration': 'Moves the pointer farther when you move the mouse faster.',
     'Mouse acceleration threshold 1': 'Sets the mouse speed where acceleration starts.',
     'Mouse acceleration threshold 2': 'Sets the mouse speed where stronger acceleration starts.',
-    'Variable refresh rate': 'Lets Windows use variable refresh rate in games. The display, graphics driver and game must support it.',
-    'Windowed game optimizations': 'Uses newer display features for games in a window. The display, graphics driver and game must support it, and Auto HDR can turn it on by itself.',
+    'Variable refresh rate': 'Lets Windows use variable refresh rate in games. Windows, the display, the graphics driver and the game must support it.',
+    'Windowed game optimizations': 'Uses newer display features for games in a window. Windows, the display, the graphics driver and the game must support it. Auto HDR can turn it on by itself, and a choice made for a single app still counts.',
     'Activity history': "Lets Windows keep a history of what you do on this PC. Turning it off doesn't delete the saved history.",
     'Activity publishing': 'Lets apps add to your activity history. Turning this off can stop Windows Backup for Organizations from running.',
     'Activity uploads': 'Lets Windows upload your activity history. Turning this off can stop Windows Backup for Organizations from running.',
     'Advertising ID': 'Gives apps an ID they can use to show you personal ads. "User chooses" leaves your own choice in Windows as it is.',
-    'Background motion access for apps': 'Lets apps follow movement while they run in the background. Only HoloLens 2 uses this. ' + APP_RULE,
+    'Background motion access for apps': 'Lets apps follow movement while they run in the background. Only HoloLens 2 uses this.',
     'Clipboard history': 'Lets Windows remember more than the last thing you copied.',
     'Clipboard sync': 'Lets Windows send your clipboard to your other devices through the cloud.',
     'Cortana': "Allows Microsoft's old voice assistant. Current Windows versions no longer have it.",
@@ -124,7 +129,7 @@ TEXTS = {
     'Search Companion content updates': 'Lets the old Search Companion download updates. Your PC may not have it.',
     'Settings sync': 'Syncs your Windows settings with your other PCs. A separate policy decides whether you can turn it back on yourself.',
     'Share language preferences with websites': 'Lets websites see which languages you use.',
-    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running.",
+    'Legacy Defender disable policy': "Asks Windows to turn off Microsoft Defender. Current Windows versions ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too.",
     '0.5 ms timer request': "Keeps asking Windows for a 0.5 ms timer until you stop it. It doesn't guarantee a faster timer in games.",
     'Start timer at Windows sign-in': 'Starts the 0.5 ms timer request each time you sign in. Turning this on also starts it now.',
     'Adobe network block list': 'Blocks 898 addresses in the Windows hosts file and keeps your other entries. This can stop Adobe services from connecting.',
@@ -132,21 +137,21 @@ TEXTS = {
     'Compatibility telemetry launch': LAUNCH.format('the program that checks app compatibility'),
     'Device Census launch': LAUNCH.format('the program that collects device information'),
     'Diagnostic runner launch': LAUNCH.format('the Windows diagnostics program'),
-    'Microsoft Store search database access': "Blocks or allows access to the Microsoft Store's search database. Only the permission on that file changes, and undo puts it back.",
+    'Microsoft Store search database access': "Blocks or allows access to the Microsoft Store's search database. Apps that already have it open keep their access. Only the permission on that file changes, and undo puts it back.",
     'Windows customer experience program launch': LAUNCH.format('the Windows customer experience program'),
-    'Consumer suggestions and promotions': 'Shows suggested apps and promotions in Windows. Only Enterprise and Education editions follow this.',
+    'Consumer suggestions and promotions': 'Shows suggested apps and promotions in Windows. Only Enterprise, IoT Enterprise and Education editions follow this.',
     'Crash screen emoticon': 'Shows the sad face on the Windows crash screen.',
     'Crash screen technical details': 'Shows technical codes on the Windows crash screen.',
     'Detailed sign-in messages': 'Shows what Windows is doing while you sign in or shut down.',
     'Device name in diagnostic data': "Includes this PC's name in the diagnostic data Windows sends.",
-    'Dynamic timer ticks': 'A Windows timer option made for finding faults. It is not a tested gaming improvement.',
+    'Dynamic timer ticks': 'A Windows timer option made for finding faults. It is not a tested gaming improvement. "Use Windows default" lets Windows choose again and doesn\'t bring back an earlier value.',
     'Hypervisor at startup': 'Starts the Windows hypervisor when the PC starts. It is not a tested gaming improvement.',
     'Fast Startup': 'Saves part of Windows at shutdown so the next start is quicker. Hibernation itself stays as it is.',
     'Hibernation': 'Saves open apps to the drive and turns the PC off.',
     'Logitech download folder writes': DOWNLOADS.format('Logitech'),
     'Razer download folder writes': DOWNLOADS.format('Razer'),
     'Long file paths': 'Lets apps that support it use very long file paths. Open apps notice it after a restart.',
-    'NTFS last-access timestamps': 'Lets Windows note when a file was last opened.',
+    'NTFS last-access timestamps': 'Lets Windows note when a file was last opened. Files still open and show up in search either way.',
     'OneDrive file sync': "Lets OneDrive open and sync your files. Blocking it doesn't uninstall OneDrive or delete files in the cloud.",
     'Power Saving: non-network': "Lets Windows turn off devices other than network adapters to save power.",
     'Recall availability': RECALL,
@@ -251,16 +256,14 @@ def text(setting, address, noun):
         return ' '.join(parts + [SUBSTANCE[address['property']]])
     if address.get('kind') == 'scheduled-task':
         return 'Controls ' + (noun or TASKS[name]) + '. Turning it off stops future runs, not one that is already running.'
-    if name in APP_ACCESS:
-        return 'Lets apps ' + APP_ACCESS[name] + '. ' + APP_RULE
-    words = TEXTS.get(name)
+    words = 'Lets apps ' + APP_ACCESS[name] + '.' if name in APP_ACCESS else TEXTS.get(name)
     if words is None:
         if not note.startswith(UNTESTED) and not NAME_ONLY.fullmatch(note):
             raise ValueError('Missing plain text: ' + setting['id'] + ' ' + name)
         return None
-    old = re.search(r'Edge versions: (\d+)-(\d+)', note)
-    if old:
-        words += ' Only Edge versions ' + old[1] + ' to ' + old[2] + ' use it.'
-    if PERSONAL_ACCOUNT in note:
-        words += " It has no effect if you're signed in to Edge with a personal Microsoft account."
-    return words
+    if address.get('valueName', '').startswith('LetApps'):
+        words += ' ' + APP_RULE
+    edge = re.search(r'Edge versions: (?:(\d+)-(\d+)|≥ (\d+))', note)
+    if edge:
+        words += f' Needs Edge {edge[3]} or later.' if edge[3] else f' Only Edge versions {edge[1]} to {edge[2]} use it.'
+    return ' '.join([words] + [sentence for fact, sentence in NOTE_FACTS.items() if fact in note])

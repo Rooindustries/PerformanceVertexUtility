@@ -46,8 +46,14 @@ public partial class WindowsTweaksViewModel
         foreach (var row in WithCovered(RowsOf(claims.Select(claim => claim.SettingId)), option => option.Changes, Here))
         {
             var own = claims.Where(claim => claim.SettingId == row.Id).ToArray();
-            var before = DescribeSetting(row.Definition, claims[0], own, read, read.Value, change.After);
-            var after = DescribeSetting(row.Definition, claims[0], own, read, change.After, read.Value);
+            var before = DescribeSetting(row.Definition, claims[0], own, read, read.Value);
+            var after = DescribeSetting(row.Definition, claims[0], own, read, change.After);
+            var whole = (own.FirstOrDefault() ?? claims[0]) is { Token: null, Bits: null };
+            if (whole && before == after && read.Value?.Type != change.After?.Type)
+            {
+                before = Describe(read.Value, change.After);
+                after = Describe(change.After, read.Value);
+            }
             if (before == after && own.All(claim => claim.Token is not null || claim.Bits is not null)) continue;
             AddChange(row.Id, row.Name, before, after, row.Scope);
             shown = true;
@@ -67,7 +73,7 @@ public partial class WindowsTweaksViewModel
 
     private string SettingName(string? id) => _all.FirstOrDefault(row => row.Id == id)?.Name ?? (id == "restore-point-frequency" ? WindowsTweakPresentation.RestorePointLimit : "Windows setting");
 
-    private static string DescribeSetting(TweakDefinition definition, TweakClaim any, TweakClaim[] claims, TweakRead read, RegistryValueData? value, RegistryValueData? other)
+    private static string DescribeSetting(TweakDefinition definition, TweakClaim any, TweakClaim[] claims, TweakRead read, RegistryValueData? value)
     {
         if (value is null) return "Not set";
         var field = claims.FirstOrDefault() ?? any;
@@ -83,7 +89,7 @@ public partial class WindowsTweaksViewModel
             if (part is not null) return part;
         }
         catch (InvalidDataException) { return "Custom value"; }
-        return field.Bits is not null ? "Custom value" : Describe(value, other);
+        return field.Bits is not null ? "Custom value" : Describe(value);
     }
 
     private static string Describe(RegistryValueData? value, RegistryValueData? other)

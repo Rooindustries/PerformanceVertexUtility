@@ -47,6 +47,14 @@ function Test-ProfileTyping{
     $value.SetValue($before);$tools.Collapse();(Find 'WindowsTweaksSearch').SetFocus()
     if(-not $on){$toggle.Toggle()}
 }
+function Test-DetailsWithoutText{
+    $plain='windows.ff9ff1f1dc8c714b';Set-Search 'Notification Center';[void](Get-Switch $plain);Invoke-Id "$plain.details"
+    $popup=New-Is $A::ClassNameProperty 'Flyout';[void](Test-Soon {$script:window.FindFirst($TS::Descendants,$popup)} 10);Start-Sleep -Milliseconds 600
+    $lines=@(Find-Kind $script:window.FindFirst($TS::Descendants,$popup) $CT::Text|Where-Object {$_.Current.Name -and -not $_.Current.IsOffscreen}|ForEach-Object {Get-Box $_}|Sort-Object Top)
+    $gaps=@(for($index=1;$index -lt $lines.Count;$index++){[int]($lines[$index].Top-$lines[$index-1].Bottom)})
+    Check "The details of a setting without a text have no empty line (gaps $($gaps -join ', '))" ($gaps.Count -ge 2 -and ($gaps|Measure-Object -Maximum).Maximum -lt 16)
+    [Windows.Forms.SendKeys]::SendWait('{ESC}');[void](Test-Soon {-not $script:window.FindFirst($TS::Descendants,$popup)} 5)
+}
 function Test-WindowsReview{
     $rate='windows.670228df8894e32e';$windowed='windows.2d6f1c41f1387e03'
     $graphics='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';$field='DirectXUserGlobalSettings'
@@ -70,6 +78,7 @@ function Test-WindowsReview{
         Check "Quick returns to Home start no new read of the settings within 10 seconds of the last ($($reads.Count) before, $($later.Count) new$(if($later){", the first $gap s after"}))" ($reads -and (-not $later -or $gap -ge 9))
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
         Test-ProfileTyping
+        Test-DetailsWithoutText
         Set-Search 'variable refresh rate';$first=Get-Switch $rate
         $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
         while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($row)}

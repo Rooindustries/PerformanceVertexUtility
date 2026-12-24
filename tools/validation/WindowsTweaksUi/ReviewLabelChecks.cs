@@ -112,12 +112,7 @@ static class ReviewLabelChecks
         var typedPath = Path.Combine(root, "review-labels-typed", "windows.json");
         var typedState = OperationFiles.Read<TweakFixture>(typedPath);
         var shadow = catalog.Settings.Single(setting => setting.Id == Shadow).Options.SelectMany(option => option.Changes).First().Address;
-        var shadowParts = shadow.KeyPath.Split('\\');
-        for (var count = 1; count <= shadowParts.Length; count++)
-        {
-            var key = @"\REGISTRY\MACHINE\" + string.Join('\\', shadowParts.Take(count)); typedState.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", []));
-        }
-        typedState.Keys[(@"\REGISTRY\MACHINE\" + shadow.KeyPath).ToUpperInvariant()].Values[shadow.ValueName!.ToUpperInvariant()] = new(shadow.ValueName, 1, System.Text.Encoding.Unicode.GetBytes("1\0"));
+        Store(typedState, shadow, 1, System.Text.Encoding.Unicode.GetBytes("1\0"));
         OperationFiles.Write(typedPath, typedState);
         App.Operations = typedFixture; var typedModel = Fixture.OpenPage(); await typedModel.RefreshCommand.ExecuteAsync(null);
         var typedRow = typedModel.Rows.Single(row => row.Id == Shadow);
@@ -125,6 +120,35 @@ static class ReviewLabelChecks
         await typedModel.ReviewCommand.ExecuteAsync(null);
         check(typedModel.Changes.Count == 1 && typedModel.Changes[0].Before == "Text \"1\"" && typedModel.Changes[0].After == "1",
             "A number stored as text reads differently from the number that replaces it: " + string.Join(" | ", typedModel.Changes));
+
+        foreach (var (id, number) in new[] { ("windows.079018f691b27542", 0u), ("windows.079018f691b27542", 6u), ("windows.ced5e140ccf6e55d", 0u) })
+        {
+            var folder = "review-labels-number-" + id[^4..] + number;
+            var numberFixture = new Fixture(Path.Combine(root, folder), catalog) { Missing = false };
+            var numberPath = Path.Combine(root, folder, "windows.json");
+            var numberState = OperationFiles.Read<TweakFixture>(numberPath);
+            var threshold = catalog.Settings.Single(setting => setting.Id == id).Options.SelectMany(option => option.Changes).First().Address;
+            Store(numberState, threshold, 4, BitConverter.GetBytes(number));
+            OperationFiles.Write(numberPath, numberState);
+            App.Operations = numberFixture; var numberModel = Fixture.OpenPage(); await numberModel.RefreshCommand.ExecuteAsync(null);
+            var numberRow = numberModel.Rows.Single(row => row.Id == id);
+            numberRow.Selected = numberRow.Choices.Single(choice => choice.Name == number.ToString());
+            await numberModel.ReviewCommand.ExecuteAsync(null);
+            check(numberModel.Changes.Count == 1 && numberModel.Changes[0].Before == number.ToString() && numberModel.Changes[0].After == "Text \"" + number + "\"",
+                "A number that text replaces reads differently from that text: " + string.Join(" | ", numberModel.Changes));
+        }
+    }
+
+    private static void Store(TweakFixture state, RegistryAddress address, uint type, byte[] bytes)
+    {
+        var root = address.Hive == "CurrentUser" ? @"\REGISTRY\USER\" + state.Context.Owner.UserSid + @"\" : @"\REGISTRY\MACHINE\";
+        var parts = address.KeyPath.Split('\\');
+        for (var count = 1; count <= parts.Length; count++)
+        {
+            var key = root + string.Join('\\', parts.Take(count));
+            state.Keys.TryAdd(key.ToUpperInvariant(), new(key, "fixture", []));
+        }
+        state.Keys[(root + address.KeyPath).ToUpperInvariant()].Values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, type, bytes);
     }
 
     private static void Print(WindowsTweaksViewModel model)
