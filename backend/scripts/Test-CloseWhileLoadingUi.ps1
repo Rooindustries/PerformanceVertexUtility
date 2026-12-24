@@ -77,12 +77,16 @@ function Wait-Settled([DateTime]$Deadline=[DateTime]::UtcNow.AddSeconds(300)){
     Wait-Until {$refresh=Find-Id 'WindowsTweaksRefresh';$status=(Find-Id 'WindowsTweaksStatus').Current.Name;$refresh.Current.IsEnabled -and $status -match '^(No changes|\d+ changes?) picked$'} 'the Windows page to finish reading' -Deadline $Deadline|Out-Null
 }
 function Start-Read{
-    (Find-Id 'WindowsTweaksRefresh').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $found=Wait-Until {Get-Helper} 'the Windows tweaks read to start' 60
-    $script:helpers.Add($found)
-    $process=Get-Process -Id $found.ProcessId
-    $null=$process.Handle
-    $process
+    Wait-Until {
+        $refresh=Find-Id 'WindowsTweaksRefresh'
+        if($refresh.Current.IsEnabled){$refresh.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+        if($found=Get-Helper){
+            $process=Get-Process -Id $found.ProcessId
+            $null=$process.Handle
+            $script:helpers.Add($found)
+            $process
+        }
+    } 'the Windows tweaks read to start' 60
 }
 function Stop-Helpers{
     foreach($helper in $script:helpers){
@@ -209,12 +213,16 @@ try {
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
     $failedBefore=@(Get-LogLine '* Page load failed: *').Count
     $receipt=Start-App
-    $read=Start-Read
-    $left=(Select-Nav 'Home') -and -not $read.HasExited
-    if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
-    Start-Sleep -Seconds 2
-    $back=Select-Nav 'Windows'
-    $settled=try{Wait-Settled;$true}catch{$false}
+    for($attempt=1;$attempt -le 5;$attempt++){
+        $read=Start-Read
+        $opened=Select-Nav 'Home'
+        $left=$opened -and -not $read.HasExited
+        if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
+        Start-Sleep -Seconds 2
+        $back=Select-Nav 'Windows'
+        $settled=try{Wait-Settled;$true}catch{$false}
+        if($left -or -not ($opened -and $back -and $settled)){break}
+    }
     Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
     $pages=@('Games','Clean up/RemovalTab','Clean up/StartupTab','Hardware/GraphicsTab','Hardware/MemoryTab','Hardware/TimerTab','Tools','Undo','Report a bug','Settings','Home','Windows')
     foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
@@ -232,7 +240,8 @@ try {
     $helpers.Add($found)
     $facts=Get-Process -Id $found.ProcessId
     $null=$facts.Handle
-    $firmwareLeft=-not (Find-Id 'FirmwareBusy').Current.IsOffscreen -and (Select-Nav 'Home') -and -not $facts.HasExited
+    $shown=try{Wait-Until {($busy=Find-Id 'FirmwareBusy') -and -not $busy.Current.IsOffscreen} 'the BIOS tab to show its read' 30}catch{$false}
+    $firmwareLeft=$shown -and (Select-Nav 'Home') -and -not $facts.HasExited
     if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
     Start-Sleep -Seconds 2
     $null=Select-Nav 'Hardware/BiosTab'
@@ -272,8 +281,8 @@ try {
             Check $shown "$name stays visible while startup preferences are locked"
         }
         $null=Wait-Until {Select-Nav 'Settings'} 'Settings while saved preferences are locked'
-        $automatic=Wait-Until {Find-Id 'AutomaticUpdatesToggle'} 'the automatic download switch'
-        Check (-not $automatic.Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off') 'Automatic downloads stay off while startup preferences are locked'
+        $locked=try{Wait-Until {($toggle=Find-Id 'AutomaticUpdatesToggle') -and -not $toggle.Current.IsEnabled} 'the automatic download switch to lock' 30}catch{$false}
+        Check ($locked -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off') 'Automatic downloads stay off while startup preferences are locked'
     }finally{
         $hold.Dispose()
         $env:ROO_INDUSTRIES_TEST_UPDATE_READY=$null

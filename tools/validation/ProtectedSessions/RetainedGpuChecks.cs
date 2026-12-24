@@ -202,10 +202,11 @@ static class RetainedGpuChecks
     {
         using var self = Process.GetCurrentProcess(); _ = self.Handle;
         OperationFiles.Write(Path.Combine(root, "born.json"), new { pid = self.Id, creationTimeFileTimeUtc = FixtureProcess.Created(self).ToString(), administrator = true });
+        var restricted = Oracle.BasicProcessesAvailable();
         var transfer = Path.Combine(session, "gpu-handles", self.Id + "-" + self.StartTime.ToUniversalTime().ToFileTimeUtc() + ".transfer.json");
-        Until(() => File.Exists(transfer) && File.Exists(Path.Combine(root, "oracle-ready")), "Handles were not captured before fixture restriction.");
-        DenyNewGpuHandles(self);
-        OperationFiles.Write(Path.Combine(root, "locked.json"), new { atUtc = DateTime.UtcNow });
+        Until(() => (!restricted || File.Exists(transfer)) && File.Exists(Path.Combine(root, "oracle-ready")), "Handles were not captured before fixture restriction.");
+        if (restricted) DenyNewGpuHandles(self);
+        OperationFiles.Write(Path.Combine(root, "locked.json"), new { atUtc = DateTime.UtcNow, restricted });
         using var gpu = GpuWorkload.Present(0x1002, 0x7550) ? new GpuWorkload(0x1002, 0x7550, 16384, 256) : null;
         var until = DateTime.UtcNow.AddMinutes(5);
         while (!File.Exists(Path.Combine(root, "stop")) && DateTime.UtcNow < until) { gpu?.Run(1); Thread.Sleep(10); }

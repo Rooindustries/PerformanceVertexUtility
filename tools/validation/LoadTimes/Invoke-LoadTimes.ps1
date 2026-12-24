@@ -50,6 +50,10 @@ function Uninstall-App {
     return "exit=$($p.ExitCode) remaining=$(Test-Path $exe)"
 }
 
+function Get-GovernorWorkerKey($Row) {
+    if ($Row.ExecutablePath -and $Row.ExecutablePath.StartsWith($appDir + '\', [StringComparison]::OrdinalIgnoreCase) -and ([regex]::Matches($Row.CommandLine, '(?:"[^"]*"|[^\s"])+').Value -replace '"') -contains 'policy-run') { "$($Row.ProcessId) $($Row.CreationDate.Ticks)" }
+}
+
 function Report-UnownedLoadTimesResources {
     $ledger = if($script:HandoffContext){Read-HandoffLedger $script:HandoffContext -Prune}else{$null}
     $persistent = if ($script:ChildCompleted -and $script:PersistentResources -and $script:PersistentResources.scenario -ceq $Scenario -and $Scenario -in 'migration-before','migration-timer-on') { $script:PersistentResources } else { $null }
@@ -83,6 +87,7 @@ function Report-UnownedLoadTimesResources {
                 if ($expected.Count -eq 1) { try { $handle=$process.Handle; if ([RooIndustriesValidationOwnership.Native]::Created($handle).ToString() -ceq [string]$expected[0].creationTimeFileTimeUtc -and [RooIndustriesValidationOwnership.Native]::Image($handle) -ieq $expected[0].imagePath) { continue } } catch {} }
                 if($ledger -and (Test-HandoffProcess $ledger $process)){continue}
                 $row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.Id)
+                if ($governorsBefore -and $row -and $governorsBefore -contains (Get-GovernorWorkerKey $row)) { continue }
                 "$retained started $(if($row){$row.CreationDate.ToUniversalTime().ToString('o')}) command line $(if($row){$row.CommandLine}) without a matching completed-child receipt"
             } catch { "$retained without a matching completed-child receipt; its check failed: " + $_.Exception.Message }
         }
@@ -94,6 +99,7 @@ $installedBefore = Test-Path $exe
 $ruleTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'ProcessRules' } | ForEach-Object { $_.TaskPath + $_.TaskName })
 $sessionTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Roo Industries Protected Session *' } | ForEach-Object { $_.TaskPath + $_.TaskName })
 if ($SetupPath -and $installedBefore) { throw 'The app is already installed; no verified rollback installer was supplied, so replacement is refused.' }
+$governorsBefore = @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" | ForEach-Object { Get-GovernorWorkerKey $_ })
 $task = 'RooIndustries_LoadTimes'
 $standalone = 'loadtimes', 'invalidation', 'modes', 'sign-in-hold', 'hardware', 'launchers', 'launchers-session', 'override', 'incomplete', 'incomplete-before'
 $ifeoProbe = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesProtectedGameProbe.exe'

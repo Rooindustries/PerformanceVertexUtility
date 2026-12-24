@@ -34,6 +34,7 @@ function Clean([scriptblock]$Do){try{& $Do}catch{$evidence.cleanupError+=@($_.Ex
 $app=$null;$window=$null;$recorder=$null;$owned=[Collections.Generic.List[object]]::new();$roots=[Collections.Generic.List[string]]::new();$copies=[Collections.Generic.List[object]]::new();$copies=[Collections.Generic.List[object]]::new()
 # The app's data folder: an older folder name stays in use where it already exists.
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
+. (Join-Path $Source 'tools\validation\UiAutomation\AppWindow.Common.ps1')
 $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
 $before=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)})
 function WaitFor([scriptblock]$Check,[double]$Limit,[string]$What){$deadline=[DateTime]::UtcNow.AddSeconds($Limit);while([DateTime]::UtcNow -lt $deadline){try{$value=& $Check}catch{$value=$null};if($value){return $value};Start-Sleep -Milliseconds 200};throw ('Timed out waiting for '+$What)}
@@ -151,7 +152,7 @@ try{
 
  $env:ROO_INDUSTRIES_INITIAL_NAV='profiles';$env:ROO_INDUSTRIES_BACKEND_ROOT=$Source;$env:ROO_INDUSTRIES_DOTNET_EXE=$dotnet;$env:DOTNET_ROOT=Split-Path $dotnet -Parent
  $app=Start-OwnedProcess -FilePath $exe[0].FullName -WindowStyle Normal -Purpose 'suite-test-build' -Lifetime invocation
- $window=WaitFor {$A::RootElement.FindFirst($TS::Children,[Windows.Automation.AndCondition]::new([Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$app.Identity.pid),[Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty,$CT::Window)))} 180 'the app window'
+ $window=WaitFor {Find-AppWindow $app.Identity.pid} 180 'the app window'
  $hwnd=[IntPtr]::new([long]$window.Current.NativeWindowHandle)
  [RooIndustriesAffinityApp]::SetWindowPos($hwnd,[IntPtr]::new(-1),20,20,1400,1000,0x40)|Out-Null;[RooIndustriesAffinityApp]::SetForegroundWindow($hwnd)|Out-Null
  $processesTab=WaitFor {ById 'ProcessesTab'} 120 'the Processes tab';Start-Sleep -Seconds 2
