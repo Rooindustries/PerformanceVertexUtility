@@ -68,8 +68,8 @@ if (args is ["--firmware-native", var evidenceRoot]) { FirmwareScriptNativeCheck
 if (args is ["--firmware-verification"]) { FirmwareVerificationChecks.Run(Check); return; }
 if (args is ["--firmware-authority"]) { FirmwareEvidenceAuthorityChecks.Run(Check); return; }
 if (args is ["--restart"]) { RestartChecks.Run(Check); return; }
-if (args is ["--child-env", var childScenario, var childMode]) { await ChildEnvironmentChecks.Run(Check, childScenario, childMode, null); return; }
-if (args is ["--child-env", var fixtureScenario, var fixtureMode, var fixtureDirectory]) { await ChildEnvironmentChecks.Run(Check, fixtureScenario, fixtureMode, fixtureDirectory); return; }
+if (args is ["--child-env", var childScenario, var childMode]) { ChildEnvironmentChecks.Run(Check, childScenario, childMode, null); return; }
+if (args is ["--child-env", var fixtureScenario, var fixtureMode, var fixtureDirectory]) { ChildEnvironmentChecks.Run(Check, fixtureScenario, fixtureMode, fixtureDirectory); return; }
 if (args is ["--control-reads"]) { ControlReadFaultChecks.Run(Check); MissingCommandChecks.Run(Check); return; }
 if (args is ["--mitigation-rows", var mitigationRepo, var mitigationEvidence]) { MitigationCommandChecks.RunReal(Check, mitigationRepo, mitigationEvidence); return; }
 if (args is ["--security-rows", var securityRepo, var securityEvidence]) { MissingCommandChecks.RunReal(Check, securityRepo, securityEvidence); return; }
@@ -389,7 +389,7 @@ CleanupUndoChecks.Run(Check);
 FirmwareChecks.Run(Check);
 PrivilegeChecks.Run(Check);
 ControlReadFaultChecks.Run(Check);
-foreach (var childScenarioName in ChildEnvironmentChecks.InProcess) await ChildEnvironmentChecks.Run(Check, childScenarioName, RooIndustries.Optimizer.RuntimeEnvironment.Release ? "release" : "dev", null);
+foreach (var childScenarioName in ChildEnvironmentChecks.InProcess) ChildEnvironmentChecks.Run(Check, childScenarioName, RooIndustries.Optimizer.RuntimeEnvironment.Release ? "release" : "dev", null);
 
 }
 catch (Exception error)

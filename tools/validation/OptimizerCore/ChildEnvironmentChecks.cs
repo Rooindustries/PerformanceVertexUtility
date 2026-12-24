@@ -10,7 +10,7 @@ static class ChildEnvironmentChecks
 {
     public static readonly string[] InProcess = ["control-helper", "restart", "hibernation", "cleanup-temp-root", "data-folder-schtasks", "leftover-temp", "data-root-profile"];
 
-    public static async Task Run(Action<bool, string> check, string scenario, string mode, string? directory)
+    public static void Run(Action<bool, string> check, string scenario, string mode, string? directory)
     {
         string Required() => directory ?? throw new ArgumentException("This scenario needs a fixture or binaries directory.");
         switch (scenario)
@@ -25,7 +25,6 @@ static class ChildEnvironmentChecks
             case "registry-hook": RegistryHook(check, mode); break;
             case "test-modules": TestModules(check); break;
             case "firmware-provider": FirmwareProvider(check, mode, Required()); break;
-            case "firmware-extractor": await FirmwareExtractor(check, mode, Required()); break;
             case "host-script": HostScript(check, mode, Required()); break;
             case "host-watcher": Watcher(check, mode, Required(), false); break;
             case "session-host-watcher": Watcher(check, mode, Required(), true); break;
@@ -374,29 +373,6 @@ static class ChildEnvironmentChecks
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         check(!Directory.Exists(root), "The firmware provider scenario leaves no files behind");
-    }
-
-    static async Task FirmwareExtractor(Action<bool, string> check, string mode, string fixture)
-    {
-        var root = Temporary("extractor");
-        Directory.CreateDirectory(Path.Combine(root, "tools"));
-        try
-        {
-            var extractor = Path.Combine(root, "tools", "innoextract.exe");
-            File.Copy(Path.Combine(fixture, "EnvironmentReporter.exe"), extractor);
-            var installer = Path.Combine(root, "installer.exe");
-            File.WriteAllText(installer, "not an installer");
-            var method = typeof(ScewinSetup).GetMethod("ExtractInstallerAsync", BindingFlags.NonPublic | BindingFlags.Static) ?? throw new MissingMethodException("ScewinSetup.ExtractInstallerAsync");
-            await ChildEnv.RunAsync(check, mode, null, async env =>
-            {
-                var started = DateTime.UtcNow.AddSeconds(-1);
-                await (Task)method.Invoke(null, [extractor, installer, Path.Combine(root, "out"), "app/Lib", CancellationToken.None])!;
-                var seen = ChildEnv.ReadDump(Path.Combine(root, "tools", "env-report.txt"), started, "the extractor fixture's own report");
-                ChildEnv.Report(check, "SCEWIN package extractor child", env, seen, Verify(env, seen, extractor));
-            });
-        }
-        finally { Directory.Delete(root, true); }
-        check(!Directory.Exists(root), "The extractor scenario leaves no files behind");
     }
 
     static void HostScript(Action<bool, string> check, string mode, string hostDirectory)

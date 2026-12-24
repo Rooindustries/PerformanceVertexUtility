@@ -47,7 +47,8 @@ public sealed class ScewinProvider : IFirmwareProvider
         }
     }
 
-    public static FirmwarePackage Inspect(string directory)
+    public static FirmwarePackage Inspect(string directory) => Inspect(directory, null);
+    internal static FirmwarePackage Inspect(string directory, ScewinFile[]? pinned)
     {
         var executable = Directory.GetFiles(directory, "*.exe").FirstOrDefault(p => Path.GetFileName(p).Equals("SCEWIN_64.exe", StringComparison.OrdinalIgnoreCase))
             ?? Directory.GetFiles(directory, "*.exe").FirstOrDefault(p => Path.GetFileName(p).Equals("SCEWIN64.exe", StringComparison.OrdinalIgnoreCase))
@@ -64,6 +65,9 @@ public sealed class ScewinProvider : IFirmwareProvider
         var files = Directory.GetFiles(directory).Where(p => p.Equals(executable, StringComparison.OrdinalIgnoreCase)
             || Path.GetExtension(p).Equals(".sys", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(p).Equals(".dll", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         var info = JsonSerializer.Deserialize<SignatureInfo[]>(PowerShell("signatures", files), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        if (pinned is not null && (files.Length != pinned.Length || !pinned.All(pin => info.Any(f => f.Name == pin.Name && f.Status == "Valid" && f.Publisher.StartsWith(pin.Publisher + ",", StringComparison.Ordinal))
+            && OperationFiles.HashFile(Path.Combine(directory, pin.Name)).Equals(pin.Hash, StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidDataException(ScewinSetup.Unusable);
         foreach (var driver in info.Where(f => f.Name.EndsWith(".sys", StringComparison.OrdinalIgnoreCase)))
             if (driver.Status != "Valid") throw new InvalidDataException(driver.Name + " has signature status " + driver.Status + ". Obtain the matching signed driver package from your motherboard vendor.");
         var signature = info.Single(f => f.Name == Path.GetFileName(executable));
