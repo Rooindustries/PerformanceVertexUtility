@@ -11,6 +11,7 @@ Assert-RooIndustriesDisposableMachine
 . (Join-Path $Source 'tools\validation\LoadTimes\CleanupOwnership.Common.ps1')
 . (Join-Path $Source 'backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $Source 'tools\validation\UiAutomation\ComboChoice.Common.ps1')
+. (Join-Path $Source 'tools\validation\UiAutomation\AppWindow.Common.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
 Add-Type -Path (Join-Path $Source 'tools\validation\BackgroundPolling\BackgroundPollingWatch.cs') -ReferencedAssemblies System.Management
 [BackgroundPollingUi]::SetProcessDPIAware() | Out-Null
@@ -46,7 +47,11 @@ function Action([string]$commandLine) { if ($commandLine -match 'Optimizer\.Host
 function Focus([IntPtr]$target, [string]$what) {
     $requested = Now
     $method = [BackgroundPollingUi]::Focus($target)
-    if (-not $method) { throw ('Could not bring the ' + $what + ' window to the foreground') }
+    if (-not $method) {
+        $front = [BackgroundPollingUi]::GetForegroundWindow()
+        $inFront = if ($front -eq [IntPtr]::Zero) { 'nothing' } else { $e = $A::FromHandle($front).Current; '{0} {1} (process {2}, app is {3})' -f $e.ClassName, $front, (Get-Process -Id $e.ProcessId).ProcessName, $target }
+        throw ('Could not bring the ' + $what + ' window to the foreground; in front: ' + $inFront)
+    }
     $script:settled = (Now) + 5000000
     $focusLog.Add([ordered]@{ target = $what; requested = $requested; settled = $script:settled; method = $method; appMinimized = [BackgroundPollingUi]::IsIconic($appWindow) }) | Out-Null
     return $requested
@@ -127,7 +132,7 @@ try {
     $receipt = New-OwnedProcess $app
     Save 'owned-app.json' $receipt.Identity
     $watch = [BackgroundPollingWatch]::new([uint32]$app.Id)
-    $window = WaitFor { $A::RootElement.FindFirst($TS::Children, [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $app.Id)) } 120 'app window'
+    $window = WaitFor { Find-AppWindow $app.Id } 120 'app window'
     $appWindow = [IntPtr]::new($window.Current.NativeWindowHandle)
     Focus $appWindow 'app' | Out-Null
     if (ById 'UpdateLaterButton') { InvokeId 'UpdateLaterButton' }
@@ -195,10 +200,10 @@ try {
         $beforeReturn = (ById 'GameSessionStatus').Current.Name
         $expected = if ($ended.status -in 'stopped', 'stoppedWithErrors') { 'Stopped*' } elseif ($ended.status -eq 'recoveryRequired') { "Some settings weren't put back*" } else { 'The boost stopped unexpectedly*' }
         $returned = Focus $appWindow 'app'
-        $shown = $null
-        try { $shown = WaitFor { $text = [string](ById 'GameSessionStatus').Current.Name; if ($text -like $expected) { $text } elseif ($ended.status -eq 'stopped' -and -not $text -and (ById 'GameSessionNew') -and -not (ById 'GameSessionStop')) { 'Games list with nothing left to restore' } } 3 'ended session shown after return' } catch {}
+        $shown = $null; $clock = [Diagnostics.Stopwatch]::StartNew()
+        try { $shown = WaitFor { $text = [string](ById 'GameSessionStatus').Current.Name; if ($text -like $expected) { $text } elseif ($ended.status -eq 'stopped' -and -not $text -and (ById 'GameSessionNew') -and -not (ById 'GameSessionStop')) { 'Games list with nothing left to restore' } } 15 'ended session shown after return' } catch {}; $shownAfter = $clock.ElapsedMilliseconds
         Shot 'games-ended-after-return'
-        Case 'games-session-ended-while-inactive' $from $returned 0 0 @{ sessionStatus = $ended.status; statusBeforeReturn = $beforeReturn; statusAfterReturn = $shown; expectedAfterReturn = $expected; passed = [bool]$shown }
+        Case 'games-session-ended-while-inactive' $from $returned 0 0 @{ sessionStatus = $ended.status; statusBeforeReturn = $beforeReturn; statusAfterReturn = $shown; expectedAfterReturn = $expected; shownAfterMilliseconds = $shownAfter; passed = [bool]$shown -and $shownAfter -le 3000 }
     }
 
     if ($Scenario -ne 'games') {

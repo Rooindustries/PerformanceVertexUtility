@@ -392,6 +392,9 @@ def read_result(host: str, machine: str, receipt: dict, name: str, nonce: str):
     return json.loads(invoke(host, machine, script, timeout=SOURCE_TIMEOUT).stdout)
 
 
+READ_OPEN_LOG = "$s=[IO.FileStream]::new((Get-HarnessLongPath $p),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]'ReadWrite,Delete');$r=[IO.StreamReader]::new($s,[Text.Encoding]::UTF8);try{while($null -ne ($line=$r.ReadLine())){$line}}finally{$r.Dispose()}"
+
+
 def interactive_frame(host: str, machine: str, receipt: dict, script: str, arguments: dict,
                 minutes: float, task_name: str | None = None, logon_type: int = 3):
     validate_receipt(machine, receipt)
@@ -444,7 +447,7 @@ def interactive_frame(host: str, machine: str, receipt: dict, script: str, argum
     setup += f"$deadline=[DateTime]::UtcNow.AddMinutes({minutes+1});while([DateTime]::UtcNow -lt $deadline){{try{{$completed=Read-HarnessLatestResult 'done.json' -Nonce '{nonce}'}}catch{{$completed=$null}};if($completed){{break}};Start-Sleep -Milliseconds 250}}\n"
     setup += "}catch{$failure=$_}\n"
     setup += "Invoke-HarnessFinish $failure @({if($taskReceipt){Assert-OwnedTaskUnchanged $taskReceipt;$items=@(Get-HarnessEntries|Where-Object {$_.nonce -ceq $script:Harness.Nonce -and $_.lifetime -eq 'runner' -and $_.state -eq 'active'});[array]::Reverse($items);$first=$null;foreach($item in $items){try{Remove-HarnessEntry $item}catch{if(-not$first){$first=$_}}};if($first){throw $first}}})\n"
-    setup += "foreach($f in 'child.log','child-error.log'){$p=Join-Path $run $f;if(Test-HarnessPath $p){[IO.File]::ReadAllLines((Get-HarnessLongPath $p),[Text.Encoding]::UTF8)}}\n"
+    setup += "foreach($f in 'child.log','child-error.log'){$p=Join-Path $run $f;if(Test-HarnessPath $p){" + READ_OPEN_LOG + "}}\n"
     setup += f"$errors=@(Get-HarnessEntries|Where-Object {{$_.nonce -ceq '{nonce}' -and $_.state -eq 'error'}});$ok=$completed -and $completed.nonce -ceq '{nonce}' -and $completed.status -ceq 'completed' -and $completed.childExit -eq 0 -and -not$errors.Count;@{{run=$run;nonce='{nonce}';frameId={ps_literal(receipt['frameId'])};task=$name;completion=$completed;passed=[bool]$ok}}|ConvertTo-Json -Depth 15 -Compress\nif(-not$ok){{exit 1}}"
     return invoke(host, machine, setup, timeout=(minutes + 2) * 60)
 
@@ -572,7 +575,7 @@ def interactive(host: str, machine: str, receipt: dict, script: str, arguments: 
     setup += f"$deadline=[DateTime]::UtcNow.AddMinutes({minutes+1});while([DateTime]::UtcNow -lt $deadline -and -not(Test-HarnessPath (Join-Path $run 'done.json'))){{Start-Sleep -Milliseconds 250}}\n"
     setup += "if(Test-HarnessPath (Join-Path $run 'done.json')){$completed=[IO.File]::ReadAllText((Get-HarnessLongPath (Join-Path $run 'done.json')))|ConvertFrom-Json}\n"
     setup += "}finally{if($receipt){$taskError=$null;try{Assert-OwnedTaskUnchanged $receipt}catch{$taskError=$_};foreach($f in 'child.json','wrapper.json'){$p=Join-Path $run $f;if(Test-HarnessPath $p){Stop-OwnedProcessIdentity ([IO.File]::ReadAllText((Get-HarnessLongPath $p))|ConvertFrom-Json)}};if($taskError){throw $taskError};Remove-OwnedTask $receipt}}\n"
-    setup += "foreach($f in 'child.log','child-error.log','wrapper-error.log'){$p=Join-Path $run $f;if(Test-HarnessPath $p){[IO.File]::ReadAllLines((Get-HarnessLongPath $p),[Text.Encoding]::UTF8)}}\n"
+    setup += "foreach($f in 'child.log','child-error.log','wrapper-error.log'){$p=Join-Path $run $f;if(Test-HarnessPath $p){" + READ_OPEN_LOG + "}}\n"
     setup += "$ok=$completed -and $completed.status -ceq 'completed' -and $completed.childExit -eq 0;@{run=$run;task=$name;completion=$completed;passed=[bool]$ok}|ConvertTo-Json -Depth 15 -Compress\nif(-not$ok){exit 1}"
     return invoke(host, machine, setup, timeout=(minutes + 2) * 60)
 
