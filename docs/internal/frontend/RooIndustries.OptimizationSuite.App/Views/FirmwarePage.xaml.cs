@@ -18,9 +18,68 @@ public sealed partial class FirmwarePage : Page
     {
         FirmwareViewModel.WriteTestsPath = App.CatalogsDirectory is { } catalogs ? Path.Combine(catalogs, "firmware-write-tests.json") : null;
         InitializeComponent();
+        foreach (var part in new FrameworkElement[] { Layout, Header, Message, Tools, Steps, SetupContent, EditContent, ReviewContent, ResultContent }) part.SizeChanged += (_, _) => PlaceHeader();
+        ViewModel.PropertyChanged += ViewModelChanged;
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
+    private void PlaceHeader()
+    {
+        var (content, header) = ViewModel.IsSetup ? (SetupContent, SetupHeader) : ViewModel.IsEditing ? (EditContent, EditHeader) : ViewModel.IsReview ? (ReviewContent, ReviewHeader) : ((FrameworkElement)ResultContent, ResultHeader);
+        var space = Layout.ActualHeight - Layout.Padding.Top - Layout.Padding.Bottom - Tools.ActualHeight - (ViewModel.CanOpenFiles ? OpenFilesButton.ActualHeight + 35 : 0);
+        ExperimentalArea.MaxHeight = Math.Max(0, space - ReviewBar.ActualHeight - 20);
+        ((Grid)Footer.Child).ColumnSpacing = ViewModel.CanOpenFiles ? 14 : 0;
+        var message = !ViewModel.CanOpenFiles ? (ViewModel.HasFooter ? Message.ActualHeight + 27 : 0) : Stacks(Layout.ActualWidth - Layout.Padding.Left - Layout.Padding.Right) ? Message.ActualHeight + 8 : 0;
+        var pinned = space - message - Header.ActualHeight - (Steps.ActualHeight - content.ActualHeight) >= 100 * _uiSettings.TextScaleFactor + (PinnedHeader.Child is null ? 1 : 0);
+        Move(Intro, pinned ? PinnedHeader : header, PinnedHeader, SetupHeader, EditHeader, ReviewHeader, ResultHeader);
+        Move(Message, pinned ? FooterMessage : HeaderMessage, FooterMessage, HeaderMessage);
+        HeaderMessage.Visibility = pinned ? Visibility.Collapsed : Visibility.Visible;
+        Footer.Visibility = (pinned ? ViewModel.HasFooter : ViewModel.CanOpenFiles) ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private static void Move(UIElement element, Border host, params Border[] hosts)
+    {
+        if (host.Child == element) return;
+        hosts.Single(other => other.Child == element).Child = null;
+        host.Child = element;
+    }
+    private string _messageStage = "setup";
+    private bool _newMessage;
+    private void ViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(ViewModel.HasFooter)) PlaceHeader();
+        if (args.PropertyName == nameof(ViewModel.Message))
+        {
+            _newMessage = _messageStage == ViewModel.Stage;
+            _messageStage = ViewModel.Stage;
+        }
+        if (!_newMessage || ViewModel.Busy) return;
+        _newMessage = false;
+        DispatcherQueue.TryEnqueue(ShowMessage);
+    }
+    private void ShowMessage()
+    {
+        UpdateLayout();
+        if (HeaderMessage.Visibility == Visibility.Collapsed) return;
+        if ((ViewModel.IsEditing ? EditContent : ReviewContent) is { Items.Count: > 0 } list)
+        {
+            list.ScrollIntoView(list.Items[0]);
+            UpdateLayout();
+        }
+        HeaderMessage.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
+    }
+    private bool Stacks(double width) => width < 370 + 190 * _uiSettings.TextScaleFactor;
+    private void RowSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var row = (Grid)sender;
+        var stacked = Stacks(args.NewSize.Width);
+        row.RowSpacing = stacked ? 8 : 0;
+        var cells = row.Children.Cast<FrameworkElement>().ToArray();
+        Grid.SetColumnSpan(cells[0], stacked ? row.ColumnDefinitions.Count : 1);
+        Grid.SetColumn(cells[1], stacked ? 0 : 1);
+        Grid.SetColumnSpan(cells[1], stacked ? 2 : 1);
+        foreach (var cell in cells.Skip(1)) Grid.SetRow(cell, stacked ? 1 : 0);
+    }
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private int _visit;
     protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e) => _visit++;
     private async void StartOver(object sender, RoutedEventArgs e)
