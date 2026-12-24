@@ -5,6 +5,58 @@ using RooIndustries.Optimizer;
 
 static class SectionChecks
 {
+    private static readonly System.Text.RegularExpressions.Regex DeveloperWords = new(@"\b(verified|unverified|polarity|token|enum|ADMX|CSP|DWORD|REG_SZ|semantic|effective|captured|reviewed|owned|override|registry|matched policy|applies to this|live refresh|source)\b|\\", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex MinimumEdge = new(@"Edge versions: \u2265 (\d+)");
+    private static readonly (string Fact, string Words)[] Facts =
+    [
+        ("Pro, Enterprise, Education or IoT Enterprise", "only on the Pro, Enterprise, IoT Enterprise and Education editions."),
+        ("Enterprise, Education and IoT Enterprise; not Pro/Home", "Only Enterprise, IoT Enterprise and Education editions"),
+        ("Windows 11 21H2 or later", "Needs Windows 11."),
+        ("personal Microsoft account", "personal Microsoft account."),
+        ("parent policy", "Another policy may have to be on too."),
+        ("Office version and license", "Needs a supported Office version and license."),
+        ("already-open handles are unaffected", "already"),
+        ("tamper protection also applies", "Tamper protection can block it too."),
+        ("Requires supported OS", "Windows, the display, the graphics driver and the game must support it."),
+        ("per-app exceptions also affect", "a choice made for a single app still counts."),
+        ("Either one alone ran without crashing", "Either one alone ran without crashing."),
+        ("not whether files are accessed or indexed", "Files still open and show up in search either way."),
+        ("Windows 11.", "Needs Windows 11."),
+        ("not an exact restore of the previous policy", "doesn't bring back an earlier delay."),
+        ("Do not treat the deleted value as zero", "doesn't turn it off and doesn't bring back an earlier choice."),
+        ("Defender for Endpoint", "Defender for Endpoint"),
+        ("in our testing (the graphics driver reset)", "In our testing with both, the graphics driver reset"),
+        ("Existing Explorer windows may need to be reopened", "already open may need reopening."),
+        ("Restore removes an app-created folder only when", "undo removes it only if it is still empty and unchanged."),
+    ];
+    private static void CheckTexts(WindowsTweaksViewModel model, Action<bool, string> check)
+    {
+        var rows = model.Rows.ToArray();
+        var technical = rows.Where(row => DeveloperWords.IsMatch(row.Help + " " + row.Refresh)).Select(row => row.Id + ": " + row.Help + " " + row.Refresh).ToArray();
+        check(technical.Length == 0, "No text behind the details button reads like a developer note: " + technical.Length + " " + string.Join(" | ", technical.Take(3)));
+        var paths = rows.Where(row => row.Name.Contains('\\')).Select(row => row.Name).ToArray();
+        var repeated = rows.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).Select(group => group.Key).ToArray();
+        check(paths.Length == 0 && repeated.Length == 0, "Every setting has its own name without a registry path: " + string.Join(" | ", paths.Take(3).Concat(repeated.Take(3))));
+        check(rows.Where(row => row.Definition.Options.Any(option => option.Changes.Length > 0)).All(row => row.Location.Contains('\\')), "Every registry setting still shows its path in the details");
+        var warned = rows.Where(row => row.Help.EndsWith("Not tested by Roo Industries. Check the value before you apply it.", StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
+        var untested = rows.Where(row => row.Definition.Description.Contains("Value meanings have not been verified", StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
+        check(untested.Count > 0 && warned.SetEquals(untested), "Exactly the untested settings show the caution: missing " + string.Join(", ", untested.Except(warned)) + " | extra " + string.Join(", ", warned.Except(untested)));
+        check(rows.Single(row => row.Id == "windows.14ff050f1e4e53b5").Help.EndsWith("It doesn't guarantee a faster timer in games.", StringComparison.Ordinal), "The timer request says what it can't guarantee");
+        const string rule = "A rule made for a single app still counts.";
+        var policies = rows.Where(row => row.Help.Length > 0 && !row.Presentation.Untested && row.Definition.Options.SelectMany(option => option.Changes).Any(change => change.Address.ValueName?.StartsWith("LetApps", StringComparison.Ordinal) == true)).Select(row => row.Id).ToHashSet();
+        var ruled = rows.Where(row => row.Help.Contains(rule, StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
+        check(policies.Count > 0 && ruled.SetEquals(policies), "Exactly the app permission policies say a rule for a single app counts: " + string.Join(", ", ruled.Except(policies).Concat(policies.Except(ruled))));
+        foreach (var (fact, words) in Facts)
+        {
+            var noted = rows.Where(row => row.Definition.Description.Contains(fact, StringComparison.Ordinal)).ToArray();
+            var lost = noted.Where(row => !row.Help.Contains(words, StringComparison.Ordinal)).Select(row => row.Id).ToArray();
+            check(noted.Length > 0 && lost.Length == 0, "Every note with \"" + fact + "\" keeps it in plain words: " + lost.Length + " " + string.Join(", ", lost.Take(3)));
+        }
+        var browsers = rows.Select(row => (row, Version: MinimumEdge.Match(row.Definition.Description))).Where(item => item.Version.Success).ToArray();
+        var silent = browsers.Where(item => !item.row.Help.Contains("Needs Edge " + item.Version.Groups[1].Value + " or later.", StringComparison.Ordinal)).Select(item => item.row.Id).ToArray();
+        check(browsers.Length > 0 && silent.Length == 0, "Every Edge setting says which version it needs: " + silent.Length + " " + string.Join(", ", silent.Take(3)));
+    }
+
     private static void CheckTitles(WindowsTweaksViewModel model, Action<bool, string> check)
     {
         var rows = model.Rows.ToArray();
@@ -37,6 +89,7 @@ static class SectionChecks
         model.SelectedSection = model.AllSettings;
         check(model.Rows.Count == catalog.Settings.Length && model.Rows.Select(row => row.Id).Distinct().Count() == catalog.Settings.Length && model.SearchHint == "Search " + catalog.Settings.Length + " settings",
             "All catalog settings remain present exactly once under All settings, and the search box counts them");
+        CheckTexts(model, check);
         model.ShowAdvanced = false;
         check(model.Rows.Count < catalog.Settings.Length && model.Rows.Count > 0 && model.SearchHint == "Search " + model.Rows.Count + " settings", "With advanced options off the search box counts only the settings the list shows: " + model.SearchHint);
         CheckTitles(model, check); CheckEffects(model, new SettingEffects(repo), check); ProtectionChecks.Run(catalog, repo, check);
@@ -58,6 +111,14 @@ static class SectionChecks
         model.Search = "";
         check(model.Rows.Count > 0 && model.Rows.All(row => row.SectionId == "network" && row.Topic == group), "Clearing search returns to the chosen section and group");
         model.SelectedSection = model.AllSettings;
+        foreach (var path in new[] { @"visualeffects\cursorshadow", @"Enum\USB" })
+        {
+            model.Search = path;
+            check(model.Rows.Count > 0 && model.Rows.All(row => row.Location.Contains(path, StringComparison.OrdinalIgnoreCase)), "A search with a backslash finds settings by their registry path: " + path + " " + model.Rows.Count);
+        }
+        model.Search = "cursorshadow";
+        check(model.Rows.Count == 0, "A search without a backslash leaves the registry path out: " + model.Rows.Count);
+        model.Search = "";
         var seen = new HashSet<string>(); var allOptions = new Dictionary<string, string[]>();
         foreach (var section in model.Sections.SkipLast(1))
         {

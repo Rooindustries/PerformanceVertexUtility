@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import setting_texts
+
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Tweaks/presentation.json'
 NETWORK = {
@@ -306,7 +308,7 @@ TITLE_NAMES = {
     'windows.ed2018dc997830ac': 'the Settings agent',
     'windows.76660aa4f3c01856': 'the Office first-run movie',
     'windows.8a38fb053db5c069': 'the Windows Spotlight icon on the desktop',
-    'windows.508bbe88d85212c0': 'the Recommended section in Start',
+    'windows.508bbe88d85212c0': 'the Recommended section in Start (device management)',
     'windows.554e95a2edd62fbc': 'the Recommended section in Start',
     'windows.452a78b8ea406897': 'the Hibernate option in the power menu',
     'windows.e07ab726e81b26fd': 'the lock screen camera',
@@ -600,11 +602,20 @@ def compile_presentation():
         if entry['section'] == 'network':
             summary_key = (kind, value_name if kind == 'value' else address.get('target') if kind == 'service' else prop)
             entry['summary'] = NETWORK_SUMMARIES[summary_key]
+        if setting['id'] in setting_texts.NAMES:
+            entry['name'] = setting_texts.NAMES[setting['id']]
         titles(setting, entry, address)
+        if not entry.get('description'):
+            description = setting_texts.text(setting, address, entry.get('titleName'))
+            if description:
+                entry['description'] = description
+        if setting_texts.UNTESTED in setting['description']:
+            entry['untested'] = True
         result[setting['id']] = entry
     if len(result) != len(catalog['settings']):
         raise ValueError('Setting identity is not unique')
     distinguish(catalog, result)
+    check_quotes(catalog, result)
     return result
 
 
@@ -676,6 +687,19 @@ def distinguish(catalog, result):
             result[identifier]['name'] = (result[identifier].get('name') or settings[identifier]['name']) + ' · ' + (where.get('keyPath') or where.get('property') or identifier)
     if groups():
         raise ValueError('Setting names are not unique within a section')
+
+
+def check_quotes(catalog, result):
+    names = {result[setting['id']].get('name') or setting['name'] for setting in catalog['settings']}
+    names |= {option['name'] for setting in catalog['settings'] if setting['name'].endswith(': MUIVerb') for option in setting['options'] if option['changes'][0].get('value')}
+    for setting in catalog['settings']:
+        entry = result[setting['id']]
+        choices = {entry.get('choices', {}).get(option['id'], option['name']) for option in setting['options']}
+        if choices & {'Remove this override', 'Not configured'}:
+            choices.add('Use Windows default')
+        for quoted in re.findall('"([^"]+)"', ' '.join((entry.get('description', ''), entry.get('summary', '')))):
+            if quoted not in choices | names:
+                raise ValueError('Text names a choice that is not there: ' + setting['id'] + ' ' + quoted)
 
 
 def main():

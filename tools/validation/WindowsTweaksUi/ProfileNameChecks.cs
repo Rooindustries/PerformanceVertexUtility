@@ -97,5 +97,17 @@ static class ProfileNameChecks
                 }
             }
         }
+
+        var (_, page) = await Open("cleared", (BuiltIn, "first"), ("Other", "second"));
+        page.ShowAdvanced = true; page.SelectedProfile = page.Profiles.Single(profile => profile.Id == "Other");
+        page.ProfileName = "Another";
+        check(page.SelectedProfile is null, "Typing another name leaves the profile list without a choice");
+        page.SelectedProfile = page.Profiles.Single(profile => profile.Id == "Other");
+        check(page.ProfileId == "Other" && page.ProfileName == "Other", "Picking the same profile again after typing another name loads it: " + page.ProfileName);
+        page.ProfileName = "";
+        await page.RefreshCommand.ExecuteAsync(null);
+        check(page.ProfileName == "" && page.ProfileId == "" && !page.CanReview, "A refresh leaves an emptied name box empty: " + page.ProfileName);
+        page.ShowAdvanced = false;
+        check(page.ProfileId == "Other", "Turning Show advanced off brings the loaded profile's name back: " + page.ProfileId);
     }
 }

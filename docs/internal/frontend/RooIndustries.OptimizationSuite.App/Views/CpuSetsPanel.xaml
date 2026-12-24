@@ -15,7 +15,7 @@
                   ScrollViewer.VerticalScrollBarVisibility="Visible" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="CpuChoices">
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:CpuChoice">
-                    <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}" IsEnabled="{x:Bind Cpu.Available}" AutomationProperties.Name="{x:Bind Cpu.Label}" Width="190" HorizontalContentAlignment="Stretch">
+                    <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}" IsEnabled="{x:Bind Cpu.Available}" AutomationProperties.Name="{x:Bind AccessibleName}" Width="190" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="2">
                             <TextBlock Text="{x:Bind Cpu.Label}" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
                             <TextBlock Text="{x:Bind Cpu.Detail}" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
