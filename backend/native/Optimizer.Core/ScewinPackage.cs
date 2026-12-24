@@ -12,10 +12,10 @@ internal static class ScewinPackage
     internal const long MaximumFile = 1073741824;
     private const long MaximumUnpacked = 2147483648;
     private const long MaximumProgram = 4194304;
-    private const long MaximumContents = 268435456;
+    private const long MaximumSearch = 536870912;
     private const int HeaderLength = 4096;
 
-    public static bool Extract(string archive, string installer, ScewinFile[] files, string destination, CancellationToken cancellation)
+    public static bool Extract(string archive, string installer, ScewinFile[] files, string destination, CancellationToken cancellation, long allowance = MaximumSearch)
     {
         using (var source = File.OpenRead(archive))
         using (var output = new FileStream(installer, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -24,20 +24,23 @@ internal static class ScewinPackage
             if (NextBlock(new(center, MaximumFile, cancellation)) is not { } bundle) return false;
             var appx = new ByteScanner(bundle, MaximumUnpacked, cancellation);
             if (OpenEntry(appx, "DCv2/Package/MSI%20Center%20SDK.exe"u8) is not { } sdk) return false;
-            new ByteScanner(sdk, MaximumFile, cancellation).CopyTo(output);
+            new ByteScanner(sdk, source.Length, cancellation).CopyTo(output);
         }
         using var stored = File.OpenRead(installer);
-        for (long next = 0; ;)
+        var missing = files.ToList();
+        var left = new Allowance(allowance);
+        for (long next = 0; left.Bytes > 0;)
         {
             stored.Position = next;
             var blocks = new ByteScanner(stored, MaximumFile, cancellation);
             if (NextBlock(blocks) is not { } block) return false;
             next += blocks.Consumed;
-            var program = new ByteScanner(new CallFilterStream(block), MaximumProgram, cancellation);
+            var program = new ByteScanner(new CallFilterStream(block), MaximumProgram, cancellation, left);
             if (!program.Fill(2) || !program.Buffered.StartsWith("MZ"u8) || NextBlock(program) is not { } contents) continue;
-            program.Limit = MaximumFile;
-            if (Save(new(contents, MaximumContents, cancellation), files, destination, cancellation)) return true;
+            program.Limit = allowance;
+            if (Save(new(contents, allowance, cancellation, left), missing, destination, cancellation)) return true;
         }
+        return false;
     }
 
     internal static Stream? OpenEntry(ByteScanner zip, ReadOnlySpan<byte> name)
@@ -69,9 +72,8 @@ internal static class ScewinPackage
         return null;
     }
 
-    private static bool Save(ByteScanner contents, ScewinFile[] files, string destination, CancellationToken cancellation)
+    private static bool Save(ByteScanner contents, List<ScewinFile> missing, string destination, CancellationToken cancellation)
     {
-        var missing = files.ToList();
         var header = new byte[HeaderLength];
         for (; missing.Count > 0 && contents.Find("MZ"u8) && contents.Fill(HeaderLength); contents.Skip(2))
         {
@@ -101,8 +103,14 @@ internal static class ScewinPackage
     }
 }
 
-internal sealed class ByteScanner(Stream source, long limit, CancellationToken cancellation) : ForwardStream
+internal sealed class Allowance(long bytes)
 {
+    public long Bytes { get; set; } = bytes;
+}
+
+internal sealed class ByteScanner(Stream source, long limit, CancellationToken cancellation, Allowance? shared = null) : ForwardStream
+{
+    private readonly Allowance _left = shared ?? new(limit);
     private readonly byte[] _buffer = new byte[2097152];
     private int _start;
     private int _end;
@@ -122,11 +130,12 @@ internal sealed class ByteScanner(Stream source, long limit, CancellationToken c
         while (_end - _start < count)
         {
             cancellation.ThrowIfCancellationRequested();
-            var room = (int)Math.Min(Math.Min(_buffer.Length - _end, 65536), Limit - _read);
+            var room = (int)Math.Min(Math.Min(_buffer.Length - _end, 65536), Math.Min(Limit - _read, _left.Bytes));
             var read = room > 0 ? source.Read(_buffer, _end, room) : 0;
             if (read == 0) return false;
             _end += read;
             _read += read;
+            _left.Bytes -= read;
         }
         return true;
     }

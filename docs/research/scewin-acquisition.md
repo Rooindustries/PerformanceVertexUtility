@@ -31,7 +31,7 @@ All three required files have an x64 PE machine type (`0x8664`). On the the i5-1
 
 ## Extraction
 
-The app reads the package itself, in managed code, and starts no other program. The outer installer uses Inno Setup 5.4.2; in 2.0.78.0 the SDK installer uses 6.7.0 and the Engine Lib installer 7.1.1. The reader (`ScewinPackage.cs`) doesn't depend on those versions:
+The app unpacks the package itself, in managed code, and starts no other program for that. Checking the signatures afterwards starts Windows PowerShell. The outer installer uses Inno Setup 5.4.2; in 2.0.78.0 the SDK installer uses 6.7.0 and the Engine Lib installer 7.1.1. The reader (`ScewinPackage.cs`) doesn't depend on those versions:
 
 1. It finds the installer in the zip and the SDK installer in the app package by their zip entry headers.
 2. It finds the compressed blocks in an installer by their `zlb\x1a` marker and unpacks them as LZMA (`LzmaStream.cs`).
@@ -50,13 +50,13 @@ This stops working if MSI changes the compression, the nesting or the SDK instal
 | `MSI%20Center%20SDK.exe` | `fd8847f2ec110863a8bb69e98e5fe13edd2e5ffa48e55d88d5372db1c2ebdc36` |
 | `Engine Lib_3.0.0.74.exe` | `b0891826df80c988c6502c8cc78761247e7b75d7aef9716c481790b738361525` |
 
-The Engine Lib installer is 32,399,704 bytes, but a usable direct official download URL was not found. Versioned MSI Center archive candidates and exact Engine Lib names under the observed MSI download/update bases returned HTTP 404. This is a bounded search result, not proof that no smaller source exists.
+The Engine Lib installer in the September package (2.0.74.0) is 32,399,704 bytes, but a usable direct official download URL was not found. Versioned MSI Center archive candidates and exact Engine Lib names under the observed MSI download/update bases returned HTTP 404. This is a bounded search result, not proof that no smaller source exists.
 
 The app pins the three SCEWIN files (size, SHA-256, valid signature, publisher), not the archive. It caches only a complete, validated package and never reuses a partly extracted one.
 
 ### What someone who controls the download can do
 
-At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, 1 GB for the unpacked SDK installer, 64 MB for an LZMA dictionary, and five minutes for unpacking. The temporary folder is removed afterwards. Redirects are followed only over HTTPS to msi.com and its subdomains.
+At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, the size of the download for the unpacked SDK installer, 512 MB for everything unpacked while searching that installer (2.0.78.0 needs 253 MB), 64 MB for an LZMA dictionary, and five minutes for unpacking. When the server states the size, setup starts writing only if the drive has twice that free. The temporary folder is removed afterwards. If the app is closed during setup, the folder stays until the next setup removes it. Redirects are followed only over HTTPS to msi.com and its subdomains.
 
 ## Motherboard compatibility
 

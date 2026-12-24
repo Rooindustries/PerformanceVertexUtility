@@ -1,8 +1,10 @@
 #nullable enable
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 
 namespace RooIndustries.Optimizer;
 
@@ -10,7 +12,8 @@ public sealed class ScewinSetup
 {
     internal const string Unusable = "The app couldn't get SCEWIN from MSI's download. If you have SCEWIN, "
         + "open \"Use your own SCEWIN folder\" and select \"Pick package folder\".";
-    private static readonly HttpClient Client = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(30) };
+    internal const string Interrupted = "The SCEWIN download didn't finish. Check your internet connection and try again.";
+    private static readonly HttpClient Client = new(new SocketsHttpHandler { AllowAutoRedirect = false });
     private static readonly Uri Package = new("https://download.msi.com/uti_exe/desktop/MSI-Center.zip");
     private static readonly ScewinFile[] Files =
     [
@@ -21,11 +24,13 @@ public sealed class ScewinSetup
     private readonly HttpClient _client;
     private readonly ScewinFile[] _files;
     private readonly long _maximumDownload;
+    private readonly Func<string, long> _freeSpace;
 
     public ScewinSetup() : this(Client, Files, ScewinPackage.MaximumFile) { }
-    internal ScewinSetup(HttpClient client, ScewinFile[] files, long maximumDownload)
+    internal ScewinSetup(HttpClient client, ScewinFile[] files, long maximumDownload, Func<string, long>? freeSpace = null)
     {
         _client = client; _files = files; _maximumDownload = maximumDownload;
+        _freeSpace = freeSpace ?? (drive => new DriveInfo(drive).AvailableFreeSpace);
     }
 
     public async Task<string> InstallAsync(string packagesRoot, IProgress<string>? progress = null, CancellationToken cancellation = default)
@@ -34,6 +39,7 @@ public sealed class ScewinSetup
             throw new PlatformNotSupportedException("Automatic SCEWIN setup requires Windows on an x64 PC.");
         packagesRoot = Path.GetFullPath(packagesRoot);
         using var operation = OperationFiles.Lock(Path.Combine(packagesRoot, "setup"));
+        RemoveLeftovers(packagesRoot);
         var staging = Path.Combine(packagesRoot, ".setup-" + Guid.NewGuid().ToString("N"));
 #if GOVERNOR_TEST_HOOKS
         TestStorage.Data(staging);
@@ -48,16 +54,32 @@ public sealed class ScewinSetup
             await ExtractAsync(archive, Path.Combine(staging, "sdk.exe"), extracted, cancellation).ConfigureAwait(false);
             progress?.Report("Verifying SCEWIN and driver signatures…");
             var package = await Task.Run(() => ScewinProvider.Inspect(extracted, _files), cancellation).ConfigureAwait(false);
-            cancellation.ThrowIfCancellationRequested();
             var destination = ScewinProvider.SetUp(extracted, package, packagesRoot);
             try
             {
                 OperationFiles.Write(Path.Combine(destination, "source.json"), new { url = Package, sha256 = hash, acquiredAt = DateTimeOffset.UtcNow });
+                cancellation.ThrowIfCancellationRequested();
                 return destination;
             }
             catch { Directory.Delete(destination, true); throw; }
         }
+        catch (IOException error) when (error.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027))
+        {
+            throw new IOException("Drive " + Drive(staging) + " ran out of space. Free up some space and try again.", error);
+        }
         finally { Directory.Delete(staging, true); }
+    }
+
+    private static string Drive(string path) => Path.GetPathRoot(path)!.TrimEnd('\\');
+
+    private static void RemoveLeftovers(string packagesRoot)
+    {
+        foreach (var folder in new DirectoryInfo(packagesRoot).GetDirectories(".setup-*"))
+        {
+            if (!Regex.IsMatch(folder.Name, "^[.]setup-[0-9a-f]{32}$") || folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+            try { FileLease.DeleteTree(folder.FullName); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception) { }
+        }
     }
 
     internal async Task ExtractAsync(string archive, string installer, string destination, CancellationToken cancellation)
@@ -66,25 +88,27 @@ public sealed class ScewinSetup
         deadline.CancelAfter(TimeSpan.FromMinutes(5));
         try
         {
-            if (!await Task.Run(() => ScewinPackage.Extract(archive, installer, _files, destination, deadline.Token), deadline.Token))
-                throw new InvalidDataException(Unusable);
+            if (await Task.Run(() => ScewinPackage.Extract(archive, installer, _files, destination, deadline.Token), deadline.Token)) return;
         }
         catch (Exception error) when (error is InvalidDataException || error is OperationCanceledException && !cancellation.IsCancellationRequested)
         {
             throw new InvalidDataException(Unusable, error);
         }
+        throw new InvalidDataException(Unusable);
     }
 
     internal async Task<string> DownloadAsync(Uri uri, string destination, IProgress<string>? progress, CancellationToken cancellation)
     {
         const string label = "Downloading SCEWIN package";
         progress?.Report(label + "…");
-        using var response = await GetAsync(uri, cancellation);
-        var expected = response.Content.Headers.ContentLength;
-        if (!response.IsSuccessStatusCode || expected > _maximumDownload) throw new InvalidDataException(Unusable);
-        using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         try
         {
+            using var response = await GetAsync(uri, cancellation);
+            var expected = response.Content.Headers.ContentLength;
+            if (!response.IsSuccessStatusCode || expected > _maximumDownload) throw new InvalidDataException(Unusable);
+            if (expected * 2 is { } needed && needed > _freeSpace(Path.GetPathRoot(destination)!))
+                throw new IOException($"Free at least {Math.Ceiling(needed / 107374182.4) / 10} GB on drive {Drive(destination)} and try again.");
+            using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             await using var input = await response.Content.ReadAsStreamAsync(cancellation);
             await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -94,7 +118,9 @@ public sealed class ScewinSetup
             while (true)
             {
                 stalled.CancelAfter(TimeSpan.FromMinutes(2));
-                var read = await input.ReadAsync(buffer, stalled.Token);
+                int read;
+                try { read = await input.ReadAsync(buffer, stalled.Token); }
+                catch (IOException error) { throw new HttpRequestException(null, error); }
                 if (read == 0) break;
                 received += read;
                 if (received > _maximumDownload) throw new InvalidDataException(Unusable);
@@ -107,13 +133,14 @@ public sealed class ScewinSetup
                     reported.Restart();
                 }
             }
-            if (expected is not null && received != expected) throw new InvalidDataException("The SCEWIN download stopped early. Try again.");
+            if (expected is not null && received != expected) throw new HttpRequestException();
             return Convert.ToHexString(hash.GetHashAndReset());
         }
-        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException)
         {
             File.Delete(destination);
-            throw new TimeoutException("The SCEWIN download stopped responding. Try again.");
+            cancellation.ThrowIfCancellationRequested();
+            throw new IOException(Interrupted, error);
         }
         catch { File.Delete(destination); throw; }
     }
