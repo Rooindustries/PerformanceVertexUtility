@@ -339,6 +339,21 @@ function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
         }
     }
 }
+function Add-SetupErrorCheck {
+    $complaint = Join-Path $package 'fixture-export-error.txt'
+    [IO.File]::WriteAllText($complaint, 'ERROR: 45 - Unable to read a value from this BIOS. ' * 9)
+    try {
+        Invoke-Control (Find-Id 'LoadFirmwareSettings')
+        [void](Wait-For { (Get-Text 'FirmwareMessage') -like 'SCEWIN export exited 1.*' -and (Find-Id 'LoadFirmwareSettings').Current.IsEnabled } 'the export error')
+    } finally { Remove-Item -LiteralPath $complaint }
+    foreach ($size in @(1366, 768), @(520, 600), @(1366, 1000)) {
+        Set-Size $size[0] $size[1]
+        Save-Shot "message-Setup-$($size[0])x$($size[1])"
+        $height = [Math]::Round((Get-Scroller).Current.BoundingRectangle.Height)
+        Add-Check "$($size[0])x$($size[1]): a long error leaves room to reach Load in Set up ($height px)" ((Test-Reached { Find-Id 'LoadFirmwareSettings' }) -and $height -ge 100)
+    }
+    foreach ($percent in 0..10) { if (Test-Shown 'LoadFirmwareSettings') { break }; Set-Scroll (10 * $percent) }
+}
 function Add-MessageCheck {
     $backup = (Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\original.txt')).FullName
     foreach ($size in @(600, 810), @(520, 810), @(1366, 768)) {
@@ -352,9 +367,15 @@ function Add-MessageCheck {
             Invoke-Control (Find-Id 'ReviewFirmwareChanges')
             [void](Wait-For { (Get-Text 'FirmwareMessage') -like '*original.txt*' -and (Find-Id 'ReviewFirmwareChanges').Current.IsEnabled } 'the missing file error')
             Add-RoomCheck $size 'Edit' 'ReviewFirmwareChanges'
+            Set-Scroll 50
+            Invoke-Control (Find-Id 'ReviewFirmwareChanges')
+            Add-Check "$($size[0])x$($size[1]): the same error comes into view again in Edit" (Test-Soon { Test-Shown 'FirmwareMessage' })
             Set-Scroll 0
         } finally { Move-Item -LiteralPath "$backup.away" $backup }
+        $script:experimental = Find-Id 'FirmwareExperimentalSettings'
+        $open = $script:experimental.Current.IsEnabled
         Invoke-Control (Find-Id 'ReviewFirmwareChanges')
+        Add-Check "$($size[0])x$($size[1]): the Experimental section is locked while Review is prepared" ($open -and (Test-Soon { -not $script:experimental.Current.IsEnabled }))
         [void](Wait-For { $apply = Find-Id 'ApplyFirmwareChanges'; $apply -and $apply.Current.IsEnabled } 'Apply')
     }
 }
@@ -417,6 +438,7 @@ try {
 
     $size = (Get-AppWindow).Current.BoundingRectangle
     Add-ScrollCheck 'Set up' { Find-Named 'Saved BIOS sessions' $controls::Text }
+    Add-SetupErrorCheck
     Wait-Load
     [void](Wait-For { Find-Named 'Fixture option' $controls::ComboBox } 'the loaded settings' 60)
     Add-ScrollCheck 'Edit' { Find-Named 'Extra setting 300' $controls::ComboBox } 'ReviewFirmwareChanges'

@@ -36,6 +36,8 @@ class FirmwareHelperFixture
         var delay = parts[1];
         if (args[0] == "/o")
         {
+            var complaint = Path.Combine(root, "fixture-export-error.txt");
+            if (File.Exists(complaint)) { Console.Error.WriteLine(File.ReadAllText(complaint)); return 1; }
             var more = Path.Combine(root, "fixture-extra-settings.txt");
             var extra = new StringBuilder();
             for (var i = 1; File.Exists(more) && i <= int.Parse(File.ReadAllText(more)); i++) extra.Append("\r\nSetup Question = Extra setting " + i.ToString("D3") + "\r\nHelp String = File fixture only\r\nToken =" + (4096 + i).ToString("X") + "\r\nOffset =" + (4096 + i).ToString("X") + "\r\nWidth =01\r\nOptions =*[00]Off\r\n         [01]On\r\n");

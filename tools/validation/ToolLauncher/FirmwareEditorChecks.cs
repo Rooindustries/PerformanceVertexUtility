@@ -1,5 +1,6 @@
 using RooIndustries.OptimizationSuite.ViewModels;
 using RooIndustries.Optimizer;
+using System.Reflection;
 using System.Text;
 
 public static class FirmwareEditorChecks
@@ -62,6 +63,14 @@ public static class FirmwareEditorChecks
         check(inconclusivePresentation.Status == "Not tested", "Inconclusive behavior stays untested");
         check(numericPresentation.Reason.Contains("9", StringComparison.Ordinal), "Numeric test values are displayed");
         check(!stalePresentation.CanCollapse, "Stale trials stay in the normal list");
+
+        var page = new FirmwareViewModel();
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        ((Task)typeof(FirmwareViewModel).GetMethod("LoadEditorAsync", hidden)!.Invoke(page, [baseline])!).GetAwaiter().GetResult();
+        ((Dictionary<string, FirmwareVerificationMatch>)typeof(FirmwareViewModel).GetField("_verificationMatches", hidden)!.GetValue(page)!)[question.Id] = new(completed, FirmwareVerificationMatchStatuses.Matched);
+        var tested = page.Settings.Single();
+        var editable = new[] { "01", "00", "01" }.Select(value => { tested.Selection = value; return tested.CanEdit; }).ToArray();
+        check(editable.SequenceEqual([true, false, true]), "A setting without effect is locked again when its value goes back (editable: " + string.Join(", ", editable) + ")");
 
         FirmwareSettingRow Described(string id, FirmwareVerificationTrial? trial, string matchStatus = FirmwareVerificationMatchStatuses.Matched)
         {
