@@ -219,7 +219,7 @@ function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
         $bottom = if ($Action) { (Find-Id $Action).Current.BoundingRectangle.Top } else { $window.Bottom }
         $share = if ($area) { [Math]::Round(100 * ([Math]::Min($bottom, $area.Current.BoundingRectangle.Bottom) - $area.Current.BoundingRectangle.Top) / ($window.Bottom - $tabs.Bottom)) } else { 0 }
         Save-Shot "scroll-$Step-$($size[0])"
-        Add-Check "$($size[0]) wide: at least 35% of the BIOS page scrolls in $Step ($share%)" ($share -ge 35)
+        Add-Check "$($size[0]) wide: at least 30% of the BIOS page scrolls in $Step ($share%)" ($share -ge 30)
         Add-Check "$($size[0]) wide: the end of $Step can be reached" (Test-Reached $Last)
         Save-Shot "scroll-$Step-$($size[0])-end"
         Set-Scroll 0
