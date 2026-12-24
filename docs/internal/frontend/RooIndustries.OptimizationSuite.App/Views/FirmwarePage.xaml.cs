@@ -28,6 +28,7 @@ public sealed partial class FirmwarePage : Page
         var (content, header) = ViewModel.IsSetup ? (SetupContent, SetupHeader) : ViewModel.IsEditing ? (EditContent, EditHeader) : ViewModel.IsReview ? (ReviewContent, ReviewHeader) : ((FrameworkElement)ResultContent, ResultHeader);
         var space = Layout.ActualHeight - Layout.Padding.Top - Layout.Padding.Bottom - Tools.ActualHeight - (ViewModel.CanOpenFiles ? OpenFilesButton.ActualHeight + 35 : 0);
         ExperimentalArea.MaxHeight = Math.Max(0, space - ReviewBar.ActualHeight - 20);
+        ((Grid)Footer.Child).ColumnSpacing = ViewModel.CanOpenFiles ? 14 : 0;
         var message = !ViewModel.CanOpenFiles ? (ViewModel.HasFooter ? Message.ActualHeight + 27 : 0) : Stacks(Layout.ActualWidth - Layout.Padding.Left - Layout.Padding.Right) ? Message.ActualHeight + 8 : 0;
         var pinned = space - message - Header.ActualHeight - (Steps.ActualHeight - content.ActualHeight) >= 100 * _uiSettings.TextScaleFactor + (PinnedHeader.Child is null ? 1 : 0);
         Move(Intro, pinned ? PinnedHeader : header, PinnedHeader, SetupHeader, EditHeader, ReviewHeader, ResultHeader);
