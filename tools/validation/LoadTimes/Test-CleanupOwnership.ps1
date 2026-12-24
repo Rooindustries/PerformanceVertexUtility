@@ -256,6 +256,12 @@ try {
   }finally{foreach($item in $hosts){Stop-OwnedProcess $item};Remove-OwnedProbe $file;$file.Dispose()}
  }
 
+ Case 'app-check-skips-only-ended-processes' {
+  function Get-Process {[pscustomobject]@{HasExited=$ended}}
+  $ended=$true;Assert-NoUnownedAppProcess
+  $ended=$false;Refuses {Assert-NoUnownedAppProcess}
+ }
+
  Case 'actual-session-cleanup-refuses-changed-ifeo-fields' {
   Load-Function 'Test-ElevatedLaunchers.ps1' 'Get-LauncherIfeoFields';Load-Function 'Test-ElevatedLaunchers.ps1' 'Invoke-LauncherSessionCleanup';$name='RooIndustries_UiOwnership_'+[Guid]::NewGuid().ToString('N');$fixtureTasks.Add($name);$script:SessionTaskReceipt=Register-OwnedProbeTask $name (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') '-n 1 127.0.0.1' $OutDir 'S-1-5-18' 5 5;$script:ExpectedSessionRoot='private-session-fields';$script:ifeo='Registry::HKEY_CURRENT_USER\'+$private+'\guarded-ifeo';$k=$root.CreateSubKey('guarded-ifeo\PerfOptions');$script:SessionIfeoBefore=Get-LauncherIfeoFields;$k.SetValue('CpuPriorityClass',[int]6,'DWord');$k.SetValue('IoPriority',[int]2,'DWord');$k.SetValue('PagePriority',[int]5,'DWord');$script:SessionIfeoAfter=Get-LauncherIfeoFields;$k.SetValue('foreign','keep','String');[void]$k.CreateSubKey('foreign-child');$k.SetValue('CpuPriorityClass',[int]77,'DWord');$script:FixtureSessionInvocations=0;function Run-Script {$script:FixtureSessionInvocations++;return [pscustomobject]@{exit=0}}
   try{Refuses {Invoke-LauncherSessionCleanup 'private-session-fields' 'Stop'};Refuses {Invoke-LauncherSessionCleanup 'private-session-fields' 'Recover'};Assert ($FixtureSessionInvocations -eq 0 -and $k.GetValue('CpuPriorityClass') -eq 77 -and $k.GetValue('foreign') -ceq 'keep' -and $k.GetSubKeyNames() -contains 'foreign-child') 'Changed IFEO reached destructive product cleanup';$k.SetValue('CpuPriorityClass',[int]6,'DWord');Invoke-LauncherSessionCleanup 'private-session-fields' 'Stop'|Out-Null;Assert ($FixtureSessionInvocations -eq 1 -and $k.GetValue('foreign') -ceq 'keep') 'Unrelated sibling blocked or changed the field guard'}finally{$k.Dispose();Remove-OwnedTask $SessionTaskReceipt}
