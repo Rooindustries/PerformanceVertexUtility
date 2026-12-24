@@ -96,13 +96,15 @@ public partial class PerformanceProfilesViewModel : PageViewModelBase
     protected override async Task LoadCoreAsync()
     {
         var placement = await App.Live.GetBackgroundPlacementResultAsync();
-        if (!string.IsNullOrWhiteSpace(placement.Value))
+        if (placement.Error is null && !string.IsNullOrWhiteSpace(placement.Value))
         {
             using var placementDocument = JsonDocument.Parse(placement.Value);
             var value = placementDocument.RootElement;
             PlacementAvailable = value.TryGetProperty("available", out var available) && available.ValueKind == JsonValueKind.True;
-            PlacementLabel = ExtractString(value, "label") ?? PlacementLabel;
-            PlacementReason = ExtractString(value, "reason") ?? "Moving apps to specific CPU cores isn't available on this PC.";
+            var failed = value.TryGetProperty("failed", out var unread) && unread.ValueKind == JsonValueKind.True;
+            PlacementLabel = ExtractString(value, "label") + (PlacementAvailable || failed ? "" : " · Not available here");
+            PlacementReason = failed ? ExtractString(value, "reason") ?? "Couldn't check your CPU cores." : "";
+            if (failed) AppLog.Write("backend", PlacementReason);
         }
         else
         {

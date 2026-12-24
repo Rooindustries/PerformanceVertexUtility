@@ -21,8 +21,9 @@ $operations=Join-Path (Get-RooIndustriesLocalDataRoot) 'operations'
 $before=@(if([IO.Directory]::Exists($operations)){[IO.Directory]::GetDirectories($operations)})
 $owned=[Collections.Generic.List[Diagnostics.Process]]::new();$window=$null;$failure=$null;$pointer=Join-Path $operations 'cpu-active.txt';$saved=Join-Path $operations ('row-alignment-'+[Guid]::NewGuid().ToString('N')+'.json');$seeded=$false
 $evidence=[ordered]@{status='fail';measured=[Collections.Generic.List[object]]::new();unexpected=[Collections.Generic.List[string]]::new();cleanupError=[Collections.Generic.List[string]]::new()}
-function WaitFor([scriptblock]$Probe,[double]$Limit,[string]$What){$deadline=[DateTime]::UtcNow.AddSeconds($Limit);while([DateTime]::UtcNow -lt $deadline){try{$value=& $Probe}catch{$value=$null};if($value){return $value};Start-Sleep -Milliseconds 150};throw ('Timed out waiting for '+$What)}
+function WaitFor([scriptblock]$Probe,[double]$Limit,[string]$What){$deadline=[DateTime]::UtcNow.AddSeconds($Limit);while([DateTime]::UtcNow -lt $deadline){try{$value=& $Probe}catch{$value=$null};if($value){return $value};Start-Sleep -Milliseconds 150};throw ('Timed out waiting for '+$What+(Get-GameMessage))}
 function All([string]$Id){@($window.FindAll($TS::Descendants,[Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty,$Id)))}
+function Get-GameMessage{if($window){$shown=@('GameSessionStatus','GameSessionDetail'|ForEach-Object {All $_}|ForEach-Object {$_.Current.Name}|Where-Object {$_});if($shown){'. The Games page says: '+($shown -join ' ')}}}
 function Ready([string]$Id,[double]$Limit=60){WaitFor {$e=(All $Id)[0];if($e -and $e.Current.IsEnabled){$e}} $Limit $Id}
 function Press([string]$Id){Invoke-Element (Ready $Id) $Id}
 function Choose([string]$Id,[string]$Like){

@@ -75,13 +75,12 @@ function SaveTheme([string]$id){$values['themeId']=$id;$script:settingsTouched=$
 function Accents($theme){'all seven '+$theme.name+' accent colors'}
 function Text([string]$id){$e=ById $id;if($e){Scrub $e.Current.Name}else{'missing'}}
 function Private{
- $bounds=[RooIndustriesTour.Desktop]::Bounds([IntPtr]$script:window.Current.NativeWindowHandle);$rows=[Collections.Generic.List[object]]::new()
- foreach($e in @($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition))){
+ $bounds=[RooIndustriesTour.Desktop]::Bounds([IntPtr]$script:window.Current.NativeWindowHandle)
+ ,(WaitFor {$rows=[Collections.Generic.List[object]]::new();foreach($e in @($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition))){
   $text=$e.Current.Name;$value=$null;if($e.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$value)){$text+=' '+$value.Current.Value}
   if(-not@($private|Where-Object {$text.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0}).Count){continue}
   $r=$e.Current.BoundingRectangle;if($r.Width -gt 0 -and $r.Height -gt 0){$rows.Add(@(([int]($r.X-$bounds.Left)-2),([int]($r.Y-$bounds.Top)-2),([int][Math]::Ceiling($r.Width)+4),([int][Math]::Ceiling($r.Height)+4)))}
- }
- ,$rows.ToArray()
+ };@{rows=$rows.ToArray()}} 30 'a page that holds still').rows
 }
 function Shot([string]$pass,[string]$page){
  $hwnd=[IntPtr]$script:window.Current.NativeWindowHandle;[RooIndustriesTour.Desktop]::Focus($hwnd)|Out-Null;Start-Sleep -Milliseconds 300

@@ -12,6 +12,7 @@ public sealed partial class BulkRemovalPanel : UserControl
 {
     public BulkRemovalViewModel ViewModel { get; } = new();
     private bool _loaded;
+    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private readonly ChangeWatch _watch;
     public BulkRemovalPanel()
     {
@@ -49,6 +50,15 @@ public sealed partial class BulkRemovalPanel : UserControl
             PrimaryButtonText = ViewModel.ApplyLabel, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary && ViewModel.CanApply) await ViewModel.ApplyCommand.ExecuteAsync(null);
+    }
+    private void SearchRow_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var stacked = args.NewSize.Width < 480 * _uiSettings.TextScaleFactor;
+        SearchRow.RowSpacing = stacked ? 8 : 0;
+        Grid.SetColumnSpan(SearchBox, stacked ? 3 : 1);
+        Grid.SetColumn(OtherAccounts, stacked ? 0 : 1);
+        Grid.SetRow(OtherAccounts, stacked ? 1 : 0);
+        Grid.SetRow(RefreshApps, stacked ? 1 : 0);
     }
     private int ListSpan(bool reviewPane) => reviewPane ? 1 : 2;
     private void SelectionChanged(object sender, SelectionChangedEventArgs args)
