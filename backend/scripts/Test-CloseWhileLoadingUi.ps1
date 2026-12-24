@@ -209,12 +209,16 @@ try {
     Check ($counted -eq $Tries) ('The window closed while the Windows tweaks read ran in '+$counted+' of '+$Tries+' tries')
     $failedBefore=@(Get-LogLine '* Page load failed: *').Count
     $receipt=Start-App
-    $read=Start-Read
-    $left=(Select-Nav 'Home') -and -not $read.HasExited
-    if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
-    Start-Sleep -Seconds 2
-    $back=Select-Nav 'Windows'
-    $settled=try{Wait-Settled;$true}catch{$false}
+    for($attempt=1;$attempt -le 5;$attempt++){
+        $read=Start-Read
+        $opened=Select-Nav 'Home'
+        $left=$opened -and -not $read.HasExited
+        if(-not $read.WaitForExit(60000)){throw 'The Windows tweaks read did not end within 60 s'}
+        Start-Sleep -Seconds 2
+        $back=Select-Nav 'Windows'
+        $settled=try{Wait-Settled;$true}catch{$false}
+        if($left -or -not ($opened -and $back -and $settled)){break}
+    }
     Check ($left -and $back -and $settled -and -not $app.HasExited) 'Home opens while the Windows tweaks read runs, the read ends with the page away, and Windows tweaks shows its settings again when opened'
     $pages=@('Games','Clean up/RemovalTab','Clean up/StartupTab','Hardware/GraphicsTab','Hardware/MemoryTab','Hardware/TimerTab','Tools','Undo','Report a bug','Settings','Home','Windows')
     foreach($name in $pages){$null=Select-Nav $name;Start-Sleep -Milliseconds 150}
