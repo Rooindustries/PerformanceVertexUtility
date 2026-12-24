@@ -94,7 +94,7 @@ function Report-UnownedLoadTimesResources {
     } finally { if ($debug) { [Diagnostics.Process]::LeaveDebugMode() } }
 }
 
-if (@(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue).Count) { throw 'The app is open; close it before measuring.' }
+if (@(Get-Process RooIndustries.OptimizationSuite.App -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited }).Count) { throw 'The app is open; close it before measuring.' }
 $installedBefore = Test-Path $exe
 $ruleTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'ProcessRules' } | ForEach-Object { $_.TaskPath + $_.TaskName })
 $sessionTasksBefore = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Roo Industries Protected Session *' } | ForEach-Object { $_.TaskPath + $_.TaskName })
@@ -113,7 +113,7 @@ if ($SetupPath) {
     $p = Start-Process -FilePath $SetupPath -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $out 'install.log')`"" -Wait -PassThru
     "RESULT install exit=$($p.ExitCode) ms=$($sw.ElapsedMilliseconds)"
     Start-Sleep 3
-    if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'CLEANUP NEEDED: installer left an app open; close it through its owner.' }
+    Assert-NoUnownedAppProcess
 }
 if (-not (Test-Path $exe)) { throw 'The app is not installed.' }
 "RESULT version=" + (Get-Item $exe).VersionInfo.ProductVersion

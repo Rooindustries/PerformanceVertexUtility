@@ -259,6 +259,15 @@ try {
   function Get-Process {[pscustomobject]@{HasExited=$ended}}
   $ended=$true;Assert-NoUnownedAppProcess
   $ended=$false;Refuses {Assert-NoUnownedAppProcess}
+  foreach($entry in @('Test-ElevatedLaunchers.ps1',1),@('Invoke-LoadTimes.ps1',2),@('Test-UpgradeMigration.ps1',1)){
+   $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Source $entry[0]),[ref]$tokens,[ref]$errors)
+   $checks=@($ast.FindAll({param($n)$n.GetType().Name -in 'PipelineAst','IfStatementAst' -and $n.Extent.Text -match '^(Assert-NoUnownedAppProcess$|if \(@\(Get-Process RooIndustries\.OptimizationSuite\.(\*|App) )'},$true))
+   Assert ($checks.Count -eq $entry[1]) ('App checks in '+$entry[0]+': '+$checks.Count)
+   foreach($check in $checks){
+    $ended=$true;. ([scriptblock]::Create($check.Extent.Text))
+    $ended=$false;Refuses {. ([scriptblock]::Create($check.Extent.Text))}
+   }
+  }
  }
 
  Case 'actual-session-cleanup-refuses-changed-ifeo-fields' {
