@@ -18,7 +18,8 @@ public static class BackgroundPollingUi
 
     public static string Focus(IntPtr target)
     {
-        for (var attempt = 0; attempt < 20; attempt++)
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        for (var attempt = 0; waited.ElapsedMilliseconds < 10000; attempt++)
         {
             if (GetForegroundWindow() == target) return attempt == 0 ? "already" : "direct";
             SetForegroundWindow(target);

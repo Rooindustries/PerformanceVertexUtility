@@ -93,7 +93,7 @@ function Read-Controls([Diagnostics.Process]$Process){
         executionQoS=[RooIndustriesInstalledOracle]::Qos($Process.Handle);priorityBoostDisabled=[RooIndustriesInstalledOracle]::BoostDisabled($Process.Handle)}
 }
 function Same($Left,$Right){return (($Left|ConvertTo-Json -Compress) -eq ($Right|ConvertTo-Json -Compress))}
-function Wait-Until([scriptblock]$Condition,[double]$Seconds){$clock=[Diagnostics.Stopwatch]::StartNew();while($true){$met=$false;try{$met=[bool](& $Condition)}catch{};if($met){break};if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null};Start-Sleep -Milliseconds 50};return [Math]::Round($clock.Elapsed.TotalSeconds,3)}
+function Wait-Until([scriptblock]$Condition,[double]$Seconds,[Diagnostics.Stopwatch]$Clock=[Diagnostics.Stopwatch]::StartNew()){while($true){$met=$false;try{$met=[bool](& $Condition)}catch{};if($met){break};if($clock.Elapsed.TotalSeconds -ge $Seconds){return $null};Start-Sleep -Milliseconds 50};return [Math]::Round($clock.Elapsed.TotalSeconds,3)}
 $probeExe=Join-Path $Work 'probe\RooIndustriesGovernorProbe.exe'
 function Assert-GiProbeReceipt($Row){
  if(-not$Row -or -not$Row.identity -or -not$Row.file -or -not$Row.identity.pid -or -not$Row.identity.creationTimeFileTimeUtc -or -not$Row.identity.imagePath -or -not$Row.file.id -or -not$Row.file.hash -or $Row.file.path -ine $probeExe){throw 'Incomplete or foreign GI probe receipt; retained'}
@@ -107,11 +107,12 @@ function Get-GiProbe($Row){
  try{if([RooIndustriesValidationOwnership.Native]::Created($p.Handle).ToString() -cne $Row.identity.creationTimeFileTimeUtc -or [RooIndustriesValidationOwnership.Native]::Image($p.Handle) -ine $Row.identity.imagePath){throw 'GI probe native identity differs; retained'};return $p}catch{$p.Dispose();throw}
 }
 function Get-Probe([int]$Id){$rows=@($state.probes|Where-Object {$_.identity.pid -eq $Id -and -not$_.stopped});if($rows.Count -ne 1){throw 'Probe has no unique retained receipt'};Get-GiProbe $rows[0]}
-function Start-Probe {
+function Start-Probe([double]$Seconds=15,[Diagnostics.Stopwatch]$Clock=[Diagnostics.Stopwatch]::new()) {
  $file=Open-OwnedProbeImage $state.probeFile;$file.Dispose();$receipt=$null
- try{$info=[Diagnostics.ProcessStartInfo]::new($probeExe,'7200');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$p=[Diagnostics.Process]::Start($info);$receipt=New-OwnedProcess $p
+ try{$info=[Diagnostics.ProcessStartInfo]::new($probeExe,'7200');$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$Clock.Restart();$p=[Diagnostics.Process]::Start($info);$receipt=New-OwnedProcess $p
  $row=[pscustomobject]@{identity=$receipt.Identity;file=$state.probeFile;original=$null;stopped=$false;bootUtc=$bootUtc};Set-StateValue 'probes' @(@($state.probes)+@($row));Save-State
- $row.original=Read-Controls $p;Save-State;return $p
+ if($null -eq (Wait-Until {$row.original=Read-Controls $p;$true} $Seconds $Clock)){throw ('The controls of the new probe could not be read within '+$Seconds+' s of its launch: '+$Error[0].Exception.Message)}
+ Save-State;return $p
  }catch{if($receipt){Stop-OwnedProcess $receipt};throw}
 }
 function Stop-GiProbes {
@@ -257,7 +258,6 @@ switch($Phase){
         Add-Type -TypeDefinition 'public static class RooIndustriesGovernorProbe { public static void Main(string[] args) { System.Threading.Thread.Sleep(System.TimeSpan.FromSeconds(args.Length > 0 ? int.Parse(args[0]) : 600)); } }' -OutputAssembly $compiled -OutputType ConsoleApplication
         $file=Copy-OwnedProbe $compiled $probeExe;try{Set-StateValue 'probeFile' $file.Identity;Save-State}finally{$file.Dispose()}
         $probe=Start-Probe
-        Wait-Until {$null -ne (Read-Controls $probe)} 15|Out-Null
         $original=Read-Controls $probe
         $snapshot=Host-Call 'process-status' @{processId=$probe.Id}
         $topology=@($snapshot.topology|Sort-Object group,index)
@@ -302,10 +302,11 @@ switch($Phase){
         Check ($s.rootOwner -eq 'BUILTIN\Administrators' -and $s.rootProtected -and @($s.rootAccess|Where-Object {$_ -match 'FullControl' -and $_ -notmatch '^(NT AUTHORITY\\SYSTEM|BUILTIN\\Administrators):'}).Count -eq 0) 'The rules folder is owned by Administrators with no inherited or user write access'
         Check (@($s.ruleFiles).Count -ge 1 -and @($s.ruleFiles|Where-Object {$_.name -eq ($state.ruleId+'.json')}).Count -eq 1) 'The saved rule is still present'
         Check ($probe -and (Same (Read-Controls $probe) $state.wanted)) 'The long-running probe still has all 8 requested controls'
-        $fresh=Start-Probe
-        $seconds=Wait-Until {Same (Read-Controls $fresh) $state.wanted} 10
+        $clock=[Diagnostics.Stopwatch]::new()
+        try{$fresh=Start-Probe 10 $clock}catch{Check $false $_.Exception.Message;break}
+        $seconds=Wait-Until {Same (Read-Controls $fresh) $state.wanted} 10 $clock
         $out.newProcessSeconds=$seconds
-        Check ($null -ne $seconds) ('A newly started probe gets all 8 controls ('+$seconds+' s)')
+        Check ($null -ne $seconds -and $seconds -le 10) ('A newly started probe gets all 8 controls within 10 s of its launch ('+$seconds+' s)')
         . (Join-Path $app 'backend\scripts\ProcessProfile.Common.ps1')
         $current=Get-RooIndustriesProcessControlState $fresh.Id
         $plan=Get-RooIndustriesApplicableProcessControlChanges @([pscustomobject]@{control='priorityClass';proposedValue='High';blocked=$false},[pscustomobject]@{control='ioPriority';proposedValue='VeryLow';blocked=$false}) $current
@@ -351,11 +352,12 @@ switch($Phase){
         Check (Same (Read-Controls $probe) $state.original) 'A new probe after the paused reboot retains all 8 original controls'
     }
     'new-probe' {
-        $probe=Start-Probe
-        $seconds=Wait-Until {Same (Read-Controls $probe) $state.wanted} 10
+        $clock=[Diagnostics.Stopwatch]::new()
+        try{$probe=Start-Probe 10 $clock}catch{Check $false $_.Exception.Message;break}
+        $seconds=Wait-Until {Same (Read-Controls $probe) $state.wanted} 10 $clock
         Set-StateValue 'probePid' $probe.Id;Save-State
         $out.appliedSeconds=$seconds
-        Check ($null -ne $seconds) ('A new long-running probe gets all 8 controls ('+$seconds+' s)')
+        Check ($null -ne $seconds -and $seconds -le 10) ('A new long-running probe gets all 8 controls within 10 s of its launch ('+$seconds+' s)')
     }
     'pause' {
         Assert-GiProductScope

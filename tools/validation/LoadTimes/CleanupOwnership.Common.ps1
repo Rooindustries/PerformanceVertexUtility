@@ -244,7 +244,7 @@ function Assert-OwnedTaskUnchanged($Receipt) {
 }
 
 function Assert-NoUnownedAppProcess {
-    if(@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count){throw 'CLEANUP NEEDED: an app process remains without this entry ownership; retained'}
+    if(@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue|Where-Object {-not $_.HasExited}).Count){throw 'CLEANUP NEEDED: an app process remains without this entry ownership; retained'}
 }
 function Stop-OwnedValidationApp($Process,$Receipt) {
     if($Process -and -not $Process.HasExited){

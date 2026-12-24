@@ -231,6 +231,36 @@ try {
   try{$script:FixtureReportTask=[pscustomobject]@{TaskName=$name;TaskPath='\'};function Get-ScheduledTask {return $script:FixtureReportTask};$script:probeDirectory=Join-Path $OutDir 'empty';$script:ifeoProbe=Join-Path $OutDir 'missing-ifeo';$script:appDir=$OutDir;$script:ruleTasksBefore=@();$script:sessionTasksBefore=@();$script:Scenario='migration-before';$script:ChildCompleted=$true;$script:PersistentResources=[pscustomobject]@{scenario='migration-before';tasks=@($task);processes=@($receipt.Identity)};$report=@(Report-UnownedLoadTimesResources);Assert (@($report|Where-Object {$_ -like '*CLEANUP NEEDED*'}).Count -eq 0) ('Expected migration output warned '+($report -join ';'));$script:Scenario='migration-timer-on';$script:PersistentResources.scenario='migration-timer-on';$report=@(Report-UnownedLoadTimesResources);Assert (@($report|Where-Object {$_ -like '*CLEANUP NEEDED*'}).Count -eq 0) 'Expected timer output warned';$script:ChildCompleted=$false;$report=@(Report-UnownedLoadTimesResources);Assert (@($report|Where-Object {$_ -like '*CLEANUP NEEDED*'}).Count -ge 2) 'Failed child outputs not reported';$script:ChildCompleted=$true;$script:PersistentResources=$null;$report=@(Report-UnownedLoadTimesResources);Assert (@($report|Where-Object {$_ -like '*CLEANUP NEEDED*'}).Count -ge 2) 'Unknown child outputs not reported';Assert (-not$worker.HasExited) 'Diagnostic report stopped worker'}finally{Remove-Item Function:Get-ScheduledTask -ErrorAction SilentlyContinue;Stop-OwnedProcess $receipt;$worker.Dispose();Remove-OwnedProbe $file;Remove-OwnedTask $task}
  }
 
+ Case 'actual-parent-report-keeps-only-the-governor-worker-from-before' {
+  foreach($function in 'Get-GovernorWorkerKey','Report-UnownedLoadTimesResources'){Load-Function 'Invoke-LoadTimes.ps1' $function}
+  function Get-ScheduledTask {}
+  $script:probeDirectory=Join-Path $OutDir 'empty'
+  $script:ifeoProbe=Join-Path $OutDir 'missing-ifeo'
+  $script:appDir=$OutDir
+  $script:Scenario='launchers-session'
+  $script:PersistentResources=$null
+  $script:ruleTasksBefore=@()
+  $script:sessionTasksBefore=@()
+  $file=Copy-OwnedProbe (Join-Path ([Environment]::SystemDirectory) 'cmd.exe') (Join-Path $OutDir 'Optimizer.Host.exe')
+  $hosts=@()
+  try{
+   foreach($arguments in '/d /k rem policy-run before','/d /k rem "policy-run" before','/d /k rem "policy-run" after','/d /k rem run before','/d /k rem policy-runner "C:\my policy-run rules\before.json"'){
+    $hosts+=New-OwnedProcess (Start-Process $file.Identity.path -ArgumentList $arguments -WindowStyle Hidden -PassThru)
+   }
+   $before=@(foreach($index in 0,1,3,4){Get-CimInstance Win32_Process -Filter ('ProcessId='+$hosts[$index].Identity.pid)})
+   $script:governorsBefore=@($before|ForEach-Object {Get-GovernorWorkerKey $_})
+   $report=(@(Report-UnownedLoadTimesResources) -join ';')
+   $reported=@($hosts|ForEach-Object {$report.Contains('retained installed process '+$_.Identity.pid+' ')}) -join ' '
+   Assert ($reported -ceq 'False False True True True') ('Only the two governor workers from before may go unreported: '+$reported+' '+$report)
+  }finally{foreach($item in $hosts){Stop-OwnedProcess $item};Remove-OwnedProbe $file;$file.Dispose()}
+ }
+
+ Case 'app-check-skips-only-ended-processes' {
+  function Get-Process {[pscustomobject]@{HasExited=$ended}}
+  $ended=$true;Assert-NoUnownedAppProcess
+  $ended=$false;Refuses {Assert-NoUnownedAppProcess}
+ }
+
  Case 'actual-session-cleanup-refuses-changed-ifeo-fields' {
   Load-Function 'Test-ElevatedLaunchers.ps1' 'Get-LauncherIfeoFields';Load-Function 'Test-ElevatedLaunchers.ps1' 'Invoke-LauncherSessionCleanup';$name='RooIndustries_UiOwnership_'+[Guid]::NewGuid().ToString('N');$fixtureTasks.Add($name);$script:SessionTaskReceipt=Register-OwnedProbeTask $name (Join-Path ([Environment]::SystemDirectory) 'PING.EXE') '-n 1 127.0.0.1' $OutDir 'S-1-5-18' 5 5;$script:ExpectedSessionRoot='private-session-fields';$script:ifeo='Registry::HKEY_CURRENT_USER\'+$private+'\guarded-ifeo';$k=$root.CreateSubKey('guarded-ifeo\PerfOptions');$script:SessionIfeoBefore=Get-LauncherIfeoFields;$k.SetValue('CpuPriorityClass',[int]6,'DWord');$k.SetValue('IoPriority',[int]2,'DWord');$k.SetValue('PagePriority',[int]5,'DWord');$script:SessionIfeoAfter=Get-LauncherIfeoFields;$k.SetValue('foreign','keep','String');[void]$k.CreateSubKey('foreign-child');$k.SetValue('CpuPriorityClass',[int]77,'DWord');$script:FixtureSessionInvocations=0;function Run-Script {$script:FixtureSessionInvocations++;return [pscustomobject]@{exit=0}}
   try{Refuses {Invoke-LauncherSessionCleanup 'private-session-fields' 'Stop'};Refuses {Invoke-LauncherSessionCleanup 'private-session-fields' 'Recover'};Assert ($FixtureSessionInvocations -eq 0 -and $k.GetValue('CpuPriorityClass') -eq 77 -and $k.GetValue('foreign') -ceq 'keep' -and $k.GetSubKeyNames() -contains 'foreign-child') 'Changed IFEO reached destructive product cleanup';$k.SetValue('CpuPriorityClass',[int]6,'DWord');Invoke-LauncherSessionCleanup 'private-session-fields' 'Stop'|Out-Null;Assert ($FixtureSessionInvocations -eq 1 -and $k.GetValue('foreign') -ceq 'keep') 'Unrelated sibling blocked or changed the field guard'}finally{$k.Dispose();Remove-OwnedTask $SessionTaskReceipt}
