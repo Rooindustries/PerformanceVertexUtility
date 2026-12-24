@@ -390,7 +390,7 @@ function Simple-TimerRow([string]$repair) {
 }
 function Timer-Workers { @(Get-CimInstance Win32_Process -Filter "Name='Optimizer.Host.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -ieq $hostExe -and [string]$_.CommandLine -match '--timer-worker' }) }
 function Open-App {
-    if (@(Get-Process RooIndustries.OptimizationSuite.* -ErrorAction SilentlyContinue).Count) { throw 'An app is already open; refusing to stop an unowned process.' }
+    Assert-NoUnownedAppProcess
     $script:App = Start-Process $Exe -PassThru
     $script:AppReceipt = New-OwnedAppProcess $script:App
     $script:Win = $null

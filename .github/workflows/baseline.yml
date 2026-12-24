@@ -10,7 +10,7 @@ on:
         type: boolean
         default: true
       shard:
-        description: Optional single Windows matrix shard (governor-1, governor-2, suites-1..4)
+        description: Optional single Windows matrix shard (governor-1, governor-2, suites-1..5)
         type: string
         default: ''
       test_name:
@@ -111,13 +111,15 @@ jobs:
           - shard: governor-2
             arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
           - shard: suites-1
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 0 -BuildFrontend
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 1
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 1
           - shard: suites-3
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 2
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 2
           - shard: suites-4
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 4 -ShardIndex 3
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 3
+          - shard: suites-5
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 4
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: &windows-timeout 60
     steps:
