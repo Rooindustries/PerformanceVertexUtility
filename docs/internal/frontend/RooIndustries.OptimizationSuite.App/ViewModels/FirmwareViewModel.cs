@@ -34,7 +34,7 @@ public partial class FirmwareViewModel : ObservableObject
     private readonly Dictionary<string, FirmwareVerificationMatch> _verificationMatches = new();
     [ObservableProperty] private string _board = "Reading motherboard details…";
     [ObservableProperty] private string _bios = "";
-    [ObservableProperty] private string _packageText = "First time downloads about 560 MB. After that, it uses the saved tool.";
+    [ObservableProperty] private string _packageText = "";
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private bool _busy;
@@ -53,12 +53,13 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsResult => Stage == "result";
     public bool CanLoad => !Busy && (_packageDirectory is not null || !_boardUnreadable);
     public bool CanCancelSetup => _setupCancellation is not null;
-    public string LoadLabel => _packageDirectory is null ? "Download tool and load BIOS" : "Load BIOS settings";
+    public string LoadLabel => _packageDirectory is null ? "Download tool (560 MB) and load BIOS" : "Load BIOS";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
     public bool CanApply => !Busy && IsReview && _reviewHash is not null;
     public bool CanRestart => !Busy && ResultStatus == "restartRequired";
     public bool CanVerify => !Busy && IsResult;
     public bool CanOpenFiles => !Busy && _sessionDirectory is not null;
+    public bool HasFooter => CanOpenFiles || (!IsResult && Message.Length > 0);
     public bool CanStartOver => !Busy && !IsSetup;
     public bool HasUnsavedPicks => (IsEditing && ChangedCount > 0) || IsReview;
     public string? SessionDirectory => _sessionDirectory;
@@ -72,7 +73,7 @@ public partial class FirmwareViewModel : ObservableObject
         _ => "Couldn't finish checking your BIOS settings."
     };
     public string ChangesSummary => ChangedCount + (ChangedCount == 1 ? " change" : " changes");
-    public string StepText => Stage switch { "setup" => "1  Set up  ·  2  Edit  ·  3  Review  ·  4  Restart", "edit" => "2  Edit settings", "review" => "3  Review changes", _ => "4  Restart and check" };
+    public string StepText => Stage switch { "setup" => "1\u00a0\u00a0Set\u00a0up\u00a0\u00a0·  2\u00a0\u00a0Edit\u00a0\u00a0·  3\u00a0\u00a0Review\u00a0\u00a0·  4\u00a0\u00a0Restart", "edit" => "2  Edit settings", "review" => "3  Review changes", _ => "4  Restart and check" };
     public string HistoryHelp => History.Count == 0 ? "No saved sessions yet" : "";
     public string ApplyLabel => "Apply " + Changes.Count + (Changes.Count == 1 ? " change" : " changes");
     public bool HasExperimentalSettings => ExperimentalSettings.Count > 0;
@@ -94,13 +95,14 @@ public partial class FirmwareViewModel : ObservableObject
     partial void OnChangedOnlyChanged(bool value) => Filter();
     partial void OnMessageChanged(string value)
     {
+        OnPropertyChanged(nameof(HasFooter));
         if (AppLog.Refusal(value) is not { } refusal) return;
         AppLog.Write("firmware", value);
         Message = refusal;
     }
     private void RefreshActions()
     {
-        foreach (var name in new[] { nameof(CanLoad), nameof(CanCancelSetup), nameof(LoadLabel), nameof(CanReview), nameof(CanApply), nameof(CanRestart), nameof(CanVerify), nameof(CanOpenFiles), nameof(CanStartOver), nameof(HasUnsavedPicks), nameof(ApplyLabel) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(CanLoad), nameof(CanCancelSetup), nameof(LoadLabel), nameof(CanReview), nameof(CanApply), nameof(CanRestart), nameof(CanVerify), nameof(CanOpenFiles), nameof(HasFooter), nameof(CanStartOver), nameof(HasUnsavedPicks), nameof(ApplyLabel) }) OnPropertyChanged(name);
     }
     private FirmwareWorkflow Workflow() => new(new ScewinProvider(_packageDirectory ?? throw new InvalidOperationException($"Select {LoadLabel} first to set up the tool.")), Path.Combine(Root, "sessions"));
 
@@ -149,7 +151,7 @@ public partial class FirmwareViewModel : ObservableObject
         OperationFiles.Write(Path.Combine(Root, "workspace.json"), new FirmwareWorkspace(_packageDirectory));
         PackageText = PackageStatus(reviewed);
         Stage = "setup"; _sessionDirectory = null; _reviewHash = null;
-        Message = "Package saved. Select Load BIOS settings to check your motherboard and save a backup.";
+        Message = "Package saved. Select Load BIOS to check your motherboard and save a backup.";
         RefreshActions();
     });
 

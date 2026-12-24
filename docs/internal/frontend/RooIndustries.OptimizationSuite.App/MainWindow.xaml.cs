@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.OptimizationSuite.Views;
@@ -222,7 +223,19 @@ public sealed partial class MainWindow : Window
 
     private void FitMenuToText() => Nav.OpenPaneLength = 224 * Math.Min(1.4, _uiSettings.TextScaleFactor);
 
-    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode != NavigationViewDisplayMode.Expanded || !open;
+    private bool ShowMenuButton(NavigationViewDisplayMode mode, bool open) => mode == NavigationViewDisplayMode.Minimal ? open : mode == NavigationViewDisplayMode.Compact || !open;
+
+    private Visibility MenuBesideTitle(NavigationViewDisplayMode mode) => mode == NavigationViewDisplayMode.Minimal ? Visibility.Visible : Visibility.Collapsed;
+
+    private Thickness PageMargin(NavigationViewDisplayMode mode) => new(mode == NavigationViewDisplayMode.Minimal ? 24 : 0, 0, 0, 0);
+
+    private void MenuButton_Click(object sender, RoutedEventArgs args) => Nav.IsPaneOpen = true;
+
+    private void Nav_LosingFocus(UIElement sender, LosingFocusEventArgs args)
+    {
+        if (args.OldFocusedElement is not FrameworkElement { Name: "TogglePaneButton", Visibility: Visibility.Collapsed }) return;
+        DispatcherQueue.TryEnqueue(() => { if (Nav.DisplayMode == NavigationViewDisplayMode.Minimal) MenuButton.Focus(FocusState.Programmatic); });
+    }
 
     private void ApplyEffects()
     {

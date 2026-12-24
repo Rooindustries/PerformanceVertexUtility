@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
+using Windows.UI.ViewManagement;
 
 namespace RooIndustries.OptimizationSuite.Views;
 
@@ -13,7 +14,10 @@ public sealed class AdaptivePanel : Panel
     public static readonly DependencyProperty MaxColumnsProperty = DependencyProperty.Register(
         nameof(MaxColumns), typeof(int), typeof(AdaptivePanel), new PropertyMetadata(3, LayoutChanged));
 
+    private static readonly UISettings Text = new();
+
     public bool Compact { get; set; }
+    public bool FitText { get; set; }
     private double _labelWidth;
 
     public double MinColumnWidth { get => (double)GetValue(MinColumnWidthProperty); set => SetValue(MinColumnWidthProperty, value); }
@@ -32,7 +36,7 @@ public sealed class AdaptivePanel : Panel
     {
         const double gap = 12;
         if (!arrange) _labelWidth = WidestButtonLabel();
-        var minimum = Math.Max(MinColumnWidth, _labelWidth);
+        var minimum = Math.Max(MinColumnWidth * (FitText ? Text.TextScaleFactor : 1), _labelWidth);
         var width = double.IsInfinity(availableWidth) ? minimum : Math.Max(0, availableWidth);
         var columns = Math.Max(1, Math.Min(MaxColumns, (int)((width + gap) / (Math.Max(1, minimum) + gap))));
         var cellWidth = Math.Max(0, (width - gap * (columns - 1)) / columns);

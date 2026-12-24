@@ -6,8 +6,8 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <ComboBox ItemsSource="{x:Bind ViewModel.Processes}" SelectedItem="{x:Bind ViewModel.SelectedProcess, Mode=TwoWay}" PlaceholderText="Pick a running app" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ProcessPicker" AutomationProperties.Name="Running app" Header="Running app" />
-            <Button Grid.Column="1" Content="Refresh" VerticalAlignment="Bottom" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ProcessRefresh" />
+            <ComboBox ItemsSource="{x:Bind ViewModel.Processes}" SelectedItem="{x:Bind ViewModel.SelectedProcess, Mode=TwoWay}" PlaceholderText="Pick a running app" AllowFocusWhenDisabled="True" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ProcessPicker" AutomationProperties.Name="Running app" Header="Running app" />
+            <Button Grid.Column="1" Content="Refresh" AllowFocusWhenDisabled="True" VerticalAlignment="Bottom" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.AutomationId="ProcessRefresh" />
         </Grid>
         <ItemsControl ItemsSource="{x:Bind ViewModel.Controls}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
             <ItemsControl.ItemsPanel>
@@ -25,8 +25,8 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <Expander Header="CPU cores" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="ProcessCoresExpander">
-            <ContentControl HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasProcess, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
+        <Expander Header="CPU cores" IsEnabled="{x:Bind ViewModel.HasProcess, Mode=OneWay}" IsExpanded="{x:Bind ViewModel.CoresOpen, Mode=TwoWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="ProcessCoresExpander">
+            <ContentControl HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}">
                 <StackPanel Spacing="10">
                     <Grid ColumnSpacing="10">
                         <Grid.ColumnDefinitions>

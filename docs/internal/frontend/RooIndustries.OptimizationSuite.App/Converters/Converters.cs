@@ -65,7 +65,7 @@ public sealed class BytesToReadableConverter : IValueConverter
             _ => 0,
         };
 
-        return Helpers.Format.Bytes(bytes);
+        return bytes > 0 ? Helpers.Format.Bytes(bytes) : "";
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) => throw new NotSupportedException();

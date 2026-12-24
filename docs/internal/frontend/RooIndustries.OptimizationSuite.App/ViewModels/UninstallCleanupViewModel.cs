@@ -31,12 +31,10 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(ApplyApprovalSummary))]
     [NotifyPropertyChangedFor(nameof(RemovalPanelLabel))]
     [NotifyPropertyChangedFor(nameof(RemovalPathHeadline))]
-    [NotifyPropertyChangedFor(nameof(RemovalPathHelp))]
     private bool _selectedProtected;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemovalPanelLabel))]
     [NotifyPropertyChangedFor(nameof(RemovalPathHeadline))]
-    [NotifyPropertyChangedFor(nameof(RemovalPathHelp))]
     [NotifyPropertyChangedFor(nameof(RemovalApprovalLabel))]
     private bool _selectedHasOfficialRemover;
     [ObservableProperty] private string? _officialCommand;
@@ -57,14 +55,14 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(CanRestoreCleanup))]
     [NotifyPropertyChangedFor(nameof(ApplyApprovalSummary))]
     private bool _scanBusy;
-    [ObservableProperty] private string _leftoverState = "Pick an app, then find what it leaves behind.";
+    [ObservableProperty] private string _leftoverState = "";
     [ObservableProperty] private string? _leftoverSummary;
-    [ObservableProperty] private string _officialPreviewState = "Pick an app to see how it uninstalls.";
-    [ObservableProperty] private string _cleanupPlanState = "Find leftovers first, then make the removal list.";
+    [ObservableProperty] private string _officialPreviewState = "";
+    [ObservableProperty] private string _cleanupPlanState = "";
     [ObservableProperty] private string _primaryRemovalButtonLabel = "Check uninstaller";
-    [ObservableProperty] private string _removalPlanState = "Select Build removal list to see everything that gets removed.";
+    [ObservableProperty] private string _removalPlanState = "";
     [ObservableProperty] private string? _removalPlanDetail;
-    [ObservableProperty] private string _cleanupExecutionState = "Remove unlocks after you check the app and make the list.";
+    [ObservableProperty] private string _cleanupExecutionState = "";
     [ObservableProperty] private string? _cleanupExecutionDetail;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRestoreCleanup))]
@@ -128,9 +126,6 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     public string RemovalPathHeadline => SelectedHasOfficialRemover
         ? "With the app's own uninstaller"
         : "Without an uninstaller";
-    public string RemovalPathHelp => SelectedHasOfficialRemover
-        ? "Runs the app's own uninstaller. Afterwards, find leftovers again to clean up what it leaves."
-        : "This app didn't come with an uninstaller. Its files can be deleted instead, and they're backed up first.";
     public string RemovalApprovalLabel => SelectedHasOfficialRemover
         ? "Run its uninstaller. This can't be undone, and games or apps that need it may stop working."
         : "Delete its files. Games or apps that need them may stop working until you restore them.";
@@ -232,13 +227,9 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
 
         if (value is null)
         {
-            LeftoverState = "Pick an app, then find what it leaves behind.";
-            OfficialPreviewState = "Pick an app to see how it uninstalls.";
-            CleanupPlanState = "Find leftovers first, then make the removal list.";
+            LeftoverState = OfficialPreviewState = CleanupPlanState = RemovalPlanState = CleanupExecutionState = "";
             PrimaryRemovalButtonLabel = "Check uninstaller";
-            RemovalPlanState = "Select Build removal list to see everything that gets removed.";
             RemovalPlanDetail = null;
-            CleanupExecutionState = "Remove unlocks after you check the app and make the list.";
             CleanupExecutionDetail = null;
             CleanupRestoreAvailable = false;
             RemovalPathReviewed = false;
@@ -263,15 +254,9 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
             ? NoUninstaller
             : value.UninstallString;
 
-        LeftoverState = "Find leftovers to see what this app leaves behind. Nothing is removed.";
-        OfficialPreviewState = SelectedHasOfficialRemover
-            ? "Ready to check this app's uninstaller."
-            : "This app has no uninstaller. Find its leftovers next.";
-        CleanupPlanState = "Find leftovers, then make the removal list.";
-        RemovalPlanState = "Make the list to see exactly what gets removed.";
+        LeftoverState = OfficialPreviewState = CleanupPlanState = RemovalPlanState = CleanupExecutionState = "";
         RemovalPlanDetail = null;
-        CleanupExecutionState = "Remove is locked until the list is ready.";
-        CleanupExecutionDetail = "Check the app, find leftovers and make the list first.";
+        CleanupExecutionDetail = null;
         SetSelectedRecovery(value.AppId);
         RemovalPathReviewed = false;
         LeftoverScanCompleted = false;

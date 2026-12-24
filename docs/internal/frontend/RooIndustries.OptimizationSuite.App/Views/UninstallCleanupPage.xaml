@@ -13,10 +13,10 @@
             <Grid Padding="0,11" ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="Auto" MinWidth="90" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="3">
-                    <TextBlock Text="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{x:Bind FriendlyName}" ToolTipService.ToolTip="{x:Bind FriendlyName}" FontWeight="SemiBold" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{x:Bind SecondaryLabel}" Style="{ThemeResource RowMutedTextStyle}" FontSize="11" LineHeight="16" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{x:Bind EstimatedSizeBytes, Converter={StaticResource BytesToReadable}}" FontSize="12" LineHeight="17" TextAlignment="Right"
@@ -171,14 +171,8 @@
                                         <TextBlock Text="{x:Bind ViewModel.RemovalApprovalLabel, Mode=OneWay}" TextWrapping="WrapWholeWords" />
                                     </CheckBox>
 
-                                    <Grid RowSpacing="8">
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <Grid Grid.Row="0" ColumnSpacing="10">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="10" Visibility="{x:Bind ViewModel.OfficialPreviewState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
@@ -187,7 +181,7 @@
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.OfficialPreviewState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
-                                        <Grid Grid.Row="1" ColumnSpacing="10">
+                                        <Grid ColumnSpacing="10" Visibility="{x:Bind ViewModel.LeftoverState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
@@ -196,7 +190,7 @@
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.LeftoverState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
-                                        <Grid Grid.Row="2" ColumnSpacing="10">
+                                        <Grid ColumnSpacing="10" Visibility="{x:Bind ViewModel.RemovalPlanState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
@@ -205,7 +199,7 @@
                                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.RemovalPlanState, Mode=OneWay}" FontSize="12" LineHeight="17"
                                                        TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </Grid>
-                                        <Grid Grid.Row="3" ColumnSpacing="10">
+                                        <Grid ColumnSpacing="10" Visibility="{x:Bind ViewModel.CleanupExecutionState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="24" />
                                                 <ColumnDefinition Width="*" />
@@ -219,7 +213,7 @@
                                                            Visibility="{x:Bind ViewModel.CleanupExecutionDetail, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                             </StackPanel>
                                         </Grid>
-                                    </Grid>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -228,8 +222,6 @@
                                 <StackPanel Spacing="4">
                                     <TextBlock Text="{x:Bind ViewModel.RemovalPathHeadline, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
                                                Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                    <TextBlock Text="{x:Bind ViewModel.RemovalPathHelp, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap"
-                                               Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 </StackPanel>
                                 <Expander Header="Details" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="AppsCleanupCommandDetails">
                                     <Border CornerRadius="8" Background="{StaticResource RooIndustriesSurfaceInputBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="1" Padding="14,12">
@@ -244,25 +236,25 @@
                                                TextTrimming="CharacterEllipsis" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                 </StackPanel>
                                 <TextBlock Text="{x:Bind ViewModel.OfficialPreviewState, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap"
-                                           Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
+                                           Foreground="{StaticResource RooIndustriesTextMutedBrush}"
+                                           Visibility="{x:Bind ViewModel.OfficialPreviewState, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                             </StackPanel>
 
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.LeftoverState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                 <TextBlock Text="Leftovers" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                                 <TextBlock Text="{x:Bind ViewModel.LeftoverState, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap"
-                                           Foreground="{StaticResource RooIndustriesTextMutedBrush}"
-                                           Visibility="{x:Bind ViewModel.LeftoverState, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+                                           Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                                 <TextBlock Text="{x:Bind ViewModel.LeftoverSummary, Mode=OneWay}" FontSize="13" LineHeight="19" FontWeight="SemiBold"
                                            Foreground="{StaticResource RooIndustriesTextSecondaryBrush}"
                                            Visibility="{x:Bind ViewModel.LeftoverSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.Leftovers}" ItemTemplate="{StaticResource LeftoverTemplate}" />
                             </StackPanel>
 
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.CleanupPlanState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                 <TextBlock Text="Removal list" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                                 <TextBlock Text="{x:Bind ViewModel.CleanupPlanState, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap"
                                            Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                <Border CornerRadius="8" Background="{StaticResource RooIndustriesSurfaceInputBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="1" Padding="14,12">
+                                <Border CornerRadius="8" Background="{StaticResource RooIndustriesSurfaceInputBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="1" Padding="14,12" Visibility="{x:Bind ViewModel.RemovalPlanState, Mode=OneWay, Converter={StaticResource StringToVisibility}}">
                                     <StackPanel Spacing="5">
                                         <TextBlock Text="{x:Bind ViewModel.RemovalPlanState, Mode=OneWay}" FontSize="13" LineHeight="18" FontWeight="SemiBold"
                                                    TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />

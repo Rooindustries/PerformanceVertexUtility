@@ -1,13 +1,16 @@
-param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges','review')][string]$Part='all')
+param([Parameter(Mandatory)][string]$App,[ValidateSet('all','moves','edges','layout','review')][string]$Part='all')
 . (Join-Path $PSScriptRoot '..\Shared\RegistryRedirect.ps1')
 Assert-RooIndustriesDisposableMachine
 . (Join-Path $PSScriptRoot '..\..\..\backend\scripts\BrandCompatibility.Common.ps1')
 . (Join-Path $PSScriptRoot 'WindowsReviewSteps.ps1')
 $ErrorActionPreference='Stop'
 $dataRoot=Get-RooIndustriesLocalDataRoot
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
-Add-Type @'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing @'
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 public static class NavigationWindow {
     public struct Point { public int X, Y; }
@@ -24,6 +27,30 @@ public static class NavigationWindow {
     [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
     [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
     public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+    static int Gap(int one, int two) { int sum = 0; for (int shift = 0; shift < 24; shift += 8) sum += Math.Abs((one >> shift & 255) - (two >> shift & 255)); return sum; }
+    public static string[] IdleLines(Bitmap bitmap, bool toEnd) {
+        int width = bitmap.Width, height = bitmap.Height; var pixels = new int[width * height];
+        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+        try { Marshal.Copy(data.Scan0, pixels, 0, pixels.Length); } finally { bitmap.UnlockBits(data); }
+        Func<int, int, bool> thin = (x, y) => Gap(pixels[y * width + x], pixels[(y - 2) * width + x]) > 12 && Gap(pixels[y * width + x], pixels[(y + 2) * width + x]) > 12;
+        var lines = new List<Rectangle>();
+        for (int y = 8; y < height - 8; y++) for (int x = 0, start = 0; x <= width; x++) {
+            if (x < width && thin(x, y)) continue;
+            int from = start, length = x - start; start = x + 1;
+            if (length < 150) continue;
+            bool box = false;
+            foreach (int row in new[] { y - 7, y + 7 }) for (int side = Math.Max(1, from - 12); side <= from + 1; side++) if (Gap(pixels[row * width + side], pixels[row * width + side - 1]) > 12) box = true;
+            if (!box && (lines.Count == 0 || y - lines[lines.Count - 1].Y > 2)) lines.Add(new Rectangle(from, y, length, 1));
+        }
+        var idle = new List<string>();
+        foreach (var line in lines) {
+            int below = line.Y + 3; bool ink = false;
+            for (; below < height - 2 && !ink; below++) for (int x = line.X; x < line.Right && !ink; x++) ink = Gap(pixels[below * width + x], pixels[(below - 2) * width + x]) > 12;
+            if (!ink ? toEnd : lines.Exists(next => next.Y > line.Y && next.Y - below <= 2 && next.Y >= below - 3 && next.X < line.Right && next.Right > line.X)) idle.Add(line.Y + " px down");
+        }
+        return idle.ToArray();
+    }
+    public static int ClientWidth(IntPtr window) { Rect rect; GetClientRect(window, out rect); return rect.Right; }
     public static int ClientRight(IntPtr window) { Rect rect; GetClientRect(window, out rect); var point = new Point { X = rect.Right }; ClientToScreen(window, ref point); return point.X; }
 }
 '@
@@ -90,6 +117,10 @@ function Set-Size([int]$Width,[int]$Height){
     Start-Sleep -Milliseconds 700
     $script:right=[NavigationWindow]::ClientRight($script:handle)/$script:scale
 }
+function Set-Inside([int]$Width,[int]$Height){
+    Set-Size $Width $Height
+    Set-Size ([int](2*$Width-[NavigationWindow]::ClientWidth($script:handle)/$script:scale)) $Height
+}
 function Start-Window([string]$Page){
     $env:ROO_INDUSTRIES_INITIAL_NAV=$Page
     $script:process=Start-Process -FilePath $App -PassThru
@@ -147,13 +178,183 @@ function Stop-Window{
     if($script:process -and -not $script:process.HasExited){[void]$script:process.CloseMainWindow();if(-not $script:process.WaitForExit(15000)){$script:process.Kill();$script:process.WaitForExit()}}
     $script:process=$null
 }
+function Get-Texts($Root=$script:window){@(Find-Kind $Root $CT::Text|Where-Object {-not $_.Current.IsOffscreen})}
+function Find-Text([string[]]$Like){@(Get-Texts|ForEach-Object {$_.Current.Name}|Where-Object {$name=$_;@($Like|Where-Object {$name -like $_}).Count})}
+function Get-InkMiddle($Bitmap,[int]$From,[int]$To){
+    $back=$Bitmap.GetPixel($From,0)
+    $rows=@(foreach($y in 0..($Bitmap.Height-1)){foreach($x in $From..($To-1)){$pixel=$Bitmap.GetPixel($x,$y);if([Math]::Abs($pixel.R-$back.R)+[Math]::Abs($pixel.G-$back.G)+[Math]::Abs($pixel.B-$back.B) -gt 90){$y;break}}})
+    if($rows.Count){($rows[0]+$rows[-1])/2}
+}
+function Get-CheckBoxOffset($Element){
+    [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+    $box=$Element.Current.BoundingRectangle;$bitmap=[Drawing.Bitmap]::new([int]$box.Width,[int]$box.Height);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+    try{
+        $canvas.CopyFromScreen([int]$box.Left,[int]$box.Top,0,0,$bitmap.Size)
+        $mark=Get-InkMiddle $bitmap 0 ([int](21*$script:scale));$label=Get-InkMiddle $bitmap ([int](25*$script:scale)) $bitmap.Width
+        if($null -ne $mark -and $null -ne $label){[Math]::Abs($mark-$label)/$script:scale}else{99}
+    }finally{$canvas.Dispose();$bitmap.Dispose()}
+}
+function Find-Menu{'MenuButton','TogglePaneButton'|ForEach-Object {Find $_}|Where-Object {$_ -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
+function Find-Heading([string]$Name){$script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty $Name))|Where-Object {$_.GetCurrentPropertyValue($A::HeadingLevelProperty) -eq [Windows.Automation.AutomationHeadingLevel]::Level1 -and -not $_.Current.IsOffscreen}|Select-Object -First 1}
+function Check-MenuButton([string]$Name){
+    $title=Find-Heading $Name
+    $menu=Find-Menu
+    $space=$level=99
+    if($title -and $menu){$button=Get-Box $menu;$line=Get-Box $title;$space=$line.Left-$button.Right;$level=[Math]::Abs(($line.Top+$line.Bottom-$button.Top-$button.Bottom)/2)}
+    Check "700 wide: the menu button is beside the title of $Name ($([Math]::Round($space)) px apart, $([Math]::Round($level)) px off)" ($space -ge 8 -and $space -le 40 -and $level -le 2)
+}
+function Check-ActionBar([string]$Heading,[string]$Button){foreach($width in 719,720,1366){
+    Set-Inside $width 900
+    Check "$width inside: the menu button is beside $Heading only under 720" ((Test-Shown 'MenuButton') -eq ($width -lt 720))
+    $line=Get-Box (Find-Heading $Heading)
+    Check-Edge "$width inside: the bottom bar starts where the page does under $Heading" @($line.Left,(Get-Box (Find 'WindowsTweaksStatus')).Left)
+    Check-Edge "$width inside: the bottom bar ends where the page does under $Heading" @(($script:right-32),(Get-Box (Find $Button)).Right)
+}}
+function Get-EdgeColor($Element,[switch]$Right){
+    [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+    $box=$Element.Current.BoundingRectangle;$bitmap=[Drawing.Bitmap]::new(1,1);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+    try{$canvas.CopyFromScreen([int]$(if($Right){$box.Right-1}else{$box.Left}),[int]($box.Top+20*$script:scale),0,0,$bitmap.Size);$bitmap.GetPixel(0,0)}finally{$canvas.Dispose();$bitmap.Dispose()}
+}
+function Test-SameColor($First,$Second){[Math]::Abs($First.R-$Second.R)+[Math]::Abs($First.G-$Second.G)+[Math]::Abs($First.B-$Second.B) -le 6}
+function Get-IdleLines([string]$Heading,[switch]$ToEnd){
+    foreach($look in 1..5){
+        [void][NavigationWindow]::SetForegroundWindow($script:handle);[void][NavigationWindow]::SetCursorPos(0,0);Start-Sleep -Milliseconds 500
+        $rect=[NavigationWindow+Rect]::new();$corner=[NavigationWindow+Point]::new();[void][NavigationWindow]::GetClientRect($script:handle,[ref]$rect);[void][NavigationWindow]::ClientToScreen($script:handle,[ref]$corner)
+        $title=(Find-Heading $Heading).Current.BoundingRectangle;$left=[int]$title.Left-14;$top=[int]$title.Bottom
+        $bitmap=[Drawing.Bitmap]::new($corner.X+$rect.Right-$left-14,$corner.Y+$rect.Bottom-$top-2);$canvas=[Drawing.Graphics]::FromImage($bitmap)
+        try{$canvas.CopyFromScreen($left,$top,0,0,$bitmap.Size);$lines=@([NavigationWindow]::IdleLines($bitmap,[bool]$ToEnd))}finally{$canvas.Dispose();$bitmap.Dispose()}
+        if(-not $lines.Count){return}
+    }
+    $lines
+}
+function Set-Scroll($Element,[double]$Percent){
+    $walker=[Windows.Automation.TreeWalker]::ControlViewWalker;$scroll=$null
+    while(($Element=$walker.GetParent($Element)) -and -not ($Element.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern,[ref]$scroll) -and $scroll.Current.VerticallyScrollable)){}
+    if($Element){$scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll,$Percent);Start-Sleep -Milliseconds 200}
+}
+function Get-Focused{$A::FocusedElement.Current.AutomationId}
+function Get-CoreChoice([string]$Read){
+    $script=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\backend\scripts\BackgroundPlacement.Common.ps1'));$original=[IO.File]::ReadAllBytes($script)
+    try{
+        [IO.File]::AppendAllText($script,"`r`nfunction Read-RooIndustriesBackgroundPlacement { $Read }`r`n")
+        Start-Window 'profiles';Set-Size 1366 768
+        [void](Test-Soon {Find 'BackgroundTab'} 60);Select-Element (Find 'BackgroundTab');[void](Test-Soon {($found=Find 'BackgroundPriorityPreset') -and $found.Current.IsEnabled} 90)
+        $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();Start-Sleep -Milliseconds 700
+        $choice=@(Find-Kind $preset $CT::ListItem)[-1].Current;$name=$choice.Name;$usable=$choice.IsEnabled;$open.Collapse();Start-Sleep -Milliseconds 700
+        [pscustomobject]@{Lacks=$name -like '*Not available here';Usable=$usable;Reason=(Find-Text "Couldn't read*",'*CPU topology*','This CPU has*') -join ' | '}
+    }finally{Stop-Window;[IO.File]::WriteAllBytes($script,$original)}
+}
+function Test-CoreReads{
+    $seen=Get-CoreChoice "throw 'Access is denied (test).'"
+    Check "A failed CPU read shows its reason ($($seen.Reason))" ($seen.Reason -like '*Access is denied (test).' -and -not $seen.Lacks -and -not $seen.Usable)
+    $seen=Get-CoreChoice 'Get-RooIndustriesBackgroundPlacement -Topology @()'
+    Check "An incomplete CPU read shows its reason ($($seen.Reason))" ($seen.Reason -and -not $seen.Lacks -and -not $seen.Usable)
+    $seen=Get-CoreChoice 'Get-RooIndustriesBackgroundPlacement -Topology @([pscustomobject]@{group=0;logicalProcessorIndex=0;efficiencyClass=0;lastLevelCacheIndex=0})'
+    Check "A CPU without the feature says so at the choice only ($($seen.Reason))" ($seen.Lacks -and -not $seen.Reason -and -not $seen.Usable)
+}
+function Test-Layout{
+    $text=if($textScale){$textScale/100}else{1}
+    Set-Size 1366 768
+    Open-Page 'Games';[void](Test-Soon {Find 'ProcessesTab'} 60);Select-Element (Find 'ProcessesTab')
+    [void](Test-Soon {($picker=Find 'ProcessPicker') -and $picker.Current.IsEnabled} 60)
+    $cores=Find 'ProcessCoresExpander'
+    Check 'CPU cores is closed and greyed out until an app is picked' ($cores -and -not $cores.Current.IsEnabled -and $cores.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq 'Collapsed')
+    $edges=@($cores,(Find 'ProcessSavedRules')|ForEach-Object {Get-EdgeColor $_})
+    Check "The greyed-out CPU cores card keeps its outline ($($edges -join ', '))" (Test-SameColor $edges[0] $edges[1])
+    $picker=Find 'ProcessPicker';$picker.SetFocus();[Windows.Forms.SendKeys]::SendWait('{DOWN}')
+    $picked=Test-Soon {(Find-Text 'Settings for*',"Couldn't read settings*") -and $picker.Current.IsEnabled} 60;Start-Sleep -Milliseconds 500
+    Check "Picking a running app keeps the focus on the picker ($(Get-Focused))" ($picked -and (Get-Focused) -eq 'ProcessPicker')
+    (Find 'ProcessRefresh').SetFocus();[Windows.Forms.SendKeys]::SendWait(' ')
+    [void](Test-Soon {-not $picker.Current.IsEnabled} 5);[void](Test-Soon {$picker.Current.IsEnabled} 60);Start-Sleep -Milliseconds 500
+    Check "Refresh with no app picked names no app and keeps the focus ($(Get-Focused))" (-not (Find-Text 'Settings for*') -and (Get-Focused) -eq 'ProcessRefresh')
+    Select-Element (Find 'BackgroundTab');[void](Test-Soon {($found=Find 'BackgroundPriorityPreset') -and $found.Current.IsEnabled} 90)
+    $preset=Find 'BackgroundPriorityPreset';$open=$preset.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern);$open.Expand();Start-Sleep -Milliseconds 700
+    $choice=@(Find-Kind $preset $CT::ListItem)[-1];$usable=$choice.Current.IsEnabled;$name=$choice.Current.Name;$open.Collapse()
+    Check "A background choice this CPU lacks says so itself ($name)" ($usable -or $name -like '*Not available here' -and -not (Find-Text 'This CPU has*','*processor group*','Windows did not report*'))
+    [void](Test-Soon {Get-Item 'Hardware'});Open-Page 'Hardware';[void](Test-Soon {Find 'BiosTab'} 60);Select-Element (Find 'BiosTab')
+    [void](Test-Soon {(Find 'LoadFirmwareSettings') -and (Test-Loaded)} 60)
+    $load=(Find 'LoadFirmwareSettings').Current.Name
+    Check "The BIOS button names the download size ($load)" ($load -cin 'Download tool (560 MB) and load BIOS','Load BIOS' -and -not (Find-Text 'First time*'))
+    $line=Get-Box (Find 'LoadFirmwareSettings');$steps=(Find 'FirmwareStep').Current.BoundingRectangle
+    Set-Size 520 900
+    $box=(Find 'FirmwareStep').Current.BoundingRectangle
+    if($text -ge 2){Check "520 wide: the BIOS steps wrap onto a second line ($($steps.Height) to $($box.Height) px tall)" ($box.Height -ge 1.8*$steps.Height)}
+    $load=Find 'LoadFirmwareSettings';$tall=0;$have=0
+    foreach($percent in 0..10){Set-Scroll $load (10*$percent);$box=$load.Current.BoundingRectangle;if($box.Height -gt $tall){$tall=$box.Height;$have=[Math]::Round($box.Width)}}
+    $need=[Math]::Round($line.Right-$line.Left);$taller=[Math]::Round($tall-$line.Bottom+$line.Top)
+    Check "520 wide: the BIOS button shows its whole text ($have of $need px wide, $taller px taller)" ($have -ge $need -or $taller -ge 14*$text)
+    Set-Scroll $load 100;$idle=@(Get-IdleLines 'Hardware' -ToEnd)
+    Check "520 wide: no line on BIOS separates nothing ($($idle -join ', '))" (-not $idle.Count)
+    Set-Size 1366 768
+    Open-Page 'Clean up';[void](Test-Soon {Find 'ShowAdvancedTabs'} 60);Set-Advanced $true
+    foreach($group in $groups.Keys){
+        Open-Page $group
+        foreach($tab in $groups[$group]){
+            [void](Test-Soon {Find $tab} 60);Select-Element (Find $tab);Start-Sleep -Milliseconds 700;[void](Test-Soon {Test-Loaded} 120)
+            foreach($width in 1366,520){Set-Size $width 900;$idle=@(Get-IdleLines $group);Check "$width wide: no two lines on $tab have nothing between them ($($idle -join ', '))" (-not $idle.Count)}
+            Set-Size 1366 768
+        }
+    }
+    Open-Page 'Clean up'
+    [void](Test-Soon {Test-Shown 'LeftoversTab'} 5);Select-Element (Find 'LeftoversTab')
+    [void](Test-Soon {(Find 'AppsCleanupInstalledAppsList') -and @(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem).Count} 120)
+    $rows=@(Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem)
+    Check "None of the $($rows.Count) apps on Leftovers shows a dash for its size" ($rows.Count -and -not @($rows|ForEach-Object {Find-Kind $_ $CT::Text}|Where-Object {$_.Current.Name -eq '-'}).Count)
+    Select-Element $rows[0];$picked=Test-Soon {Find 'AppsCleanupCommandDetails'} 30
+    Check 'The picked app on Leftovers has no explanation under its heading' ($picked -and -not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -like "Runs the app's own uninstaller*" -or $_.Current.Name -like "This app didn't come with*"}).Count)
+    $hints=@(Find-Kind $script:window $CT::Text|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '^(Find leftovers|Ready to check|Make the list|Remove is locked|Check the app, find|This app has no uninstaller\. Find)'})
+    Check "The picked app on Leftovers shows no instructions ($($hints -join ' | '))" ($picked -and -not $hints.Count)
+    foreach($width in 1366,760){
+        Set-Size $width 900
+        Select-Element (Find 'RemovalTab');[void](Test-Soon {($found=Find 'RemovalRefresh') -and $found.Current.IsEnabled} 120)
+        $search=Get-Box (Find 'RemovalSearch');$other=Find 'RemovalAllUsers'
+        Check "$width wide: the app search has room for its hint ($([Math]::Round($search.Right-$search.Left)))" ($search.Right-$search.Left -ge 200*$text)
+        foreach($box in $other,(Find 'ShowAdvancedTabs')){$gap=Get-CheckBoxOffset $box;Check "$width wide: $($box.Current.Name) sits level with its box ($([Math]::Round($gap,1)) px apart)" ($gap -le 2)}
+        Select-Element (Find 'StartupTab');[void](Test-Soon {(Find 'StartupApps') -and @(Find-Kind (Find 'StartupApps') $CT::ListItem).Count} 120)
+        $first=Get-Box (@(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -eq 'Background apps using the most RAM'})[0]);$second=@($script:window.FindAll($TS::Descendants,(New-Is $A::NameProperty 'Startup apps')))[0];$beside=if($second -and -not $second.Current.IsOffscreen){Get-Box $second}
+        Check "$width wide: Startup's two lists sit side by side only when both have room" ($second -and (-not $beside -or $beside.Top -ge $first.Bottom -or $beside.Left-$first.Left -ge 380*$text))
+        $names=@(Find-Kind (Find 'StartupApps') $CT::ListItem|ForEach-Object {@(Find-Kind $_ $CT::Text)[0]}|Where-Object {$_.Current.Name -notmatch '[\s-]'})
+        $broken=@($names|Where-Object {$box=Get-Box $_;$box -and $box.Bottom-$box.Top -gt 26*$text}|ForEach-Object {$_.Current.Name})
+        Check "$width wide: no app name on Startup breaks in the middle ($($broken -join ', '))" ($names.Count -and -not $broken.Count)
+    }
+    foreach($name in $plain[1..6]+@($groups.Keys)){
+        Set-Size 1366 768;Open-Page $name
+        [void](Test-Soon {Test-Title $name} 60);Set-Size 700 900
+        Check-MenuButton $name
+        [void](Test-Soon {Test-Loaded} 120);$idle=@(Get-IdleLines $name);Check "700 wide: no two lines on $name have nothing between them ($($idle -join ', '))" (-not $idle.Count)
+    }
+    Set-Size 1366 768;Open-Page 'Windows';[void](Test-Soon {($found=Find 'WindowsTweaksRefresh') -and $found.Current.IsEnabled} 60)
+    Set-Size 1366 768
+    foreach($width in 700,520){
+        Set-Size $width 900
+        $box=Find 'WindowsTweaksSearch';$search=Get-Box $box;$refresh=Get-Box (Find 'WindowsTweaksRefresh');$status=Get-Box (Find 'WindowsTweaksStatus')
+        Check "$width wide: the Windows search box is whole ($([Math]::Round($search.Left)) to $([Math]::Round($search.Right)), Refresh from $([Math]::Round($refresh.Left)))" ((Test-SameColor (Get-EdgeColor $box) (Get-EdgeColor $box -Right)) -and ($search.Right -le $refresh.Left-11 -or $search.Top -ge $refresh.Bottom))
+        Check "$width wide: the bottom bar has room for whole words ($([Math]::Round($status.Right-$status.Left)))" ($status.Right-$status.Left -ge 60*$text)
+    }
+    Check-ActionBar 'Windows' 'WindowsTweaksPreview'
+    Set-Size 1366 768;Open-Page 'Home'
+    if(Wait-Preset){$script:preset.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    [void](Test-Soon {Find-Back} 60);Set-Size 700 900
+    Check-MenuButton 'Review changes'
+    Check-ActionBar 'Review changes' 'WindowsTweaksApply'
+    Set-Size 700 900
+    Close-Review
+    $menu=Find-Menu
+    if($menu){$menu.SetFocus()}
+    Set-Size 1000 900;$wide=Get-Focused;Set-Size 700 900
+    Check "Widening and narrowing the window brings the focus back to the menu button ($wide, then $(Get-Focused))" (Test-Soon {(Get-Focused) -eq 'MenuButton'} 5)
+    if($menu=Find-Menu){$menu.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    Check '700 wide: the menu button opens the menu' (Test-Soon {-not (Get-Item 'Home').Current.IsOffscreen} 5)
+    Stop-Window
+    Test-CoreReads
+}
 $before=$env:ROO_INDUSTRIES_INITIAL_NAV
 $textScale=(Get-ItemProperty 'HKCU:\Software\Microsoft\Accessibility' -ErrorAction SilentlyContinue).TextScaleFactor
 Write-Output "Text size $(if($textScale){$textScale}else{100})%"
 try{
     if($Part -in 'all','review'){Test-WindowsReview}
     if($Part -eq 'review'){Complete-Checks;exit 0}
-    if($Part -ne 'edges'){foreach($link in @(@('uninstall','Clean up','RemovalTab'),@('leftovers','Clean up','LeftoversTab'),@('startup','Clean up','StartupTab'),@('drivers','Hardware','GraphicsTab'),@('memory','Hardware','MemoryTab'),@('bios','Hardware','BiosTab'),@('monitoring','Hardware','TimerTab'))){
+    if($Part -in 'all','moves'){foreach($link in @(@('uninstall','Clean up','RemovalTab'),@('leftovers','Clean up','LeftoversTab'),@('startup','Clean up','StartupTab'),@('drivers','Hardware','GraphicsTab'),@('memory','Hardware','MemoryTab'),@('bios','Hardware','BiosTab'),@('monitoring','Hardware','TimerTab'))){
         Start-Window $link[0]
         Check "Opening the app at $($link[0]) shows $($link[1]) with its $($link[2])" (Test-Soon {Test-Tab $link[1] $link[2]})
         Stop-Window
@@ -165,7 +366,7 @@ try{
     }}
     Start-Window 'dashboard'
     Set-Size 1366 768
-    if($Part -ne 'edges'){
+    if($Part -in 'all','moves'){
     Check 'Home opens without tabs' (Test-Soon {Test-Plain 'Home'})
     $menu=@(Find-Kind (Find 'MenuItemsHost') $CT::ListItem|ForEach-Object {$_.Current.Name}) -join ', '
     Check "The menu lists $menu" ($menu -ceq 'Home, Windows, Games, Clean up, Hardware, Tools, Undo')
@@ -269,7 +470,7 @@ try{
     [void](Test-Soon {(Find 'WindowsTweaksRefresh').Current.IsEnabled -and (Get-Status) -match 'picked$'} 120)
     Check "The preset's review does not open after you left ($(Get-Status))" (-not (Find-Back) -and (Get-Status) -ceq 'No changes picked')
     }
-    if($Part -ne 'moves'){
+    if($Part -in 'all','edges'){
     foreach($size in @(1366,768),@(1920,1040),@(760,900)){
         Set-Size $size[0] $size[1];$at="$($size[0]) wide:"
         Open-Page 'Home'
@@ -312,6 +513,7 @@ try{
         }
     }
     }
+    if($Part -in 'all','layout'){Test-Layout}
 }finally{
     Stop-Window
     $env:ROO_INDUSTRIES_INITIAL_NAV=$before

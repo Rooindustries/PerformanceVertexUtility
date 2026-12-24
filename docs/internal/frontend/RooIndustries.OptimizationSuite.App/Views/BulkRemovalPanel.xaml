@@ -6,15 +6,19 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel Spacing="8">
-        <Grid ColumnSpacing="8">
+        <Grid x:Name="SearchRow" ColumnSpacing="8" SizeChanged="SearchRow_SizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBox Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Search installed apps" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalSearch" />
-            <CheckBox Grid.Column="1" Content="Other Windows accounts" IsChecked="{x:Bind ViewModel.IncludeAllAppxUsers, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalAllUsers"/>
-            <Button Grid.Column="2" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalRefresh" />
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBox x:Name="SearchBox" Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Search installed apps" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalSearch" />
+            <CheckBox x:Name="OtherAccounts" Grid.Column="1" Content="Other Windows accounts" IsChecked="{x:Bind ViewModel.IncludeAllAppxUsers, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalAllUsers"/>
+            <Button x:Name="RefreshApps" Grid.Column="2" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalRefresh" />
         </Grid>
         <StackPanel Orientation="Horizontal" Spacing="12" Visibility="{x:Bind ViewModel.HasGroupFilter, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
             <TextBlock Text="{x:Bind ViewModel.GroupFilterLabel, Mode=OneWay}" VerticalAlignment="Center"/>
@@ -39,7 +43,7 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:InstalledApp">
                                 <StackPanel Spacing="3" Padding="0,8">
-                                    <TextBlock Text="{x:Bind SelectionLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind SelectionLabel}" ToolTipService.ToolTip="{x:Bind SelectionLabel}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{x:Bind SecondaryLabel}" Style="{ThemeResource RowMutedTextStyle}" FontSize="11" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </DataTemplate>

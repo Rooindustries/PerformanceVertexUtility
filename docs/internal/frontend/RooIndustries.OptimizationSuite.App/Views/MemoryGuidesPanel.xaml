@@ -9,7 +9,7 @@
             <ItemsControl ItemsSource="{x:Bind Guides.Guides}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="models:MemoryGuide">
-                        <Border BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,0,0,1">
+                        <Border BorderBrush="{StaticResource RooIndustriesBorderBrush}" BorderThickness="0,1,0,0">
                         <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{x:Bind Title}">
                             <Expander.Resources>
                                 <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
