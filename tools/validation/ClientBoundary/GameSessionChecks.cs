@@ -150,9 +150,9 @@ static class GameSessionChecks
             game = Process.GetProcessById(born.GetProperty("pid").GetInt32()); _ = game.Handle;
             File.WriteAllText(Path.Combine(gameRoot, "oracle-ready"), "");
             await Until(async () => (await service.ReadGameSessionAsync(review.SessionRoot)).State?.Status == "active", "Session did not become active.", game);
+            await Until(() => Task.FromResult(File.Exists(Path.Combine(gameRoot, "locked.json"))), "Game fixture did not finish restricting later handles.", game);
             var active = await service.ReadGameSessionAsync(review.SessionRoot);
             Check(active.State!.Games.Single().Identity.CreationTimeFileTimeUtc == game.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(), "Observed game state is bound to the independent process identity");
-            await Until(() => Task.FromResult(File.Exists(Path.Combine(gameRoot, "locked.json"))), "Game fixture did not finish restricting later handles.", game);
             var restricted = OperationFiles.Read<JsonElement>(Path.Combine(gameRoot, "locked.json")).GetProperty("restricted").GetBoolean();
             Check(Directory.Exists(Path.Combine(review.SessionRoot, "gpu-handles")) == restricted, restricted ? "The session keeps the game's launch handles" : "Without Windows' basic process list the session keeps the fresh-handle route");
             if (!restricted) Console.WriteLine("SKIP New handles to the game are restricted (this Windows build has no native launch capture)");
