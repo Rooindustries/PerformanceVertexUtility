@@ -88,7 +88,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"><Run Text="{x:Bind Before}"/><Run Text=" → "/><Run Text="{x:Bind After}"/></TextBlock>
-                <TextBlock Grid.Column="2" Text="{x:Bind Target}" FontSize="12" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
+                <TextBlock Grid.Column="2" Text="{x:Bind Place}" ToolTipService.ToolTip="{x:Bind Path}" AutomationProperties.Name="{x:Bind Target}" FontSize="12" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource RooIndustriesTextMutedBrush}"/>
             </Grid></Border>
         </DataTemplate>
     </Page.Resources>

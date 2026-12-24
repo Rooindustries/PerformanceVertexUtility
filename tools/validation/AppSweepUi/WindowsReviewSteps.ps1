@@ -55,6 +55,13 @@ function Test-DetailsWithoutText{
     Check "The details of a setting without a text have no empty line (gaps $($gaps -join ', '))" ($gaps.Count -ge 2 -and ($gaps|Measure-Object -Maximum).Maximum -lt 16)
     [Windows.Forms.SendKeys]::SendWait('{ESC}');[void](Test-Soon {-not $script:window.FindFirst($TS::Descendants,$popup)} 5)
 }
+function Test-RegistrySearch{
+    $id='windows.677967b3c07b235d';$key='SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+    foreach($start in 'HKLM','HKEY_LOCAL_MACHINE'){
+        Set-Search 'no such setting';[void](Test-Soon {-not (Find "$id.select")} 10);Set-Search "$start\$key"
+        Check "The Windows search finds a setting by a path that starts with $start" ([bool](Get-Switch $id))
+    }
+}
 function Test-WindowsReview{
     $rate='windows.670228df8894e32e';$windowed='windows.2d6f1c41f1387e03'
     $graphics='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';$field='DirectXUserGlobalSettings'
@@ -79,6 +86,7 @@ function Test-WindowsReview{
         Open-Page 'Windows';[void](Test-Soon {Test-Ready} 60)
         Test-ProfileTyping
         Test-DetailsWithoutText
+        Test-RegistrySearch
         Set-Search 'variable refresh rate';$first=Get-Switch $rate
         $row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($first)
         while($row -and $row.Current.ControlType -ne $CT::ListItem){$row=[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($row)}

@@ -4,7 +4,10 @@ public sealed record MetricTile(string Label, string Value, string? Caption);
 
 public sealed record SafetyRow(string Label, string Value, string State);
 
-public sealed record StatusLine(string Label, string Value, string State);
+public sealed record StatusLine(string Label, string Value, string State)
+{
+    public override string ToString() => Label + ": " + Value;
+}
 
 public sealed record AppRow(string Name, string Role, string Cpu, string Ram);
 
@@ -15,12 +18,13 @@ public sealed record GameAppRow(string Name, string Role, string Priority, strin
 
 public enum UndoKind { None, GamePriority, BackgroundLimits, BackgroundPriorities, PauseRules, RetryRules, StopGame, ProcessChange, OpenGames, OpenProcesses, OpenWindowsProfile, OpenWindowsRecovery, OpenBios }
 
-public sealed record UndoRow(string Label, string Value, string State, UndoKind Kind = UndoKind.None, string? Target = null)
+public sealed record UndoRow(string Label, string Value, string State, UndoKind Kind = UndoKind.None, string? Target = null, string? Path = null)
 {
     public bool HasAction => Kind != UndoKind.None;
     public bool Opens => Kind is UndoKind.OpenGames or UndoKind.OpenProcesses or UndoKind.OpenWindowsProfile or UndoKind.OpenWindowsRecovery or UndoKind.OpenBios;
     public string Action => Kind == UndoKind.OpenWindowsProfile ? "Review undo" : Opens ? "Open" : "Undo";
-    public string ActionName => Action + " " + Label;
+    public string ActionName => Action + " " + Label + (Path is null ? "" : ", " + Path);
+    public string ValueName => Path is null ? Value : Value + ", " + Path;
 }
 
 public sealed record AuditRow(
@@ -30,7 +34,11 @@ public sealed record AuditRow(
     string Target,
     string Change,
     string RestoreText,
-    string RestoreState);
+    string RestoreState,
+    string? Path = null)
+{
+    public string ChangeName => Path is null ? Change : Change + ", " + Path;
+}
 
 public sealed record DashboardCard(string? CardId, string Title, string PrimaryMetric, string Detail, string State);
 

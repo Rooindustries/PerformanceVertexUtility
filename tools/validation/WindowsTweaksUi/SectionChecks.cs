@@ -39,7 +39,10 @@ static class SectionChecks
         check(paths.Length == 0 && repeated.Length == 0, "Every setting has its own name without a registry path: " + string.Join(" | ", paths.Take(3).Concat(repeated.Take(3))));
         check(rows.Where(row => row.Definition.Options.Any(option => option.Changes.Length > 0)).All(row => row.Location.Contains('\\')), "Every registry setting still shows its path in the details");
         var warned = rows.Where(row => row.Help.EndsWith("Not tested by Roo Industries. Check the value before you apply it.", StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
-        var untested = rows.Where(row => row.Definition.Description.Contains("Value meanings have not been verified", StringComparison.Ordinal)).Select(row => row.Id).ToHashSet();
+        var partly = rows.Where(row => row.Help.EndsWith("We haven't confirmed what the value itself does, so check it before you apply it.", StringComparison.Ordinal)).Select(row => row.Id).Order(StringComparer.Ordinal).ToArray();
+        check(partly.SequenceEqual(["windows.afc9a1a923dc6c65", "windows.b3ed2a21f895b89b"]) && !rows.Any(row => row.Help.Contains("our testing", StringComparison.Ordinal) && row.Help.Contains("Not tested", StringComparison.Ordinal)),
+            "A setting we partly tested says which part, and never that it is not tested: " + string.Join(", ", partly));
+        var untested = rows.Where(row => row.Definition.Description.Contains("Value meanings have not been verified", StringComparison.Ordinal)).Select(row => row.Id).Except(partly).ToHashSet();
         check(untested.Count > 0 && warned.SetEquals(untested), "Exactly the untested settings show the caution: missing " + string.Join(", ", untested.Except(warned)) + " | extra " + string.Join(", ", warned.Except(untested)));
         check(rows.Single(row => row.Id == "windows.14ff050f1e4e53b5").Help.EndsWith("It doesn't guarantee a faster timer in games.", StringComparison.Ordinal), "The timer request says what it can't guarantee");
         const string rule = "A rule made for a single app still counts.";
@@ -115,6 +118,26 @@ static class SectionChecks
         {
             model.Search = path;
             check(model.Rows.Count > 0 && model.Rows.All(row => row.Location.Contains(path, StringComparison.OrdinalIgnoreCase)), "A search with a backslash finds settings by their registry path: " + path + " " + model.Rows.Count);
+        }
+        foreach (var (shown, spellings) in new[]
+        {
+            (@"HKEY_LOCAL_MACHINE\SOFTWARE\Policies", new[] { @"HKLM\software\policies", @"HKLM:\SOFTWARE\Policies", @"hkey_local_machine\SOFTWARE\Policies", @"Computer\HKEY_LOCAL_MACHINE\SOFTWARE\Policies", @" LocalMachine\SOFTWARE\Policies" }),
+            (@"HKEY_CURRENT_USER\Software\Microsoft", new[] { @"HKCU\software\microsoft", @"HKCU:\Software\Microsoft", @"HKEY_CURRENT_USER\Software\Microsoft", @"Computer\HKEY_CURRENT_USER\Software\Microsoft", @"CurrentUser\Software\Microsoft" }),
+        })
+            foreach (var spelling in spellings)
+            {
+                model.Search = spelling;
+                check(model.Rows.Count > 0 && model.Rows.All(row => row.Location.Contains(shown, StringComparison.OrdinalIgnoreCase)), "A registry path is found however it is written: " + spelling + " " + model.Rows.Count);
+            }
+        foreach (var hive in new[] { "HKLM", "HKCU", "HKLM:", "hkey_local_machine", "HKEY_CURRENT_USER", @"Computer\HKEY_LOCAL_MACHINE" })
+        {
+            model.Search = hive + "\\"; var inside = model.Rows.Select(row => row.Id).ToArray(); model.Search = hive;
+            check(inside.Length > 0 && model.Rows.Select(row => row.Id).SequenceEqual(inside), "A registry root is found with and without a backslash after it: " + hive + " " + model.Rows.Count + " of " + inside.Length);
+        }
+        foreach (var word in new[] { "Users", "LocalMachine", "CurrentUser" })
+        {
+            model.Search = word;
+            check(model.Rows.All(row => (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources).Contains(word, StringComparison.OrdinalIgnoreCase)), "A plain word is not read as a registry root: " + word + " " + model.Rows.Count);
         }
         model.Search = "cursorshadow";
         check(model.Rows.Count == 0, "A search without a backslash leaves the registry path out: " + model.Rows.Count);

@@ -1140,8 +1140,7 @@
     "titles": {
       "choice-950ca1b1a0b488e2": "Set the display overlay test mode to 5"
     },
-    "description": "The app won't apply this together with Multi-Plane Overlay (MPO). In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
-    "untested": true
+    "description": "The app won't apply this together with Multi-Plane Overlay (MPO). In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing. We haven't confirmed what the value itself does, so check it before you apply it."
   },
   "windows.ff9ff1f1dc8c714b": {
     "section": "windows",
@@ -1670,8 +1669,7 @@
     "choices": {
       "choice-6b253977ea5987f3": "Off (1)"
     },
-    "description": "The app won't apply this together with Overlay Test Mode. In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing.",
-    "untested": true
+    "description": "The app won't apply this together with Overlay Test Mode. In our testing with both, the graphics driver reset and Counter-Strike 2 crashed while loading maps on an AMD Radeon RX 9070 XT. Either one alone ran without crashing. We haven't confirmed what the value itself does, so check it before you apply it."
   },
   "windows.670228df8894e32e": {
     "section": "gaming",
@@ -3359,7 +3357,7 @@
     "titles": {
       "choice-6b253977ea5987f3": "Turn off Microsoft Defender on older Windows versions"
     },
-    "description": "Asks Windows to turn off Microsoft Defender. Current Windows versions and Defender for Endpoint ignore this, so it doesn't tell you whether Defender is running. Tamper protection can block it too."
+    "description": "Asks Windows to turn off Microsoft Defender. Personal PCs with a current Windows version ignore this, and so do PCs with Defender for Endpoint. It doesn't tell you whether Defender is running. Tamper protection can block it too."
   },
   "windows.bb5569870c963eee": {
     "section": "security",
@@ -4172,32 +4170,32 @@
   "windows.13b6c0d8fb231462": {
     "section": "windows",
     "name": "Take Ownership menu for files: action",
-    "description": "Part of the Take ownership entry in the right-click menu."
+    "description": "Part of \"Take ownership with Roo Industries\" in the right-click menu."
   },
   "windows.c26219e8cf004354": {
     "section": "windows",
     "name": "Take Ownership menu for folders: action",
-    "description": "Part of the Take ownership entry in the right-click menu."
+    "description": "Part of \"Take ownership with Roo Industries\" in the right-click menu."
   },
   "windows.7718959c45b75640": {
     "section": "windows",
     "name": "Take Ownership menu for files: text",
-    "description": "Part of the Take ownership entry in the right-click menu."
+    "description": "Part of \"Take ownership with Roo Industries\" in the right-click menu."
   },
   "windows.77d255299fc9edf3": {
     "section": "windows",
     "name": "Take Ownership menu for folders: text",
-    "description": "Part of the Take ownership entry in the right-click menu."
+    "description": "Part of \"Take ownership with Roo Industries\" in the right-click menu."
   },
   "windows.153c5df229829507": {
     "section": "windows",
     "name": "Take Ownership menu for files: one item at a time",
-    "description": "Part of the Take ownership entry in the right-click menu."
+    "description": "Part of \"Take ownership with Roo Industries\" in the right-click menu."
   },
   "windows.26f25970a1d80ffb": {
     "section": "windows",
     "name": "Take Ownership menu for folders: one item at a time",
-    "description": "Part of the Take ownership entry in the right-click menu."
+    "description": "Part of \"Take ownership with Roo Industries\" in the right-click menu."
   },
   "windows.d5ece40cbef88271": {
     "section": "windows",
