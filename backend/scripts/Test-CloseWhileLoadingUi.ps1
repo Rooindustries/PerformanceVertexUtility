@@ -232,7 +232,8 @@ try {
     $helpers.Add($found)
     $facts=Get-Process -Id $found.ProcessId
     $null=$facts.Handle
-    $firmwareLeft=-not (Find-Id 'FirmwareBusy').Current.IsOffscreen -and (Select-Nav 'Home') -and -not $facts.HasExited
+    $shown=try{Wait-Until {($busy=Find-Id 'FirmwareBusy') -and -not $busy.Current.IsOffscreen} 'the BIOS tab to show its read' 30}catch{$false}
+    $firmwareLeft=$shown -and (Select-Nav 'Home') -and -not $facts.HasExited
     if(-not $facts.WaitForExit(60000)){throw 'The BIOS settings read did not end within 60 s'}
     Start-Sleep -Seconds 2
     $null=Select-Nav 'Hardware/BiosTab'
@@ -268,12 +269,12 @@ try {
         $receipt=Start-App
         $handle=(Get-RequiredWindow 'saved preferences').Current.NativeWindowHandle
         foreach($name in 'Clean up/StartupTab','Hardware/TimerTab'){
-            $item=if(Select-Nav $name){Find-Id ($name -split '/')[1]}
-            Check ($item -and -not $item.Current.IsOffscreen) "$name stays visible while startup preferences are locked"
+            $shown=try{Wait-Until {(Select-Nav $name) -and ($tab=Find-Id ($name -split '/')[1]) -and -not $tab.Current.IsOffscreen} "$name on screen" 30}catch{$false}
+            Check $shown "$name stays visible while startup preferences are locked"
         }
         $null=Wait-Until {Select-Nav 'Settings'} 'Settings while saved preferences are locked'
-        $automatic=Wait-Until {Find-Id 'AutomaticUpdatesToggle'} 'the automatic download switch'
-        Check (-not $automatic.Current.IsEnabled -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off') 'Automatic downloads stay off while startup preferences are locked'
+        $locked=try{Wait-Until {($toggle=Find-Id 'AutomaticUpdatesToggle') -and -not $toggle.Current.IsEnabled} 'the automatic download switch to lock' 30}catch{$false}
+        Check ($locked -and (Toggle-State 'AutomaticUpdatesToggle') -eq 'Off') 'Automatic downloads stay off while startup preferences are locked'
     }finally{
         $hold.Dispose()
         $env:ROO_INDUSTRIES_TEST_UPDATE_READY=$null
