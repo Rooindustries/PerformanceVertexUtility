@@ -184,14 +184,14 @@ function Set-Size([int]$Width, [int]$Height) {
     [void][RooIndustriesFirmwarePageUi]::SetWindowPos($handle, [IntPtr]::Zero, 0, 0, [int]($Width * $scale), [int]($Height * $scale), 4)
     Wait-Still
 }
-function Wait-Still {
+function Wait-Still([int]$Reads = 2) {
     $script:places = ''
     $script:calm = 0
     [void](Wait-For {
         $scroll = Get-Scroller
         $now = @('FirmwareStep', 'FirmwareExperimental', 'FirmwareSearch', 'ReviewFirmwareChanges', 'ApplyFirmwareChanges' | ForEach-Object { $found = Find-Id $_; if ($found) { [string]$found.Current.BoundingRectangle } }) + @(if ($scroll) { [string]$scroll.Current.BoundingRectangle; $scroll.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern).Current.VerticalScrollPercent }) -join '|'
         if ($now -eq $script:places) { $script:calm++ } else { $script:places = $now; $script:calm = 0 }
-        $script:calm -ge 2
+        $script:calm -ge $Reads
     } 'the page to stop moving')
 }
 function Get-Scroller {
@@ -235,7 +235,7 @@ function Get-Caret {
 function Test-Soon([scriptblock]$Test) {
     try { [bool](Wait-For { try { & $Test } catch [Windows.Automation.ElementNotAvailableException] { $false } } 'the page to follow the key' 5) } catch { $false }
 }
-function Test-Pinned { (Find-Id 'FirmwareExperimental').Current.BoundingRectangle.Top -lt (Find-Id 'FirmwareStep').Current.BoundingRectangle.Top }
+function Test-Pinned { (Test-Shown 'FirmwareExperimental') -and (Find-Id 'FirmwareExperimental').Current.BoundingRectangle.Top -lt (Find-Id 'FirmwareStep').Current.BoundingRectangle.Top }
 function Open-Edit {
     if ((Get-Text 'FirmwareStep') -ne '2  Edit settings') { Wait-Load }
     [void](Wait-For { Find-Id 'FirmwareSearch' } 'the search box' 60)
@@ -305,20 +305,24 @@ function Add-ResizeCheck {
     }
     (Find-Id 'FirmwareSearch').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('')
 }
+function Get-Room([string]$Action) {
+    $tabs = (Find-Id 'HardwareTabs').Current.BoundingRectangle
+    $above = @((Find-Id 'FirmwareStep'), (Find-Id 'FirmwareStartOver'), (Find-Named 'New value' $controls::Text), (Find-Named 'Confirm these changes' $controls::Text)) + @(if (Test-Pinned) { Find-Id 'FirmwareExperimental' })
+    $below = @('FirmwareExperimentalSettings', $Action, $(if (Test-Pinned) { 'FirmwareMessage' }) | Where-Object { $_ -and (Test-Shown $_) } | ForEach-Object { (Find-Id $_).Current.BoundingRectangle.Top } | Where-Object { $_ -gt $tabs.Bottom + 200 })
+    $top = ($above | Where-Object { $_ -and -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.BoundingRectangle.Bottom } | Measure-Object -Maximum).Maximum
+    $bottom = (@($below) + (Get-AppWindow).Current.BoundingRectangle.Bottom | Measure-Object -Minimum).Minimum
+    @{ top = $top; bottom = $bottom; height = [Math]::Round($bottom - $top) }
+}
 function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
     foreach ($size in @(520, 900), @(1366, 768)) {
         Set-Size $size[0] $size[1]
         Set-Scroll 0
         $window = (Get-AppWindow).Current.BoundingRectangle
         $tabs = (Find-Id 'HardwareTabs').Current.BoundingRectangle
-        $above = @((Find-Id 'FirmwareStep'), (Find-Id 'FirmwareStartOver'), (Find-Named 'New value' $controls::Text), (Find-Named 'Confirm these changes' $controls::Text)) + @(if (Test-Pinned) { Find-Id 'FirmwareExperimental' })
-        $below = @('FirmwareExperimentalSettings', $Action, 'FirmwareMessage' | Where-Object { $_ -and (Test-Shown $_) } | ForEach-Object { (Find-Id $_).Current.BoundingRectangle.Top } | Where-Object { $_ -gt $tabs.Bottom + 200 })
-        $top = ($above | Where-Object { $_ -and -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.BoundingRectangle.Bottom } | Measure-Object -Maximum).Maximum
-        $bottom = (@($below) + $window.Bottom | Measure-Object -Minimum).Minimum
-        $share = [Math]::Round(100 * ($bottom - $top) / ($window.Bottom - $tabs.Bottom))
+        $list = Get-Room $Action
+        $share = [Math]::Round(100 * $list.height / ($window.Bottom - $tabs.Bottom))
         Save-Shot "scroll-$Step-$($size[0])"
-        $room = [Math]::Round($bottom - $top)
-        Add-Check "$($size[0]) wide: enough of the BIOS page scrolls in $Step ($room px, $share%)" ($room -ge 100 -and ($textScale -eq 100 -or $share -ge 30))
+        Add-Check "$($size[0]) wide: enough of the BIOS page scrolls in $Step ($($list.height) px, $share%)" ($list.height -ge 100 -and ($textScale -eq 100 -or $share -ge 30))
         Add-Check "$($size[0]) wide: the end of $Step can be reached" (Test-Reached $Last)
         Save-Shot "scroll-$Step-$($size[0])-end"
         if ($Action -and $size[0] -eq 1366 -and $textScale -eq 100) {
@@ -334,6 +338,41 @@ function Add-ScrollCheck([string]$Step, [scriptblock]$Last, [string]$Action) {
             Add-Check "$($size[0]) wide: Tab reaches the tools above the list in $Step ($($stops -join ', '))" ($stops -contains 'FirmwareStartOver' -and ($Step -ne 'Edit' -or $stops -contains 'FirmwareSearch'))
         }
     }
+}
+function Add-MessageCheck {
+    $backup = (Get-ChildItem -Path (Join-Path $firmwareRoot 'sessions\*\original.txt')).FullName
+    foreach ($size in @(600, 810), @(520, 810), @(1366, 768)) {
+        Set-Size $size[0] $size[1]
+        Add-RoomCheck $size 'Review' 'ApplyFirmwareChanges'
+        Invoke-Control (Find-Named 'Back to settings' $controls::Button)
+        Open-Edit
+        Set-Scroll 50
+        Move-Item -LiteralPath $backup "$backup.away"
+        try {
+            Invoke-Control (Find-Id 'ReviewFirmwareChanges')
+            [void](Wait-For { (Get-Text 'FirmwareMessage') -like '*original.txt*' -and (Find-Id 'ReviewFirmwareChanges').Current.IsEnabled } 'the missing file error')
+            Add-RoomCheck $size 'Edit' 'ReviewFirmwareChanges'
+            Set-Scroll 0
+        } finally { Move-Item -LiteralPath "$backup.away" $backup }
+        Invoke-Control (Find-Id 'ReviewFirmwareChanges')
+        [void](Wait-For { $apply = Find-Id 'ApplyFirmwareChanges'; $apply -and $apply.Current.IsEnabled } 'Apply')
+    }
+}
+function Add-RoomCheck($Size, [string]$Step, [string]$Action) {
+    $at = "$($Size[0])x$($Size[1]):"
+    Wait-Still 10
+    Save-Shot "message-$Step-$($Size[0])"
+    $list = Get-Room $Action
+    Add-Check "$at the message leaves room for the list in $Step ($($list.height) px)" ($list.height -ge 0.9 * $textScale)
+    if ($Step -ne 'Edit') { return }
+    Add-Check "$at the error is in view in Edit" (Test-Shown 'FirmwareMessage')
+    $box = Test-ValueBox $list
+    if ($textScale -ne 100) { foreach ($percent in 0..10) { if ($box) { break }; Set-Scroll (10 * $percent); $box = Test-ValueBox $list } }
+    Add-Check "$at a whole value box is in view in Edit" $box
+}
+function Test-ValueBox($List) {
+    $boxes = @($controls::ComboBox, $controls::Edit | ForEach-Object { (Get-AppWindow).FindAll($scope::Descendants, (New-Object Windows.Automation.PropertyCondition($element::ControlTypeProperty, $_))) } | ForEach-Object { $_.Current } | Where-Object { $_.Name -match '^(Fixture|Extra) ' -and -not $_.IsOffscreen })
+    [bool]($boxes | Where-Object { $_.BoundingRectangle.Height -ge 30 -and $_.BoundingRectangle.Top -ge $List.top -and $_.BoundingRectangle.Bottom -le $List.bottom })
 }
 function Wait-Load {
     Invoke-Control (Wait-For { $load = Find-Id 'LoadFirmwareSettings'; if ($load -and $load.Current.IsEnabled -and -not $load.Current.IsOffscreen) { $load } } 'Load BIOS settings' 60)
@@ -405,6 +444,7 @@ try {
     Invoke-Control (Wait-For { $review = Find-Id 'ReviewFirmwareChanges'; if ($review -and $review.Current.IsEnabled) { $review } } 'Review changes')
     [void](Wait-For { $apply = Find-Id 'ApplyFirmwareChanges'; $apply -and $apply.Current.IsEnabled } 'Apply')
     Add-ScrollCheck 'Review' { Find-Named 'Fixture delay' $controls::Text } 'ApplyFirmwareChanges'
+    Add-MessageCheck
     [void][RooIndustriesFirmwarePageUi]::SetWindowPos([IntPtr](Get-AppWindow).Current.NativeWindowHandle, [IntPtr]::Zero, [int]$size.Left, [int]$size.Top, [int]$size.Width, [int]$size.Height, 4)
     Wait-Still
     Invoke-Control (Find-Id 'ApplyFirmwareChanges')
