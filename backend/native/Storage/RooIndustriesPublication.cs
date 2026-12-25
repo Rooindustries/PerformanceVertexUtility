@@ -1013,8 +1013,9 @@ namespace RooIndustries.Storage
             finally { mutex.Dispose(); }
         }
 
-        static bool WaitAfterDenial(string target, System.Diagnostics.Stopwatch timer, int wait)
+        static bool WaitAfterDenial(int error, string target, System.Diagnostics.Stopwatch timer, int wait)
         {
+            if (error != 5 && error != 32) return false;
             var current = new FileInfo(target);
             if (timer.ElapsedMilliseconds >= 5000 || current.Exists && current.IsReadOnly) return false;
             Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
@@ -1029,7 +1030,8 @@ namespace RooIndustries.Storage
                 try { move(); return; }
                 catch (Exception error)
                 {
-                    if (error.HResult != unchecked((int)0x80070005) || !WaitAfterDenial(target, timer, wait)) throw;
+                    if ((error.HResult & ~0xffff) != unchecked((int)0x80070000)
+                        || !WaitAfterDenial(error.HResult & 0xffff, target, timer, wait)) throw;
                 }
             }
         }
@@ -1072,7 +1074,7 @@ namespace RooIndustries.Storage
                     }
                 }
                 int error = RtlNtStatusToDosError(status);
-                if (error != 5 || !WaitAfterDenial(path, timer, wait))
+                if (!WaitAfterDenial(error, path, timer, wait))
                     Marshal.ThrowExceptionForHR(unchecked((int)0x80070000) | error);
             }
         }

@@ -44,6 +44,11 @@ function Wait-PolicySessionChanged {
     return $false
 }
 
+function Open-PolicySessionRecord([string]$StateRoot) {
+    $record = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File)[0].FullName
+    return [IO.FileStream]::new($record, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+}
+
 function Write-PolicyValidationProfile {
     param(
         [string]$Path,
@@ -512,7 +517,7 @@ try {
         Copy-Item -LiteralPath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Destination $exe -Force
     }
 
-    $existingProbe = Start-Process -FilePath $existingExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-existing-marker'; Start-Sleep -Seconds 120")) -WindowStyle Hidden -PassThru
+    $existingProbe = Start-Process -FilePath $existingExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-existing-marker'; Start-Sleep -Seconds 300")) -WindowStyle Hidden -PassThru
     $protectedProbe = Start-Process -FilePath $protectedExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-protected-marker'; Start-Sleep -Seconds 120")) -WindowStyle Hidden -PassThru
     $relaunchProbeFirst = Start-Process -FilePath $relaunchExe -ArgumentList (Join-RooIndustriesWindowsArguments @('-NoProfile','-WindowStyle','Hidden','-Command',"`$marker='policy-relaunch-first'; Start-Sleep -Seconds 120")) -WindowStyle Hidden -PassThru
     Start-Sleep -Milliseconds 800
@@ -579,7 +584,10 @@ try {
         '-ConfirmApply'
     )
     $sessionProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $sessionArgs) -WindowStyle Hidden -RedirectStandardOutput $sessionOutput -RedirectStandardError $sessionError -PassThru
+    $null = $sessionProc.Handle
     $firstRelaunchApplied = Wait-PolicySessionChanged -StateRoot $stateRoot -ProcessId $relaunchProbeFirst.Id -TimeoutSeconds 25
+    $recordHold = Open-PolicySessionRecord $stateRoot
+    try { Start-Sleep -Milliseconds 3500 } finally { $recordHold.Dispose() }
     if ($relaunchProbeFirst -and -not $relaunchProbeFirst.HasExited) {
         Stop-RooIndustriesValidationProcess $relaunchProbeFirst
     }
@@ -592,11 +600,13 @@ try {
     $sessionProc.Refresh()
     $sessionExitCode = $sessionProc.ExitCode
     $sessionProc = $null
-    if ($null -ne $sessionExitCode -and $sessionExitCode -ne 0) {
-        $errorText = if (Test-Path -LiteralPath $sessionError) { Get-Content -LiteralPath $sessionError -Raw } else { '' }
-        Add-Failure "Confirmed persistent policy session exited with code $sessionExitCode :: $errorText"
-    }
     $session = Get-Content -LiteralPath $sessionOutput -Raw | ConvertFrom-Json
+    if ($sessionExitCode -eq 0 -and $session.status -eq 'completed') {
+        Add-Pass 'Confirmed policy session kept running while another program held its saved record open'
+    } else {
+        $errorText = "$(Get-Content -LiteralPath $sessionError -Raw) $(@($session.errors | ForEach-Object { $_.message }) -join '; ')"
+        Add-Failure "Confirmed persistent policy session exited with code $sessionExitCode, status $($session.status) :: $errorText"
+    }
     $afterSessionExisting = Get-RooIndustriesProcessControlState $existingProbe.Id $null
     $afterSessionLaunch = Get-RooIndustriesProcessControlState $launchProbe.Id $null
     $afterSessionSecond = Get-RooIndustriesProcessControlState $relaunchProbeSecond.Id $null
@@ -665,6 +675,26 @@ try {
         Add-Pass 'Confirmed stop skipped the exited first relaunch probe without killing or recreating it'
     } else {
         Add-Failure 'Confirmed stop did not report the exited first relaunch probe as skipped'
+    }
+
+    $failedRoot = Join-Path $liveRoot 'failed-state'
+    $failedOutput = Join-Path $liveRoot 'policy-failed-output.json'
+    $failedArgs = @($sessionArgs | ForEach-Object { if ($_ -eq $stateRoot) { $failedRoot } else { $_ } })
+    $sessionProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $failedArgs) -WindowStyle Hidden -RedirectStandardOutput $failedOutput -RedirectStandardError $sessionError -PassThru
+    $null = $sessionProc.Handle
+    $failedApplied = Wait-PolicySessionChanged -StateRoot $failedRoot -ProcessId $existingProbe.Id -TimeoutSeconds 25
+    $recordHold = Open-PolicySessionRecord $failedRoot
+    try { Wait-RooIndustriesValidationProcess $sessionProc 30 } finally { $recordHold.Dispose() }
+    $failedExitCode = $sessionProc.ExitCode
+    $sessionProc = $null
+    $failedSession = Get-Content -LiteralPath $failedOutput -Raw | ConvertFrom-Json
+    $failedPriority = (Get-RooIndustriesProcessControlState $existingProbe.Id $null).priorityClass
+    $failedStop = & (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $failedSession.sessionPath -ConfirmApply | ConvertFrom-Json
+    $failedAfter = (Get-RooIndustriesProcessControlState $existingProbe.Id $null).priorityClass
+    if ($failedApplied -and $failedExitCode -eq 1 -and $failedSession.status -eq 'failed' -and $failedSession.restorable -eq $true -and $failedPriority -eq 'BelowNormal' -and $failedStop.status -eq 'completed' -and $failedAfter -eq $beforeExisting.priorityClass) {
+        Add-Pass 'A policy session that fails after changing a program reports its undo, and stop restores the program'
+    } else {
+        Add-Failure "A policy session that failed after changing a program lost its undo: exit=$failedExitCode status=$($failedSession.status) restorable=$($failedSession.restorable) path=$($failedSession.sessionPath) stop=$($failedStop.status) before=$failedPriority after=$failedAfter errors=$(@($failedSession.errors | ForEach-Object { $_.message }) -join '; ')"
     }
 
     foreach ($probe in @($existingProbe, $launchProbe, $relaunchProbeSecond, $protectedProbe)) {
