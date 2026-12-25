@@ -55,8 +55,6 @@ function Remove-ReliabilityTempRoot {
             Start-Sleep -Milliseconds 300
         }
     }
-
-    return $false
 }
 
 function Write-ReliabilityGovernorProfile {

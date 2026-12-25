@@ -7,15 +7,6 @@ $passes = New-Object System.Collections.Generic.List[string]
 
 . (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
-function Invoke-JsonScript {
-    param(
-        [string]$ScriptPath,
-        [object[]]$Arguments = @()
-    )
-    $output = & $ScriptPath @Arguments
-    return ($output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
 $stateBefore = Get-StateEntryCount $repoRoot
 $testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
 $fixtureData = Join-Path ([IO.Path]::GetTempPath()) $testData

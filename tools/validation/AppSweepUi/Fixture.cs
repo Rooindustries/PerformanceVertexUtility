@@ -19,7 +19,6 @@ namespace RooIndustries.OptimizationSuite.Services
 {
     public sealed class SampleDataService
     {
-        public Task<DriverRecommendationCatalog> GetDriverRecommendationsAsync() => Task.FromResult(new DriverRecommendationCatalog());
         public NvidiaProfileCatalog NvidiaProfiles { get; set; } = new();
         public Task<NvidiaProfileCatalog> GetNvidiaProfilesAsync() => Task.FromResult(NvidiaProfiles);
     }
@@ -80,7 +79,6 @@ namespace RooIndustries.OptimizationSuite.Services
         public ProcessGovernorSessionStatus? GovernorStatusModel { get; set; }
         public string? LastError { get; set; }
         public string? OperationError { get; set; }
-        public string? LatestProcessBackup { get; set; }
         public ProcessProfileRecovery? ProcessProfileRecovery { get; set; }
         public string? LastCleanupRollbackPath { get; set; }
         public string? CleanupRecoveryPath { get; set; }
@@ -129,14 +127,12 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<ProcessInventory?> GetProcessInventoryAsync(CancellationToken cancellationToken = default) => Task.FromResult(Inventory);
         public Task<LiveDataResult<ProcessInventory>> GetProcessInventoryResultAsync(CancellationToken cancellationToken = default, bool fresh = false)
             => Task.FromResult(new LiveDataResult<ProcessInventory>(Inventory, Inventory?.Summary is null ? LastError : null));
-        public Task<ProcessClassification?> GetProcessClassificationAsync(CancellationToken cancellationToken = default) => Task.FromResult(Classification);
         public Task<LiveDataResult<ProcessClassification>> GetProcessClassificationResultAsync(CancellationToken cancellationToken = default, bool fresh = false, bool allowStale = false, bool background = false)
             => Task.FromResult(new LiveDataResult<ProcessClassification>(Classification, Classification?.Processes is null ? LastError : null));
         public Task<LiveDataResult<GameTuneSessionStatus>> GetGameTuneSessionStatusAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new LiveDataResult<GameTuneSessionStatus>(GameStatusModel, GameStatusModel is null ? GameTuneStatusError ?? LastError : null));
         public Task<LiveDataResult<ProcessGovernorSessionStatus>> GetProcessGovernorSessionStatusAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new LiveDataResult<ProcessGovernorSessionStatus>(GovernorStatusModel, GovernorStatusModel is null ? GovernorStatusError ?? LastError : null));
-        public string? FindLatestProcessProfileBackup() => LatestProcessBackup;
         public bool ProcessProfileRestorePending => ProcessProfileRecovery is not null;
         public bool ProcessProfileApplyFinishing => false;
         public bool TakeProcessApplyRecoveredNotice() => false;
@@ -243,38 +239,31 @@ namespace RooIndustries.OptimizationSuite.Services
             if (AfterInstalledApps is { } after) await after();
             return apps;
         }
-        public Task<OfficialUninstallPreview?> GetOfficialUninstallPreviewAsync(string appId, CancellationToken cancellationToken = default) => OfficialPreview(appId);
         public async Task<LiveDataResult<OfficialUninstallPreview>> GetOfficialUninstallPreviewResultAsync(string appId, CancellationToken cancellationToken = default)
         {
             var value = await OfficialPreview(appId);
             return new(value, OperationError ?? (value is null ? LastError : null));
         }
-        public Task<LeftoverScan?> GetLeftoverScanAsync(string appId, CancellationToken cancellationToken = default) => LeftoverScan(appId);
         public async Task<LiveDataResult<LeftoverScan>> GetLeftoverScanResultAsync(string appId, CancellationToken cancellationToken = default)
         {
             var value = await LeftoverScan(appId);
             return new(value, OperationError ?? (value is null ? LastError : null));
         }
-        public Task<CleanupManifest?> GetCleanupManifestAsync(string appId, CancellationToken cancellationToken = default) => CleanupManifest(appId);
         public async Task<LiveDataResult<CleanupManifest>> GetCleanupManifestResultAsync(string appId, CancellationToken cancellationToken = default)
         {
             var value = await CleanupManifest(appId);
             return new(value, OperationError ?? (value is null ? LastError : null));
         }
-        public Task<UninstallCleanupExecutionPlan?> GetUninstallCleanupExecutionPlanAsync(string appId, CancellationToken cancellationToken = default) => CleanupPlan(appId);
         public async Task<LiveDataResult<UninstallCleanupExecutionPlan>> GetUninstallCleanupExecutionPlanResultAsync(string appId, CancellationToken cancellationToken = default)
         {
             var value = await CleanupPlan(appId);
             return new(value, OperationError ?? (value is null ? LastError : null));
         }
-        public Task<string?> RequestUninstallCleanupApplyTextAsync(string appId, bool officialApproved, bool cleanupApproved, bool realApproved, CancellationToken cancellationToken = default)
-            => CleanupApply(appId, officialApproved, cleanupApproved, realApproved);
         public async Task<LiveDataResult<string>> RequestUninstallCleanupApplyResultAsync(string appId, bool officialApproved, bool cleanupApproved, bool realApproved, CancellationToken cancellationToken = default)
         {
             var value = await CleanupApply(appId, officialApproved, cleanupApproved, realApproved);
             return new(value, OperationError ?? (value is null ? LastError : null), realApproved ? CleanupRecoveryPath : null);
         }
-        public Task<string?> RestoreUninstallCleanupTextAsync(string rollbackPath, CancellationToken cancellationToken = default) => CleanupRestore(rollbackPath);
         public async Task<LiveDataResult<string>> RestoreUninstallCleanupResultAsync(string rollbackPath, CancellationToken cancellationToken = default)
         {
             var value = await CleanupRestore(rollbackPath);
@@ -395,7 +384,6 @@ namespace RooIndustries.OptimizationSuite.Services
                 return journal;
             });
         public Task<SavedProcessRule[]> ReadRulesAsync() => Task.FromResult(Array.Empty<SavedProcessRule>());
-        public Task<PolicyWorkerStatus> ReadPolicyStatusAsync() => Task.FromResult(new PolicyWorkerStatus(null, false, null));
         public Action<SavedProcessRule>? RuleSaved { get; set; }
         public Task<SavedProcessRule> SaveRuleAsync(SavedProcessRule rule) => ServiceSteps.Then("rule save", () => { RuleSaved?.Invoke(rule); return rule; });
         public List<string> DeletedRules { get; } = new();

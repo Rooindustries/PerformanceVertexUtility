@@ -77,25 +77,6 @@
                             </ListView>
                         </StackPanel>
                     </Border>
-                    <Border Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.SensorRows.Count, Mode=OneWay, Converter={StaticResource CountToVisibility}}">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="Sensors" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                            <ListView SelectionMode="None" IsItemClickEnabled="False" Background="Transparent" Padding="0" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ItemsSource="{x:Bind ViewModel.SensorRows}">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:StatusLine">
-                                        <Grid ColumnSpacing="14" Padding="0,7" VerticalAlignment="Center">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="160" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{x:Bind Label}" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                            <TextBlock Grid.Column="1" Text="{x:Bind Value}" TextWrapping="Wrap" FontSize="13" Foreground="{x:Bind State, Converter={StaticResource RiskToBrush}}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                        </StackPanel>
-                    </Border>
                 </views:AdaptivePanel>
             </StackPanel>
         </ScrollViewer>

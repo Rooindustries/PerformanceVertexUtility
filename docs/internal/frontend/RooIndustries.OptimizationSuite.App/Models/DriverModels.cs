@@ -54,38 +54,6 @@ public sealed class NetworkAdapterInfo
     public string? Reason { get; set; }
 }
 
-public sealed class DriverRecommendationCatalog
-{
-    public string? CatalogVersion { get; set; }
-    public List<DriverRecommendation>? Recommendations { get; set; }
-    public DriverManualInstallGate? ManualInstallGate { get; set; }
-}
-
-public sealed class DriverRecommendation
-{
-    public string? DriverId { get; set; }
-    public string? Vendor { get; set; }
-    public string? Version { get; set; }
-    public List<string>? HardwareMatches { get; set; }
-    public List<string>? GameTags { get; set; }
-    public string? Stability { get; set; }
-    public string? Notes { get; set; }
-    public bool ManualInstallRequired { get; set; }
-    public string? Risk { get; set; }
-
-    public string GameTagsText => GameTags is { Count: > 0 } tags ? string.Join(" / ", tags) : "-";
-}
-
-public sealed class DriverManualInstallGate
-{
-    public bool RequiresHardwareMatch { get; set; }
-    public bool RequiresUserDownloadOrLocalPackage { get; set; }
-    public bool RequiresRestorePoint { get; set; }
-    public bool DduAutomationAllowed { get; set; }
-    public bool NvcleanstallAutomationAllowed { get; set; }
-    public List<string>? Warnings { get; set; }
-}
-
 public sealed class NvidiaProfileCatalog
 {
     public string? CapturedAtUtc { get; set; }

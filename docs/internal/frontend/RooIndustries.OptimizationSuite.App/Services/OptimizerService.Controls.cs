@@ -78,7 +78,6 @@ public sealed partial class OptimizerService
     }
 
     public Task<SavedProcessRule[]> ReadRulesAsync() => RunCoreAsync<SavedProcessRule[]>("rules-list", new() { ["policyRoot"] = PolicyRoot });
-    public Task<PolicyWorkerStatus> ReadPolicyStatusAsync() => Task.Run(() => new ProcessPolicyStore(PolicyRoot).Status());
     public Task<GovernorSnapshot> ReadGovernorAsync() => Task.Run(() => GovernorProbe.Read(PolicyRoot, _locator.RepoRoot));
     public TimeSpan GovernorTimeout { get; set; } = TimeSpan.FromMinutes(3);
     public Task<PolicyHostState> RetryGovernorRestoreAsync()

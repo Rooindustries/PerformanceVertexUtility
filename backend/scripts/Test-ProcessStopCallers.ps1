@@ -60,24 +60,11 @@ try{
     function Invoke-Schtasks{}
     $governorExe=$hostExe
     function Stop-Governed([int]$Id,$Created,[string]$Image){
-        $parameters=(Get-Command Stop-GovernorIdentity).Parameters
         $alive={try{-not [Diagnostics.Process]::GetProcessById($Id).HasExited}catch{$false}}
-        if($parameters.ContainsKey('Targets')){
-            $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=$Id;created=$Created;precision=1;image=$Image}) 10000)[0]
-            if($attempt.result -eq 'Stopped' -or $attempt.result -eq 'Gone'){return $attempt.result}
-            if(& $alive){if($attempt.failure){throw $attempt.failure};throw 'still running'}
-            return 'Gone'
-        }
-        if($parameters.ContainsKey('Alive')){return Stop-GovernorIdentity $Id $Created 1 $Image $alive 'still running'}
-        if($parameters.ContainsKey('Image')){
-            $attempt=Stop-GovernorIdentity $Id $Created 1 $Image
-            if($attempt -is [string]){return $attempt}
-            if($attempt.result -eq 'Stopped' -or $attempt.result -eq 'Gone'){return $attempt.result}
-            if(& $alive){if($attempt.failure){throw $attempt.failure};throw 'still running'}
-            return 'Gone'
-        }
-        $script:hostExe=$Image
-        try{Stop-GovernorIdentity $Id $Created}finally{$script:hostExe=$governorExe}
+        $attempt=@(Stop-GovernorIdentity @([pscustomobject]@{processId=$Id;created=$Created;precision=1;image=$Image}) 10000)[0]
+        if($attempt.result -eq 'Stopped' -or $attempt.result -eq 'Gone'){return $attempt.result}
+        if(& $alive){if($attempt.failure){throw $attempt.failure};throw 'still running'}
+        return 'Gone'
     }
     $long=Join-Path $base 'image spelling folder with a long name'
     [IO.Directory]::CreateDirectory($long)|Out-Null

@@ -127,7 +127,6 @@ function New-PathCandidate {
 function Add-ServiceCandidates {
     param(
         [System.Collections.Generic.List[object]]$Items,
-        [object]$App,
         [object[]]$Rules
     )
     $patterns = New-Object System.Collections.Generic.List[string]
@@ -246,7 +245,7 @@ try {
         }
     }
 
-    Add-ServiceCandidates $items $app $knownRules
+    Add-ServiceCandidates $items $knownRules
     Add-TaskCandidates $items $knownRules
 
     $itemArray = @($items.ToArray())

@@ -225,7 +225,7 @@ function Test-ScenarioMigrationFileLocked {
     Write-RooIndustriesOperationJson $rule $ruleFile
     $before=(Get-FileHash -LiteralPath $ruleFile).Hash
     $script:roots.Add($legacy)
-    $held=Hold-File $ruleFile 0
+    $held=Hold-File $ruleFile
     $failure=$null
     try {Core 'policy-secure'|Out-Null} catch {$failure=$_.Exception.Message}
     $held.stream.Dispose()

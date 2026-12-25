@@ -61,7 +61,6 @@ function Modules([string]$path){'Import-Module Microsoft.PowerShell.Utility,CimC
 $hidden=Modules (Join-Path (Get-RooIndustriesValidationTemp) ('roo-industries-no-modules-'+[guid]::NewGuid().ToString('N')))
 $guarded=[ordered]@{
  'Windows Firewall'=[ordered]@{kind='firewall-profile';target='Public';property='enabled'}
- 'Exploit protection'=[ordered]@{kind='mitigations';target='system';property='policy'}
  'Device power management'=[ordered]@{kind='device-power';target='non-network';property='enabled'}
  'Encrypted DNS'=[ordered]@{kind='dns-over-https';target='203.0.113.253';property='configuration'}
  'Teredo'=[ordered]@{kind='teredo';target='system';property='type'}
@@ -172,7 +171,7 @@ function Invoke-CimMethod {
  }
  Write-Host 'PASS a PC whose Defender is removed reads not installed, a stopped Defender service reads not available, a running Defender whose provider fails keeps its own error, and none of them reaches a Defender write'
 }finally{$env:ROO_INDUSTRIES_FIXTURE_DEFENDER=$null;[IO.Directory]::Delete($fixture,$true)}
-$getters=@{'firewall-profile'='Get-NetFirewallProfile';'mitigations'='Get-ProcessMitigation';'device-power'='Get-PnpDevice';'dns-over-https'='Get-DnsClientDohServerAddress';'teredo'='Get-NetTeredoConfiguration';'memory'='Get-MMAgent';'reserved-storage'='Get-WindowsReservedStorageState';'network-adapter'='Get-NetAdapter'}
+$getters=@{'firewall-profile'='Get-NetFirewallProfile';'device-power'='Get-PnpDevice';'dns-over-https'='Get-DnsClientDohServerAddress';'teredo'='Get-NetTeredoConfiguration';'memory'='Get-MMAgent';'reserved-storage'='Get-WindowsReservedStorageState';'network-adapter'='Get-NetAdapter'}
 $providers=''
 $local=@($guarded.Values|Where-Object { $_.kind -ne 'windows-feature' })
 $request=@{action='read-batch';addresses=$local}

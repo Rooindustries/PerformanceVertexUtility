@@ -19,21 +19,6 @@ function Get-ExternalGovernorProcessIds {
     return @($items.ToArray())
 }
 
-function Wait-PolicyPriority {
-    param(
-        [int]$ProcessId,
-        [string]$PriorityClass,
-        [int]$TimeoutSeconds = 6
-    )
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while ((Get-Date) -lt $deadline) {
-        $state = Get-RooIndustriesProcessControlState $ProcessId $null
-        if ($state.exists -and [string]$state.priorityClass -eq $PriorityClass) { return $true }
-        Start-Sleep -Milliseconds 250
-    }
-    return $false
-}
-
 function Wait-PolicySessionChanged {
     param(
         [string]$StateRoot,

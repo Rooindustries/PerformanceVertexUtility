@@ -157,8 +157,6 @@ public sealed partial class LiveDataService
     public Task<LiveDataResult<ProcessInventory>> GetProcessInventoryResultAsync(CancellationToken ct = default, bool fresh = false)
         => SharedResultAsync<ProcessInventory>("inventory", fresh ? TimeSpan.Zero : LiveAge, "Get-ProcessInventory.ps1", ct, inventory => inventory.Summary is not null && inventory.Processes is not null, settle: ProcessSettle);
 
-    public async Task<ProcessClassification?> GetProcessClassificationAsync(CancellationToken ct = default)
-        => (await GetProcessClassificationResultAsync(ct)).Value;
     public Task<LiveDataResult<ProcessClassification>> GetProcessClassificationResultAsync(CancellationToken ct = default, bool fresh = false, bool allowStale = false, bool background = false)
         => SharedResultAsync<ProcessClassification>("classification", fresh ? TimeSpan.Zero : allowStale ? StaleAge : LiveAge, "Get-ProcessClassification.ps1", ct, classification => classification.Processes is { Count: > 0 }, background: background, settle: ProcessSettle);
 
@@ -626,8 +624,6 @@ public sealed partial class LiveDataService
 
     public Task<LiveDataResult<LeftoverScan>> GetLeftoverScanResultAsync(string appId, CancellationToken ct = default)
         => RunResultAsync<LeftoverScan>("Preview-LeftoverScan.ps1", ct, [("-AppId", appId)]);
-    public async Task<LeftoverScan?> GetLeftoverScanAsync(string appId, CancellationToken ct = default)
-        => (await GetLeftoverScanResultAsync(appId, ct)).Value;
 
     public async Task<LiveDataResult<OfficialUninstallPreview>> GetOfficialUninstallPreviewResultAsync(string appId, CancellationToken ct = default)
     {
@@ -656,8 +652,6 @@ public sealed partial class LiveDataService
     public Task<LiveDataResult<UninstallCleanupExecutionPlan>> GetUninstallCleanupExecutionPlanResultAsync(string appId, CancellationToken ct = default)
         => RunResultAsync<UninstallCleanupExecutionPlan>("New-UninstallCleanupExecutionPlan.ps1", ct,
             [("-AppId", appId), .. BrandCompatibility.CleanupLaunchArguments(acceptsMarkerKey: false)]);
-    public async Task<UninstallCleanupExecutionPlan?> GetUninstallCleanupExecutionPlanAsync(string appId, CancellationToken ct = default)
-        => (await GetUninstallCleanupExecutionPlanResultAsync(appId, ct)).Value;
 
     public async Task<LiveDataResult<string>> RequestUninstallCleanupApplyResultAsync(
         string appId,
@@ -834,18 +828,6 @@ public sealed partial class LiveDataService
         return result.Error is null ? result.Value : null;
     }
 
-    public Task<ProcessProfileEnvelope?> GetProcessProfilePreviewAsync(CancellationToken ct = default)
-        => RunAsync<ProcessProfileEnvelope>("Preview-ProcessProfile.ps1", ct);
-
-    public Task<AppClassificationResult?> GetAppClassificationAsync(CancellationToken ct = default)
-        => RunAsync<AppClassificationResult>("Get-AppClassification.ps1", ct);
-
-    public Task<NvidiaNipPreview?> GetNvidiaNipPreviewAsync(CancellationToken ct = default)
-        => RunAsync<NvidiaNipPreview>("Preview-NvidiaNipProfile.ps1", ct);
-
-    public Task<StutterOptimizationPreview?> GetStutterOptimizationPreviewAsync(CancellationToken ct = default)
-        => RunAsync<StutterOptimizationPreview>("Preview-StutterOptimization.ps1", ct);
-
     private async Task<LiveDataResult<T>> RunResultAsync<T>(string scriptFile, CancellationToken ct, (string Name, object Value)[]? parameters = null) where T : class
     {
         var text = await RunBackendScriptResultAsync(scriptFile, ct, parameters).ConfigureAwait(false);
@@ -867,9 +849,6 @@ public sealed partial class LiveDataService
             return new(null, error);
         }
     }
-    private async Task<T?> RunAsync<T>(string scriptFile, CancellationToken ct, (string Name, object Value)[]? parameters = null) where T : class
-        => (await RunResultAsync<T>(scriptFile, ct, parameters)).Value;
-
     private LiveDataResult<T> DeserializeResult<T>(LiveDataResult<string> text) where T : class
     {
         if (text.Value is null || text.Error is not null) return new(null, text.Error);

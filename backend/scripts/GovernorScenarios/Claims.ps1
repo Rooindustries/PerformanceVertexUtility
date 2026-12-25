@@ -1282,7 +1282,7 @@ function Test-ScenarioClaimsHostStateDeniedBriefly {
 
 function Test-ScenarioClaimsHostStateLockedBriefly {
     $setup=Start-ClaimsHostState
-    Invoke-ClaimsHeldApply $setup 'ClaimsLocked.exe' 'locked with no sharing' {param($Path) Hold-File $Path 0} {param($Path,$Held) $Held.stream.Dispose()} 1000
+    Invoke-ClaimsHeldApply $setup 'ClaimsLocked.exe' 'locked with no sharing' {param($Path) Hold-File $Path} {param($Path,$Held) $Held.stream.Dispose()} 1000
 }
 
 function Test-ScenarioClaimsHostStateFailsClosed {
@@ -1573,8 +1573,6 @@ function Test-ScenarioClaimsDamagedRuleFile {
     $applied=Invoke-ClaimsChildCpuSets $probe (Get-ClaimsCpuSetId $probe)
     Note 'cpuSelectionWhileDamaged' $applied
     Assert ($applied.status -eq 'applied') 'CPU selection still works for that app'
-    $log=Join-Path $script:claimsData 'process-rules\logs\governor.log'
-    $text=if(Test-Path -LiteralPath $log){[IO.File]::ReadAllText($log)}else{''}
     $logged=Read-GovernorRecords $script:claimsRules
     Assert (@(Get-GovernorRecords $logged 'Skipped damaged saved rules while checking which process settings the governor manages'|Where-Object {$_.rules -eq 1}).Count -gt 0) 'The skipped file is counted'
     Assert-GovernorLogSafe $logged @($script:claimsData,(Split-Path $damaged -Leaf))
