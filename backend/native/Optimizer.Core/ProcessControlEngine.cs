@@ -176,7 +176,7 @@ public sealed class ProcessControlEngine
         return Execute(target, journal, journalPath);
     }
 
-    private static ProcessControlJournal Execute(ProcessTarget target, ProcessControlJournal journal, string journalPath)
+    private ProcessControlJournal Execute(ProcessTarget target, ProcessControlJournal journal, string journalPath)
     {
 #if GOVERNOR_TEST_HOOKS
         Reached?.Invoke("applying");
@@ -459,7 +459,7 @@ public sealed class ProcessControlEngine
     }
 
     private static bool IsAttempted(ControlChange change) => change.Status is "applyIntent" or "applied" or "restoreIntent";
-    private static void Save(string path, ProcessControlJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal); }
+    private void Save(string path, ProcessControlJournal journal) { journal.UpdatedAtUtc = DateTime.UtcNow; OperationFiles.Write(path, journal, waitInUse: _instanceWait > TimeSpan.Zero); }
 
     private static ProcessControlJournal ReadReviewedJournal(string path)
     {

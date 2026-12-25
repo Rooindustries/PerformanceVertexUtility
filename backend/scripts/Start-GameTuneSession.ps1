@@ -61,6 +61,7 @@ function New-RefusedEnvelope {
 }
 
 $state = $null
+$mayHaveChanged = $false
 try {
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
@@ -139,7 +140,6 @@ try {
         Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events (New-RooIndustriesLog 'Confirmed Game Tune session state initialized.')
     }
 
-    $mayHaveChanged = $false
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName

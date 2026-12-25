@@ -250,6 +250,7 @@ function Invoke-GovernorActiveRestore {
 }
 
 $state = $null
+$mayHaveChanged = $false
 try {
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
@@ -369,7 +370,6 @@ try {
     }
 
     $stopRecord = $null
-    $mayHaveChanged = $false
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName

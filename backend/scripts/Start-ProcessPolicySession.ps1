@@ -43,6 +43,7 @@ function Write-PolicySessionStateWhileRunning {
 }
 
 $state = $null
+$mayHaveChanged = $false
 try {
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\persistent-policy.profile.json'
     $resolvedProfilePath = Resolve-RooIndustriesPath $ProfilePath $defaultProfilePath
@@ -155,7 +156,6 @@ try {
         snapshots = @()
     }
 
-    $mayHaveChanged = $false
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName
