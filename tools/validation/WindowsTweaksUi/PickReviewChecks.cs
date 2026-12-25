@@ -91,6 +91,7 @@ static class PickReviewChecks
         await UndoTarget(root, check);
         await NothingToReview(root, check);
         foreach (var advanced in new[] { true, false }) await DroppedPicks(root, advanced, check);
+        await LastChoice(root, check);
         await SavedPicks(root, check);
         foreach (var clearedFirst in new[] { true, false }) await ClearedName(root, clearedFirst, check);
         await Interrupted(root, catalog, check);
@@ -161,7 +162,7 @@ static class PickReviewChecks
                 ("on its own", "waiting: On → Removed", "Remove saved choices"),
                 ("applied, then changed outside", "setting: On → Not set", "Undo changes"),
                 ("applied, then put back outside", "setting: On → Removed", "Remove saved choices"),
-                ("applied, then no longer available", "setting: On → Not set", "Undo changes")
+                ("applied, then no longer available", "setting: On → Removed", "Remove saved choices")
             })
             {
                 var id = kind.StartsWith("applied", StringComparison.Ordinal) ? "setting" : "waiting"; var label = "A saved pick " + kind + " in " + (advanced ? "advanced" : "simple") + " mode: ";
@@ -199,6 +200,92 @@ static class PickReviewChecks
                 await Open(); Shows(kind.EndsWith("later", StringComparison.Ordinal), false, "saved and reopened");
                 check(model.Rows.All(row => row.Id != id || row.Selected.Id.Length == 0) && fixture.Choices.Read().Profiles.All(profile => profile.Selections.All(item => item.SettingId != id)), label + "it stays gone");
             }
+        }
+        finally { App.Operations = kept; }
+    }
+    private static async Task LastChoice(string root, Action<bool, string> check)
+    {
+        const string own = "my-settings", other = "other", dropped = "waiting", applied = "picked", never = "never applied", outside = "changed outside", gone = "no longer available";
+        var kept = App.Operations; var catalog = OwnershipCatalog();
+        Fixture fixture = null!; WindowsTweaksViewModel model = null!; string folder = "", label = "";
+        string File(string name) => Path.Combine(folder, name);
+        bool On(string id) => fixture.Windows.Read(catalog.Settings.Single(item => item.Id == id).Options[0].Changes[0].Address).Value is { } value && value.Bytes[0] == 1;
+        string Owned(string id) => string.Join(",", (fixture.Windows.ReadState()?.Profiles.SingleOrDefault(profile => profile.Id == id)?.Selections ?? []).Select(item => item.SettingId).Order());
+        string Saved() => string.Join(";", fixture.Choices.Read().Profiles.Select(profile => profile.Id + ":" + string.Join(",", profile.Selections.Select(item => item.SettingId))));
+        void Set(string profile, params string[] ids)
+        {
+            if (ids.Length == 0) return;
+            var engine = fixture.EngineFor(catalog); var plan = engine.Preview(profile, [.. ids.Select(id => new TweakSelection(id, "on"))]);
+            var path = File(plan.OperationId + ".json"); OperationFiles.Write(path, plan); engine.Apply(path, OperationFiles.HashFile(path));
+        }
+        async Task Open(bool advanced) { model = Fixture.OpenPage(); model.ShowAdvanced = advanced; await model.RefreshCommand.ExecuteAsync(null); }
+        async Task Apply() { model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
+        async Task Start(string name, string kind, bool owns, bool shared, bool advanced, TweakCatalog? listed = null)
+        {
+            folder = Path.Combine(root, "last-choice-" + name.Replace(" ", "")); label = "The last saved choice, " + name + ": ";
+            fixture = new(folder, listed ?? catalog) { Missing = false }; App.Operations = fixture;
+            Set(own, [.. owns ? [applied] : Array.Empty<string>(), .. kind == never ? Array.Empty<string>() : [dropped]]);
+            if (shared) Set(other, applied, dropped);
+            fixture.Choices.Save(catalog, own, [new(dropped, "on")], null);
+            fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id != dropped ? status : kind == outside ? status with { ConfiguredChoices = [] }
+                : status with { Supported = false, Error = "The fixture app is not installed", ConfiguredChoices = [], AvailableChoices = [] })] };
+            await Open(advanced); model.Rows.Single(row => row.Id == dropped).ToggleOn = false;
+        }
+        try
+        {
+            foreach (var kind in new[] { never, outside, gone })
+            foreach (var owns in new[] { true, false })
+            foreach (var shared in new[] { true, false })
+            foreach (var advanced in new[] { true, false })
+            {
+                await Start(kind + (owns ? ", with another applied setting" : ", on its own") + (shared ? ", shared" : "") + (advanced ? ", advanced" : ", simple"), kind, owns, shared, advanced);
+                var undone = kind == outside && !shared; string[] keeps = [.. owns ? [applied] : Array.Empty<string>(), .. kind == gone ? [dropped] : Array.Empty<string>()];
+                var left = string.Join(",", keeps); var both = shared ? applied + "," + dropped : "";
+                await model.ReviewCommand.ExecuteAsync(null);
+                var button = !undone ? "Remove saved choices" : owns ? "Apply changes" : "Undo changes";
+                check(string.Join(" | ", model.Changes) == dropped + (undone ? ": On → Not set" : ": On → Removed") && model.ApplyLabel == button,
+                    label + "the review lists only that choice: " + string.Join(" | ", model.Changes) + ", " + model.ApplyLabel);
+                await Apply(); var status = model.Status;
+                check(status == (!undone ? "Saved choices removed" : owns ? "Windows settings saved" : "Windows settings undone"), label + "the page says what it did: " + status);
+                check(On(applied) == (owns || shared) && On(dropped) == (shared || kind == gone), label + "Windows keeps every other setting: " + On(applied) + ", " + On(dropped));
+                check(Owned(own) == left && Owned(other) == both, label + "each profile keeps the rest: " + Owned(own) + "; " + Owned(other));
+                check(Saved() == (left.Length > 0 ? own + ":" : ""), label + "the choice is removed: " + Saved());
+                await Open(advanced);
+                check(model.SelectionText == "No changes picked" && !model.CanPickReview && model.CanRestore == left.Length > 0, label + "it stays removed after reopening: " + model.SelectionText + ", " + model.CanRestore);
+                if (left.Length > 0)
+                {
+                    await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply();
+                    check(model.Status == (shared ? "Saved choices removed" : "Windows settings undone") && Owned(own) == "" && Saved() == "" && On(applied) == shared && On(dropped) == shared,
+                        label + "Undo puts the rest back: " + model.Status + ", " + Owned(own) + ", " + Saved() + ", " + On(applied) + ", " + On(dropped));
+                }
+                if (!shared) continue;
+                check(Owned(other) == both, label + "the other profile is untouched: " + Owned(other));
+                var last = await fixture.PreviewWindowsTweaksAsync(other, []); await fixture.ApplyWindowsTweaksAsync(last, false);
+                check(!On(applied) && !On(dropped), label + "undoing the other profile restores the original values: " + On(applied) + ", " + On(dropped));
+            }
+
+            foreach (var owns in new[] { true, false })
+            {
+                var beside = owns ? " with another applied setting" : " on its own"; string savedHash = "", windowsHash = "";
+                async Task Review() { await model.ReviewCommand.ExecuteAsync(null); savedHash = OperationFiles.HashFile(File("settings/choices.json")); windowsHash = OperationFiles.HashFile(File("windows.json")); }
+                bool Same(string hash, string name) => OperationFiles.HashFile(File(name)) == hash;
+                await Start("stale" + beside, outside, owns, false, true); await Review();
+                fixture.Choices.Save(catalog, "theirs", [new(applied, "on")], fixture.Choices.Read().Revision); savedHash = OperationFiles.HashFile(File("settings/choices.json"));
+                await Apply();
+                check(Same(windowsHash, "windows.json") && Same(savedHash, "settings/choices.json") && model.Detail.Contains("another window", StringComparison.Ordinal), label + "a change in another window is refused before Windows changes: " + model.Status + ", " + model.Detail);
+                await Start("refused" + beside, outside, owns, false, true); await Review(); fixture.RefuseAt = "helper"; await Apply();
+                check(Same(windowsHash, "windows.json") && Same(savedHash, "settings/choices.json") && model.Rows.Single(row => row.Id == dropped).Selected.Id == "on", label + "a refused apply puts the choice back: " + model.Status + ", " + Saved());
+                await Start("preview failed" + beside, outside, owns, false, true); fixture.BeforePreview = () => throw new IOException("Controlled preview failure"); await Review();
+                check(model.ApplyLabel == "Remove saved choices" && model.Status == "Couldn't review Windows changes" && model.Detail.StartsWith("You can still remove the saved choices", StringComparison.Ordinal), label + "it can still be removed: " + model.ApplyLabel + ", " + model.Status + ", " + model.Detail);
+                await Apply(); await Open(true);
+                check(Same(windowsHash, "windows.json") && Saved() == own + ":" && model.SelectionText == "No changes picked", label + "removing it leaves Windows alone: " + Saved() + ", " + model.SelectionText);
+            }
+
+            await Start("beside a setting this version no longer lists", outside, true, false, true, catalog with { Settings = [.. catalog.Settings.Where(item => item.Id != applied)], Presets = [] });
+            await model.ReviewCommand.ExecuteAsync(null); var shown = model.ApplyLabel; await Apply();
+            check(shown == "Remove saved choices" && On(applied) && Owned(own) == applied + "," + dropped && Saved() == own + ":", label + "nothing in Windows is undone: " + shown + ", " + On(applied) + ", " + Owned(own) + ", " + Saved());
+            await Open(true); await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply();
+            check(!On(applied) && !On(dropped) && Owned(own) == "" && Saved() == "", label + "Undo still restores both: " + model.Status + ", " + Owned(own) + ", " + Saved());
         }
         finally { App.Operations = kept; }
     }

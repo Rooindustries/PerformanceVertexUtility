@@ -220,8 +220,10 @@ function Test-Pages([int]$Width){
     Open-Page 'Report a bug';$left+=(Get-Box (Wait-For {Find-Name 'Your PC'} 'the bug report')).Left
     Open-Settings;$left+=(Get-Box (Find-Name 'Settings')).Left;$left+=(Get-Box (Find-Name 'Theme')).Left
     $switches=Get-Boxes @((Find 'SimpleModeToggle'),(Find 'EffectsToggle'),(Find 'AutomaticUpdatesToggle'),(Find 'ThemePicker'))
-    $gap=((Find 'AutomaticUpdatesToggle').Current.BoundingRectangle.Top-(Find 'UpdateStatusText').Current.BoundingRectangle.Bottom)/$script:scale
-    Assert-True "Settings at $Width has no empty line under the update status ($([Math]::Round($gap)) px)" ($gap -le 24)
+    if(-not (Find 'UpdateNotesText')){
+        $gap=((Find 'AutomaticUpdatesToggle').Current.BoundingRectangle.Top-(Find 'UpdateStatusText').Current.BoundingRectangle.Bottom)/$script:scale
+        Assert-True "Settings at $Width has no empty line under the update status ($([Math]::Round($gap)) px)" ($gap -le 24)
+    }
     Assert-Edge "Settings controls at $Width" @($switches|ForEach-Object Right) 3
     Assert-Edge "Page left edge at $Width" $left 14
     Assert-Edge "Page right edge at $Width" $right 8

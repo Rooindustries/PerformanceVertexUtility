@@ -40,7 +40,7 @@ public sealed record AuditRow(
     string? Path = null)
 {
     public string ChangeName => Path is null ? Change : Change + ", " + Path;
-    public string Source => Target.StartsWith(Action, StringComparison.OrdinalIgnoreCase) ? "" : " · " + Action;
+    public string Source => (Target + " ").StartsWith(Action + " ", StringComparison.OrdinalIgnoreCase) ? "" : " · " + Action;
 }
 
 public sealed record DashboardCard(string? CardId, string Title, string PrimaryMetric, string Detail, string State);

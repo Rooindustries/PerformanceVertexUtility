@@ -39,6 +39,7 @@ function Assert-Edge([string]$What,[double[]]$Edges){
     if($range.Maximum-$range.Minimum -gt 1){$script:failures.Add("$What does not line up: $seen")}else{Write-Output "$What lines up at $seen ($($Edges.Count))"}
 }
 function Assert-Room([string]$What,$List,[double[]]$Edges){
+    if(-not $Edges){$script:failures.Add("$What showed no buttons to measure the scroll bar room from.");return}
     $script:checked++
     $room=[Math]::Round((Get-Box $List).Right-($Edges|Measure-Object -Maximum).Maximum,1)
     if($room -lt 12){$script:failures.Add("$What leaves $room px for the scroll bar, which covers its buttons.")}else{Write-Output "$What leaves $room px for the scroll bar"}

@@ -19,8 +19,8 @@ public sealed partial class OptimizerService
     public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => Task.Run(_windowsChoices.Read);
     public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
         => Task.Run(() => { using var change = DataGeneration.BeginChange(); return _windowsChoices.Save(catalog, profileId, selections, revision); });
-    public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision)
-        => Task.Run(() => { using var change = DataGeneration.BeginChange(); var saved = _windowsChoices.Save(catalog, profileId, selections, revision, out var kept); return (saved, kept); });
+    public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? revision, bool keepEmpty = false)
+        => Task.Run(() => { using var change = DataGeneration.BeginChange(); var saved = _windowsChoices.Save(catalog, profileId, selections, revision, out var kept, keepEmpty); return (saved, kept); });
     public Task<bool> PutBackWindowsChoicesAsync(TweakChoiceKept kept)
         => Task.Run(() =>
         {

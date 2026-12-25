@@ -84,10 +84,10 @@ namespace RooIndustries.OptimizationSuite.Services
         public Action? BeforeSave { get; set; }
         public Action? AfterSave { get; set; }
         public bool FailPutBack { get; set; }
-        public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision)
+        public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision, bool keepEmpty = false)
         {
             BeforeSave?.Invoke();
-            var saved = Choices.Save(catalog, id, selections, revision, out var kept);
+            var saved = Choices.Save(catalog, id, selections, revision, out var kept, keepEmpty);
             AfterSave?.Invoke();
             return Task.FromResult((saved, kept));
         }

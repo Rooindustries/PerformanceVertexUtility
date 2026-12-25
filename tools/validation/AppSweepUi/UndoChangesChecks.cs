@@ -194,6 +194,8 @@ static class UndoChangesChecks
         const string Own = "Windows settings", BuiltIn = "my-settings";
         var both = await Shown([BuiltIn, Own], [BuiltIn, Own], []);
         check(both == ("my-settings = my-settings, Windows settings = Windows settings", "Windows settings: 1 change, my-settings · Windows: 1 change"), "Undo tells the built-in profile from a saved one called Windows settings: " + both);
+        var similar = await Shown([BuiltIn, "Windowsfoo"], [BuiltIn, "Windowsfoo"], []);
+        check(similar == ("Windows settings = my-settings, Windowsfoo = Windowsfoo", "Windowsfoo · Windows: 1 change, Windows settings: 1 change"), "Undo hides the source only when the name starts with it as a whole word: " + similar);
         var saved = await Shown([BuiltIn], [BuiltIn], [Own]);
         check(saved == ("my-settings = my-settings", "my-settings · Windows: 1 change"), "Undo keeps the name Windows settings for a profile that only has saved choices: " + saved);
         var undone = await Shown([BuiltIn], [BuiltIn, Own], []);
