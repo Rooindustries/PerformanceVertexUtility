@@ -413,6 +413,32 @@ function Test-ScenarioApplyOnceRace {
     Assert ($refusal -like 'Undo the Apply once change on RooIndustriesGovernorProbe.exe*') 'The rule save waits for Apply once and is refused with a clear message'
 }
 
+function Test-ScenarioHeldRecord {
+    $path=Copy-Probe 'RooIndustriesGovernorHeldA.exe'
+    $otherPath=Copy-Probe 'RooIndustriesGovernorHeldB.exe'
+    $first=Start-Probe $path
+    Save-Rule (New-Rule $otherPath @{cpuPriority='BelowNormal'} 'Other program')|Out-Null
+    Use-Rule (New-Rule $path @{cpuPriority='AboveNormal'} 'Held record')|Out-Null
+    Assert ($null -ne (Wait-Until {[string](Read-Field $first 'cpuPriority') -eq 'AboveNormal'} 10)) 'The rule is applied'
+    $hold=[IO.FileStream]::new((Get-Open $first.Id)[0].journalPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $took=New-Object System.Collections.Generic.List[double]
+    try {
+        Set-Field $first 'cpuPriority' 'Normal'
+        for($start=0;$start -lt 5;$start++){
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $other=Start-Probe $otherPath '3600' -NoWait
+            $null=Wait-Until {[string](Read-Field $other 'cpuPriority') -eq 'BelowNormal'} 10 50
+            $took.Add([Math]::Round($clock.Elapsed.TotalSeconds,2))
+            Start-Sleep -Milliseconds ([Math]::Max(0,2500-$clock.ElapsedMilliseconds))
+        }
+        $kept=[string](Read-Field $first 'cpuPriority')
+    } finally {$hold.Dispose()}
+    Note 'secondsToApply' @($took)
+    Assert ($kept -eq 'Normal') 'The program whose record is in use waits for its record'
+    Assert (($took|Measure-Object -Maximum).Maximum -lt 3) 'A record in use does not delay the rules of other programs'
+    Assert ($null -ne (Wait-Until {[string](Read-Field $first 'cpuPriority') -eq 'AboveNormal'} 20)) 'The rule is applied again once the record is free'
+}
+
 function Test-ScenarioGovernorLog {
     $path=Copy-Probe 'RooIndustriesGovernorLogA.exe'
     $first=Start-Probe $path
