@@ -208,7 +208,7 @@ jobs:
             arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 3
           - shard: suites-5
             arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 4
-    runs-on: depot-windows-2025-4
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: *windows-timeout
     steps: *windows-steps
   cleanup-refs:
