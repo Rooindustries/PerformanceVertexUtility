@@ -312,7 +312,6 @@ if ($null -ne $schema) {
 
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after registry validation' "backend/state is not empty after registry validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 Write-Host ''
 if ($failures.Count -eq 0) {

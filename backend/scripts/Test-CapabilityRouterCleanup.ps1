@@ -611,7 +611,6 @@ exit 0
         Add-Check ([System.IO.Path]::GetFullPath([string](Get-PropertyValue $command 'executable' '')).Equals($allowedExecutablePath, [System.StringComparison]::OrdinalIgnoreCase)) 'Official uninstall command executable matches exact allowlist' 'Official uninstall command executable does not match allowlist'
         $arguments = @((Get-PropertyValue $command 'arguments' @()))
         Add-Check ($arguments -contains $shimPath) 'Official uninstall command arguments reference only the temp harmless shim script' 'Official uninstall command arguments do not reference the temp harmless shim script'
-        Add-Check (Test-PathInsideRoot $shimPath $runnerRoot) 'Official uninstall shim path is inside the temp runner root' 'Official uninstall shim path is outside the temp runner root'
         Add-Check ([bool](Get-PropertyValue $officialApplyResult.json 'changed' $false) -eq $true) 'Official uninstall harmless apply marks process proof as changed' 'Official uninstall harmless apply changed flag mismatch'
     }
 

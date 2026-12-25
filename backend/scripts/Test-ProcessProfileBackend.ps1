@@ -204,8 +204,6 @@ try {
     if (Test-Path -LiteralPath $strandedRoot) { Remove-Item -LiteralPath $strandedRoot -Recurse -Force }
 }
 
-Add-Pass "Validation did not invoke -ConfirmApply for apply or rollback scripts"
-
 Write-Host ""
 if ($failures.Count -eq 0) {
     Write-Host "PASS Process profile backend validation completed. $($passes.Count) checks passed."

@@ -67,82 +67,6 @@ function Get-StateEntryCount {
     return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
-function Resolve-UtilitiesRoot {
-    if (-not [string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) {
-        return [System.IO.Path]::GetFullPath($env:ROO_INDUSTRIES_UTILITIES_ROOT)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities'))
-}
-
-function Invoke-DetectionRule {
-    param(
-        [string]$CapabilityId,
-        [object]$Rule,
-        [string]$UtilitiesRoot
-    )
-    $method = [string](Get-PropertyValue $Rule 'method' '')
-    $target = [string](Get-PropertyValue $Rule 'target' '')
-    switch ($method) {
-        'file-exists' {
-            $resolved = $target.Replace('{utilitiesRoot}', $UtilitiesRoot)
-            if (-not [System.IO.Path]::IsPathRooted($resolved)) {
-                $resolved = Join-Path $repoRoot $resolved
-            }
-            $fullPath = [System.IO.Path]::GetFullPath($resolved)
-            $exists = Test-Path -LiteralPath $fullPath -PathType Leaf
-            Write-Host "DETECT $CapabilityId file-exists $fullPath => $exists"
-            Add-Pass "$CapabilityId file-exists detection resolved read-only"
-        }
-        'registry-key' {
-            $exists = Test-Path -LiteralPath $target -PathType Container -ErrorAction SilentlyContinue
-            Write-Host "DETECT $CapabilityId registry-key $target => $exists"
-            Add-Pass "$CapabilityId registry-key detection ran read-only"
-        }
-        'registry-value' {
-            Write-Host "DETECT $CapabilityId registry-value $target => not-evaluated"
-            Add-Pass "$CapabilityId registry-value detection target accepted read-only"
-        }
-        'service-exists' {
-            $exists = $false
-            try {
-                $exists = $null -ne (Get-Service -Name $target -ErrorAction SilentlyContinue)
-            } catch {
-                $exists = $false
-            }
-            Write-Host "DETECT $CapabilityId service-exists $target => $exists"
-            Add-Pass "$CapabilityId service-exists detection ran read-only"
-        }
-        'command-on-path' {
-            $exists = $null -ne (Get-Command $target -ErrorAction SilentlyContinue)
-            Write-Host "DETECT $CapabilityId command-on-path $target => $exists"
-            Add-Pass "$CapabilityId command-on-path detection ran read-only"
-        }
-        'hardware-gpu-vendor' {
-            Write-Host "DETECT $CapabilityId hardware-gpu-vendor $target => aggregator-runtime"
-            Add-Pass "$CapabilityId hardware GPU vendor detection target accepted"
-        }
-        'windows-feature' {
-            Write-Host "DETECT $CapabilityId windows-feature $target => aggregator-runtime"
-            Add-Pass "$CapabilityId Windows feature detection target accepted"
-        }
-        'windows-feature-query' {
-            if ([string]::IsNullOrWhiteSpace($target)) {
-                Add-Failure "$CapabilityId Windows feature query detection target is empty"
-            } else {
-                Write-Host "DETECT $CapabilityId windows-feature-query $target => aggregator-runtime"
-                Add-Pass "$CapabilityId Windows feature query detection target accepted"
-            }
-        }
-        'builtin' {
-            Write-Host "DETECT $CapabilityId builtin $target => assumed-present"
-            Add-Pass "$CapabilityId builtin detection target accepted"
-        }
-        default {
-            Add-Failure "$CapabilityId has unsupported detection method: $method"
-        }
-    }
-}
-
 $stateBefore = Get-StateEntryCount
 
 $allowedFamilies = @('process-controls', 'cleanup-uninstall', 'drivers-gpu-tools', 'system-optimizations')
@@ -299,15 +223,6 @@ if ($null -ne $fragment) {
 
     if (@($capabilities | Where-Object { [string](Get-PropertyValue (Get-PropertyValue $_ 'apply' $null) 'status' '') -eq 'live' }).Count -eq 0) {
         Add-Pass 'cleanup-uninstall fragment contains no live apply entries'
-    }
-
-    $utilitiesRoot = Resolve-UtilitiesRoot
-    foreach ($capability in $capabilities) {
-        $capabilityId = [string](Get-PropertyValue $capability 'capabilityId' '')
-        $availability = Get-PropertyValue $capability 'availability' $null
-        foreach ($rule in @(Get-PropertyValue $availability 'detection' @())) {
-            Invoke-DetectionRule $capabilityId $rule $utilitiesRoot
-        }
     }
 
     $applyCounts = @($capabilities | Group-Object { [string](Get-PropertyValue (Get-PropertyValue $_ 'apply' $null) 'status' '') } | Sort-Object Name)

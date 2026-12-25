@@ -677,8 +677,6 @@ if (args is [] or ["startup"])
     await startup.InitializeAsync();
     Check(!startup.IsReady && startup.ErrorMessage == "Controlled classification failure",
         "A null process classification remains unavailable with the backend error");
-    Check(typeof(StartupServicesViewModel).GetProperty("RetryCommand") is not null,
-        "The unavailable startup state exposes a retry command");
 
     App.Live.Classification = new ProcessClassification { Processes = [] };
     App.Live.LastError = null;

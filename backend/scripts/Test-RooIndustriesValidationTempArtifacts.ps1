@@ -65,11 +65,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Temp artifact audit fixtures were cleaned up'
-    } else {
-        Add-Failure 'Temp artifact audit fixtures remain'
-    }
 } catch {
     Add-Failure "Temp artifact audit validation failed: $($_.Exception.Message)"
 } finally {
@@ -84,8 +79,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during temp artifact audit validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Temp artifact audit validation did not launch frontend, NVPI, Revo, gaming toggles, AME, WinUtil, registry, service, driver, or cleanup utilities'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

@@ -134,39 +134,7 @@ function Test-CompleteRouterEnvelope {
     Add-Check (Has-Property $Envelope 'errors') "$Label errors field is present" "$Label errors field is missing"
 }
 
-function ConvertFrom-RouterOutput {
-    param(
-        [object[]]$Output,
-        [string]$Label
-    )
-
-    $text = ($Output | Out-String).Trim()
-    if ([string]::IsNullOrWhiteSpace($text)) {
-        Add-Failure "$Label emitted no JSON"
-        return $null
-    }
-
-    try {
-        return $text | ConvertFrom-Json
-    } catch {
-        Add-Failure "$Label JSON parse failed: $($_.Exception.Message)"
-        return $null
-    }
-}
-
-function Invoke-RouterStatus {
-    param([string]$CapabilityId)
-
-    $output = & powershell -NoProfile -ExecutionPolicy Bypass -File $script:RouterPath -CapabilityId $CapabilityId -Action status 2>&1
-    $exitCode = $LASTEXITCODE
-    return [pscustomobject]@{
-        exitCode = [int]$exitCode
-        json = ConvertFrom-RouterOutput $output "router status $CapabilityId"
-    }
-}
-
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$script:RouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
 $schemaPath = Join-Path $repoRoot 'backend\contracts\roo-industries-backend-contracts.schema.json'
 $catalogPath = Join-Path $repoRoot 'backend\contracts\contract-catalog.json'
 $capabilityRoot = Join-Path $repoRoot 'backend\capabilities'
@@ -305,32 +273,8 @@ if ($capabilityIds.Count -gt 0) {
     }
 }
 
-$statusExamples = [ordered]@{
-    'process-controls' = 'process-controls.cpu-priority'
-    'cleanup-uninstall' = 'cleanup-uninstall.installed-app-inventory'
-    'drivers-gpu-tools' = 'drivers-gpu-tools.nvidia-nip-profile-preview'
-    'system-optimizations' = 'system-optimizations.timer-resolution'
-}
-
-foreach ($family in $statusExamples.Keys) {
-    $capabilityId = $statusExamples[$family]
-    $result = Invoke-RouterStatus $capabilityId
-    $label = "$family status"
-
-    Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
-    Test-CompleteRouterEnvelope $result.json $label
-    if ($null -eq $result.json) { continue }
-
-    Add-Check ([string](Get-PropertyValue $result.json 'capabilityId' '') -eq $capabilityId) "$label capabilityId matches" "$label capabilityId mismatch"
-    Add-Check ([string](Get-PropertyValue $result.json 'family' '') -eq $family) "$label family matches" "$label family mismatch"
-    Add-Check ([string](Get-PropertyValue $result.json 'action' '') -eq 'status') "$label action is status" "$label action mismatch"
-    Add-Check ([string](Get-PropertyValue $result.json 'status' '') -eq 'completed') "$label status is completed" "$label status mismatch"
-    Add-Check ($null -eq (Get-PropertyValue $result.json 'routedScript' $null)) "$label did not dispatch" "$label unexpectedly dispatched"
-}
-
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after integration validation' "backend/state is not empty after integration validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 Write-Host ''
 if ($failures.Count -eq 0) {

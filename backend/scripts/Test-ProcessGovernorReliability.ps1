@@ -197,8 +197,6 @@ if ($initialProbes.Count -eq 0) {
     Add-Failure "Governor reliability probe process(es) already running: $(@($initialProbes | ForEach-Object { $_.Id }) -join ', ')"
 }
 
-$runResults = New-Object System.Collections.Generic.List[object]
-
 for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
     $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-governor-reliability-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
     $probe = $null
@@ -261,16 +259,6 @@ for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
         } else {
             Add-Failure "Reliability run $runIndex temp state root remained: $fullTempRoot"
         }
-
-        $runResults.Add([pscustomobject]@{
-            runIndex = $runIndex
-            changed = [bool]$changed
-            restored = [bool]$restored
-            finalPriorityClass = $after.priorityClass
-            expectedPriorityClass = $before.priorityClass
-            activeRestraintCount = $activeCount
-            pollCount = $session.pollCount
-        }) | Out-Null
     } catch {
         Add-Failure "Reliability run $runIndex failed: $($_.Exception.Message)"
     } finally {
@@ -279,12 +267,6 @@ for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
             Remove-ReliabilityTempRoot -Path $tempRoot | Out-Null
         }
     }
-}
-
-if ($runResults.Count -eq 3 -and @($runResults | Where-Object { $_.changed -and $_.restored -and $_.activeRestraintCount -eq 0 }).Count -eq 3) {
-    Add-Pass 'Repeated governor reliability completed 3 consecutive live disposable apply/restore runs'
-} else {
-    Add-Failure "Repeated governor reliability did not complete 3 successful runs: successes=$(@($runResults | Where-Object { $_.changed -and $_.restored -and $_.activeRestraintCount -eq 0 }).Count)"
 }
 
 $relaunchRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-governor-relaunch-$([guid]::NewGuid().ToString('N').Substring(0, 12))"

@@ -86,69 +86,6 @@ function Get-StateEntryCount {
     return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
-function Resolve-UtilitiesTokenPath {
-    param(
-        [string]$Target,
-        [string]$UtilitiesRoot
-    )
-
-    $resolved = ([string]$Target).Replace('{utilitiesRoot}', $UtilitiesRoot)
-    return [System.IO.Path]::GetFullPath($resolved)
-}
-
-function Test-DetectionRule {
-    param(
-        [object]$Rule,
-        [string]$CapabilityId,
-        [string]$UtilitiesRoot,
-        [object[]]$VideoControllers
-    )
-
-    $method = [string](Get-PropertyValue $Rule 'method' '')
-    $target = [string](Get-PropertyValue $Rule 'target' '')
-
-    switch ($method) {
-        'file-exists' {
-            try {
-                $path = Resolve-UtilitiesTokenPath $target $UtilitiesRoot
-                $rooted = [System.IO.Path]::IsPathRooted($path)
-                $exists = Test-Path -LiteralPath $path -PathType Leaf
-                Add-Check $rooted "Detection file path resolved for $CapabilityId -> $path (exists=$exists)" "Detection file path is not absolute for $CapabilityId -> $target"
-            } catch {
-                Add-Failure "Detection file path failed for $CapabilityId target=$target error=$($_.Exception.Message)"
-            }
-        }
-        'hardware-gpu-vendor' {
-            $match = @($VideoControllers | Where-Object {
-                $text = ((Get-PropertyValue $_ 'Name' '') + ' ' + (Get-PropertyValue $_ 'PNPDeviceID' '')).ToString()
-                if ($target -eq 'NVIDIA') { $text -match 'NVIDIA|VEN_10DE' }
-                elseif ($target -eq 'AMD') { $text -match 'AMD|Advanced Micro Devices|VEN_1002' }
-                elseif ($target -eq 'Intel') { $text -match 'Intel|VEN_8086' }
-                else { $false }
-            })
-            Add-Pass "Detection hardware-gpu-vendor for $CapabilityId target=$target matched=$($match.Count -gt 0)"
-        }
-        'windows-feature' {
-            try {
-                $feature = $null
-                if (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue) {
-                    $feature = Get-WindowsOptionalFeature -Online -FeatureName $target -ErrorAction SilentlyContinue
-                }
-                $state = if ($null -ne $feature) { [string](Get-PropertyValue $feature 'State' 'unknown') } else { 'unavailable' }
-                Add-Pass "Detection windows-feature for $CapabilityId target=$target state=$state"
-            } catch {
-                Add-Pass "Detection windows-feature for $CapabilityId target=$target query-error=$($_.Exception.Message)"
-            }
-        }
-        'windows-feature-query' {
-            Add-Check (-not [string]::IsNullOrWhiteSpace($target)) "Detection windows-feature-query for $CapabilityId target=$target is syntactically valid" "Detection windows-feature-query for $CapabilityId target is empty"
-        }
-        default {
-            Add-Pass "Detection $method for $CapabilityId target=$target is syntactically valid"
-        }
-    }
-}
-
 $stateBefore = Get-StateEntryCount
 
 $fragment = Read-JsonFile $fragmentPath 'drivers-gpu-tools capability fragment'
@@ -266,23 +203,6 @@ if ($null -ne $fragment) {
     if ($nvcleanstall.Count -eq 1) {
         Add-Check ([string](Get-PropertyValue $nvcleanstall[0] 'unavailableReason' '') -eq 'tool-not-present') 'NVCleanstall is marked tool-not-present' 'NVCleanstall is not marked tool-not-present'
         Add-Check ([string](Get-PropertyValue (Get-PropertyValue $nvcleanstall[0] 'apply' $null) 'status' '') -eq 'not-implemented') 'NVCleanstall apply is not implemented' 'NVCleanstall apply status is not correct'
-    }
-
-    $utilitiesRoot = if ([string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) { (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities') } else { $env:ROO_INDUSTRIES_UTILITIES_ROOT }
-    $utilitiesRoot = [System.IO.Path]::GetFullPath($utilitiesRoot)
-    $videoControllers = @()
-    try {
-        $videoControllers = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
-    } catch {
-        $videoControllers = @()
-        Add-Pass "GPU CIM inventory unavailable during detection evidence: $($_.Exception.Message)"
-    }
-
-    foreach ($capability in $capabilities) {
-        $capabilityId = [string](Get-PropertyValue $capability 'capabilityId' '')
-        foreach ($rule in @(Get-PropertyValue (Get-PropertyValue $capability 'availability' $null) 'detection' @())) {
-            Test-DetectionRule $rule $capabilityId $utilitiesRoot $videoControllers
-        }
     }
 }
 

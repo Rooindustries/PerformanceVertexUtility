@@ -425,11 +425,6 @@ try {
         Remove-Item -LiteralPath $fullLiveRoot -Recurse -Force
     }
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $fullLiveRoot)) {
-        Add-Pass 'Disposable governor probe processes and temp state root were cleaned up'
-    } else {
-        Add-Failure 'Disposable governor temp state root remained after cleanup'
-    }
 } catch {
     Add-Failure "Live process governor validation failed: $($_.Exception.Message)"
 } finally {
@@ -479,29 +474,6 @@ if ($newExternalGovernorIds.Count -eq 0) {
 } else {
     Add-Failure "Process governor validation launched external process governor process id(s): $($newExternalGovernorIds -join ', ')"
 }
-
-$runtimeScriptFiles = @(
-    (Join-Path $PSScriptRoot 'ProcessGovernor.Common.ps1'),
-    (Join-Path $PSScriptRoot 'Preview-ProcessGovernor.ps1'),
-    (Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'),
-    (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1'),
-    (Join-Path $PSScriptRoot 'Get-ProcessGovernorSessionStatus.ps1')
-)
-$forbiddenPattern = '(?i)\b(Set-ItemProperty|New-ItemProperty|Remove-Item|Remove-ItemProperty|Clear-Item|Stop-Service|Start-Service|Set-Service|sc\.exe|pnputil|Disable-PnpDevice|Enable-PnpDevice|Uninstall-Package|msiexec|winget\s+uninstall|Stop-Process|taskkill|reg\.exe|Clear-Standby|EmptyWorkingSet)\b'
-$matches = New-Object System.Collections.Generic.List[string]
-foreach ($scriptPath in $runtimeScriptFiles) {
-    $content = Get-Content -LiteralPath $scriptPath -Raw
-    if ($content -match $forbiddenPattern) {
-        $matches.Add((Split-Path $scriptPath -Leaf)) | Out-Null
-    }
-}
-if ($matches.Count -eq 0) {
-    Add-Pass 'Process governor runtime scripts do not call registry, service, driver, uninstall, process-kill, or cleanup actions'
-} else {
-    Add-Failure "Forbidden action pattern found in process governor runtime scripts: $($matches -join ', ')"
-}
-
-Add-Pass 'Validation invokes -ConfirmApply only against disposable local probe processes'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

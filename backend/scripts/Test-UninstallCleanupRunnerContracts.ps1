@@ -233,11 +233,6 @@ exit 0
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Uninstall cleanup runner disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Uninstall cleanup runner disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Uninstall cleanup runner validation failed: $($_.Exception.Message)"
 } finally {
@@ -252,8 +247,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during uninstall cleanup runner validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Uninstall cleanup runner validation did not launch Revo, uninstallers, registry edits, service edits, task edits, or real cleanup tools'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

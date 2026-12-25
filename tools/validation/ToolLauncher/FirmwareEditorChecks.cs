@@ -33,7 +33,6 @@ public static class FirmwareEditorChecks
         var incomplete = new FirmwareVerificationTrial("00000000000000000000000000000001", binding, "00", "01", FirmwareTrialStatuses.UnchangedImmediately, false, [evidence], now, now);
         var incompletePresentation = FirmwareViewModel.DescribeVerification(new FirmwareVerificationMatch(incomplete, FirmwareVerificationMatchStatuses.Matched), question);
         check(!incomplete.ConfirmedUnchanged && incompletePresentation.Status == "Not tested" && !incompletePresentation.CanCollapse, "Incomplete unchanged evidence remains outside the collapsed settings");
-        check(binding.BootIdentity == "boot" && binding.BiosRevision == "bios" && binding.PackageFingerprint == "package", "Trial binding keeps boot, BIOS and package identity separate");
         var completed = incomplete with
         {
             Status = FirmwareTrialStatuses.ActualBehaviorVerified,

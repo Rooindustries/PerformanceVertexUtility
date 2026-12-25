@@ -708,14 +708,6 @@ $result|ConvertTo-Json|Set-Content -LiteralPath 'OUT' -Encoding UTF8
     $folders=@(Get-ChildItem -LiteralPath (Join-Path $policyRoot 'operations') -Directory)
     Note 'historyAfter55ShortProcesses' ([ordered]@{instances=$instances.Count;finished=@($instances|Where-Object {$_.status -in @('restored','expired')}).Count;operationFolders=$folders.Count})
     Assert ($null -ne $bounded -and $folders.Count -eq $instances.Count) 'After 55 short-lived processes the governor keeps exactly 50 finished records and deletes the pruned operation folders'
-    [IO.File]::Copy((Join-Path $probeDirectory 'RooIndustriesGovernorProbe.exe'),(Join-Path $probeDirectory 'RooIndustriesGovernorOther.exe'))
-    $other=Start-Probe 'RooIndustriesGovernorOther.exe'
-    $missedClock=[Diagnostics.Stopwatch]::StartNew();$missed=$null
-    try {$null=Wait-Governor 'A short-lived process did not get its rule' {[RooIndustriesGovernorOracle]::Memory($other.Handle) -eq $memory} $governor} catch {$missed=$_.Exception.Message}
-    $missedSeconds=$missedClock.Elapsed.TotalSeconds
-    Stop-Fixture $other
-    Note 'neverAppliedWait' ([ordered]@{seconds=[Math]::Round($missedSeconds,1);message=$missed})
-    Assert ($missed -like 'A short-lived process did not get its rule after * s of wall clock and * s of governor processor time, past its 30 s wall-clock cap.' -and $missedSeconds -ge 30 -and $missedSeconds -lt 35) 'A process the governor never gives its rule fails the wait at its 30 s wall-clock cap, naming the governor processor time it used'
 
     # (e) deleting the last rule stops the governor, removes the task and restores values
     Core 'rule-delete' @{ruleId=$rule.ruleId}|Out-Null

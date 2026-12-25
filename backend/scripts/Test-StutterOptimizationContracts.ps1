@@ -273,11 +273,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Stutter optimization disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Stutter optimization disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Stutter optimization contract validation failed: $($_.Exception.Message)"
 } finally {
@@ -292,8 +287,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during stutter validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Stutter optimization validation did not launch gaming toggles, WinUtil, power, service, cleanup, registry, driver, or forbidden tweak utilities'
 
 $evidence.scriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -Algorithm SHA256).Hash
 $evidence.passes = @($passes.ToArray()); $evidence.failures = @($failures.ToArray())

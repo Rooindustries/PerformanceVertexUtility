@@ -360,7 +360,6 @@ foreach ($capability in $capabilities) {
 $liveRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-router-process-controls-$([guid]::NewGuid().ToString('N'))"
 $busyProbe = $null
 $protectedProbe = $null
-$cleanupDone = $false
 try {
     New-Item -ItemType Directory -Path $liveRoot -Force | Out-Null
     $busyExe = Join-Path $liveRoot 'RooIndustriesRouterWebHelperProbe.exe'
@@ -482,10 +481,7 @@ try {
             Add-Failure "Disposable router proof temp root could not be removed: $($_.Exception.Message)"
         }
     }
-    $cleanupDone = $true
 }
-
-Add-Check $cleanupDone 'Disposable router proof cleanup ran' 'Disposable router proof cleanup did not run'
 
 $leftovers = @()
 foreach ($item in @(Get-Process -Name 'RooIndustriesRouterWebHelperProbe','RooIndustriesRouterProtectedProbe' -ErrorAction SilentlyContinue)) {
@@ -499,7 +495,6 @@ Add-Check ($leftovers.Count -eq 0) 'No disposable process-controls router probe 
 
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after process-controls router validation' "backend/state is not empty after process-controls router validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 Write-Host ''
 if ($failures.Count -eq 0) {

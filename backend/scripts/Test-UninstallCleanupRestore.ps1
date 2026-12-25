@@ -414,11 +414,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Cleanup restore disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Cleanup restore disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Cleanup restore validation failed: $($_.Exception.Message)"
 } finally {
@@ -433,8 +428,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during cleanup restore validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Cleanup restore validation did not launch real uninstallers or cleanup tools'
 
 $evidence = [ordered]@{
     schemaVersion = 1; test = 'uninstall-cleanup-restore'; cases = @($caseEvidence.ToArray())

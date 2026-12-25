@@ -499,11 +499,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'NVIDIA NIP executor disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'NVIDIA NIP executor disposable fixtures remain'
-    }
 } catch {
     Add-Failure "NVIDIA NIP executor validation failed: $($_.Exception.Message)"
 } finally {
@@ -518,8 +513,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during NVIDIA NIP executor validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'NVIDIA NIP executor validation did not launch NVIDIA Profile Inspector or import a real NIP file'
 
 $evidence.scriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-NvidiaNipExecutor.ps1') -Algorithm SHA256).Hash
 $evidence.passes = @($passes.ToArray()); $evidence.failures = @($failures.ToArray())

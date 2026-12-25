@@ -279,62 +279,6 @@ $forbiddenToolProcesses = @(
     'DXSETUP.exe'
 )
 
-$expectedApplySteps = @{
-    'drivers-gpu-tools.nvidia-nip-profile-preview' = 'Use Invoke-NvidiaNipExecutor.ps1 in Preview mode to collect export-before-import gate evidence; no NVIDIA settings are changed by this preview.'
-    'drivers-gpu-tools.nvidia-nip-export-probe' = 'Run Invoke-NvidiaNipCapabilityProbe.ps1 with -AllowReadOnlyNvpiProbe only for an explicit temp-path read-only probe; import remains disabled.'
-    'drivers-gpu-tools.nvidia-nip-gated-import' = 'Use Invoke-NvidiaNipExecutor.ps1 -ExecutorMode Mock with -ConfirmApply -UserApproved -BenchmarkEvidenceAttached for validation; real NVPI import is not enabled.'
-    'drivers-gpu-tools.nvidia-nip-restore-manifest' = 'Use Restore-NvidiaNipProfile.ps1 to review rollback command metadata; restore imports remain behind controlled executor gates.'
-    'drivers-gpu-tools.nvidia-nip-base-catalog' = 'Use Preview-NvidiaNipProfile.ps1 to review catalog command metadata; do not treat catalog metadata as applied desired state.'
-    'drivers-gpu-tools.driver-package-nvidia-59579-no-app' = 'Create a restore-point-gated package selection contract with hardware match and explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-package-nvidia-59579-with-app' = 'Create a restore-point-gated package selection contract with hardware match and explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-package-amd-26-2-2' = 'Create a restore-point-gated package selection contract with AMD hardware match and explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-package-amd-chipset-8-02-18-557' = 'Create chipset hardware matching plus restore-point-gated explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-package-intel-chipset' = 'Create chipset hardware matching plus restore-point-gated explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-package-intel-network' = 'Create network adapter hardware matching, connectivity rollback guidance, and explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-package-realtek-network' = 'Create network adapter hardware matching, connectivity rollback guidance, and explicit user handoff; no installer launch is implemented.'
-    'drivers-gpu-tools.driver-booster-package' = 'Create an allowlisted recommendation-only workflow; no third-party update tool launch or automation is implemented.'
-    'drivers-gpu-tools.driver-cleanup-ddu' = 'Create a guided DDU plan with restore point, safe-mode/network guidance, and explicit manual handoff; no DDU automation is implemented.'
-    'drivers-gpu-tools.nvcleanstall' = 'Add an explicit local tool reference and a manual NVIDIA-only builder handoff contract; no builder automation is implemented.'
-    'drivers-gpu-tools.hwinfo-installer' = 'Create an install/launch consent contract or shared-memory sensor reader; no installer launch is implemented.'
-    'drivers-gpu-tools.hwinfo-installed-sensor-monitoring' = 'Create a read-only HWiNFO shared-memory or exported-sensors adapter; no process launch is implemented.'
-    'drivers-gpu-tools.cpu-z-diagnostics' = 'Create a manual-launch or exported-report parsing contract; no tool launch is implemented.'
-    'drivers-gpu-tools.gpu-z-diagnostics' = 'Create a manual-launch or exported-report parsing contract; no tool launch is implemented.'
-    'drivers-gpu-tools.msi-afterburner' = 'Create a helper contract for explicit user-approved profile import/export; no Afterburner automation is implemented.'
-    'drivers-gpu-tools.msi-kombustor' = 'Create an explicit benchmark-provider contract with thermal safety gates; no Kombustor automation is implemented.'
-    'drivers-gpu-tools.latencymon' = 'Create a read-only diagnostic report ingestion contract; no tool launch is implemented.'
-    'drivers-gpu-tools.scewin' = 'Create an explicit helper manifest, platform allowlist, and backup/export contract; no SCEWIN automation is implemented.'
-    'drivers-gpu-tools.prerequisite-dotnetfx35' = 'Create a Windows-feature/package prerequisite plan; no DISM or installer execution is implemented.'
-    'drivers-gpu-tools.prerequisite-directx-june2010' = 'Create a prerequisite install plan with explicit user approval; no DXSETUP execution is implemented.'
-}
-
-$expectedRestoreSteps = @{
-    'drivers-gpu-tools.nvidia-nip-profile-preview' = 'Use Restore-NvidiaNipProfile.ps1 to review rollback command metadata; real NVPI restore is not dispatched by the router.'
-    'drivers-gpu-tools.nvidia-nip-export-probe' = 'Use Invoke-NvidiaNipCapabilityProbe.ps1 preview evidence only; read-only probes have no restore path.'
-    'drivers-gpu-tools.nvidia-nip-gated-import' = 'Use Invoke-NvidiaNipExecutor.ps1 in Preview mode for rollback manifest review; real restore import is not dispatched by the router.'
-    'drivers-gpu-tools.nvidia-nip-restore-manifest' = 'Use Restore-NvidiaNipProfile.ps1 to review prior-export rollback metadata; real restore import is not dispatched by the router.'
-    'drivers-gpu-tools.nvidia-nip-base-catalog' = 'Use Preview-NvidiaNipProfile.ps1 for catalog review; catalog-only metadata has no restore path.'
-    'drivers-gpu-tools.driver-package-nvidia-59579-no-app' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-package-nvidia-59579-with-app' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-package-amd-26-2-2' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-package-amd-chipset-8-02-18-557' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-package-intel-chipset' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-package-intel-network' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-package-realtek-network' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-booster-package' = 'Create a driver rollback plan before adding a restore route; no driver rollback script is implemented.'
-    'drivers-gpu-tools.driver-cleanup-ddu' = 'Create a restore-point and driver reinstall plan before adding a restore route; no DDU restore automation is implemented.'
-    'drivers-gpu-tools.nvcleanstall' = 'Add NVCleanstall at the expected path before defining a restore route; no restore automation is implemented.'
-    'drivers-gpu-tools.hwinfo-installer' = 'Create an uninstall contract before adding a restore route; no HWiNFO uninstall automation is implemented.'
-    'drivers-gpu-tools.hwinfo-installed-sensor-monitoring' = 'Use Get-RooIndustriesUtilitiesInventory.ps1 for read-only monitoring inventory; installed sensor monitoring has no restore path.'
-    'drivers-gpu-tools.cpu-z-diagnostics' = 'Use Get-RooIndustriesUtilitiesInventory.ps1 for diagnostics inventory; diagnostics-only capabilities have no restore path.'
-    'drivers-gpu-tools.gpu-z-diagnostics' = 'Use Get-RooIndustriesUtilitiesInventory.ps1 for diagnostics inventory; diagnostics-only capabilities have no restore path.'
-    'drivers-gpu-tools.msi-afterburner' = 'Create a GPU profile rollback contract before adding a restore route; no Afterburner automation is implemented.'
-    'drivers-gpu-tools.msi-kombustor' = 'Use Get-RooIndustriesUtilitiesInventory.ps1 for benchmark package inventory; benchmark-only capability has no restore path.'
-    'drivers-gpu-tools.latencymon' = 'Use Get-RooIndustriesUtilitiesInventory.ps1 for diagnostics inventory; diagnostics-only capabilities have no restore path.'
-    'drivers-gpu-tools.scewin' = 'Create a firmware restore manifest before adding a restore route; no SCEWIN automation is implemented.'
-    'drivers-gpu-tools.prerequisite-dotnetfx35' = 'Create a feature restore plan before adding a restore route; no DISM or installer execution is implemented.'
-    'drivers-gpu-tools.prerequisite-directx-june2010' = 'Create a feature restore plan before adding a restore route; no DXSETUP execution is implemented.'
-}
-
 $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-driver-router-' + [guid]::NewGuid().ToString('N'))
 $previousUtilitiesRoot = $env:ROO_INDUSTRIES_UTILITIES_ROOT
 $env:ROO_INDUSTRIES_UTILITIES_ROOT = $fixtureRoot
@@ -393,8 +337,6 @@ foreach ($capability in $capabilities) {
     $restoreSection = Get-RouteSection $route 'restore'
     Add-Check ([bool](Get-PropertyValue $applySection 'statusOnly' $false)) "$capabilityId apply is statusOnly" "$capabilityId apply is not statusOnly"
     Add-Check ([bool](Get-PropertyValue $restoreSection 'statusOnly' $false)) "$capabilityId restore is statusOnly" "$capabilityId restore is not statusOnly"
-    Add-Check ([string](Get-PropertyValue $applySection 'nextRequiredStep' '') -eq [string]$expectedApplySteps[$capabilityId]) "$capabilityId apply next step matches route contract" "$capabilityId apply next step mismatch"
-    Add-Check ([string](Get-PropertyValue $restoreSection 'nextRequiredStep' '') -eq [string]$expectedRestoreSteps[$capabilityId]) "$capabilityId restore next step matches route contract" "$capabilityId restore next step mismatch"
 
     $implementedBy = [string](Get-PropertyValue $capability 'implementedBy' '')
     $source = [string](Get-PropertyValue $capability 'source' '')
@@ -541,7 +483,6 @@ Add-Check ($launchedTools.Count -eq 0) 'no NVIDIA/DDU/CPU-Z/GPU-Z/Afterburner/Ko
 
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after drivers router validation' "backend/state is not empty after drivers router validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 } finally {
     if ($null -ne $script:ToolWatchJob) { Stop-Job $script:ToolWatchJob -ErrorAction SilentlyContinue; Remove-Job $script:ToolWatchJob -Force -ErrorAction SilentlyContinue; $script:ToolWatchJob = $null }

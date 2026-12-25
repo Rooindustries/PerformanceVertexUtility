@@ -126,11 +126,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'NVIDIA NIP disposable validation fixtures were cleaned up'
-    } else {
-        Add-Failure 'NVIDIA NIP disposable validation fixtures remain'
-    }
 } catch {
     Add-Failure "NVIDIA NIP execution contract validation failed: $($_.Exception.Message)"
 } finally {
@@ -145,8 +140,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during NVIDIA NIP validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'NVIDIA NIP validation did not launch NVIDIA Profile Inspector or import a NIP file'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

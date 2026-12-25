@@ -179,11 +179,6 @@ exit 0
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Stutter real executor disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Stutter real executor disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Stutter real executor validation failed: $($_.Exception.Message)"
 } finally {
@@ -198,8 +193,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during stutter real executor validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Stutter real executor validation did not launch gaming toggles, WinUtil, cleanup, registry, service edit, driver, or forbidden tweak utilities'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

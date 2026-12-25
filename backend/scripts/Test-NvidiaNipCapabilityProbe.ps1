@@ -148,11 +148,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'NVIDIA capability probe disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'NVIDIA capability probe disposable fixtures remain'
-    }
 } catch {
     Add-Failure "NVIDIA capability probe validation failed: $($_.Exception.Message)"
 } finally {
@@ -167,8 +162,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during NVIDIA capability probe validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'NVIDIA capability probe validation did not invoke real NVPI import'
 
 $evidence.scriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-NvidiaNipCapabilityProbe.ps1') -Algorithm SHA256).Hash
 $evidence.passes = @($passes.ToArray()); $evidence.failures = @($failures.ToArray())

@@ -195,7 +195,6 @@ function Test-Pages([int]$Width){
         Wait-For {(Find $id).Current.IsEnabled} $id|Out-Null
         (Find $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $cancel=Wait-For {@(Find-Name 'Cancel' $CT::Button)|Select-Object -First 1} "the $id approval" 60
-        Assert-True "$id at $Width asks before it runs" $true
         $cancel.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Wait-For {-not @(Find-Name 'Cancel' $CT::Button).Count} 'the approval to close'|Out-Null
         $idle=try{Wait-For {-not (Find 'StutterStatus')} 'the timer page to settle' 5}catch{$false}

@@ -171,11 +171,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Stutter executor disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Stutter executor disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Stutter executor validation failed: $($_.Exception.Message)"
 } finally {
@@ -190,8 +185,6 @@ if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
 } else {
     Add-Failure "backend/state is not empty or changed during stutter executor validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Stutter executor validation did not launch gaming toggles, WinUtil, timer, power, service, cleanup, or tweak utilities'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

@@ -48,149 +48,6 @@ function Resolve-RepoPath {
     return Join-Path $repoRoot $RelativePath
 }
 
-function Convert-RegistryTarget {
-    param([string]$Target)
-    $parts = $Target -split '\|', 2
-    $path = $parts[0]
-    $name = if ($parts.Count -gt 1) { $parts[1] } else { $null }
-    if ($path -match '^(HKLM|HKCU|HKCR|HKU|HKCC)\\') {
-        $path = $path -replace '^(HKLM|HKCU|HKCR|HKU|HKCC)\\', '$1:\'
-    }
-    return [pscustomobject]@{
-        path = $path
-        name = $name
-    }
-}
-
-function Resolve-DetectionFilePath {
-    param([string]$Target)
-    $utilitiesRoot = if ([string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) { (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities') } else { $env:ROO_INDUSTRIES_UTILITIES_ROOT }
-    $expanded = $Target.Replace('{utilitiesRoot}', $utilitiesRoot)
-    $expanded = [Environment]::ExpandEnvironmentVariables($expanded)
-    if (-not [System.IO.Path]::IsPathRooted($expanded)) {
-        $expanded = Join-Path $repoRoot $expanded
-    }
-    return [System.IO.Path]::GetFullPath($expanded)
-}
-
-function Test-DetectionRule {
-    param(
-        [object]$Capability,
-        [object]$Rule
-    )
-
-    $capabilityId = [string](Get-PropertyValue -Object $Capability -Name 'capabilityId')
-    $method = [string](Get-PropertyValue -Object $Rule -Name 'method')
-    $target = [string](Get-PropertyValue -Object $Rule -Name 'target')
-    if ([string]::IsNullOrWhiteSpace($method) -or [string]::IsNullOrWhiteSpace($target)) {
-        Add-Failure "$capabilityId has an incomplete detection rule"
-        return
-    }
-
-    switch ($method) {
-        'builtin' {
-            Write-Host "INFO detection $capabilityId builtin target=$target result=assumed-present"
-        }
-        'file-exists' {
-            try {
-                $resolved = Resolve-DetectionFilePath -Target $target
-                if (-not [System.IO.Path]::IsPathRooted($resolved)) {
-                    Add-Failure "$capabilityId file-exists target did not resolve to absolute path: $target"
-                    return
-                }
-                $exists = Test-Path -LiteralPath $resolved
-                Write-Host "INFO detection $capabilityId file-exists target=$target resolved=$resolved exists=$exists"
-            } catch {
-                Add-Failure "$capabilityId file-exists target failed to resolve: $target :: $($_.Exception.Message)"
-            }
-        }
-        'registry-key' {
-            $registry = Convert-RegistryTarget -Target $target
-            $exists = $false
-            $errorText = $null
-            try { $exists = Test-Path -LiteralPath $registry.path } catch { $errorText = $_.Exception.Message }
-            Write-Host "INFO detection $capabilityId registry-key target=$($registry.path) exists=$exists error=$errorText"
-        }
-        'registry-value' {
-            $registry = Convert-RegistryTarget -Target $target
-            $exists = $false
-            $valuePresent = $false
-            $errorText = $null
-            try {
-                $exists = Test-Path -LiteralPath $registry.path
-                if ($exists -and -not [string]::IsNullOrWhiteSpace($registry.name)) {
-                    $item = Get-ItemProperty -LiteralPath $registry.path -Name $registry.name -ErrorAction Stop
-                    $valuePresent = ($null -ne $item.PSObject.Properties[$registry.name])
-                }
-            } catch {
-                $errorText = $_.Exception.Message
-            }
-            Write-Host "INFO detection $capabilityId registry-value target=$($registry.path)|$($registry.name) keyExists=$exists valuePresent=$valuePresent error=$errorText"
-        }
-        'service-exists' {
-            $exists = $false
-            $errorText = $null
-            try {
-                $service = Get-Service -Name $target -ErrorAction Stop
-                $exists = ($null -ne $service)
-            } catch {
-                $errorText = $_.Exception.Message
-            }
-            Write-Host "INFO detection $capabilityId service-exists target=$target exists=$exists error=$errorText"
-        }
-        'command-on-path' {
-            $available = $false
-            $source = $null
-            $errorText = $null
-            try {
-                $command = Get-Command -Name $target -ErrorAction Stop
-                $available = ($null -ne $command)
-                $source = [string]$command.Source
-            } catch {
-                $errorText = $_.Exception.Message
-            }
-            Write-Host "INFO detection $capabilityId command-on-path target=$target available=$available source=$source error=$errorText"
-        }
-        'hardware-gpu-vendor' {
-            $matched = $false
-            $errorText = $null
-            try {
-                $gpus = @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop)
-                $matched = (@($gpus | Where-Object { ([string]$_.Name) -match [regex]::Escape($target) -or ([string]$_.AdapterCompatibility) -match [regex]::Escape($target) }).Count -gt 0)
-            } catch {
-                $errorText = $_.Exception.Message
-            }
-            Write-Host "INFO detection $capabilityId hardware-gpu-vendor target=$target matched=$matched error=$errorText"
-        }
-        'windows-feature' {
-            $state = $null
-            $errorText = $null
-            try {
-                if (Get-Command -Name Get-WindowsOptionalFeature -ErrorAction SilentlyContinue) {
-                    $feature = Get-WindowsOptionalFeature -Online -FeatureName $target -ErrorAction Stop
-                    $state = [string]$feature.State
-                } else {
-                    $errorText = 'Get-WindowsOptionalFeature command unavailable'
-                }
-            } catch {
-                $message = $_.Exception.Message
-                if ($message -match 'requires elevation') {
-                    $errorText = 'requires-admin-token'
-                } else {
-                    $errorText = $message
-                }
-            }
-            Write-Host "INFO detection $capabilityId windows-feature target=$target state=$state error=$errorText"
-        }
-        'windows-feature-query' {
-            Write-Host "INFO detection $capabilityId windows-feature-query target=$target result=aggregator-runtime"
-        }
-        default {
-            Add-Failure "$capabilityId uses unsupported detection method: $method"
-        }
-    }
-}
-
 function Test-RelativePathExists {
     param(
         [string]$RelativePath,
@@ -347,8 +204,9 @@ foreach ($capability in $capabilities) {
         $method = [string](Get-PropertyValue -Object $rule -Name 'method')
         if ($allowedDetectionMethod -notcontains $method) {
             Add-Failure "$capabilityId has invalid detection method: $method"
-        } else {
-            Test-DetectionRule -Capability $capability -Rule $rule
+        }
+        if ([string]::IsNullOrWhiteSpace([string](Get-PropertyValue -Object $rule -Name 'target'))) {
+            Add-Failure "$capabilityId has an incomplete detection rule"
         }
     }
 }

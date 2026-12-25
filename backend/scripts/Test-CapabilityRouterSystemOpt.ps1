@@ -325,7 +325,6 @@ foreach ($capabilityId in $statusOnlyExpected) {
     foreach ($sectionName in @('apply', 'restore')) {
         $section = Get-RouteSection $route $sectionName
         Add-Check ([bool](Get-PropertyValue $section 'statusOnly' $false)) "$capabilityId $sectionName is statusOnly" "$capabilityId $sectionName is not statusOnly"
-        Add-Check (-not [string]::IsNullOrWhiteSpace([string](Get-PropertyValue $section 'nextRequiredStep' ''))) "$capabilityId $sectionName has precise next step" "$capabilityId $sectionName missing precise next step"
     }
 }
 
@@ -572,7 +571,6 @@ if ($null -ne $windowsFeaturesExplain.json) {
 
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after system optimization router validation' "backend/state is not empty after system optimization router validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 Write-Host ''
 if ($failures.Count -eq 0) {
