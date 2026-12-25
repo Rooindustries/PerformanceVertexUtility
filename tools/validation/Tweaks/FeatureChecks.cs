@@ -145,6 +145,10 @@ static class FeatureChecks
             pending.Controls[Features.Key] = pending.Controls[Features.Key] with { RestartPending = true }; OperationFiles.Write(path, pending);
             check(Refusal(() => engine.Preview("fps", [new(launch, launchOff)])) == "Restart Windows first, then change the Windows hypervisor. A Windows feature change is still waiting for restart and can reset it.", "Windows hypervisor is refused while a feature change waits for restart, and says to restart first");
             check(Refusal(() => engine.Preview("mine", [])).Contains("Restart Windows"), "Undoing a pending feature change before restart is refused");
+            var hypervisorOff = new TweakProfile("off", "", [], [], [new ControlClaim(launch, launchOff, store.ReadControl(boot), ControlValues.From(0))]);
+            var askedFeatures = 0;
+            string Planned(bool restartPossible) => Refusal(() => ControlPlanning.Plan(null, [hypervisorOff], "off", address => { if (address == Features) askedFeatures++; return store.ReadControl(address); }, out _, () => restartPossible));
+            check(Planned(true) == ControlPlanning.HypervisorPending && askedFeatures == 1 && Planned(false) == "" && askedFeatures == 1, "The slow list of Windows features is read for the Windows hypervisor only while Windows has a restart marked");
             var status = engine.Detect().Settings.Single(setting => setting.Id == platform);
             check(status.ConfiguredChoices.SequenceEqual([platformOn]) && status.Controls!.Any(control => control.RestartPending), "Detection shows a pending enable as on and marks it pending");
         });

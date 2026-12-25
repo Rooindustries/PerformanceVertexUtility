@@ -172,6 +172,7 @@ public interface ITweakStore
     TweakAssignment[] Resolve(TweakAssignment assignment);
     void CheckRequirement(string requirement);
     TweakControlRead ReadControl(ControlAddress address);
+    bool FeatureRestartPossible => true;
     Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)> ReadControls(IReadOnlyCollection<ControlAddress> addresses)
     {
         var results = new Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)>();

@@ -121,7 +121,7 @@ public static class ControlPlanning
     public const string HypervisorTogether = "Hyper-V features and the Windows hypervisor can't change in the same apply. Apply one, restart Windows, then apply the other.";
     public const string HypervisorOwned = "Undo the FPS preset (or set the Windows hypervisor back to Automatic) first, apply, restart Windows, then change Hyper-V features. Windows resets the Windows hypervisor setting when it finishes Hyper-V changes.";
     public const string HypervisorPending = "Restart Windows first, then change the Windows hypervisor. A Windows feature change is still waiting for restart and can reset it.";
-    public static ControlPlan Plan(TweakState? state, TweakProfile[] profiles, string profileId, Func<ControlAddress, TweakControlRead> read, out ControlClaim[] retained)
+    public static ControlPlan Plan(TweakState? state, TweakProfile[] profiles, string profileId, Func<ControlAddress, TweakControlRead> read, out ControlClaim[] retained, Func<bool>? featureRestartPossible = null)
     {
         var keeping = new List<ControlClaim>();
         var affected = (state?.Profiles.SingleOrDefault(profile => profile.Id == profileId)?.Controls ?? []).Select(claim => claim.Target.Id)
@@ -217,7 +217,7 @@ public static class ControlPlanning
         if (changes.Any(change => change.Before.Address.Kind == "windows-features" && WindowsFeatures.Changed(change).Any(WindowsFeatures.IsHypervisor)) &&
             (launchChanges || next.Any(item => item.Original.Address.Key == launch)))
             throw new InvalidDataException(launchChanges ? HypervisorTogether : HypervisorOwned);
-        if (launchChanges)
+        if (launchChanges && featureRestartPossible?.Invoke() != false)
         {
             TweakControlRead? features;
             try { features = read(new("windows-features", "system", "features")); }
