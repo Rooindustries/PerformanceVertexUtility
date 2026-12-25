@@ -10,7 +10,7 @@
     <Title>Performance Vertex Utility</Title>
     <Product>Performance Vertex Utility</Product>
     <Company>Performance Vertex Utility</Company>
-    <Version>0.12.1-beta</Version>
+    <Version>0.13.0-beta</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\..\..\assets\brand\roo-industries\favicon.ico</ApplicationIcon>

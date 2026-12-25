@@ -465,11 +465,49 @@ try:
     lagging['/' + lag_path] = [lag_rollback.read_bytes(), 1]
     failures['/' + lag_path] = [503]
     run('publish-waits-through-a-failed-read', tool, ['publish', '--installer', str(dummy), '--manifest', str(lag_retry), '--installer-path', urlparse(lag_retry_url).path[1:], '--feed-path', lag_path, '--yes-publish'], 0, 'Published manifest and installer verified over HTTPS.', lambda: 'the failed read was not served' if failures['/' + lag_path] else caught_up(lag_retry)(), upload_env)
+    clock = work / 'clock.py'
+    clock.write_text('''import runpy
+import signal
+import socket
+import sys
+import threading
+import time
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+mode, value, tool = sys.argv[1:4]
+sys.argv = sys.argv[3:]
+real = time.monotonic
+calls = []
+offset = [0.0]
+def monotonic():
+    if sys._getframe(1).f_globals.get('__file__') == tool:
+        calls.append(None)
+        if mode == 'jump':
+            jumps = value.split(',')
+            offset[0] = float(jumps[min(len(calls), len(jumps)) - 1])
+    return real() + offset[0]
+def stop(seconds):
+    raise RuntimeError(value)
+time.monotonic = monotonic
+if mode == 'stop':
+    time.sleep = stop
+if mode == 'jump':
+    connect = socket.create_connection
+    socket.create_connection = lambda address, timeout, source: connect(address, 300, source)
+runpy.run_path(tool, run_name='__main__')
+''')
+    def clocked(mode, value, arguments):
+        return [mode, str(value), str(tool)] + arguments
     lag_newer_url = fixture_url('0.11.3-beta', origin)
     lag_newer = signed('lagging-newer', '0.11.3-beta', {'url': lag_newer_url, **dummy_identity})
     lagging['/' + lag_path] = [lag_retry.read_bytes(), 1000000]
     lag_list = tool.parent / 'released-versions.txt'
-    run('publish-refused-when-the-feed-never-updates', tool, ['publish', '--installer', str(dummy), '--manifest', str(lag_newer), '--installer-path', urlparse(lag_newer_url).path[1:], '--feed-path', lag_path, '--yes-publish'], 1, 'Published feed did not serve the signed bytes 90 seconds after the upload: it still serves other bytes', lambda: '0.11.3-beta was listed though the feed never served it' if '0.11.3-beta' in lag_list.read_text() else None, upload_env, uploads=True)
+    def never_updated():
+        reads = 1000000 - lagging['/' + lag_path][1]
+        if reads != 3:
+            return 'the feed was read ' + str(reads) + ' times, not 3'
+        return '0.11.3-beta was listed though the feed never served it' if '0.11.3-beta' in lag_list.read_text() else None
+    run('publish-refused-when-the-feed-never-updates', clock, clocked('jump', '0,85,91', ['publish', '--installer', str(dummy), '--manifest', str(lag_newer), '--installer-path', urlparse(lag_newer_url).path[1:], '--feed-path', lag_path, '--yes-publish']), 1, 'Published feed did not serve the signed bytes 90 seconds after the upload: it still serves other bytes', never_updated, upload_env, uploads=True)
     lagging.clear()
     store_feed_path = 'u/store/beta.json'
     feed_key = '/' + store_feed_path
@@ -592,39 +630,6 @@ try:
               'python3 tools/release/publish_update.py set-feed --manifest')
     run('store-delete-rollback-during-delete-reported', tool, ['delete-installers', '--path', old[1], '--yes-delete'],
         1, repair, store_kept(everything - {old[1]}, [old_urls[1]], rollback), store_env)
-    clock = work / 'clock.py'
-    clock.write_text('''import runpy
-import signal
-import socket
-import sys
-import threading
-import time
-
-signal.signal(signal.SIGINT, signal.default_int_handler)
-mode, value, tool = sys.argv[1:4]
-sys.argv = sys.argv[3:]
-real = time.monotonic
-calls = []
-offset = [0.0]
-def monotonic():
-    if sys._getframe(1).f_globals.get('__file__') == tool:
-        calls.append(None)
-        if mode == 'jump':
-            jumps = value.split(',')
-            offset[0] = float(jumps[min(len(calls), len(jumps)) - 1])
-    return real() + offset[0]
-def stop(seconds):
-    raise RuntimeError(value)
-time.monotonic = monotonic
-if mode == 'stop':
-    time.sleep = stop
-if mode == 'jump':
-    connect = socket.create_connection
-    socket.create_connection = lambda address, timeout, source: connect(address, 300, source)
-runpy.run_path(tool, run_name='__main__')
-''')
-    def clocked(mode, value, arguments):
-        return [mode, str(value), str(tool)] + arguments
     reset()
     slow = [urlparse(fixture_url('0.10.0-beta', origin)).path[1:] for _ in range(5)]
     for path in slow:
