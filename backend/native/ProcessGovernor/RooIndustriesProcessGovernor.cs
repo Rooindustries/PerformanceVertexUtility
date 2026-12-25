@@ -514,7 +514,13 @@ public sealed partial class RooIndustriesProcessGovernor
                     snapshots.Add(snapshot);
                     appliedKeys.Add(itemKey);
                     WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
-                    ApplyChanges(live, snapshot.appliedControls, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); if (snapshot.appliedControls.TrueForAll(delegate(Dictionary<string, object> change) { return StringEquals(AsString(change, "state"), "pending"); })) active.Remove(itemKey); else active[itemKey] = snapshot; });
+                    ApplyChanges(live, snapshot.appliedControls, delegate
+                    {
+                        bool pending = snapshot.appliedControls.TrueForAll(delegate(Dictionary<string, object> change) { return StringEquals(AsString(change, "state"), "pending"); });
+                        if (pending) active.Remove(itemKey);
+                        WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
+                        if (!pending) active[itemKey] = snapshot;
+                    });
                     ProcessSnapshot after = SnapshotProcess(live);
 
                     Dictionary<string, object> changed = Dict(

@@ -596,12 +596,13 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             Check ($stopRuns -ge 2 -and $stopBad.Count -eq 0) $stopName @{ runs = $stopRuns; bad = @($stopBad.ToArray()) }
         }
 
-        foreach ($point in @('save', 'intent', 'change')) {
+        foreach ($point in @('save', 'intent', 'refused', 'change')) {
             if ($point -eq 'intent' -and $kind.name -ne 'tune') { continue }
-            $lockCommand = @{ save = $kind.json; intent = $kind.write; change = 'Invoke-RooIndustriesProcessControlChange' }[$point]
+            $lockCommand = @{ save = $kind.json; intent = $kind.write; refused = 'Invoke-RooIndustriesProcessControlChange'; change = 'Invoke-RooIndustriesProcessControlChange' }[$point]
             $lockAction = @{
                 save = { if (Test-Path -LiteralPath $sessionStatePath) { Lock-SessionFile $sessionStatePath } }
                 intent = { if ($state.restorable) { Lock-SessionFile $backupPath } }
+                refused = { Lock-SessionFile $backupPath; $stopProbe.PriorityClass = 'High' }
                 change = { Lock-SessionFile $sessionStatePath, $backupPath }
             }[$point]
             $lockBreak = Set-PSBreakpoint -Command $lockCommand -Action $lockAction
@@ -614,6 +615,11 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             }
             $lockPriority = Get-ProbePriority $stopProbe
             $lockDetail = @{ locked = $locked; status = $lockStart.status; restorable = $lockStart.restorable; priority = $lockPriority; errors = @($lockStart.errors | ForEach-Object { $_.message }) }
+            if ($point -eq 'refused') {
+                Check ($locked -eq 1 -and $lockStart.status -eq 'failed' -and $lockPriority -eq 'High' -and $lockStart.restorable -eq $false) "A $($kind.name) session that failed after its only change was refused offers no undo" $lockDetail
+                $stopProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+                continue
+            }
             if ($point -ne 'change') {
                 Check ($locked -eq 1 -and $lockStart.status -eq 'failed' -and $lockPriority -eq 'Normal' -and $lockStart.restorable -eq $false) "A $($kind.name) session whose $point failed before any change offers no undo" $lockDetail
                 continue
@@ -660,8 +666,8 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
     $reviewArguments = @{ ReviewPath = $refusedReview; ReviewSha256 = (Get-FileHash -LiteralPath $refusedReview -Algorithm SHA256).Hash }
     foreach ($case in @(
         @{ name = 'review'; label = 'after a stale review keeps the undo of its earlier change'; arguments = $reviewArguments; intent = $null; outside = 'AboveNormal'; after = 'Normal'; reason = 'The reviewed current value changed; its value was kept.' },
-        @{ name = 'save'; label = 'during its save keeps the undo of its earlier change'; arguments = @{}; intent = 'applyIntent'; outside = 'AboveNormal'; after = 'Normal'; reason = 'The control changed externally; its current value was preserved.' },
-        @{ name = 'outside'; label = 'to another value during its save leaves that value after undo'; arguments = @{}; intent = 'applyIntent'; outside = 'High'; after = 'High'; reason = 'The control changed externally; its current value was preserved.' })) {
+        @{ name = 'save'; label = 'during its save keeps the undo of its earlier change'; arguments = @{}; intent = 'applyIntent'; outside = 'AboveNormal'; after = 'Normal'; reason = 'CPU priority is already higher or at the requested value; it was left unchanged.' },
+        @{ name = 'outside'; label = 'to another value during its save leaves that value after undo'; arguments = @{}; intent = 'applyIntent'; outside = 'High'; after = 'High'; reason = 'CPU priority is already higher or at the requested value; it was left unchanged.' })) {
         $global:RooIndustriesRefusedChange = @{ fired = $false; intent = $null; at = $case.intent; outside = $case.outside; probe = $stopProbes.tune }
         $refusedBreaks = @(
             (Set-PSBreakpoint -Command 'Exit-RooIndustriesGovernorGate' -Action { if ($pollIndex -eq 1 -and $changed.Count -eq 1) { $global:RooIndustriesRefusedChange.probe.PriorityClass = 'Idle' } }),

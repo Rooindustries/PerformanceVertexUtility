@@ -364,6 +364,46 @@ try {
         'A native governor session that could not save its first backup changes nothing and offers no undo' `
         "A native governor session without a backup reported wrong undo: status=$($refused.status) restorable=$($refused.restorable) backup=$($refused.backupManifestPath) skips=$refusedSkip priority=$beforeRefused/$afterRefused"
 
+    $pendingPolicy = Join-Path $tempRoot 'pending-policy.json'
+    $pendingRoot = Join-Path $tempRoot 'pending-state'
+    $pendingOutput = Join-Path $tempRoot 'pending-output.json'
+    $pendingWorker = Join-Path $tempRoot 'RooIndustriesNativeGovernorPending.exe'
+    Write-NativeGovernorPolicy `
+        -Path $pendingPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $pendingRoot `
+        -MaxDurationSeconds 1 `
+        -AffinityMask $affinityTarget `
+        -RestoreOnExit:$false
+    $pendingMarker = Join-Path $tempRoot 'PolicyRootSecurity.cs'
+    [IO.File]::WriteAllText($pendingMarker, 'namespace RooIndustries.Optimizer { static class PolicyRootSecurity { public static string MarkerKey { get { return RooIndustries.Storage.Publication.MarkerKey; } } } }')
+    $pendingBuild = & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe /platform:x64 /define:GOVERNOR_TEST_HOOKS "/out:$pendingWorker" /reference:System.Web.Extensions.dll $pendingMarker @('ProcessGovernor\RooIndustriesProcessGovernor.cs', 'Optimizer.Core\ClaimSnapshot.cs', 'Storage\RooIndustriesPublication.cs' | ForEach-Object { Join-Path $repoRoot "backend\native\$_" }) 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "The governor with test hooks did not build: $($pendingBuild -join ' ')" }
+    $pendingAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($pendingWorker))
+    $pendingFlags = [Reflection.BindingFlags]'Public,NonPublic,Static'
+    $pendingStep = $pendingAssembly.GetType('RooIndustries.Storage.Publication').GetField('Step', $pendingFlags)
+    $pendingSave = @{ changed = $false; failed = $false }
+    $pendingStep.SetValue($null, [Action[string]]{
+        param($At)
+        $backup = @(Get-ChildItem -LiteralPath $pendingRoot -Filter 'backup.json' -Recurse -File -ErrorAction SilentlyContinue)
+        if ($At -ne 'locked' -or $pendingSave.failed -or $backup.Count -eq 0) { return }
+        $states = @((Get-Content -LiteralPath $backup[0].FullName -Raw | ConvertFrom-Json).snapshots[0].appliedControls | ForEach-Object { $_.state })
+        if ($states -contains 'applyIntent') { $pendingSave.failed = $true; throw 'The fixture refused this save.' }
+        $busyProbe.PriorityClass = 'Idle'
+        $pendingSave.changed = $true
+    })
+    try { $null = $pendingAssembly.GetType('RooIndustriesProcessGovernor').GetMethod('Main', $pendingFlags).Invoke($null, @(, [string[]]@('--policy', $pendingPolicy, '--output', $pendingOutput))) }
+    finally { $pendingStep.SetValue($null, $null) }
+    $pending = Get-Content -LiteralPath $pendingOutput -Raw | ConvertFrom-Json
+    $pendingPriority = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+    $busyProbe.PriorityClass = $beforeRefused
+    $pendingReasons = @($pending.skippedItems | Where-Object { $_.processId -eq $busyProbe.Id } | ForEach-Object { $_.reason }) -join '; '
+    Add-Check ($pendingSave.changed -and $pendingSave.failed -and $pendingPriority -eq 'Idle' -and @($pending.changedItems).Count -eq 0 -and $pending.restorable -eq $false) `
+        'A native governor session whose only change was refused, and could not save that, offers no undo' `
+        "A native governor session that wrote nothing reported wrong undo: outside=$($pendingSave.changed) refusedSave=$($pendingSave.failed) status=$($pending.status) restorable=$($pending.restorable) changed=$(@($pending.changedItems).Count) priority=$pendingPriority reasons=$pendingReasons"
+
     $regularProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
     $probes.Add($regularProbe) | Out-Null
     Start-Sleep -Milliseconds 500

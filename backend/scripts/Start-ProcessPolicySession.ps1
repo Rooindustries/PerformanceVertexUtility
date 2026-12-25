@@ -337,8 +337,8 @@ try {
                 $appliedControls = New-Object System.Collections.Generic.List[object]
                 foreach ($change in $entryChanges) {
                     try {
-                        $mayHaveChanged = $true
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
+                        try { Invoke-RooIndustriesProcessControlChange $identity.process $change }
+                        finally { if (-not (Get-RooIndustriesPropertyValue $change 'refused' $false)) { $mayHaveChanged = $true } }
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
