@@ -80,13 +80,18 @@ namespace RooIndustries.OptimizationSuite.Services
             if (BeforeChoices is { } wait) await wait();
             return Choices.Read();
         }
-        public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
+        public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision)
+        {
+            using var change = DataGeneration.BeginChange();
+            return Task.FromResult(Choices.Save(catalog, id, selections, revision));
+        }
         public Action? BeforeSave { get; set; }
         public Action? AfterSave { get; set; }
         public bool FailPutBack { get; set; }
         public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision, bool keepEmpty = false)
         {
             BeforeSave?.Invoke();
+            using var change = DataGeneration.BeginChange();
             var saved = Choices.Save(catalog, id, selections, revision, out var kept, keepEmpty);
             AfterSave?.Invoke();
             return Task.FromResult((saved, kept));
@@ -95,6 +100,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<bool> PutBackWindowsChoicesAsync(TweakChoiceKept kept)
         {
             if (FailPutBack) return Task.FromException<bool>(new IOException("Controlled put-back failure"));
+            using var change = DataGeneration.BeginChange();
             var putBack = Choices.PutBack(kept, out var folderLeft); FolderLeft = folderLeft; return Task.FromResult(putBack);
         }
         public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false)

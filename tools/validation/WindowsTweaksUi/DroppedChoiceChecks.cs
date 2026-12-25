@@ -37,10 +37,19 @@ static class DroppedChoiceChecks
     static async Task Apply(WindowsTweaksViewModel model) { model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
     static string Saved(Fixture fixture, string profile) => string.Join(",", fixture.Choices.Read().Profiles.Where(item => item.Id == profile).SelectMany(item => item.Selections).Select(item => item.SettingId + "=" + item.OptionId).Order(StringComparer.Ordinal));
 
+    static string Shown(WindowsTweaksViewModel model) => string.Join("\n", model.Rows.Select(row => string.Join("|", row.Id, row.Current, row.ToggleOn, row.StateLabel, row.Selected.Id, row.Saved.Id, row.Action.Id))
+        .Append(string.Join("|", model.SelectionText, model.AllSettings.SelectedCount, model.CanPickReview, model.CanClear, model.CanReview, model.CanRestore, model.HasPendingChanges, model.StaleNotice, model.ProfileId, string.Join(",", model.Profiles))));
+
+    static async Task Same(WindowsTweaksViewModel model, bool advanced, string label, Action<bool, string> check)
+    {
+        var page = await Open(true); page.ShowAdvanced = advanced; var other = Shown(page).Split('\n');
+        check(Shown(model).Split('\n').SequenceEqual(other), label + " the page shows what reopening it shows: " + string.Join(" / ", Shown(model).Split('\n').Except(other)));
+    }
+
     public static async Task Run(string root, Action<bool, string> check)
     {
         var kept = App.Operations;
-        try { await Beside(root, check); await Elsewhere(root, check); await Refused(root, check); await Mixed(root, check); }
+        try { await Beside(root, check); await Elsewhere(root, check); await Refused(root, check); await AtOnce(root, check); await Mixed(root, check); }
         finally { App.Operations = kept; }
     }
 
@@ -137,6 +146,57 @@ static class DroppedChoiceChecks
         }
     }
 
+    static async Task AtOnce(string root, Action<bool, string> check)
+    {
+        var catalog = Listing(Plain("a"), Plain("b"), Plain("c"), Plain("d"), Plain("pair", "left", "right"), Plain("preset"));
+        foreach (var kind in new[] { "turned back in Windows", "that stays in Windows", "only saved", "and everything else by Undo" })
+        foreach (var elsewhere in new[] { false, true })
+        foreach (var advanced in new[] { true, false })
+        {
+            var label = "Right after dropping a choice " + kind + (elsewhere ? ", then a save in another window" : "") + (advanced ? ", advanced: " : ", simple: "); var undo = kind.EndsWith("Undo", StringComparison.Ordinal);
+            var folder = Path.Combine(root, "at-once-" + Guid.NewGuid().ToString("N")); var file = Path.Combine(folder, "windows.json");
+            var fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture; Set(fixture, catalog, folder, Own, [new("a", "on"), new("pair", "on")]);
+            fixture.Choices.Save(catalog, Own, [new("a", "on"), new("b", "on"), new("c", "on"), new("d", "on"), new("pair", "on")], null);
+            Edit(file, data => { Put(data, "left", Number("left", 0)); if (kind.StartsWith("that stays", StringComparison.Ordinal)) Put(data, "a", Number("a", 0)); });
+            var model = await Open(advanced); var noticed = Task.CompletedTask; Action settled = () => noticed = model.RevalidateAsync(); DataGeneration.Settled += settled;
+            try
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Func<Task> wait = () => gate.Task;
+                async Task Matches(string when)
+                {
+                    fixture.BeforeStatus = null; await Same(model, advanced, label + when, check); fixture.BeforeStatus = wait;
+                }
+                async Task Drop(string id)
+                {
+                    model.Rows.Single(row => row.Id == id).ToggleOn = false; var windows = OperationFiles.HashFile(file);
+                    await model.ReviewCommand.ExecuteAsync(null); var lines = string.Join(" | ", model.Changes); await Apply(model);
+                    check(lines == id + ": On → Removed" && OperationFiles.HashFile(file) == windows && !Saved(fixture, Own).Contains(id + "=", StringComparison.Ordinal), label + "dropping " + id + " changes nothing else: " + lines + ", " + Saved(fixture, Own));
+                }
+                Edit(file, data => Put(data, "b", Number("b", 1))); fixture.BeforeStatus = wait; var reads = fixture.StatusReads;
+                if (undo) { await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply(model); }
+                else if (kind.StartsWith("turned", StringComparison.Ordinal)) { model.Rows.Single(row => row.Id == "pair").ToggleOn = false; await model.ReviewCommand.ExecuteAsync(null); await Apply(model); }
+                else await Drop(kind == "only saved" ? "b" : "pair");
+                check(fixture.StatusReads == reads && model.CanEdit, label + "the page is ready before the full read: " + model.Status);
+                await Matches("before the full read");
+                if (undo) check(model.Rows.All(row => row.Saved.Id.Length == 0 && row.Selected.Id.Length == 0) && !model.CanRestore, label + "nothing is left marked");
+                else
+                {
+                    Edit(file, data => Put(data, "c", Number("c", 1))); await Drop("c"); await Matches("after a second Apply");
+                    model.Rows.Single(row => row.Id == "d").ToggleOn = false;
+                }
+                var left = Saved(fixture, Own);
+                if (elsewhere)
+                    using (DataGeneration.BeginChange()) fixture.Choices.Save(catalog, Own, [new("a", "off"), new("d", "on")], fixture.Choices.Read().Revision);
+                gate.SetResult(); await model.WaitForLoadAsync(); await noticed;
+                if (undo) { await Matches("after the full read"); continue; }
+                check(model.SelectionText == "1 change picked" && model.AllSettings.SelectedCount == 1 && model.StaleNotice.Length > 0 == elsewhere, label + "the choice dropped during the full read is kept: " + model.SelectionText + ", " + model.StaleNotice);
+                await Drop("d"); await Matches("after the last Apply");
+                check(Saved(fixture, Own) == (elsewhere ? "a=off" : left.Replace(",d=on", "")), label + "the other choices stay: " + Saved(fixture, Own));
+            }
+            finally { DataGeneration.Settled -= settled; }
+        }
+    }
+
     static async Task Mixed(string root, Action<bool, string> check)
     {
         TweakAssignment Bit(uint mask, uint number) => new(Address("bits"), null, Bits: new(mask, number * mask, 0));
@@ -201,7 +261,12 @@ static class DroppedChoiceChecks
             int Kept(string id) => state!.Profiles.Single(profile => profile.Id == Own) is var owner
                 ? owner.Claims.Count(claim => claim.SettingId == id && TweakComposition.Matches(claim, fixture.Windows.Read(claim.Target.Address).Value)) + (owner.Controls ?? []).Count(claim => claim.SettingId == id && ControlComposition.Matches(claim, fixture.Windows.ReadControl(Service).Value)) : 0;
             var kept = stays.Select(Kept).ToArray();
-            await Apply(model); var status = model.Status; var after = OperationFiles.Read<TweakFixture>(file);
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Func<Task> wait = () => model.Busy ? Task.CompletedTask : gate.Task; fixture.BeforeStatus = wait;
+            async Task Matches(string when)
+            {
+                fixture.BeforeStatus = null; await Same(model, advanced, label + when, check); fixture.BeforeStatus = wait;
+            }
+            await Apply(model); var status = model.Status; var after = OperationFiles.Read<TweakFixture>(file); await Matches("right after Apply");
             check(status is "Saved choices removed" or "Choices saved" or "Profile saved" or "Windows settings saved" or "Windows settings undone", label + "it is applied: " + status + ", " + model.Detail);
             check(Rest(after) == Rest(before), label + "every other setting keeps its value, ownership and backup");
             check(Saved(fixture, Own) == remaining && Saved(fixture, Other) == theirs, label + "the other choices stay: " + Saved(fixture, Own) + "; " + Saved(fixture, Other));
@@ -212,7 +277,8 @@ static class DroppedChoiceChecks
                 var data = OperationFiles.Read<TweakFixture>(file);
                 return string.Join(", ", names.Select(name => name + "=" + JsonSerializer.Serialize(fixture.Windows.Read(Address(name)).Value))) + ", " + data.Controls[Service.Key].Value.GetRawText() + ", " + (data.State?.Held.Length ?? 0) + (data.State?.Controls?.Length ?? 0);
             }
-            if (model.CanRestore) { await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply(model); }
+            if (model.CanRestore) { await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply(model); await Matches("right after Undo"); }
+            gate.SetResult(); await model.WaitForLoadAsync(); await Matches("after the full read");
             check(stays.Zip(kept).All(item => !writes && item.Second > Kept(item.First)), label + "a setting the review says stays is still set, and Undo turns it back: " + string.Join(", ", stays));
             var result = Undone(); OperationFiles.Write(file, before); var expected = Undone();
             check(result == expected, label + "Undo restores the same originals: " + result + ", not " + expected);

@@ -115,6 +115,7 @@ public partial class WindowsTweaksViewModel
         var changed = (_review?.Plan.Expected ?? []).Select(read => read.Id).Concat((controls?.Expected ?? []).Select(read => read.Id)).ToHashSet(StringComparer.Ordinal);
         var profiles = (loaded.State?.Profiles ?? []).Concat(_review?.Plan.Profiles ?? []).ToArray();
         var ids = profiles.Where(profile => profile.Id == ProfileId.Trim()).SelectMany(profile => profile.Selections).Concat(_reviewedChoices ?? []).Select(selection => selection.SettingId)
+            .Concat(_all.Where(row => row.Saved.Id.Length > 0).Select(row => row.Id))
             .Concat(profiles.SelectMany(profile => profile.Claims).Where(claim => changed.Contains(claim.Target.Id)).Select(claim => claim.SettingId))
             .Concat(profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => changed.Contains(claim.Target.Id)).Select(claim => claim.SettingId))
             .Concat(loaded.Settings.Where(status => status.Observations.Any(read => changed.Contains(read.Id)) || status.Controls?.Any(read => changed.Contains(read.Id)) == true).Select(status => status.Id))
@@ -151,7 +152,7 @@ public partial class WindowsTweaksViewModel
     {
         var version = _loadVersion;
         if (running is not null) await running;
-        if (version == _loadVersion && _quietRevision is not null) await RefreshStatusAsync(quiet: true);
+        if (version == _loadVersion && _quietRevision is not null && DataGeneration.IsCurrent(_loadedGeneration)) await RefreshStatusAsync(quiet: true);
     }
 
     private WindowsTweakRow[] WithCovered<T>(WindowsTweakRow[] rows, Func<TweakOption, IEnumerable<T>> writes, Func<T, bool> here)
