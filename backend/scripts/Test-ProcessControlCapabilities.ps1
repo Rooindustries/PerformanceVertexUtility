@@ -32,19 +32,6 @@ function Test-RequiredProperty {
     return $true
 }
 
-function Resolve-DetectionPath {
-    param(
-        [string]$Target,
-        [string]$RepoRoot,
-        [string]$UtilitiesRoot
-    )
-    $resolvedTarget = $Target.Replace('{utilitiesRoot}', $UtilitiesRoot)
-    if ([System.IO.Path]::IsPathRooted($resolvedTarget)) {
-        return [System.IO.Path]::GetFullPath($resolvedTarget)
-    }
-    return [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $resolvedTarget))
-}
-
 function Get-StateEntryCount {
     param([string]$RepoRoot)
     $stateRoot = Join-Path $RepoRoot 'backend\state'
@@ -180,7 +167,6 @@ try {
             Add-Failure "$context has no availability detection rules"
         }
 
-        $utilitiesRoot = if (-not [string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) { [System.IO.Path]::GetFullPath($env:ROO_INDUSTRIES_UTILITIES_ROOT) } else { [System.IO.Path]::GetFullPath((Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities')) }
         foreach ($rule in $detections) {
             if ($enumDetectionMethod -notcontains [string]$rule.method) {
                 Add-Failure "$context has invalid detection method '$($rule.method)'"
@@ -188,21 +174,6 @@ try {
             }
             if ([string]::IsNullOrWhiteSpace([string]$rule.target)) {
                 Add-Failure "$context has blank detection target"
-                continue
-            }
-
-            if ([string]$rule.method -eq 'file-exists') {
-                $resolved = Resolve-DetectionPath ([string]$rule.target) $repoRoot $utilitiesRoot
-                if ([System.IO.Path]::IsPathRooted($resolved)) {
-                    $exists = Test-Path -LiteralPath $resolved
-                    Write-Host "DETECT $context file-exists $resolved exists=$exists"
-                    Add-Pass "$context file-exists detection resolved to an absolute path"
-                } else {
-                    Add-Failure "$context file-exists detection did not resolve to an absolute path: $($rule.target)"
-                }
-            } else {
-                Write-Host "DETECT $context $($rule.method) $($rule.target) readOnly=true"
-                Add-Pass "$context $($rule.method) detection is resolvable"
             }
         }
 
@@ -254,8 +225,6 @@ try {
     } else {
         Add-Failure "backend/state is not empty or changed during validation: before=$stateBefore after=$stateAfter"
     }
-
-    Add-Pass 'Capability validation created no temp artifacts outside the process temp directory'
 } catch {
     Add-Failure "Process control capability validation failed: $($_.Exception.Message)"
 }

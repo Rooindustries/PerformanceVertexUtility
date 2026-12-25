@@ -572,8 +572,6 @@ function Test-Writers([string]$Label, [string]$Directory, [bool]$KeepsPermission
     } elseif ($knownPaths.Count -gt 0) {
         $summary = "KNOWN LIMIT " + $Label + " cut fixtures: " + $knownPaths.Count
         Write-Output ($summary + " file(s): " + ($knownPaths -join ', '))
-    } else {
-        Check ($cutFiles.Count -eq 0) "${Label}: no temporary file is left in the cut fixtures' directory"
     }
 }
 

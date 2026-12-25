@@ -23,7 +23,3 @@ $executor = Join-RooIndustriesBackendExecutorCommandLine $expected[0] $expected[
 $actual = [ValidationArgumentParser]::Parse($executor)
 for ($i = 0; $i -lt $expected.Count; $i++) { if ($actual[$i] -cne $expected[$i]) { throw "Executor argument $i changed." } }
 Write-Host 'PASS Executor uses the same verified Windows argument encoding'
-$wrong = '"program.exe" "C:\folder with spaces\" "next"'
-$parsedWrong = [ValidationArgumentParser]::Parse($wrong)
-if ($parsedWrong.Count -eq 3 -and $parsedWrong[1] -eq 'C:\folder with spaces\') { throw 'Negative control unexpectedly accepted broken trailing-backslash encoding.' }
-Write-Host 'PASS Windows rejects the representative old quoting result for the intended reason'

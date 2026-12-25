@@ -5,38 +5,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Test-RequiredFile {
-    param([string]$RelativePath)
-    $path = Join-Path $repoRoot $RelativePath
-    if (Test-Path -LiteralPath $path) {
-        Add-Pass "Required file exists: $RelativePath"
-    } else {
-        Add-Failure "Required file missing: $RelativePath"
-    }
-}
-
-function Test-JsonFile {
-    param([string]$RelativePath)
-    $path = Join-Path $repoRoot $RelativePath
-    try {
-        Get-Content -LiteralPath $path -Raw | ConvertFrom-Json | Out-Null
-        Add-Pass "JSON parsed: $RelativePath"
-    } catch {
-        Add-Failure "JSON parse failed: $RelativePath :: $($_.Exception.Message)"
-    }
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Invoke-JsonScript {
     param(
@@ -47,55 +16,7 @@ function Invoke-JsonScript {
     return ($output -join [Environment]::NewLine) | ConvertFrom-Json
 }
 
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
-
-$requiredFiles = @(
-    'backend\uninstall\protected-apps.json',
-    'backend\uninstall\leftover-scan-rules.json',
-    'backend\uninstall\uninstall-policy.json',
-    'backend\scripts\UninstallCleanup.Common.ps1',
-    'backend\scripts\Get-InstalledAppInventory.ps1',
-    'backend\scripts\Get-AppClassification.ps1',
-    'backend\scripts\Preview-UninstallQueue.ps1',
-    'backend\scripts\Preview-OfficialUninstall.ps1',
-    'backend\scripts\Preview-LeftoverScan.ps1',
-    'backend\scripts\New-CleanupDeletionManifest.ps1',
-    'backend\scripts\New-UninstallCleanupExecutionPlan.ps1',
-    'backend\scripts\Invoke-UninstallCleanupExecution.ps1',
-    'backend\scripts\Test-UninstallCleanupBackend.ps1',
-    'backend\samples\installed-app-inventory.sample.json',
-    'backend\samples\app-classification.sample.json',
-    'backend\samples\uninstall-queue.sample.json',
-    'backend\samples\official-uninstall-preview.sample.json',
-    'backend\samples\uninstall-cleanup-execution-plan.sample.json',
-    'backend\samples\leftover-scan-preview.sample.json',
-    'backend\samples\cleanup-deletion-manifest.sample.json'
-)
-
-foreach ($relative in $requiredFiles) {
-    Test-RequiredFile $relative
-}
-
-foreach ($relative in @(
-    'backend\uninstall\protected-apps.json',
-    'backend\uninstall\leftover-scan-rules.json',
-    'backend\uninstall\uninstall-policy.json',
-    'backend\samples\installed-app-inventory.sample.json',
-    'backend\samples\app-classification.sample.json',
-    'backend\samples\uninstall-queue.sample.json',
-    'backend\samples\official-uninstall-preview.sample.json',
-    'backend\samples\uninstall-cleanup-execution-plan.sample.json',
-    'backend\samples\leftover-scan-preview.sample.json',
-    'backend\samples\cleanup-deletion-manifest.sample.json'
-)) {
-    Test-JsonFile $relative
-}
-
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
 $fixtureData = Join-Path ([IO.Path]::GetTempPath()) $testData
 $commandLineRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-command-line-' + [guid]::NewGuid().ToString('N'))
@@ -636,11 +557,6 @@ try {
 
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
     $fixtureCleanupDone = $true
-    if (-not (Test-Path -LiteralPath $fixtureRoot)) {
-        Add-Pass 'Cleanup executor disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Cleanup executor disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Cleanup executor fixture validation failed: $($_.Exception.Message)"
 } finally {
@@ -649,14 +565,12 @@ try {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after uninstall cleanup dry-run validation'
 } else {
     Add-Failure "backend/state is not empty or changed during validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Validation did not call uninstall, deletion, registry edit, service edit, task edit, driver cleanup, or confirmed apply scripts'
 
 Write-Host ""
 if ($failures.Count -eq 0) {

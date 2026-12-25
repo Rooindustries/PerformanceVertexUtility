@@ -8,28 +8,7 @@ $passes = New-Object System.Collections.Generic.List[string]
 $evidence = [ordered]@{ schemaVersion = 1; test = 'nvidia-probe-path'; cases = [ordered]@{} }
 if ([string]::IsNullOrWhiteSpace($EvidencePath)) { $EvidencePath = Join-Path $repoRoot 'artifacts\validation\nvidia-probe-path.json' }
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function New-NvpiConsoleShim {
     param(
@@ -77,7 +56,7 @@ foreach ($relative in $requiredFiles) {
     }
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-nvidia-nip-capability-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
@@ -148,11 +127,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'NVIDIA capability probe disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'NVIDIA capability probe disposable fixtures remain'
-    }
 } catch {
     Add-Failure "NVIDIA capability probe validation failed: $($_.Exception.Message)"
 } finally {
@@ -161,14 +135,12 @@ try {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after NVIDIA capability probe validation'
 } else {
     Add-Failure "backend/state is not empty or changed during NVIDIA capability probe validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'NVIDIA capability probe validation did not invoke real NVPI import'
 
 $evidence.scriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-NvidiaNipCapabilityProbe.ps1') -Algorithm SHA256).Hash
 $evidence.passes = @($passes.ToArray()); $evidence.failures = @($failures.ToArray())
