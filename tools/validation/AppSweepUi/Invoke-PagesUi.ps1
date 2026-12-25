@@ -221,7 +221,9 @@ function Test-Pages([int]$Width){
     Open-Settings;$left+=(Get-Box (Find-Name 'Settings')).Left;$left+=(Get-Box (Find-Name 'Theme')).Left
     $switches=Get-Boxes @((Find 'SimpleModeToggle'),(Find 'EffectsToggle'),(Find 'AutomaticUpdatesToggle'),(Find 'ThemePicker'))
     if(-not (Find 'UpdateNotesText')){
-        $gap=((Find 'AutomaticUpdatesToggle').Current.BoundingRectangle.Top-(Find 'UpdateStatusText').Current.BoundingRectangle.Bottom)/$script:scale
+        $toggle=Find 'AutomaticUpdatesToggle';$status=Find 'UpdateStatusText'
+        Assert-True "Settings at $Width has the update switch and the update status" ([bool]($toggle -and $status))
+        $gap=($toggle.Current.BoundingRectangle.Top-$status.Current.BoundingRectangle.Bottom)/$script:scale
         Assert-True "Settings at $Width has no empty line under the update status ($([Math]::Round($gap)) px)" ($gap -le 24)
     }
     Assert-Edge "Settings controls at $Width" @($switches|ForEach-Object Right) 3
