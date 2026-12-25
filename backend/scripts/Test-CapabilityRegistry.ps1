@@ -233,6 +233,7 @@ if ($null -ne $registry) {
             Add-Check (-not [string]::IsNullOrWhiteSpace($resolvedTarget)) "$capabilityId checked rule has resolvedTarget" "$capabilityId checked rule missing resolvedTarget"
             Add-Check ((Get-PropertyValue $rule 'passed' $null) -is [bool]) "$capabilityId checked rule passed flag is boolean" "$capabilityId checked rule passed flag is not boolean"
             Add-Check ($null -ne (Get-PropertyValue $rule 'evidence' $null)) "$capabilityId checked rule has evidence" "$capabilityId checked rule missing evidence"
+            if ($method -eq 'file-exists') { Add-Check ([string]::IsNullOrWhiteSpace([string](Get-PropertyValue (Get-PropertyValue $rule 'evidence' $null) 'error' $null))) "$capabilityId file target $target is a usable path" "$capabilityId file target $target is not a usable path" }
         }
 
         $available = [bool](Get-PropertyValue $resolvedAvailability 'available' $false)
