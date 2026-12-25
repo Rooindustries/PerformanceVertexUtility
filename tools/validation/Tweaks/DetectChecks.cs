@@ -94,6 +94,14 @@ static class DetectChecks
             Console.WriteLine("Hung feature read finished after " + watch.ElapsedMilliseconds + " ms: " + feature.Error);
             return watch.Elapsed < TimeSpan.FromSeconds(10) && partials == 1 && feature.Error == TweakEngine.FeaturesTimedOut && !feature.Supported && others.SequenceEqual(expected);
         });
+        Scenario("Reading named settings returns only those rows, the same as a full read, and never asks for the Windows features list", () =>
+        {
+            string[] Rows(TweakInspection inspection) => inspection.Settings.Where(setting => setting.Id == "plain").Select(setting => JsonSerializer.Serialize(setting, OperationFiles.Json)).ToArray();
+            var full = Rows(new TweakEngine(catalog, Store("named-full")).Detect());
+            var store = Store("named"); store.HangFeatures = true;
+            var named = new TweakEngine(catalog, store).Detect(only: new HashSet<string> { "plain" });
+            return full.Length == 1 && named.Settings.Length == 1 && Rows(named).SequenceEqual(full) && store.Requested.SequenceEqual([Plain]);
+        });
         Scenario("Windows features get 60 seconds to answer by default", () => new TweakEngine(catalog, Store("features-default")).FeatureTimeout == TimeSpan.FromSeconds(60));
         Scenario("An available-only preset refuses to plan when Windows features did not answer instead of silently skipping them", () =>
         {

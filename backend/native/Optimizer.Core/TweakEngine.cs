@@ -17,22 +17,24 @@ public sealed class TweakEngine
     public static bool IsTransient(string error) => error == FeaturesTimedOut || error == FeaturesPending || error.Contains("timed out", StringComparison.OrdinalIgnoreCase)
         || error.Contains("control helper exited", StringComparison.Ordinal) || error.Contains("changed while being read", StringComparison.Ordinal) || error.Contains("service is transitioning", StringComparison.Ordinal);
     public static bool HasTransientErrors(TweakInspection inspection) => inspection.Settings.Any(setting => setting.Error is { } error && IsTransient(error));
-    public TweakInspection Detect(Action<TweakInspection>? partial = null)
+    public static bool ReadsFeatures(ControlAddress address) => address.Kind is "windows-features" or "windows-feature" or "reserved-storage";
+    public TweakInspection Detect(Action<TweakInspection>? partial = null, IReadOnlySet<string>? only = null)
     {
         var state = State();
-        var requirementErrors = _catalog.Settings.Select(definition =>
+        var definitions = only is null ? _catalog.Settings : _catalog.Settings.Where(definition => only.Contains(definition.Id)).ToArray();
+        var requirementErrors = definitions.Select(definition =>
         {
             try { foreach (var requirement in definition.Requirements ?? []) _store.CheckRequirement(requirement); return null; }
             catch (Exception error) { return error; }
         }).ToArray();
-        var addresses = _catalog.Settings.Where((_, index) => requirementErrors[index] is null).SelectMany(definition => definition.Options.Where(Supported)).SelectMany(option => option.Controls ?? []).Select(control => control.Address).Distinct().ToArray();
+        var addresses = definitions.Where((_, index) => requirementErrors[index] is null).SelectMany(definition => definition.Options.Where(Supported)).SelectMany(option => option.Controls ?? []).Select(control => control.Address).Distinct().ToArray();
         _scripted |= addresses.Any(WindowsControlStore.Scripted);
-        var slow = addresses.Where(address => address.Kind is "windows-features" or "windows-feature" or "reserved-storage").ToArray();
+        var slow = addresses.Where(ReadsFeatures).ToArray();
         var fast = addresses.Except(slow).ToArray();
         var fastRead = _store.ReadControlsAsync(fast);
         var slowRead = slow.Length == 0 ? null : _store.ReadControlsAsync(slow);
         var slowDeadline = slowRead is null ? null : Task.Delay(FeatureTimeout);
-        var prepared = _catalog.Settings.Select((definition, index) =>
+        var prepared = definitions.Select((definition, index) =>
         {
             try
             {

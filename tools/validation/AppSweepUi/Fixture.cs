@@ -462,6 +462,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public TweakChoiceFile? WindowsChoices { get; set; }
         public Task<TweakChoiceFile> ReadWindowsChoicesAsync() => WindowsChoices is { } saved ? Task.FromResult(saved) : Task.FromException<TweakChoiceFile>(new IOException("Controlled saved choices read failure"));
         public Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool streamed = true, bool background = false) => InspectionRead is { } read ? read() : Task.FromException<TweakInspection>(new IOException("Controlled Windows settings read failure"));
+        public Task<TweakInspection> ReadChangedWindowsTweaksAsync(string[] ids) => throw new InvalidOperationException("Unexpected read of the changed Windows settings.");
         public event Action<TweakInspection, long>? WindowsTweaksPartial { add { } remove { } }
         public (TweakInspection Inspection, long Generation)? PendingWindowsTweaks => null;
         public Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections) => throw new InvalidOperationException("Unexpected Windows settings preview.");

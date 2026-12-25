@@ -269,6 +269,12 @@ public partial class WindowsTweakRow : ObservableObject
     public static string DisplayChoice(string name) => name is "Remove this override" or "Not configured" ? "Use Windows default" : name;
     public string ChoiceId(string optionId) => Definition.Options.FirstOrDefault(option => option.Id == optionId)?.SameAs ?? optionId;
     private static bool IsDefaultAction(string name) => name is "Remove this override" or "Windows default" or "Use Windows default" or "Not configured" or "source-default" or "Return to previous plan" or "Remove boot override";
+    public void Reset()
+    {
+        _selected = Choices[0]; _action = _recommended;
+        _actionPicked = _pendingOff = _queuingRevert = false;
+        OnPropertyChanged(nameof(Selected)); OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote));
+    }
     public void Observe(TweakSettingStatus? status, TweakContext? context = null)
     {
         _observed = status;
@@ -276,6 +282,7 @@ public partial class WindowsTweakRow : ObservableObject
         OnPropertyChanged(nameof(Scope)); OnPropertyChanged(nameof(Context));
         AppliedChoice = FindApplied(status);
         _cannotRevert = false;
+        if (IsSet(Selected.Id)) _pendingOff = false;
         if (Selected.Id.Length == 0) SettleAction();
         if (AppliedChoice is not null && Selected.Id.Length == 0 && _action != AppliedChoice) { _action = AppliedChoice; OnPropertyChanged(nameof(Action)); OnPropertyChanged(nameof(ActionNote)); }
         else if (AppliedChoice is null && Selected.Id.Length == 0 && !_actionPicked && _action == _recommended && OfferedHere is { } available && !available.Contains(_action.Id)
@@ -514,6 +521,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private long _loadedGeneration = -2;
     private long _loadedTicks;
+    private long? _quietRevision;
     private int _loadVersion;
     private Task? _refresh;
     private bool HasPicks => _all.Any(row => row.HasPendingChange);
@@ -541,9 +549,11 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (HasUserWork) NoteChanged();
             else await LoadAsync(fresh: true);
         }
-        else if (Environment.TickCount64 - _loadedTicks > 60000 && !KeepsRows && _refresh is not { IsCompleted: false }) await (_refresh = RefreshStatusAsync());
+        else if (_refresh is { IsCompleted: false }) return;
+        else if (_quietRevision is not null) await (_refresh = RefreshQuietlyAsync(null));
+        else if (Environment.TickCount64 - _loadedTicks > 60000 && !KeepsRows) await (_refresh = RefreshStatusAsync());
     }
-    private async Task RefreshStatusAsync()
+    private async Task RefreshStatusAsync(bool quiet = false)
     {
         var version = _loadVersion;
         var generation = DataGeneration.Changing ? -1 : DataGeneration.Current;
@@ -557,18 +567,24 @@ public partial class WindowsTweaksViewModel : ObservableObject
             inspection = await inspectionRead;
         }
         catch (Exception error) { AppLog.Write("windows-settings", "Background status refresh failed: " + error.Message); _loadedTicks = Environment.TickCount64; return; }
-        if (version != _loadVersion || generation != DataGeneration.Current || DataGeneration.Changing || Busy || KeepsRows || _catalog is null) return;
+        if (version != _loadVersion || generation != DataGeneration.Current || DataGeneration.Changing || (!quiet && (Busy || KeepsRows)) || _catalog is null) return;
         var statuses = new Dictionary<string, TweakSettingStatus>(StringComparer.Ordinal);
         foreach (var item in inspection.Settings) if (!statuses.TryAdd(item.Id, item)) return;
+        var selection = SelectionText;
+        ShowStatuses(recovery, inspection, statuses, generation, keepPicks: quiet && (Busy || _quietRevision != _revision));
+        if (!quiet || HasPendingRecovery) SetLoadedStatus(inspection);
+        else if (Status == selection) SetSelectionStatus(SelectionText);
+        OnPropertyChanged(nameof(HasPendingRecovery)); Notify();
+    }
+    private void ShowStatuses(TweakRecovery recovery, TweakInspection inspection, Dictionary<string, TweakSettingStatus> statuses, long generation, bool keepPicks = false)
+    {
         _loading = true;
         _recovery = recovery; _inspection = inspection; _profileIds = WindowsTweakPresentation.ProfileIds(_savedChoices, recovery);
         foreach (var row in _all) row.Observe(statuses.GetValueOrDefault(row.Id), inspection.Context);
-        FillProfiles(inspection.State);
-        LoadProfile(); Filter();
+        if (!keepPicks) { FillProfiles(inspection.State); LoadProfile(); }
         _loading = false;
-        SetLoadedStatus(inspection);
-        _loadedGeneration = generation; _loadedTicks = Environment.TickCount64;
-        OnPropertyChanged(nameof(HasPendingRecovery)); Notify();
+        Filter();
+        _loadedGeneration = generation; _loadedTicks = Environment.TickCount64; _quietRevision = null;
     }
     private void FillProfiles(TweakState? state)
     {
@@ -684,7 +700,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             SelectedPreset = null; _loading = false;
             LoadProfile(); Filter();
             SetLoadedStatus(inspection);
-            _loadedGeneration = generation == DataGeneration.Current ? generation : -1; _loadedTicks = Environment.TickCount64;
+            _loadedGeneration = generation == DataGeneration.Current ? generation : -1; _loadedTicks = Environment.TickCount64; _quietRevision = null;
         }
         catch (Exception error)
         {
@@ -853,6 +869,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var restoring = _restoringChoices;
         var recovering = _reviewingRecovery;
         var changed = recovering ? _changedProfile : _review?.Plan.ProfileId;
+        var before = DataGeneration.Snapshot();
+        var own = DataGeneration.BeginOwn();
         try
         {
             var choiceOnly = _review is null;
@@ -893,11 +911,14 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 }
             }
             if (recovering) { Invalidate(); Busy = false; await RefreshAsync(); await WaitForLoadAsync(); return; }
-            _inspection = null; _changedProfile = changed; Invalidate();
-            Busy = false; await RefreshAsync(); await WaitForLoadAsync();
+            var ids = ChangedIds();
+            AcceptOwn(before, own); _changedProfile = changed; Invalidate();
+            var quick = await TryRefreshChangedAsync(ids);
+            if (!quick) { _inspection = null; Busy = false; await RefreshAsync(); await WaitForLoadAsync(); }
             if (_inspection is null) { Status = "Changes applied, but couldn't reload the list. Select Refresh to see current values."; return; }
             Status = choiceOnly ? restoring ? "Saved choices removed" : "Choices saved" : restoring ? result!.Changed ? "Windows settings undone" : "Saved choices removed" : result!.Changed ? "Windows settings saved" : "Profile saved";
             Detail = choiceOnly ? "No Windows settings were changed.\n" + deferred : result!.State.Notices.Length > 0 ? string.Join("\n", result.State.Notices) : deferred.Length > 0 ? "Applied the reviewed Windows changes. These saved choices still need their requirements:\n" + deferred : finish;
+            if (quick) { Busy = false; _quietRevision = _revision; _refresh = RefreshQuietlyAsync(_refresh); }
         }
         catch (Exception error)
         {
@@ -907,7 +928,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 : choicesSaved ? "Choices saved; Windows changes were not confirmed" : "Couldn't confirm these changes";
             Detail = NameProfile(error.Message) + (HasPendingRecovery ? "\nReview the interrupted change before making more changes." : "");
         }
-        finally { Busy = false; }
+        finally { DataGeneration.EndOwn(); Busy = false; }
     }
     [RelayCommand]
     private void ReviewRecovery()
@@ -1071,9 +1092,10 @@ public partial class WindowsTweaksViewModel : ObservableObject
         ShowSections();
         var searching = Searching;
         var search = WindowsTweakRow.RegistryPath(Search.Trim());
-        Rows = new(_all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && Listed(row) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
+        var rows = _all.Where(row => (searching || SelectedSection?.Id is null or "all" || row.SectionId == SelectedSection.Id) && (_focusedSetting is null || row.Id == _focusedSetting) && Listed(row) && (searching || Category == "All groups" || row.Topic == Category) && (Source == "All sources" || row.Definition.Sources.Any(source => source.Product == Source)) &&
             (!searching || (row.Name + " " + row.Title + " " + row.Description + " " + row.Sources + (search.Contains('\\') ? " " + row.Location : "")).Contains(search, StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => ShowAdvanced ? row.Name : row.Title, StringComparer.OrdinalIgnoreCase));
+            .OrderBy(row => row.IsNetwork ? row.Topic switch { "Connection" => 0, "Adapter" => 1, "Local network" => 2, "Wireless" => 3, "Firewall" => 4, "DNS" => 5, _ => 6 } : 0).ThenBy(row => ShowAdvanced ? row.Name : row.Title, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (!rows.SequenceEqual(Rows)) Rows = new(rows);
         OnPropertyChanged(nameof(HasRows)); OnPropertyChanged(nameof(ShowEmpty)); OnPropertyChanged(nameof(Searching)); OnPropertyChanged(nameof(SectionTitle)); OnPropertyChanged(nameof(SearchHint));
     }
     public async Task ReviewOwnershipAsync(string path)
@@ -1092,7 +1114,11 @@ public partial class WindowsTweaksViewModel : ObservableObject
             Status = "Review file ownership"; Detail = path + "\nChanges this item's permissions only. File contents and child items are not changed.";
         }
         catch (Exception error) { Status = "Couldn't review file ownership. Check the path and try again."; Detail = error.Message; }
-        finally { DataGeneration.EndOwn(); Busy = false; }
+        finally { DataGeneration.EndOwn(); Busy = false; ResumeQuietRead(); }
+    }
+    private void ResumeQuietRead()
+    {
+        if (_quietRevision is not null && DataGeneration.IsCurrent(_loadedGeneration)) _refresh = RefreshQuietlyAsync(_refresh);
     }
     private void AcceptOwn(long before, DataGeneration.OwnChanges own)
     {
@@ -1103,7 +1129,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         var before = DataGeneration.Snapshot();
         var own = DataGeneration.BeginOwn();
         try { await operation(); AcceptOwn(before, own); }
-        finally { DataGeneration.EndOwn(); }
+        finally { DataGeneration.EndOwn(); ResumeQuietRead(); }
     }
     private void Invalidate() { _revision++; _reviewingRecovery = false; _review = null; _reviewedChoices = null; _restoringChoices = false; _deferredDetail = ""; Approved = false; AcceptedDataLoss = false; Changes.Clear(); Notify(); }
     private void Notify()

@@ -125,6 +125,15 @@ namespace RooIndustries.OptimizationSuite.Services
             if (TransformStatus is not null) inspection = TransformStatus(inspection);
             return Missing ? inspection with { Settings = [new("setting", "Office setting", false, [], [], "A supported Microsoft Office installation could not be identified.", [])] } : inspection;
         }
+        public bool FailChangedRead { get; set; }
+        public List<string[]> ChangedReads { get; } = [];
+        public Task<TweakInspection> ReadChangedWindowsTweaksAsync(string[] ids)
+        {
+            ChangedReads.Add(ids);
+            if (FailChangedRead) return Task.FromException<TweakInspection>(new IOException("Controlled changed settings read failure"));
+            var inspection = Engine.Detect(only: ids.ToHashSet());
+            return Task.FromResult(TransformStatus is null ? inspection : TransformStatus(inspection));
+        }
         public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string id, TweakSelection[] selections)
         {
             Previews++;
