@@ -97,6 +97,8 @@ public sealed partial class OptimizerService
     }
     public async Task<TweakInspection> ReadWindowsTweaksAsync(bool fresh = false, bool background = false, bool streamed = true)
         => (await TweakReadAsync("status", fresh ? TimeSpan.Zero : background ? HomeStateAge : TweakStateAge, background, () => ReadStatusAsync(streamed), inspection => !TweakEngine.HasTransientErrors(inspection)))!;
+    public Task<TweakInspection> ReadChangedWindowsTweaksAsync(string[] ids)
+        => RunCoreAsync<TweakInspection>("tweak-status", new() { ["settingIds"] = ids }, timeout: TimeSpan.FromMinutes(1));
     public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string profileId, TweakSelection[] selections)
     {
         var preview = await RunCoreAsync<JsonElement>("tweak-preview", new() { ["profileId"] = profileId, ["selections"] = selections }, timeout: TweakPreviewTimeout);

@@ -116,7 +116,7 @@ try
             {
                 Console.Out.WriteLine("ROO_INDUSTRIES_PARTIAL " + JsonSerializer.Serialize(new { schemaVersion = 1, status = "partial", data = inspection }, partialOptions));
                 Console.Out.Flush();
-            } : null);
+            } : null, request.SettingIds?.ToHashSet(StringComparer.Ordinal));
             break;
         case "tweak-preview":
             if (request.Selections is not null && request.PresetId is not null) throw new InvalidDataException("Provide selections or a preset, not both.");
@@ -559,6 +559,7 @@ sealed record HostRequest
     public string? SelectedFilePath { get; init; }
     public bool? AllowFreshRestorePoint { get; init; }
     public bool? PartialStatus { get; init; }
+    public string[]? SettingIds { get; init; }
     public string? ProfileId { get; init; }
     public string? PresetId { get; init; }
     public TweakSelection[]? Selections { get; init; }

@@ -94,6 +94,14 @@ static class DetectChecks
             Console.WriteLine("Hung feature read finished after " + watch.ElapsedMilliseconds + " ms: " + feature.Error);
             return watch.Elapsed < TimeSpan.FromSeconds(10) && partials == 1 && feature.Error == TweakEngine.FeaturesTimedOut && !feature.Supported && others.SequenceEqual(expected);
         });
+        Scenario("Reading named settings returns only those rows, the same as a full read, and never asks for the Windows features list", () =>
+        {
+            string[] Rows(TweakInspection inspection) => inspection.Settings.Where(setting => setting.Id == "plain").Select(setting => JsonSerializer.Serialize(setting, OperationFiles.Json)).ToArray();
+            var full = Rows(new TweakEngine(catalog, Store("named-full")).Detect());
+            var store = Store("named"); store.HangFeatures = true;
+            var named = new TweakEngine(catalog, store).Detect(only: new HashSet<string> { "plain" });
+            return full.Length == 1 && named.Settings.Length == 1 && Rows(named).SequenceEqual(full) && store.Requested.SequenceEqual([Plain]);
+        });
         Scenario("Windows features get 60 seconds to answer by default", () => new TweakEngine(catalog, Store("features-default")).FeatureTimeout == TimeSpan.FromSeconds(60));
         Scenario("An available-only preset refuses to plan when Windows features did not answer instead of silently skipping them", () =>
         {
@@ -165,6 +173,26 @@ static class DetectChecks
             var engine = Engine(catalog, store, readSeconds: 2);
             if (!Finished(() => engine.Preview("review", [new("plain", "set")]), 15, out _, out var failure)) { Console.WriteLine("Review did not finish within 15 seconds."); return false; }
             return failure is TimeoutException && failure.Message == TweakEngine.FeaturesTimedOut;
+        });
+        Scenario("A review reads the PowerShell settings it covers together, keeps each setting's own error and stops when they never answer", () =>
+        {
+            ControlAddress adapter = new("network-adapter", "fixture", "flow"), tunnel = new("teredo", "system", "type"), storage = new("reserved-storage", "system", "enabled");
+            var pair = new TweakCatalog(1, "read-together", [Setting("adapter", adapter, "off", false), Setting("tunnel", tunnel, "off", false), Setting("storage", storage, "off", false), Setting("plain", Plain, "Disabled", false)], []);
+            TweakSelection[] picked = [new("adapter", "set"), new("tunnel", "set"), new("storage", "set"), new("plain", "set")];
+            HangingFeatureStore Scripts(string name, bool refused = false)
+            {
+                var path = Store(name).Context.StoreId["fixture:".Length..]; var fixture = OperationFiles.Read<TweakFixture>(path);
+                foreach (var address in new[] { adapter, tunnel, storage }) fixture.Controls.Add(address.Key, new(address, address.Key, "fixture", address.PerDevice ? ControlValues.From(new { nic = "on" }) : ControlValues.From("on")));
+                if (refused) fixture.ControlErrors.Add(tunnel.Key, "Fixture tunnel refused.");
+                OperationFiles.Write(path, fixture);
+                return new(path);
+            }
+            var store = Scripts("together"); var plan = new TweakEngine(pair, store).Preview("together", picked);
+            var refusing = Finished(() => new TweakEngine(pair, Scripts("together-refused", true)).Preview("together", picked), 15, out _, out var refusal);
+            var hanging = Scripts("together-hang"); hanging.HangFast = true;
+            var bounded = Finished(() => Engine(pair, hanging, readSeconds: 2).Preview("together", picked), 15, out _, out var timeout);
+            return plan.Controls?.Changes.Length == 4 && store.Requested.Distinct().Count() == 2 && !store.Direct.Contains(adapter) && !store.Direct.Contains(tunnel) && store.Direct.Contains(storage) && store.Direct.Contains(Plain) &&
+                refusing && refusal?.Message.Contains("Fixture tunnel refused.", StringComparison.Ordinal) == true && bounded && timeout is TimeoutException;
         });
         Scenario("An undo review whose held service never answers refuses and keeps the profile instead of releasing ownership", () =>
         {

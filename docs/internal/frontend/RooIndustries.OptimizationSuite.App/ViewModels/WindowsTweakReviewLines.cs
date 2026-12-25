@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
+using RooIndustries.OptimizationSuite.Services;
 using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
@@ -103,6 +105,54 @@ public partial class WindowsTweaksViewModel
     }
 
     private WindowsTweakRow[] RowsOf(IEnumerable<string> ids) => ids.Distinct().Select(id => _all.FirstOrDefault(row => row.Id == id)).OfType<WindowsTweakRow>().ToArray();
+
+    private string[]? ChangedIds()
+    {
+        if (!ShowProfileName || _inspection is not { } loaded) return null;
+        var controls = _review?.Plan.Controls;
+        if (controls is not null && (controls.Changes.Any(change => TweakEngine.ReadsFeatures(change.Before.Address))
+            || controls.Expected.Any(read => TweakEngine.ReadsFeatures(read.Address) && !loaded.Settings.Any(status => status.Controls?.Any(seen => seen.Same(read)) == true)))) return null;
+        var changed = (_review?.Plan.Expected ?? []).Select(read => read.Id).Concat((controls?.Expected ?? []).Select(read => read.Id)).ToHashSet(StringComparer.Ordinal);
+        var profiles = (loaded.State?.Profiles ?? []).Concat(_review?.Plan.Profiles ?? []).ToArray();
+        var ids = profiles.Where(profile => profile.Id == ProfileId.Trim()).SelectMany(profile => profile.Selections).Concat(_reviewedChoices ?? []).Select(selection => selection.SettingId)
+            .Concat(profiles.SelectMany(profile => profile.Claims).Where(claim => changed.Contains(claim.Target.Id)).Select(claim => claim.SettingId))
+            .Concat(profiles.SelectMany(profile => profile.Controls ?? []).Where(claim => changed.Contains(claim.Target.Id)).Select(claim => claim.SettingId))
+            .Concat(loaded.Settings.Where(status => status.Observations.Any(read => changed.Contains(read.Id)) || status.Controls?.Any(read => changed.Contains(read.Id)) == true).Select(status => status.Id))
+            .Distinct().ToArray();
+        var rows = RowsOf(ids);
+        if (rows.Length != ids.Length) return null;
+        return rows.Where(row => !row.Definition.Options.Any(option => (option.Controls ?? []).Any(control => TweakEngine.ReadsFeatures(control.Address)))).Select(row => row.Id).ToArray();
+    }
+
+    private async Task<bool> TryRefreshChangedAsync(string[]? ids)
+    {
+        if (ids is null || _inspection is not { } loaded || !DataGeneration.IsCurrent(_loadedGeneration)) return false;
+        try
+        {
+            var recoveryRead = App.Operations.ReadWindowsRecoveryAsync(true);
+            var changedRead = App.Operations.ReadChangedWindowsTweaksAsync(ids);
+            await Task.WhenAll(recoveryRead, changedRead);
+            var recovery = await recoveryRead;
+            var inspection = await changedRead;
+            if (recovery.Pending is not null || TweakEngine.HasTransientErrors(inspection) || !inspection.Settings.Select(status => status.Id).Order().SequenceEqual(ids.Order()) || !DataGeneration.IsCurrent(_loadedGeneration)) return false;
+            var statuses = loaded.Settings.ToDictionary(status => status.Id, StringComparer.Ordinal);
+            foreach (var status in inspection.Settings) statuses[status.Id] = status;
+            _loading = true; _loadVersion++;
+            StaleNotice = ""; _userPicked = false; _userRows.Clear(); SelectedPreset = null;
+            foreach (var row in _all) row.Reset();
+            ShowStatuses(recovery, inspection with { Settings = [.. statuses.Values] }, statuses, _loadedGeneration);
+            return true;
+        }
+        catch (Exception error) { AppLog.Write("windows-settings", "Reading the changed settings failed: " + error.Message); return false; }
+        finally { _loading = false; }
+    }
+
+    private async Task RefreshQuietlyAsync(Task? running)
+    {
+        var version = _loadVersion;
+        if (running is not null) await running;
+        if (version == _loadVersion && _quietRevision is not null) await RefreshStatusAsync(quiet: true);
+    }
 
     private WindowsTweakRow[] WithCovered<T>(WindowsTweakRow[] rows, Func<TweakOption, IEnumerable<T>> writes, Func<T, bool> here)
     {
