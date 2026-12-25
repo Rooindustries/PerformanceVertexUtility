@@ -10,7 +10,7 @@ on:
         type: boolean
         default: true
       shard:
-        description: Optional single Windows matrix shard (governor-1, governor-2, suites-1..5)
+        description: Optional single Windows matrix shard (governor-1..4, suites-1..10)
         type: string
         default: ''
       test_name:
@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.shard || inputs.test_name || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   linux:
@@ -122,19 +122,33 @@ jobs:
       matrix:
         include:
           - shard: governor-1
-            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 0
+            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 4 -ScenarioShardIndex 0
           - shard: governor-2
-            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 2 -ScenarioShardIndex 1
+            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 4 -ScenarioShardIndex 1
+          - shard: governor-3
+            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 4 -ScenarioShardIndex 2
+          - shard: governor-4
+            arguments: -TestName Test-GovernorScenarios.ps1 -ScenarioShardCount 4 -ScenarioShardIndex 3
           - shard: suites-1
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 0 -BuildFrontend
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 0 -BuildFrontend
           - shard: suites-2
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 1
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 1
           - shard: suites-3
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 2
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 2
           - shard: suites-4
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 3
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 3
           - shard: suites-5
-            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 5 -ShardIndex 4
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 4
+          - shard: suites-6
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 5
+          - shard: suites-7
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 6
+          - shard: suites-8
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 7
+          - shard: suites-9
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 8
+          - shard: suites-10
+            arguments: -ExcludeTestName Test-CleanupRefusingVolume.ps1,Test-GovernorScenarios.ps1 -ShardCount 10 -ShardIndex 9
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'depot-windows-2025-4' || 'windows-2025' }}
     timeout-minutes: &windows-timeout 60
     steps:
@@ -153,13 +167,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-${{ matrix.shard }}-
-            nuget-${{ runner.os }}-
       - run: python -m pip install -r tools/validation/requirements.txt
       - name: Protect the app data folder as the app does on first start
         shell: powershell
@@ -214,13 +221,6 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-single-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props', '**/packages.lock.json') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-single-
-            nuget-${{ runner.os }}-
       - run: python -m pip install -r tools/validation/requirements.txt
       - name: Protect the app data folder as the app does on first start
         shell: powershell
