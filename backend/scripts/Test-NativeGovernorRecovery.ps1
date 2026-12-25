@@ -58,6 +58,46 @@ try {
     $result=$restore.Invoke($null,@($backup,0))
     $probe.Refresh()
     Assert ($probe.PriorityClass -eq $priorityBefore -and $probe.ProcessorAffinity.ToInt64() -eq $affinityTarget) 'Recovery restores an earlier applied field and preserves a foreign change to an unattempted field'
+
+    $probe.ProcessorAffinity=[IntPtr]::new($affinityBefore)
+    $before=$snapshotMethod.Invoke($null,@($probe.PSObject.BaseObject))
+    $changes=[Collections.Generic.List[Collections.Generic.Dictionary[string,object]]]::new()
+    foreach($values in @(
+        @{control='affinityMask';currentValue=$affinityBefore;proposedValue=$affinityTarget;blocked=$false},
+        @{control='priorityClass';currentValue=$before.priorityClass;proposedValue=$priority;blocked=$false}
+    )){
+        $change=[Collections.Generic.Dictionary[string,object]]::new()
+        foreach($key in $values.Keys){$change.Add($key,$values[$key])}
+        $changes.Add($change)
+    }
+    $backup=[RooIndustriesProcessGovernor+BackupSnapshot]::FromProcess($before,$probe,$changes,'recovery-fixture','fixture-session')
+    $snapshots.Clear();$snapshots.Add($backup)
+    $held=@{shell=$null;wait=$null}
+    [Action]$checkpoint={
+        if(-not $held.shell -and $backup.appliedControls[1]['state'] -eq 'applyIntent'){
+            $stream=[IO.FileStream]::new($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+            $held.shell=[PowerShell]::Create().AddScript({
+                param($Stream,$Id)
+                try {
+                    [Threading.Thread]::Sleep(1000)
+                    [Diagnostics.Process]::GetProcessById($Id).PriorityClass='Idle'
+                } finally {$Stream.Dispose()}
+            }).AddArgument($stream).AddArgument($probe.Id)
+            $held.wait=$held.shell.BeginInvoke()
+        }
+        $writeBackup.Invoke($null,@($path.PSObject.BaseObject,'recovery-fixture','fixture-session',[datetime]::UtcNow,$snapshots.PSObject.BaseObject))|Out-Null
+    }
+    $message=''
+    try {$apply.Invoke($null,@($probe.PSObject.BaseObject,$backup.appliedControls,$checkpoint))}
+    catch {$message=$_.Exception.GetBaseException().Message}
+    finally {if($held.shell){try{$null=$held.shell.EndInvoke($held.wait)}finally{$held.shell.Dispose()}}}
+    $probe.Refresh()
+    $saved=(Get-Content -LiteralPath $path -Raw|ConvertFrom-Json).snapshots[0].appliedControls
+    Assert ($held.shell -and $probe.PriorityClass -eq 'Idle' -and $message -ceq 'The reviewed original priorityClass changed or could not be read.') "A value another program sets while the governor's save waits is kept and named: priority=$($probe.PriorityClass) message=$message"
+    Assert ($saved[0].state -eq 'applied' -and $saved[1].state -eq 'pending') 'The refused change is saved as never written and the earlier one as applied'
+    $result=$restore.Invoke($null,@($backup,0))
+    $probe.Refresh()
+    Assert ($probe.PriorityClass -eq 'Idle' -and $probe.ProcessorAffinity.ToInt64() -eq $affinityBefore) 'Undo puts back the earlier change and leaves the refused one alone'
 } finally {
     if($probe){if(-not $probe.HasExited){$probe.Kill()};if(-not $probe.WaitForExit(10000)){throw 'Governor fixture did not exit.'};$probe.Dispose()}
     if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}

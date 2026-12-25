@@ -1397,7 +1397,7 @@ function Get-RooIndustriesOwnedControlValues {
     param($Record)
     $outcome = [string](Get-RooIndustriesPropertyValue $Record 'outcome' '')
     $values = @()
-    if ($outcome -cin 'applied', 'applyIntent', 'failed') { $values += @(Get-RooIndustriesPropertyValue $Record 'proposedValue' $null) }
+    if ($outcome -cin 'applied', 'applyIntent' -or ($outcome -ceq 'failed' -and -not (Get-RooIndustriesPropertyValue $Record 'refused' $false))) { $values += @(Get-RooIndustriesPropertyValue $Record 'proposedValue' $null) }
     if ($outcome -cne 'applied') { $values += @(Get-RooIndustriesPropertyValue $Record 'writtenValue' $null) }
     return @($values | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 }
@@ -1774,13 +1774,15 @@ function Invoke-RooIndustriesProcessControlChange {
     $value = Get-RooIndustriesPropertyValue $Change 'proposedValue' $null
     $action = [string](Get-RooIndustriesPropertyValue $Change 'action' '')
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
+    $refused = $true
     try {
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
-        if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
         if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
             $directionReason = Get-RooIndustriesPriorityDirectionReason $Change (Get-RooIndustriesProcessControlReadback $Process $control)
             if ($directionReason) { throw $directionReason }
         }
+        if (-not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
+        $refused = $false
         switch ($control) {
             'priorityClass' {
                 $priority = [string]$value
@@ -1813,6 +1815,7 @@ function Invoke-RooIndustriesProcessControlChange {
         $Change.outcome = 'applied'
     } catch {
         $Change.outcome = 'failed'
+        $Change | Add-Member -NotePropertyName refused -NotePropertyValue $refused -Force
         throw
     }
 }

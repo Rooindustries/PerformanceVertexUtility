@@ -514,7 +514,7 @@ public sealed partial class RooIndustriesProcessGovernor
                     snapshots.Add(snapshot);
                     appliedKeys.Add(itemKey);
                     WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
-                    ApplyChanges(live, snapshot.appliedControls, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); active[itemKey] = snapshot; });
+                    ApplyChanges(live, snapshot.appliedControls, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); if (snapshot.appliedControls.TrueForAll(delegate(Dictionary<string, object> change) { return StringEquals(AsString(change, "state"), "pending"); })) active.Remove(itemKey); else active[itemKey] = snapshot; });
                     ProcessSnapshot after = SnapshotProcess(live);
 
                     Dictionary<string, object> changed = Dict(
@@ -1071,14 +1071,18 @@ public sealed partial class RooIndustriesProcessGovernor
         for (int i = 0; i < changes.Count; i++)
         {
             string control = AsString(changes[i], "control");
+            changes[i]["state"] = "applyIntent";
+            checkpoint();
             process.Refresh();
             string current = SnapshotControl(SnapshotProcess(process), control);
             string proposed = AsString(changes[i], "proposedValue");
             if (String.IsNullOrWhiteSpace(current) || !StringEquals(current, AsString(changes[i], "currentValue")))
+            {
+                changes[i]["state"] = "pending";
+                checkpoint();
                 throw new InvalidOperationException("The reviewed original " + control + " changed or could not be read.");
+            }
             if (StringEquals(current, proposed)) { changes[i]["state"] = "unchanged"; checkpoint(); continue; }
-            changes[i]["state"] = "applyIntent";
-            checkpoint();
             if (StringEquals(control, "priorityClass"))
             {
                 string priority = NormalizePriority(AsString(changes[i], "proposedValue"));

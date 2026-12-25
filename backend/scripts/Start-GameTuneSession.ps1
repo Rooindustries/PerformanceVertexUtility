@@ -430,7 +430,7 @@ try {
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())
                 $state.backupManifestPath = $backupPath
-                $state.restorable = ($snapshots.Count -gt 0)
+                $state.restorable = $mayHaveChanged = @($snapshots | ForEach-Object { $_.controlChanges } | Where-Object { @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0 }).Count -gt 0
                 Write-SessionState $state $sessionDirectory
             }
         } finally {
@@ -488,7 +488,7 @@ try {
         stateRoot = $resolvedGameTuneStateRoot
         sessionPath = $sessionStatePath
         backupManifestPath = $backupPath
-        restorable = ($null -ne $backupMetadata)
+        restorable = $mayHaveChanged
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
         restoredItems = @($restored.ToArray())
@@ -520,7 +520,7 @@ try {
                 $state.skippedItems = @($skipped.ToArray())
                 $state.restoredItems = @($restored.ToArray())
                 $state.backupManifestPath = $backupPath
-                $state.restorable = ($null -ne $backupMetadata)
+                $state.restorable = $mayHaveChanged
                 $state.warnings = @($warnings.ToArray())
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())

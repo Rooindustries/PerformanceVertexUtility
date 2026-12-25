@@ -621,6 +621,36 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             $lockStop = Invoke-PolicyScript $kind.stop @('-SessionPath', [string]$lockStart.sessionPath, '-ConfirmApply')
             Check ($locked -eq 2 -and $lockStart.status -eq 'failed' -and $lockPriority -ne 'Normal' -and $lockStart.restorable -eq $true -and $lockStop.status -eq 'completed' -and (Get-ProbePriority $stopProbe) -eq 'Normal') "A $($kind.name) session that failed after a change was started keeps its undo" $lockDetail
         }
+
+        Set-RooIndustriesProcessIoPriority $stopProbe 'Low'
+        Set-RooIndustriesProcessMemoryPriority $stopProbe $(if ($kind.name -eq 'tune') { 5 } else { 2 })
+        $heldOutside = if ($kind.name -eq 'tune') { 'Idle' } else { 'High' }
+        $global:RooIndustriesHeldSave = @{ kind = $kind.name; outside = $heldOutside; id = $stopProbe.Id; shell = $null; wait = $null }
+        $heldBreak = Set-PSBreakpoint -Command $kind.json -Action {
+            $held = $global:RooIndustriesHeldSave
+            if ($held.shell -or $snapshots.Count -eq 0) { return }
+            if ($held.kind -eq 'governor') { $config.perProcessCpuThresholdPercent = 101 }
+            $stream = [IO.FileStream]::new($sessionStatePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            $held.shell = [PowerShell]::Create().AddScript({
+                param($Stream, $Id, $Priority)
+                try {
+                    [Threading.Thread]::Sleep(1000)
+                    [Diagnostics.Process]::GetProcessById($Id).PriorityClass = $Priority
+                } finally { $Stream.Dispose() }
+            }).AddArgument($stream).AddArgument($held.id).AddArgument($held.outside)
+            $held.wait = $held.shell.BeginInvoke()
+        }
+        $held = $global:RooIndustriesHeldSave
+        try { $heldStart = Invoke-PolicyScriptHere $kind.start ($kind.arguments + @{ PollIntervalSeconds = 1; MaxDurationSeconds = 1; ConfirmApply = $true; StateRoot = (Join-Path $liveRoot "state-$($kind.name)-held") }) }
+        finally {
+            Remove-PSBreakpoint -Breakpoint $heldBreak
+            if ($held.shell) { try { $null = $held.shell.EndInvoke($held.wait) } finally { $held.shell.Dispose() } }
+        }
+        $heldPriority = Get-ProbePriority $stopProbe
+        $heldReasons = @($heldStart.skippedItems | ForEach-Object { [string]$_.reason })
+        $heldOwned = @((Get-Content -LiteralPath ([string]$heldStart.backupManifestPath) -Raw | ConvertFrom-Json).snapshots | ForEach-Object { $_.controlChanges } | ForEach-Object { Get-RooIndustriesOwnedControlValues $_ })
+        Check ($held.shell -and $heldPriority -eq $heldOutside -and $heldReasons -contains 'priorityClass: The control changed externally; its current value was preserved.' -and @($heldStart.changedItems).Count -eq 0 -and $heldStart.restorable -eq $false -and $heldOwned.Count -eq 0) "A $($kind.name) session leaves a value another program sets while its save waits, and offers no undo for it" @{ held = [bool]$held.shell; status = $heldStart.status; priority = $heldPriority; reasons = $heldReasons; changed = @($heldStart.changedItems).Count; restorable = $heldStart.restorable; owned = $heldOwned; errors = @($heldStart.errors | ForEach-Object { $_.message }) }
+        $stopProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
     }
 
     $global:RooIndustriesSessionStop = @{ fired = $false; stop = $null; script = 'Stop-ProcessGovernorSession.ps1'; start = ${function:Start-SessionStop}; probe = $stopProbes.governor }
