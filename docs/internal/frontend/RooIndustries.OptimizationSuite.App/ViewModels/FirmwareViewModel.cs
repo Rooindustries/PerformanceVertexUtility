@@ -53,7 +53,7 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsResult => Stage == "result";
     public bool CanLoad => !Busy && (_packageDirectory is not null || !_boardUnreadable);
     public bool CanCancelSetup => _setupCancellation is not null;
-    public string LoadLabel => _packageDirectory is null ? "Download tool (560 MB) and load BIOS" : "Load BIOS";
+    public string LoadLabel => _packageDirectory is null ? "Download tool (140 MB) and load BIOS" : "Load BIOS";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
     public bool CanApply => !Busy && IsReview && _reviewHash is not null;
     public bool CanRestart => !Busy && ResultStatus == "restartRequired";
