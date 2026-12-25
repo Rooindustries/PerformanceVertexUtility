@@ -16,79 +16,7 @@ if ([string]::IsNullOrWhiteSpace($CatalogPath)) { $CatalogPath = Join-Path $repo
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) { $ManifestPath = Join-Path $repoRoot 'modules\utilities_manifest.json' }
 if ([string]::IsNullOrWhiteSpace($SamplePath)) { $SamplePath = Join-Path $repoRoot 'backend\samples\utilities-bundle-inventory.sample.json' }
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-
-    if ($null -eq $Object) { return $false }
-    return ($null -ne $Object.PSObject.Properties[$Name])
-}
-
-function Get-PropertyValue {
-    param(
-        [object]$Object,
-        [string]$Name,
-        [object]$Default = $null
-    )
-
-    if (-not (Has-Property $Object $Name)) { return $Default }
-    return $Object.PSObject.Properties[$Name].Value
-}
-
-function Read-JsonFile {
-    param(
-        [string]$Path,
-        [string]$Label
-    )
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        Add-Failure "$Label missing: $Path"
-        return $null
-    }
-
-    try {
-        $json = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-        Add-Pass "$Label parses as JSON"
-        return $json
-    } catch {
-        Add-Failure "$Label JSON parse failed: $($_.Exception.Message)"
-        return $null
-    }
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Get-OptionalArchivePath {
     if (-not [string]::IsNullOrWhiteSpace($ArchivePath)) {
@@ -182,7 +110,7 @@ function Test-ArchiveExecutableCoverage {
     }
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 Add-Check ($stateBefore -eq 0) 'backend/state is absent or empty before utilities catalog validation' "backend/state is not empty before utilities catalog validation: $stateBefore item(s)"
 
 $catalog = Read-JsonFile $CatalogPath 'Utilities bundle catalog'
@@ -312,7 +240,7 @@ if ($null -ne $sample) {
     Add-Check ([int](Get-PropertyValue $sample 'executableScriptCount' 0) -eq 55) 'Utilities sample executableScriptCount matches captured archive' 'Utilities sample executableScriptCount mismatch'
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after utilities catalog validation' "backend/state is not empty after utilities catalog validation: $stateAfter item(s)"
 
 Write-Host ''

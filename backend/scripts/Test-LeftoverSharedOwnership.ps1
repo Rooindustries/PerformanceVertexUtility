@@ -9,23 +9,7 @@ $passes = New-Object System.Collections.Generic.List[string]
 $evidence = [ordered]@{ schemaVersion = 1; test = 'leftover-shared-ownership'; scans = [ordered]@{} }
 if ([string]::IsNullOrWhiteSpace($EvidencePath)) { $EvidencePath = Join-Path $repoRoot 'artifacts\validation\leftover-shared-ownership.json' }
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Read-OwnershipScan {
     param([string]$Id, [string]$Name)
@@ -35,7 +19,7 @@ function Read-OwnershipScan {
     return $result
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-leftover-shared-' + [guid]::NewGuid().ToString('N'))
 $peerRoot = 'Software\RooIndustriesLeftoverUninstallFixture-' + [guid]::NewGuid().ToString('N')
 $peerKeyPath = $peerRoot + '\' + [guid]::NewGuid().ToString('N')
@@ -349,7 +333,7 @@ try {
 
 if (-not (Test-Path -LiteralPath $tempRoot)) { Add-Pass 'Leftover shared ownership disposable fixtures were cleaned up' }
 else { Add-Failure 'Leftover shared ownership disposable fixtures remain' }
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) { Add-Pass 'backend/state remains empty after leftover shared ownership validation' }
 else { Add-Failure "backend/state changed during leftover shared ownership validation: before=$stateBefore after=$stateAfter" }
 $evidence.passes = @($passes.ToArray())

@@ -4,59 +4,12 @@ $ErrorActionPreference = 'Stop'
 $passes = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Add-Failure {
     param([string]$Message)
     $failures.Add($Message) | Out-Null
     Write-Host ("FAIL $Message" + [RooIndustriesJobChild]::Report())
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-
-    if ($null -eq $Object) { return $false }
-    return ($null -ne $Object.PSObject.Properties[$Name])
-}
-
-function Get-PropertyValue {
-    param(
-        [object]$Object,
-        [string]$Name,
-        [object]$Default = $null
-    )
-
-    if (-not (Has-Property $Object $Name)) { return $Default }
-    return $Object.PSObject.Properties[$Name].Value
-}
-
-function Get-StateEntryCount {
-    param([string]$RepoRoot)
-
-    $stateRoot = Join-Path $RepoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
 function ConvertFrom-RouterJson {

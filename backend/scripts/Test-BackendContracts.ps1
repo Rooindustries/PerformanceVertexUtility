@@ -4,27 +4,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Test-JsonFile {
-    param([string]$Path)
-    try {
-        Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json | Out-Null
-        Add-Pass "JSON parsed: $((Resolve-Path -LiteralPath $Path).Path.Substring($repoRoot.Path.Length + 1))"
-    } catch {
-        Add-Failure "JSON parse failed: $Path :: $($_.Exception.Message)"
-    }
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 $jsonRoots = @(
     (Join-Path $repoRoot 'modules'),

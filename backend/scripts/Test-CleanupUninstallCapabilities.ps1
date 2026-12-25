@@ -6,17 +6,7 @@ $fragmentPath = Join-Path $repoRoot 'backend\capabilities\cleanup-uninstall.json
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Test-HasProperty {
     param(
@@ -61,13 +51,7 @@ function Test-ReferencedScript {
     }
 }
 
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
-
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 
 $allowedFamilies = @('process-controls', 'cleanup-uninstall', 'drivers-gpu-tools', 'system-optimizations')
 $allowedSources = @('process-lasso', 'revo', 'nvpi', 'gaming-toggles', 'winutil', 'utilities-folder', 'roo-industries-native')
@@ -256,7 +240,7 @@ try {
     Add-Failure "Get-CleanupToolFacts invocation failed: $($_.Exception.Message)"
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains absent or empty after cleanup-uninstall capability validation'
 } else {

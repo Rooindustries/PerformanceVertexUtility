@@ -4,28 +4,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Write-OfficialPreview {
     param(
@@ -73,7 +52,7 @@ foreach ($relative in $requiredFiles) {
     }
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-official-runner-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
@@ -149,7 +128,7 @@ exit 0
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after official uninstall runner validation'
 } else {

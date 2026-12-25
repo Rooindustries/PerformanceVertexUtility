@@ -7,41 +7,7 @@ $detectorPath = Join-Path $repoRoot 'backend\scripts\Get-RooIndustriesUtilitiesI
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-
-    if ($null -eq $Object) { return $false }
-    return $null -ne ($Object.PSObject.Properties[$Name])
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Get-PropertyValue {
     param(
@@ -75,18 +41,7 @@ function Read-JsonFile {
     }
 }
 
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
-
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 
 $fragment = Read-JsonFile $fragmentPath 'drivers-gpu-tools capability fragment'
 if ($null -ne $fragment) {
@@ -268,7 +223,7 @@ if (Test-Path -LiteralPath $detectorPath -PathType Leaf) {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 Add-Check ($stateAfter -eq 0) 'backend/state remains absent or empty after drivers-gpu-tools validation' "backend/state is not empty after drivers-gpu-tools validation: $stateAfter item(s)"
 

@@ -6,17 +6,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 try {
     $dryRunStateRoot = Join-Path (Join-Path $repoRoot 'backend\state') ("game-tune-dry-run-validation-$([guid]::NewGuid().ToString('N'))")

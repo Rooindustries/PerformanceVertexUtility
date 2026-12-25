@@ -5,17 +5,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Invoke-JsonScript {
     param(
@@ -26,13 +16,7 @@ function Invoke-JsonScript {
     return ($output -join [Environment]::NewLine) | ConvertFrom-Json
 }
 
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
-
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $testData = 'roo-industries-cleanup-backend-data-' + [guid]::NewGuid().ToString('N')
 $fixtureData = Join-Path ([IO.Path]::GetTempPath()) $testData
 $commandLineRoot = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-command-line-' + [guid]::NewGuid().ToString('N'))
@@ -581,7 +565,7 @@ try {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after uninstall cleanup dry-run validation'
 } else {

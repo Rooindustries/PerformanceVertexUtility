@@ -6,26 +6,7 @@ $fragmentPath = Join-Path $repoRoot 'backend\capabilities\system-optimizations.j
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-    if ($null -eq $Object) { return $false }
-    return ($null -ne $Object.PSObject.Properties[$Name])
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Get-PropertyValue {
     param(
@@ -35,12 +16,6 @@ function Get-PropertyValue {
     )
     if (-not (Has-Property -Object $Object -Name $Name)) { return $Default }
     return $Object.PSObject.Properties[$Name].Value
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
 function Resolve-RepoPath {
@@ -65,7 +40,7 @@ function Test-RelativePathExists {
     }
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 
 $fragment = $null
 try {
@@ -271,7 +246,7 @@ if (Test-Path -LiteralPath $factsPath -PathType Leaf) {
     Add-Failure 'System optimization facts detector script is missing'
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after system optimization capability validation'
 } else {

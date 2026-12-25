@@ -7,23 +7,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Get-ReliabilityProbeProcesses {
     return @(
@@ -183,7 +167,7 @@ function Get-ReliabilityBackupFileCount {
     return @(Get-ChildItem -LiteralPath $Path -Filter 'backup.json' -Recurse -File -ErrorAction SilentlyContinue).Count
 }
 
-$initialStateCount = Get-StateEntryCount
+$initialStateCount = Get-StateEntryCount $repoRoot
 if ($initialStateCount -eq 0) {
     Add-Pass 'backend/state is empty before repeated governor reliability validation'
 } else {
@@ -247,7 +231,7 @@ for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
             Add-Failure "Reliability run $runIndex left disposable probe process(es): $(@($leftoverProbes | ForEach-Object { $_.Id }) -join ', ')"
         }
 
-        $stateAfterRun = Get-StateEntryCount
+        $stateAfterRun = Get-StateEntryCount $repoRoot
         if ($stateAfterRun -eq 0) {
             Add-Pass "backend/state is empty after reliability run $runIndex"
         } else {
@@ -369,7 +353,7 @@ try {
         Add-Failure "Relaunch scenario left disposable probe process(es): $(@($leftoverRelaunchProbes | ForEach-Object { $_.Id }) -join ', ')"
     }
 
-    $stateAfterRelaunch = Get-StateEntryCount
+    $stateAfterRelaunch = Get-StateEntryCount $repoRoot
     if ($stateAfterRelaunch -eq 0) {
         Add-Pass 'backend/state is empty after relaunch reliability validation'
     } else {
