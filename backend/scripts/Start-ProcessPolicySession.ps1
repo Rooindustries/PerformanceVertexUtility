@@ -22,16 +22,6 @@ function Write-PolicySessionState {
     Write-RooIndustriesProcessPolicyJsonFile $State (Join-RooIndustriesSessionFile $SessionDirectory 'session.json')
 }
 
-function Get-PolicySessionStopRecord {
-    param(
-        [string]$SessionPath,
-        [string]$SessionId
-    )
-    $saved = Read-RooIndustriesSessionRecord $SessionPath $SessionId
-    if ([string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -eq 'running') { return $null }
-    return $saved
-}
-
 function Write-PolicySessionStateWhileRunning {
     param(
         [object]$State,
@@ -44,7 +34,7 @@ function Write-PolicySessionStateWhileRunning {
         return $null
     }
     try {
-        $stopRecord = Get-PolicySessionStopRecord (Join-RooIndustriesSessionFile $SessionDirectory 'session.json') $State.sessionId
+        $stopRecord = Get-RooIndustriesSessionStopRecord (Join-RooIndustriesSessionFile $SessionDirectory 'session.json') $State.sessionId
         if ($null -eq $stopRecord) { Write-PolicySessionState $State $SessionDirectory }
         return $stopRecord
     } finally {
@@ -165,6 +155,7 @@ try {
         snapshots = @()
     }
 
+    $mayHaveChanged = $false
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName
@@ -222,7 +213,7 @@ try {
             continue
         }
         try {
-            $stopRecord = Get-PolicySessionStopRecord $sessionStatePath $sessionId
+            $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
             if ($null -ne $stopRecord) { break }
             $releasePoll = @{}
             foreach ($entry in @(Get-RooIndustriesPropertyArray $previewState 'preview')) {
@@ -346,6 +337,7 @@ try {
                 $appliedControls = New-Object System.Collections.Generic.List[object]
                 foreach ($change in $entryChanges) {
                     try {
+                        $mayHaveChanged = $true
                         Invoke-RooIndustriesProcessControlChange $identity.process $change
                         $appliedControls.Add($change) | Out-Null
                     } catch {
@@ -433,7 +425,7 @@ try {
         $state.skippedItems = @($skipped.ToArray())
         $state.restoredItems = @($restored.ToArray())
         $state.activeApplications = @($activeApplications.Values | ForEach-Object { $_ })
-        $state.restorable = ($activeApplications.Count -gt 0)
+        $state.restorable = $mayHaveChanged = ($activeApplications.Count -gt 0)
         $state.warnings = @($warnings.ToArray())
         $state.errors = @($errors.ToArray())
         $state.logs = @($logs.ToArray())
@@ -550,7 +542,7 @@ try {
         errors = @((New-RooIndustriesIssue 'PROCESS_POLICY_SESSION_FAILED' $_.Exception.Message 'error' 'performance.policy' $ProfilePath $true 'Review policy profile path, process permissions, and safety gates.' $null))
         logs = @((New-RooIndustriesLog 'Persistent policy session failed.' 'error'))
     }
-    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeApplications $pollIndex
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeApplications $pollIndex $mayHaveChanged
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }

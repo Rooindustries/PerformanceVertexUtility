@@ -147,7 +147,12 @@ function New-GovernorRestorePreview {
     }
 }
 
+$stopGate = $null
 try {
+    if ($ConfirmApply) {
+        $stopGate = Enter-RooIndustriesGovernorGate
+        if ($null -eq $stopGate) { throw 'Background limits were busy, so nothing was restored. Try again in a moment.' }
+    }
     $selectedId = if ($PSBoundParameters.ContainsKey('SessionId')) { Assert-RooIndustriesPathSegment $SessionId 'The governor session id' }
     $session = $null
     $resolvedSessionPath = $null
@@ -417,7 +422,7 @@ try {
         completedAtUtc = Get-RooIndustriesUtcStamp
         sessionPath = $SessionPath
         backupManifestPath = $BackupPath
-        restorable = ($_.Exception -is [IO.InvalidDataException])
+        restorable = ($_.Exception -is [IO.InvalidDataException] -or ($ConfirmApply -and $null -eq $stopGate))
         preview = @()
         changedItems = @()
         skippedItems = @()
@@ -430,4 +435,6 @@ try {
     }
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
+} finally {
+    Exit-RooIndustriesGovernorGate $stopGate
 }

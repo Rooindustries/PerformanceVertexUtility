@@ -341,6 +341,29 @@ try {
         -RestoreOnExit:$false
     Test-FailedSessionUndo 'native governor session' $workerPath @('--policy', $failedPolicy) $failedRoot $busyProbe { param($failed) & (Join-Path $PSScriptRoot 'Start-NativeProcessGovernorSession.ps1') -Mode restore -BackupPath $failed.backupManifestPath -WorkerPath $workerPath }
 
+    $refusedPolicy = Join-Path $tempRoot 'refused-policy.json'
+    $refusedRoot = Join-Path $tempRoot 'refused-state'
+    New-Item -ItemType Directory -Path $refusedRoot | Out-Null
+    $refusedAcl = Get-Acl -LiteralPath $refusedRoot
+    $refusedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'), 'CreateFiles', 'ContainerInherit', 'None', 'Deny'))
+    Set-Acl -LiteralPath $refusedRoot -AclObject $refusedAcl
+    Write-NativeGovernorPolicy `
+        -Path $refusedPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $refusedRoot `
+        -MaxDurationSeconds 10 `
+        -AffinityMask $affinityTarget `
+        -RestoreOnExit:$false
+    $beforeRefused = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+    $refused = & $workerPath --policy $refusedPolicy | ConvertFrom-Json
+    $afterRefused = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+    $refusedSkip = @($refused.skippedItems | Where-Object { $_.processId -eq $busyProbe.Id -and $_.reason -like 'Apply failed:*' }).Count
+    Add-Check ($refused.status -eq 'failed' -and $refused.restorable -eq $false -and $null -eq $refused.backupManifestPath -and $refusedSkip -eq 1 -and $afterRefused -eq $beforeRefused) `
+        'A native governor session that could not save its first backup changes nothing and offers no undo' `
+        "A native governor session without a backup reported wrong undo: status=$($refused.status) restorable=$($refused.restorable) backup=$($refused.backupManifestPath) skips=$refusedSkip priority=$beforeRefused/$afterRefused"
+
     $regularProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
     $probes.Add($regularProbe) | Out-Null
     Start-Sleep -Milliseconds 500

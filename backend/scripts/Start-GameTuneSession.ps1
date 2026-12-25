@@ -139,6 +139,7 @@ try {
         Add-RooIndustriesGameTuneLogFileEntry $sessionFiles.Events (New-RooIndustriesLog 'Confirmed Game Tune session state initialized.')
     }
 
+    $mayHaveChanged = $false
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName
@@ -373,6 +374,7 @@ try {
                         $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
+                        $mayHaveChanged = $true
                         Invoke-RooIndustriesProcessControlChange $identity.process $change
                         $appliedControls.Add($change) | Out-Null
                     } catch {
@@ -571,7 +573,7 @@ try {
         errors = @((New-RooIndustriesIssue 'GAME_TUNE_SESSION_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $ProfilePath $true 'Review profile path, permissions, and process inventory availability.' $null))
         logs = @((New-RooIndustriesLog 'Game Tune session failed.' 'error'))
     }
-    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $null $pollIndex
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $null $pollIndex $mayHaveChanged
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }

@@ -39,9 +39,10 @@ function Resolve-RooIndustriesPath {
 }
 
 function Set-RooIndustriesFailedSessionUndo {
-    param([object]$Envelope, [object]$State, [object]$Changed, [object]$Skipped, [object]$Restored, [object]$Active, [int]$PollCount)
+    param([object]$Envelope, [object]$State, [object]$Changed, [object]$Skipped, [object]$Restored, [object]$Active, [int]$PollCount, [bool]$MayHaveChanged)
     if ($null -eq $State -or $State.dryRun) { return }
-    foreach ($name in @('sessionId', 'profileId', 'startedAtUtc', 'stateRoot', 'sessionPath', 'restorable')) { $Envelope.$name = $State.$name }
+    foreach ($name in @('sessionId', 'profileId', 'startedAtUtc', 'stateRoot', 'sessionPath')) { $Envelope.$name = $State.$name }
+    $Envelope.restorable = $MayHaveChanged
     if ($State.backupManifestPath -and (Test-Path -LiteralPath $State.backupManifestPath)) { $Envelope.backupManifestPath = $State.backupManifestPath }
     $Envelope.correlationId = $State.sessionId
     $Envelope.pollCount = $PollCount
@@ -51,6 +52,16 @@ function Set-RooIndustriesFailedSessionUndo {
     foreach ($name in @('activeApplications', 'activeRestraints')) {
         if ($null -ne $Envelope.PSObject.Properties[$name]) { $Envelope.$name = @($Active.Values) }
     }
+}
+
+function Get-RooIndustriesSessionStopRecord {
+    param(
+        [string]$SessionPath,
+        [string]$SessionId
+    )
+    $saved = Read-RooIndustriesSessionRecord $SessionPath $SessionId
+    if ([string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -eq 'running') { return $null }
+    return $saved
 }
 
 function Read-RooIndustriesSessionRecord([string]$Path,$SessionId,[switch]$Found) {

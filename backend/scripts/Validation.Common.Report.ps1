@@ -262,19 +262,29 @@ function Wait-SessionChanged {
     return $false
 }
 
-function Open-SessionRecord([string]$StateRoot) {
-    $record = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File)[0].FullName
-    return [IO.FileStream]::new($record, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+function Open-ChangedSessionRecord([string]$Name, [Diagnostics.Process]$Process, [string]$StateRoot, [int]$ProcessId, [string[]]$OutputPaths, [int]$TimeoutSeconds = 25) {
+    $changed = Wait-SessionChanged $StateRoot $ProcessId $TimeoutSeconds
+    $records = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    if ($changed) { return [IO.FileStream]::new($records[0], [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite) }
+    $ending = if ($Process.HasExited) { "ended with exit code $($Process.ExitCode)" } else { 'was still running' }
+    Stop-RooIndustriesValidationProcess $Process
+    $reported = @(foreach ($path in $OutputPaths + $records) {
+        $text = [string](Get-Content -LiteralPath $path -Raw)
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        try { ($text | ConvertFrom-Json).errors | Where-Object { $_ } | ForEach-Object { $_.message } } catch { $text.Trim() }
+    }) -join '; '
+    if (-not $reported) { $reported = 'no error' }
+    throw "The $Name did not change process $ProcessId within $TimeoutSeconds seconds and $ending. It reported: $reported"
 }
 
-function Test-FailedSessionUndo([string]$Name, [string]$FilePath, [string[]]$Arguments, [string]$StateRoot, [Diagnostics.Process]$Probe, [scriptblock]$Stop) {
+function Test-FailedSessionUndo([string]$Name, [string]$FilePath, [string[]]$Arguments, [string]$StateRoot, [Diagnostics.Process]$Probe, [scriptblock]$Stop, [int]$TimeoutSeconds = 25) {
     $output = "$StateRoot-output.json"
+    $errorOutput = "$StateRoot-error.txt"
     $before = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
-    $process = Start-Process -FilePath $FilePath -ArgumentList (Join-RooIndustriesWindowsArguments $Arguments) -WindowStyle Hidden -RedirectStandardOutput $output -PassThru
+    $process = Start-Process -FilePath $FilePath -ArgumentList (Join-RooIndustriesWindowsArguments $Arguments) -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError $errorOutput -PassThru
     try {
         $null = $process.Handle
-        $changed = Wait-SessionChanged $StateRoot $Probe.Id 25
-        $hold = Open-SessionRecord $StateRoot
+        $hold = Open-ChangedSessionRecord $Name $process $StateRoot $Probe.Id @($output, $errorOutput) $TimeoutSeconds
         try { Wait-RooIndustriesValidationProcess $process 30 } finally { $hold.Dispose() }
         $exitCode = $process.ExitCode
     } finally {
@@ -285,7 +295,7 @@ function Test-FailedSessionUndo([string]$Name, [string]$FilePath, [string[]]$Arg
     $listed = @($failed.changedItems | Where-Object { $_.processId -eq $Probe.Id }).Count
     if ($failed.sessionPath -and $failed.backupManifestPath) { & $Stop $failed | Out-Null }
     $after = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
-    Add-Check ($changed -and $exitCode -eq 1 -and $failed.status -eq 'failed' -and $failed.restorable -eq $true -and $listed -ge 1 -and $held -ne $before -and $after -eq $before) `
+    Add-Check ($exitCode -eq 1 -and $failed.status -eq 'failed' -and $failed.restorable -eq $true -and $listed -ge 1 -and $held -ne $before -and $after -eq $before) `
         "A $Name that fails after changing a program reports its undo, and stop restores the program" `
         "A $Name that failed after changing a program lost its undo: exit=$exitCode status=$($failed.status) restorable=$($failed.restorable) listed=$listed path=$($failed.sessionPath) before=$before failed=$held after=$after errors=$(@($failed.errors | ForEach-Object { $_.message }) -join '; ')"
 }

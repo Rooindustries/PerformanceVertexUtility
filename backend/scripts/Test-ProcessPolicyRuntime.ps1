@@ -555,8 +555,7 @@ try {
     )
     $sessionProc = Start-Process -FilePath 'powershell.exe' -ArgumentList (Join-RooIndustriesWindowsArguments $sessionArgs) -WindowStyle Hidden -RedirectStandardOutput $sessionOutput -RedirectStandardError $sessionError -PassThru
     $null = $sessionProc.Handle
-    $firstRelaunchApplied = Wait-SessionChanged -StateRoot $stateRoot -ProcessId $relaunchProbeFirst.Id -TimeoutSeconds 25
-    $recordHold = Open-SessionRecord $stateRoot
+    $recordHold = Open-ChangedSessionRecord 'policy session' $sessionProc $stateRoot $relaunchProbeFirst.Id @($sessionOutput, $sessionError)
     try { Start-Sleep -Milliseconds 3500 } finally { $recordHold.Dispose() }
     if ($relaunchProbeFirst -and -not $relaunchProbeFirst.HasExited) {
         Stop-RooIndustriesValidationProcess $relaunchProbeFirst
@@ -595,7 +594,7 @@ try {
     } else {
         Add-Failure "Launch watcher did not apply policy to after-start probe: current=$($afterSessionLaunch.priorityClass)"
     }
-    if ($firstRelaunchApplied -and $firstRelaunchChanged -and $secondRelaunchChanged -and $afterSessionSecond.priorityClass -eq 'BelowNormal' -and $firstRelaunchChanged.processId -ne $secondRelaunchChanged.processId) {
+    if ($firstRelaunchChanged -and $secondRelaunchChanged -and $afterSessionSecond.priorityClass -eq 'BelowNormal' -and $firstRelaunchChanged.processId -ne $secondRelaunchChanged.processId) {
         Add-Pass "Relaunch watcher treated same-name probe as a new candidate: firstPid=$($firstRelaunchChanged.processId) secondPid=$($secondRelaunchChanged.processId)"
     } else {
         Add-Failure 'Relaunch watcher did not prove first and second same-name probe applications'
@@ -649,6 +648,20 @@ try {
 
     $failedRoot = Join-Path $liveRoot 'failed-state'
     $failedArgs = @($sessionArgs | ForEach-Object { if ($_ -eq $stateRoot) { $failedRoot } else { $_ } })
+    $silentRoot = Join-Path $liveRoot 'silent-state'
+    $silentScript = Join-Path $liveRoot 'silent-session.ps1'
+    $silentPid = Join-Path $liveRoot 'silent-session.pid'
+    [IO.File]::WriteAllText($silentScript, @'
+param([string]$PidPath)
+[IO.File]::WriteAllText($PidPath, [string]$PID)
+[Console]::Out.Write('{"errors":[{"message":"The fixture session refused its profile."}]}')
+Start-Sleep -Seconds 120
+'@)
+    $silentFailure = try { Test-FailedSessionUndo 'silent session' 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $silentScript, '-PidPath', $silentPid) $silentRoot $existingProbe { } 10; '' } catch { $_.Exception.Message }
+    $silentLeft = @(Get-Process -Id ([int](Get-Content -LiteralPath $silentPid -Raw)) -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'powershell' }).Count
+    Add-Check ($silentFailure -like '*did not change process*was still running*The fixture session refused its profile.*' -and $silentLeft -eq 0) `
+        'A session that never changes its program is reported with its own error and ended' `
+        "A session that never changed its program was not reported clearly or kept running: left=$silentLeft message=$silentFailure"
     Test-FailedSessionUndo 'policy session' 'powershell.exe' $failedArgs $failedRoot $existingProbe { param($failed) & (Join-Path $PSScriptRoot 'Stop-ProcessPolicySession.ps1') -SessionPath $failed.sessionPath -ConfirmApply }
 
     foreach ($probe in @($existingProbe, $launchProbe, $relaunchProbeSecond, $protectedProbe)) {
@@ -669,13 +682,8 @@ try {
 } catch {
     Add-Failure "Live persistent policy validation failed: $($_.Exception.Message)"
 } finally {
-    if ($sessionProc -and -not $sessionProc.HasExited) {
-        Wait-Process -Id $sessionProc.Id -Timeout 2 -ErrorAction SilentlyContinue
-    }
-    foreach ($probe in @($existingProbe, $launchProbe, $relaunchProbeFirst, $relaunchProbeSecond, $protectedProbe)) {
-        if ($probe -and -not $probe.HasExited) {
-            Stop-RooIndustriesValidationProcess $probe
-        }
+    foreach ($probe in @($sessionProc, $existingProbe, $launchProbe, $relaunchProbeFirst, $relaunchProbeSecond, $protectedProbe)) {
+        try { Stop-RooIndustriesValidationProcess $probe } catch { Add-Failure "Policy validation could not end a program it started: $($_.Exception.Message)" }
     }
     if (-not $cleanupDone) {
         $tempRoot = [System.IO.Path]::GetTempPath()

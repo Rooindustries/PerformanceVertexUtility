@@ -368,6 +368,8 @@ try {
         snapshots = @()
     }
 
+    $stopRecord = $null
+    $mayHaveChanged = $false
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName
@@ -421,6 +423,8 @@ try {
         }
         try {
             if ($null -ne $gate) {
+                $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
+                if ($null -ne $stopRecord) { break }
                 $releasePoll = @{}
                 $pollDecisions = @{}
                 foreach ($proc in @(Get-RooIndustriesPropertyArray $sample 'processes')) {
@@ -556,6 +560,7 @@ try {
                     $failedControls = New-Object System.Collections.Generic.List[string]
                     foreach ($change in $entryChanges) {
                         try {
+                            $mayHaveChanged = $true
                             Invoke-RooIndustriesProcessControlChange $identity.process $change
                             $appliedControls.Add($change) | Out-Null
                         } catch {
@@ -629,7 +634,7 @@ try {
                 $state.skippedItems = @($skipped.ToArray())
                 $state.restoredItems = @($restored.ToArray())
                 $state.activeRestraints = @($activeRestraints.Values)
-                $state.restorable = ($activeRestraints.Count -gt 0)
+                $state.restorable = $mayHaveChanged = ($activeRestraints.Count -gt 0)
                 $state.warnings = @($warnings.ToArray())
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())
@@ -646,7 +651,7 @@ try {
         Start-Sleep -Seconds ([int]$config.pollIntervalSeconds)
     }
 
-    if ($activeRestraints.Count -gt 0) {
+    if ($activeRestraints.Count -gt 0 -and $null -eq $stopRecord) {
         $finalSample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $finalPollIndex = $pollIndex + 1
         $finalPollStartedAtUtc = Get-RooIndustriesUtcStamp
@@ -783,13 +788,23 @@ try {
     $state.skippedItems = @($skipped.ToArray())
     $state.restoredItems = @($restored.ToArray())
     $state.activeRestraints = @($activeRestraints.Values)
-    $state.restorable = ($activeRestraints.Count -gt 0)
+    $state.restorable = $mayHaveChanged = ($activeRestraints.Count -gt 0)
     $state.backupManifestPath = if ($backupMetadata) { $backupPath } else { $null }
     $state.runtimeEvidence = New-RooIndustriesProcessGovernorRuntimeEvidence -Session $state -StateRoot $resolvedGovernorStateRoot -SessionPath $sessionStatePath -BackupManifestPath $(if ($backupMetadata) { $backupPath } else { $null })
     $state.warnings = @($warnings.ToArray())
     $state.errors = @($errors.ToArray())
     $state.logs = @($logs.ToArray())
-    Write-GovernorSessionState $state $sessionDirectory
+    $gate = Enter-RooIndustriesGovernorGate
+    if ($null -eq $gate) { throw 'Background limits were busy, so the session record was not saved.' }
+    try {
+        $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
+        if ($null -eq $stopRecord) { Write-GovernorSessionState $state $sessionDirectory }
+    } finally {
+        Exit-RooIndustriesGovernorGate $gate
+    }
+    if ($null -ne $stopRecord) {
+        foreach ($name in @('sessionStatus', 'status', 'completedAtUtc', 'restorable', 'activeRestraints', 'restoredItems', 'skippedItems')) { $envelope.$name = Get-RooIndustriesPropertyValue $stopRecord $name $null }
+    }
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {
@@ -826,7 +841,7 @@ try {
         errors = @((New-RooIndustriesIssue 'PROCESS_GOVERNOR_SESSION_FAILED' $_.Exception.Message 'error' 'performance.governor' $ProfilePath $true 'Review profile path, process permissions, and governor thresholds.' $null))
         logs = @((New-RooIndustriesLog 'Process governor session failed.' 'error'))
     }
-    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeRestraints $pollIndex
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeRestraints $pollIndex $mayHaveChanged
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }
