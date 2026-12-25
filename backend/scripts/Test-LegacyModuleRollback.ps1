@@ -1399,7 +1399,6 @@ if (-not $restored.success) { exit 1 }
             $state=Join-Path $DataRoot 'service-state.xml'
             $result=Join-Path $DataRoot 'process-result.json'
             $script:fakeServices | Export-Clixml -LiteralPath $state
-            $exe=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
             $arguments='-NoProfile -File "'+$processScript+'" -Harness "'+$HarnessPath+'" -FixtureManifest "'+$ManifestPath+'" -Root "'+$DataRoot+'" -Backup "'+$BackupPath+'" -State "'+$state+'" -Result "'+$result+'"'
             if ($Interrupt) { $arguments+=' -Interrupt' }
             if ($CompletionInterrupt) { $arguments+=' -CompletionInterrupt' }
@@ -1499,7 +1498,6 @@ if (-not $restored.success) { exit 1 }
             $state=Join-Path $DataRoot 'crash-state.xml'
             $result=Join-Path $DataRoot 'crash-result.json'
             $script:fakeServices|Export-Clixml -LiteralPath $state
-            $exe=[Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
             $arguments='-NoProfile -File "'+$processScript+'" -Harness "'+$HarnessPath+'" -FixtureManifest "'+$ManifestPath+'" -Root "'+$DataRoot+'" -Backup "'+$BackupPath+'" -State "'+$state+'"'
             $process=Start-DependentProcess ($arguments+' -Result "'+$result+'" -Barrier AfterCompletion')
             try {

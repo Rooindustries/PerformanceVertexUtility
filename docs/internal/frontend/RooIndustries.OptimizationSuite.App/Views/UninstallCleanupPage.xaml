@@ -218,7 +218,7 @@
                             </Border>
 
                             <StackPanel Spacing="12">
-                                <TextBlock Text="{x:Bind ViewModel.RemovalPanelLabel, Mode=OneWay}" Style="{StaticResource SectionHeaderTextBlockStyle}" />
+                                <TextBlock Text="How it's removed" Style="{StaticResource SectionHeaderTextBlockStyle}" />
                                 <StackPanel Spacing="4">
                                     <TextBlock Text="{x:Bind ViewModel.RemovalPathHeadline, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"
                                                Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />

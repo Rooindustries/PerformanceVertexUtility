@@ -84,7 +84,6 @@ The app doesn't include these. It links to them, opens them if you already have 
 | [Windows SDK Build Tools](https://www.nuget.org/packages/Microsoft.Windows.SDK.BuildTools) | Microsoft | Microsoft Software License | Building the desktop app |
 | [ClrMD](https://github.com/microsoft/clrmd) | Microsoft | MIT | A memory check in the validation tools |
 | [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) | Amer Koleci | MIT | GPU workloads in the validation tools |
-| [Tailwind CSS](https://tailwindcss.com/) 3.4.18 | Tailwind Labs | MIT | The compiled stylesheet in the brand assets (`assets/brand/roo-industries`) |
 | [LZMA SDK](https://www.7-zip.org/sdk.html) reference decoder (`LzmaSpec.cpp`) | Igor Pavlov | Public domain | The app's own C# decoder for the MSI Center package follows the LZMA specification it comes with |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) 6 | Jordan Russell and Martijn Laan | [Inno Setup License](https://jrsoftware.org/files/is/license.txt) | Building the installer. Its setup program runs every install. |
 
@@ -92,7 +91,7 @@ The app doesn't include these. It links to them, opens them if you already have 
 
 | Font | Made by | License | Where |
 | --- | --- | --- | --- |
-| [Manrope](https://github.com/googlefonts/manrope) | The Manrope Project Authors | SIL Open Font License 1.1 | The desktop app and the brand assets. License text: `docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Fonts/OFL.txt` and `assets/brand/roo-industries/OFL.txt` |
+| [Manrope](https://github.com/googlefonts/manrope) | The Manrope Project Authors | SIL Open Font License 1.1 | The desktop app. License text: `docs/internal/frontend/RooIndustries.OptimizationSuite.App/Assets/Fonts/OFL.txt` |
 
 ## Not covered by this project's license
 

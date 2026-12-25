@@ -23,17 +23,6 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     [ObservableProperty] private string? _selectedName;
     [ObservableProperty] private string? _selectedSummary;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanScan))]
-    [NotifyPropertyChangedFor(nameof(CanReviewRemoval))]
-    [NotifyPropertyChangedFor(nameof(CanBuildCleanupList))]
-    [NotifyPropertyChangedFor(nameof(CanApplyCleanup))]
-    [NotifyPropertyChangedFor(nameof(CanRestoreCleanup))]
-    [NotifyPropertyChangedFor(nameof(ApplyApprovalSummary))]
-    [NotifyPropertyChangedFor(nameof(RemovalPanelLabel))]
-    [NotifyPropertyChangedFor(nameof(RemovalPathHeadline))]
-    private bool _selectedProtected;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RemovalPanelLabel))]
     [NotifyPropertyChangedFor(nameof(RemovalPathHeadline))]
     [NotifyPropertyChangedFor(nameof(RemovalApprovalLabel))]
     private bool _selectedHasOfficialRemover;
@@ -122,7 +111,6 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
                         : !RemovalApproved
                             ? "Check the box when you're ready to remove it."
                             : FinalCheckPassed ? "Ready to remove." : "Run the final check next.";
-    public string RemovalPanelLabel => "How it's removed";
     public string RemovalPathHeadline => SelectedHasOfficialRemover
         ? "With the app's own uninstaller"
         : "Without an uninstaller";
@@ -193,7 +181,6 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
     partial void OnHasSelectionChanged(bool value) => RefreshActionState();
-    partial void OnSelectedProtectedChanged(bool value) => RefreshActionState();
     partial void OnScanBusyChanged(bool value)
     {
         RefreshActionState();
@@ -242,7 +229,6 @@ public partial class UninstallCleanupViewModel : PageViewModelBase
         }
 
         SelectedName = value.FriendlyName;
-        SelectedProtected = false;
         SelectedHasOfficialRemover = HasVendorRemover(value);
         var bits = new List<string>();
         if (!string.IsNullOrWhiteSpace(value.SecondaryLabel)) bits.Add(value.SecondaryLabel!);

@@ -69,7 +69,7 @@ function Test-ScenarioClaimsUnreadableSessionFile {
     Assert ($session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the probe and left a restorable session'
     $sessionFile=@(Get-ChildItem -LiteralPath (Join-Path $state 'game-tune-sessions') -Filter 'session.json' -Recurse -File)[0].FullName
     Save-ClaimsRule (New-Rule $otherPath @{memoryPriority=3}) $script:policyRoot $repo|Out-Null
-    $held=Hold-File $sessionFile 0
+    $held=Hold-File $sessionFile
     $script:cleanups.Add({$held.stream.Dispose()}.GetNewClosure())
     $clock=[Diagnostics.Stopwatch]::StartNew()
     Assert-ClaimsRefusedWith {Save-ClaimsRule (New-Rule $path @{cpuPriority='High'}) $script:policyRoot $repo} @($sessionFile,'delete it','Game priority','CPU priority') 'A CPU priority rule is refused while the Game priority session file stays locked'
@@ -373,7 +373,7 @@ function Test-ScenarioGuardUnreadableHostState {
     $repo=New-ClaimsRepo
     $state=Join-Path $repo 'backend\state'
     $before=Read-Field $setup.probe 'cpuPriority'
-    $held=Hold-File $setup.hostState 0
+    $held=Hold-File $setup.hostState
     $script:cleanups.Add({$held.stream.Dispose()}.GetNewClosure())
     $body=@'
 . (Join-Path $scriptsRoot 'GovernorOwnership.Common.ps1')

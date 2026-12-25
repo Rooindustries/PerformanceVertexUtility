@@ -156,15 +156,6 @@ public sealed partial class OptimizerService
         return new RemovalCleanupReview(RequireData(result), path, Hash(path), journal);
     }
 
-    public async Task<OptimizerResult<FileCleanupResult>> ApplyRemovedFilesAsync(RemovalCleanupReview review, bool reviewed)
-    {
-        await ScriptStorageAsync();
-        var storage = await EnsureStorageAsync();
-        WritePointer(Path.Combine(storage, "files-active.json"), JsonSerializer.Serialize(review));
-        var arguments = CleanupArguments("Apply", review);
-        return await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", reviewed ? [.. arguments, ("-ManualReviewApproved", true)] : arguments, waitForRemoval: true);
-    }
-
     public async Task<OptimizerResult<FileCleanupResult>> RestoreRemovedFilesAsync(RemovalCleanupReview review)
     {
         var result = await RunAsync<FileCleanupResult>("Invoke-RemovalLeftovers.ps1", CleanupArguments("Restore", review), waitForRemoval: true);

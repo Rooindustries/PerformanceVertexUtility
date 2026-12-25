@@ -48,7 +48,6 @@
     <SolidColorBrush x:Key="RooIndustriesTextAccentBrush" Color="#67E8F9" />
 
     <SolidColorBrush x:Key="RooIndustriesAccentBrush" Color="#22D3EE" />
-    <SolidColorBrush x:Key="RooIndustriesAccentStrongBrush" Color="#0284C7" />
     <SolidColorBrush x:Key="RooIndustriesOnAccentBrush" Color="#000000" />
 
     <LinearGradientBrush x:Key="RooIndustriesNavCtaBrush" StartPoint="0,0.5" EndPoint="1,0.5">

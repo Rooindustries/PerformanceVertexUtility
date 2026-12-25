@@ -26,21 +26,6 @@ public sealed class GameTuneSessionStatus
     [JsonPropertyName("errors")] public List<IssueModel>? Errors { get; set; }
 }
 
-public sealed class GameTuneRestorePreview
-{
-    [JsonPropertyName("actionId")] public string? ActionId { get; set; }
-    [JsonPropertyName("dryRun")] public bool? DryRun { get; set; }
-    [JsonPropertyName("status")] public string? Status { get; set; }
-    [JsonPropertyName("sessionStatus")] public string? SessionStatus { get; set; }
-    [JsonPropertyName("sessionId")] public string? SessionId { get; set; }
-    [JsonPropertyName("restorable")] public bool Restorable { get; set; }
-    [JsonPropertyName("preview")] public List<ProcessPreviewRow>? Preview { get; set; }
-    [JsonPropertyName("backup")] public SessionBackup? Backup { get; set; }
-    [JsonPropertyName("result")] public SessionResult? Result { get; set; }
-    [JsonPropertyName("warnings")] public List<IssueModel>? Warnings { get; set; }
-    [JsonPropertyName("errors")] public List<IssueModel>? Errors { get; set; }
-}
-
 public sealed class ProcessGovernorSessionStatus
 {
     [JsonPropertyName("actionId")] public string? ActionId { get; set; }
@@ -103,19 +88,4 @@ public sealed class RuntimeEvidence
     [JsonPropertyName("boundedSession")] public bool BoundedSession { get; set; }
     [JsonPropertyName("frontendProcessRequired")] public bool FrontendProcessRequired { get; set; }
     [JsonPropertyName("supportedControls")] public List<string>? SupportedControls { get; set; }
-}
-
-public sealed class SessionBackup
-{
-    [JsonPropertyName("backupId")] public string? BackupId { get; set; }
-    [JsonPropertyName("scope")] public string? Scope { get; set; }
-    [JsonPropertyName("rollbackActionId")] public string? RollbackActionId { get; set; }
-    [JsonPropertyName("rollbackSupported")] public bool RollbackSupported { get; set; }
-}
-
-public sealed class SessionResult
-{
-    [JsonPropertyName("resultId")] public string? ResultId { get; set; }
-    [JsonPropertyName("status")] public string? Status { get; set; }
-    [JsonPropertyName("summary")] public string? Summary { get; set; }
 }

@@ -16,18 +16,4 @@ public static class CollectionHelpers
         }
         while (collection.Count > index) collection.RemoveAt(collection.Count - 1);
     }
-
-    public static void ResetWith<T>(this ObservableCollection<T> collection, IEnumerable<T>? items)
-    {
-        collection.Clear();
-        if (items is null)
-        {
-            return;
-        }
-
-        foreach (var item in items)
-        {
-            collection.Add(item);
-        }
-    }
 }

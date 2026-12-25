@@ -3,21 +3,10 @@ using System.Runtime.InteropServices;
 
 public static class RooIndustriesStandbyMemoryHelper
 {
-    private enum SYSTEM_MEMORY_LIST_COMMAND
-    {
-        MemoryCaptureAccessedBits = 0,
-        MemoryCaptureAndResetAccessedBits = 1,
-        MemoryEmptyWorkingSets = 2,
-        MemoryFlushModifiedList = 3,
-        MemoryPurgeStandbyList = 4,
-        MemoryPurgeLowPriorityStandbyList = 5,
-        MemoryCommandMax = 6
-    }
-
     [DllImport("ntdll.dll")]
     private static extern int NtSetSystemInformation(
         int systemInformationClass,
-        ref SYSTEM_MEMORY_LIST_COMMAND command,
+        ref int command,
         int commandLength);
 
     public static int Main(string[] args)
@@ -28,8 +17,9 @@ public static class RooIndustriesStandbyMemoryHelper
             return 64;
         }
 
-        var command = SYSTEM_MEMORY_LIST_COMMAND.MemoryPurgeStandbyList;
-        int status = NtSetSystemInformation(80, ref command, Marshal.SizeOf(typeof(SYSTEM_MEMORY_LIST_COMMAND)));
+        const int purgeStandbyList = 4;
+        int command = purgeStandbyList;
+        int status = NtSetSystemInformation(80, ref command, sizeof(int));
         Console.WriteLine("NtSetSystemInformation(SystemMemoryListInformation) status=0x" + status.ToString("X8"));
         return status == 0 ? 0 : 1;
     }

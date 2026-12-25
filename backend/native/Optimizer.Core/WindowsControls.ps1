@@ -14,7 +14,6 @@ function Get-ControlError($failure){
 }
 $script:Commands=@{
     'firewall-profile'=@('Windows Firewall','Get-NetFirewallProfile','Set-NetFirewallProfile')
-    'mitigations'=@('Exploit protection','Get-ProcessMitigation')
     'device-power'=@('Device power management','Get-PnpDevice')
     'dns-over-https'=@('Encrypted DNS','Get-DnsClientDohServerAddress','Add-DnsClientDohServerAddress','Set-DnsClientDohServerAddress','Remove-DnsClientDohServerAddress')
     'teredo'=@('Teredo','Get-NetTeredoConfiguration','Set-NetTeredoConfiguration')
@@ -97,22 +96,6 @@ function Get-PowerDevices {
     if($devices.Count -eq 0){Stop-ChangedControl 'No devices expose the supported power-management property.'}
     return $devices
 }
-function Get-MitigationFields {
-    $warnings=@();$policy=Get-ProcessMitigation -System -WarningAction SilentlyContinue -WarningVariable warnings
-    if($warnings){throw ($warnings -join '; ')}
-    if($null -eq $policy){throw 'System process mitigation policy is unavailable.'}
-    $fields=[ordered]@{}
-    foreach($group in $policy.PSObject.Properties|Sort-Object Name){
-        if($null -eq $group.Value -or $group.Value.GetType().Namespace -ne 'Microsoft.Samples.PowerShell.Commands'){continue}
-        foreach($field in $group.Value.PSObject.Properties|Sort-Object Name){
-            $name=$group.Name+'.'+$field.Name
-            if($field.Value -is [bool]){$fields[$name]=[bool]$field.Value}
-            elseif($null -ne $field.Value -and [string]$field.Value -cin @('ON','OFF','NOTSET')){$fields[$name]=[string]$field.Value}
-        }
-    }
-    if($fields.Count -eq 0){throw 'Windows returned no typed mitigation fields.'}
-    return $fields
-}
 function Get-DefenderPreference {
     try{$preference=@(Get-CimInstance -Namespace root/Microsoft/Windows/Defender -ClassName MSFT_MpPreference)}
     catch{
@@ -163,13 +146,6 @@ function Read-Control($address){
                 $value=if($address.property -eq 'disabledynamictick'){[bool]$read.Element.Boolean}else{[uint64]$read.Element.Integer}
             }
             $binding=$binding+':'+$object.Id+':'+$object.Type
-        }
-        'mitigations' {
-            if($address.target -ne 'system' -or $address.property -ne 'policy'){throw 'Unknown mitigation policy target.'}
-            $value=Get-MitigationFields
-            $module=Get-Module ProcessMitigations
-            if($null -eq $module -or -not $module.Path){throw 'The mitigation module identity is unavailable.'}
-            $binding=$binding+':'+$module.Version+':'+(Get-FileHash -LiteralPath $module.Path -Algorithm SHA256).Hash
         }
         'defender' {
             if($address.target -ne 'system' -or $address.property -ne 'SubmitSamplesConsent'){throw 'Unknown Defender preference.'}
@@ -276,7 +252,6 @@ function Write-Control($address,$value){
             }
             if($result.ReturnValue -isnot [bool] -or -not $result.ReturnValue){throw 'BCD setter did not succeed.'}
         }
-        'mitigations' { throw 'System mitigation writes require the native registry transaction.' }
         'defender' {
             if($value -notin @(0,1,2,3)){throw 'Invalid sample-submission choice.'}
             $result=Invoke-CimMethod -Namespace root/Microsoft/Windows/Defender -ClassName MSFT_MpPreference -MethodName Set -Arguments @{SubmitSamplesConsent=[byte]$value}

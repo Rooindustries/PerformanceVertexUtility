@@ -25,7 +25,6 @@
     <SolidColorBrush x:Key="RooIndustriesTextDisplayBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesTextAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-    <SolidColorBrush x:Key="RooIndustriesAccentStrongBrush" Color="{ThemeResource SystemColorHighlightColor}" />
     <SolidColorBrush x:Key="RooIndustriesOnAccentBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
     <SolidColorBrush x:Key="RooIndustriesNavCtaBrush" Color="{ThemeResource SystemColorHighlightColor}" />
     <SolidColorBrush x:Key="RooIndustriesNavCtaHoverBrush" Color="{ThemeResource SystemColorButtonTextColor}" />

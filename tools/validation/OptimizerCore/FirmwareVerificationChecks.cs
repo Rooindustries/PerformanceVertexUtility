@@ -55,6 +55,10 @@ static class FirmwareVerificationChecks
         OperationFiles.Write(Path.Combine(inverseRoot, "journal.json"), new FirmwareJournal(OperationFiles.HashFile(Path.Combine(inverseRoot, "review.json")), "applied", "Native inverse completed", new FirmwareCommandResult(0, "native inverse completed", ""), now));
         var question = binding.Question;
         var store = new FirmwareVerificationStore(root);
+        IEnumerable<FirmwareVerificationTrial> Unchanged() => Directory.EnumerateFiles(root, "*.json").Select(path => Path.GetFileNameWithoutExtension(path))
+            .Where(id => Guid.TryParseExact(id, "N", out _)).Select(store.Read).Where(trial => trial.ConfirmedUnchanged);
+        bool Matches(string id, FirmwareIdentity current, string package, string export)
+            => store.ReadMatchingTrials(current, package, export).Single(match => match.Trial.Id == id).Matches;
         static FirmwareVerificationEvidence Evidence(string phase, string method, string outcome, string value, string boot, string file, string output, DateTimeOffset capturedAt, string auxiliary = "")
             => new(phase, method, outcome, value, boot, file, OperationFiles.HashFile(file), auxiliary, string.IsNullOrWhiteSpace(auxiliary) ? "" : OperationFiles.HashFile(auxiliary), output, capturedAt);
         var review = Evidence(FirmwareEvidencePhases.Review, "review", FirmwareBehaviorOutcomes.NotApplicable, "01", "boot-1", reviewPath, "Review accepted", now);
@@ -88,22 +92,22 @@ static class FirmwareVerificationChecks
             check(!sameBootChanged.EffectVerified, "A same-boot changed observation cannot be labeled effect verified");
             var restored = store.CompleteRestoration(unchanged.Id, binding,
                 restoration);
-            check(!restored.ConfirmedUnchanged && store.ReadConfirmedUnchanged().Count == 0,
+            check(!restored.ConfirmedUnchanged && !Unchanged().Any(),
                 "An unstored write with no observed effect remains outside the collapsed settings query");
             var headerVariantPath = Path.Combine(root, "restored-with-new-header.txt");
             File.WriteAllText(headerVariantPath, "Fresh export header\n" + FirmwareChecks.ExportText);
-            check(store.MatchesBaseline(unchanged.Id, identity with { Boot = "boot-2" }, "package-1", headerVariantPath),
+            check(Matches(unchanged.Id, identity with { Boot = "boot-2" }, "package-1", headerVariantPath),
                 "A later boot and fresh export header still match the semantic baseline profile");
             var unrelatedChangePath = Path.Combine(root, "restored-with-unrelated-change.txt");
             File.WriteAllText(unrelatedChangePath, FirmwareChecks.ExportText.Replace("Value =0A", "Value =0B", StringComparison.Ordinal));
-            check(!store.MatchesBaseline(unchanged.Id, identity with { Boot = "boot-2" }, "package-1", unrelatedChangePath),
+            check(!Matches(unchanged.Id, identity with { Boot = "boot-2" }, "package-1", unrelatedChangePath),
                 "A changed unrelated firmware setting invalidates the semantic baseline match");
             var storageMetadataChangePath = Path.Combine(root, "restored-with-storage-metadata-change.txt");
             File.WriteAllText(storageMetadataChangePath, FirmwareChecks.ExportText.Replace("// Variable = Setup", "// Variable = OtherSetup", StringComparison.Ordinal));
             check(store.ReadMatchingTrials(identity with { Boot = "boot-2" }, "package-1", storageMetadataChangePath)
                 .Single(item => item.Trial.Id == unchanged.Id).CurrentStatus == FirmwareVerificationMatchStatuses.DifferentProfile,
                 "A changed native variable name invalidates the semantic baseline match");
-            check(store.ReadConfirmedUnchanged(identity with { Boot = "boot-2" }, "package-1", headerVariantPath).Count == 0,
+            check(!store.ReadMatchingTrials(identity with { Boot = "boot-2" }, "package-1", headerVariantPath).Any(match => match.Matches && match.Trial.ConfirmedUnchanged),
                 "The collapsed query applies the current machine, board, BIOS, package and semantic profile match");
             var noWrite = store.BeginTrial(binding, "00", "01", trialStart);
             store.Record(noWrite.Id, binding, FirmwareTrialStatuses.Inconclusive, baseline);
@@ -156,14 +160,14 @@ static class FirmwareVerificationChecks
             File.AppendAllText(changedPath, " changed on disk");
             Reject(() => store.Read(stored.Id), "Reloading evidence rechecks artifact hashes before classification");
             File.WriteAllBytes(changedPath, script.Changes(new Dictionary<string, string> { [firmwareQuestion.Id] = "01" }));
-            check(store.ReadConfirmedUnchanged().Count == 0, "A stored and persisted setting with changed behavior stays out of the unchanged menu");
+            check(!Unchanged().Any(), "A stored and persisted setting with changed behavior stays out of the unchanged menu");
 
             var storedNoEffect = store.BeginTrial(binding, "00", "01", trialStart);
             store.Record(storedNoEffect.Id, storedNoEffect.Binding, FirmwareTrialStatuses.ValueStored, review, write, changed);
             store.Record(storedNoEffect.Id, storedNoEffect.Binding, FirmwareTrialStatuses.PersistedAfterRestart, restartChanged);
             var storedNoEffectDone = store.Record(storedNoEffect.Id, storedNoEffect.Binding, FirmwareTrialStatuses.ActualBehaviorVerified, behavior);
             var storedNoEffectRestored = store.CompleteRestoration(storedNoEffectDone.Id, storedNoEffectDone.Binding, inverseRestoration);
-            check(storedNoEffectRestored.ConfirmedUnchanged && store.ReadConfirmedUnchanged().Count == 1,
+            check(storedNoEffectRestored.ConfirmedUnchanged && Unchanged().Count() == 1,
                 "A stored and persisted setting with an independently measured unchanged effect reaches the collapsed menu after inverse restoration");
 
             var inadequate = store.BeginTrial(binding, "00", "01", trialStart);
@@ -258,11 +262,11 @@ static class FirmwareVerificationChecks
                 DriftFile("drift-vcore-restore.txt", FirmwareChecks.VcoreExport("91DA1C04", "1.078V", twin: "1.078V")), "noInverse"));
             check(vcoreRestored.Complete, "A trial on the drifting question completes restoration when every value matches the original after restart");
             var driftIdentity = identity with { Boot = "boot-2" };
-            check(store.MatchesBaseline(vcoreTrial.Id, driftIdentity, "package-1", driftedBaseline),
+            check(Matches(vcoreTrial.Id, driftIdentity, "package-1", driftedBaseline),
                 "A current export that differs only by live voltage names matches the trial baseline");
-            check(!store.MatchesBaseline(vcoreTrial.Id, driftIdentity, "package-1", DriftFile("drift-current-changed.txt", FirmwareChecks.VcoreExport("91DA1C04", "1.078V", value: "5", twin: "1.078V"))),
+            check(!Matches(vcoreTrial.Id, driftIdentity, "package-1", DriftFile("drift-current-changed.txt", FirmwareChecks.VcoreExport("91DA1C04", "1.078V", value: "5", twin: "1.078V"))),
                 "A current export with a changed value on the drifted question does not match the trial baseline");
-            check(!store.MatchesBaseline(vcoreTrial.Id, driftIdentity, "package-1", DriftFile("drift-current-checksum.txt", FirmwareChecks.VcoreExport("91DA1C04", "1.079V"))),
+            check(!Matches(vcoreTrial.Id, driftIdentity, "package-1", DriftFile("drift-current-checksum.txt", FirmwareChecks.VcoreExport("91DA1C04", "1.079V"))),
                 "A current export with a changed HII checksum and no name drift does not match the trial baseline");
             var driftedQuestion = new FirmwareScript(File.ReadAllBytes(driftedBaseline)).Questions.Single(item => item.Name == "Internal CPU Vcore 1.078V" && item.Text.Contains("Token =2A9B", StringComparison.Ordinal));
             var driftMatch = store.ReadMatchingTrials(driftIdentity, "package-1", driftedBaseline).Single(item => item.Trial.Id == vcoreTrial.Id);

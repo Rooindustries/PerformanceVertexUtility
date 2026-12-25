@@ -19,12 +19,6 @@ public sealed class InstalledAppInventory
 public sealed class InstalledAppSummary
 {
     public int AppCount { get; set; }
-    public int NormalAppCount { get; set; }
-    public int LauncherCount { get; set; }
-    public int OverlayCount { get; set; }
-    public int VendorToolCount { get; set; }
-    public int ProtectedRuntimeCount { get; set; }
-    public int StartupHeavyCount { get; set; }
     public long EstimatedSizeBytes { get; set; }
 }
 
@@ -42,10 +36,8 @@ public sealed class InstalledApp
     public string? Risk { get; set; }
     public bool Protected { get; set; }
     public List<string>? ProtectionReasons { get; set; }
-    public string? StartupImpact { get; set; }
     public string? InstallLocation { get; set; }
     public string? UninstallString { get; set; }
-    public string? QuietUninstallString { get; set; }
     [JsonIgnore] public bool Removed { get; init; }
     [JsonIgnore] public bool RemovalUnconfirmed { get; init; }
     [JsonIgnore] public bool ResultWaiting { get; private set; }
@@ -164,87 +156,6 @@ public sealed class InstalledApp
     };
 }
 
-public sealed class AppClassificationResult
-{
-    public string? CapturedAtUtc { get; set; }
-    public AppClassificationSummary? Summary { get; set; }
-    public List<AppClassificationItem>? Apps { get; set; }
-}
-
-public sealed class AppClassificationSummary
-{
-    public int AppCount { get; set; }
-    public int ProtectedCount { get; set; }
-    public int BlockedByDefaultCount { get; set; }
-}
-
-public sealed class AppClassificationItem
-{
-    public string? AppId { get; set; }
-    public string? DisplayName { get; set; }
-    public string? Publisher { get; set; }
-    public string? PrimaryClassification { get; set; }
-    public string? Risk { get; set; }
-    public bool Protected { get; set; }
-    public bool BlockByDefault { get; set; }
-    public List<string>? MatchedProtectedRuleIds { get; set; }
-    public List<string>? ProtectionReasons { get; set; }
-    public string? RecommendedAction { get; set; }
-}
-
-public sealed class UninstallQueue
-{
-    public string? QueueId { get; set; }
-    public bool DryRun { get; set; }
-    public string? Status { get; set; }
-    public List<QueueApp>? SelectedApps { get; set; }
-    public List<BlockedApp>? BlockedApps { get; set; }
-    public UninstallPolicy? Policy { get; set; }
-    public UninstallQueueSummary? Summary { get; set; }
-}
-
-public sealed class QueueApp
-{
-    public string? AppId { get; set; }
-    public string? DisplayName { get; set; }
-    public bool OfficialUninstallFirst { get; set; }
-    public bool LeftoverScan { get; set; }
-    public string? Risk { get; set; }
-    public bool RequiresElevation { get; set; }
-    public List<IssueModel>? Warnings { get; set; }
-}
-
-public sealed class BlockedApp
-{
-    public string? AppId { get; set; }
-    public string? DisplayName { get; set; }
-    public string? PrimaryClassification { get; set; }
-    public string? Risk { get; set; }
-    public bool Protected { get; set; }
-    public string? Reason { get; set; }
-}
-
-public sealed class UninstallPolicy
-{
-    public bool ConfirmationRequired { get; set; }
-    public bool RestorePointRequired { get; set; }
-    public string? LeftoverDeletionDefault { get; set; }
-    public bool ProtectedAppsBlocked { get; set; }
-    public bool OfficialUninstallOnlyUntilConfirmed { get; set; }
-    public bool ConfirmedExecutionEnabled { get; set; }
-    public bool DryRunWritesState { get; set; }
-}
-
-public sealed class UninstallQueueSummary
-{
-    public int RequestedCount { get; set; }
-    public int SelectedCount { get; set; }
-    public int BlockedCount { get; set; }
-    public int MissingCount { get; set; }
-    public bool WillRunUninstallers { get; set; }
-    public bool WillDeleteLeftovers { get; set; }
-}
-
 public sealed class OfficialUninstallPreview
 {
     public bool DryRun { get; set; }
@@ -262,17 +173,14 @@ public sealed class UninstallCommand
     public string? ExecutableSha256 { get; set; }
     public string? ExecutableState { get; set; }
     public string? Executable { get; set; }
-    public bool HasQuietCommand { get; set; }
     public bool RequiresElevation { get; set; }
     public bool Blocked { get; set; }
     public string? Risk { get; set; }
-    public bool ExecutionAllowed { get; set; }
     public string? ExecutionMode { get; set; }
 }
 
 public sealed class LeftoverScan
 {
-    public string? ScanId { get; set; }
     public string? AppId { get; set; }
     public string? DisplayName { get; set; }
     public bool DryRun { get; set; }
@@ -284,10 +192,8 @@ public sealed class LeftoverScan
 public sealed class LeftoverScanSummary
 {
     public int ItemCount { get; set; }
-    public int DefaultSelectedCount { get; set; }
     public int ProtectedCount { get; set; }
     public long EstimatedRecoverableBytes { get; set; }
-    public string? DeletionMode { get; set; }
 }
 
 public static class WindowsAccounts
@@ -316,19 +222,16 @@ public sealed class LeftoverItem
     public string? ItemId { get; set; }
     public string? Type { get; set; }
     public string? Target { get; set; }
-    public List<string>? MatchedBy { get; set; }
     public string? Confidence { get; set; }
     public string? Risk { get; set; }
     public string TypeLabel => Type switch { "folder" => "Folder", "file" => "File", "service" => "Service", "scheduledTask" => "Task", "registryKey" => "Registry key", "registryValue" => "Registry value", _ => "Other" };
     public string ConfidenceLabel => Confidence switch { "high" => "Sure match", "medium" => "Likely match", "low" => "Possible match", _ => "" };
-    public bool DefaultSelected { get; set; }
     public bool Protected { get; set; }
     public string? Reason { get; set; }
 }
 
 public sealed class CleanupManifest
 {
-    public string? ManifestId { get; set; }
     public string? AppId { get; set; }
     public string? DisplayName { get; set; }
     public bool DryRun { get; set; }
@@ -345,8 +248,6 @@ public sealed class CleanupManifestSummary
     public int ExcludedCount { get; set; }
     public int ProtectedCount { get; set; }
     public bool RequiresElevation { get; set; }
-    public bool ConfirmationRequired { get; set; }
-    public bool WillDeleteOnApply { get; set; }
     public bool WillEditRegistry { get; set; }
     public bool DryRunWritesState { get; set; }
 }
@@ -354,33 +255,7 @@ public sealed class CleanupManifestSummary
 public sealed class CleanupRollback
 {
     [JsonPropertyName("backupRoot")] public string? BackupRoot { get; set; }
-    [JsonPropertyName("rollbackActionId")] public string? RollbackActionId { get; set; }
     [JsonPropertyName("rollbackSupported")] public bool RollbackSupported { get; set; }
-    [JsonPropertyName("restorePoint")] public CleanupRestorePoint? RestorePoint { get; set; }
-    [JsonPropertyName("fileBackupRequirements")] public List<CleanupBackupRequirement>? FileBackupRequirements { get; set; }
-    [JsonPropertyName("registryExportRequirements")] public List<CleanupBackupRequirement>? RegistryExportRequirements { get; set; }
-    [JsonPropertyName("serviceStateBackupRequirements")] public List<CleanupBackupRequirement>? ServiceStateBackupRequirements { get; set; }
-    [JsonPropertyName("scheduledTaskBackupRequirements")] public List<CleanupBackupRequirement>? ScheduledTaskBackupRequirements { get; set; }
-    [JsonPropertyName("startupEntryBackupRequirements")] public List<CleanupBackupRequirement>? StartupEntryBackupRequirements { get; set; }
-    [JsonPropertyName("manifestExportRequired")] public bool ManifestExportRequired { get; set; }
-}
-
-public sealed class CleanupRestorePoint
-{
-    [JsonPropertyName("requiredBeforeFutureApply")] public bool RequiredBeforeFutureApply { get; set; }
-    [JsonPropertyName("created")] public bool Created { get; set; }
-    [JsonPropertyName("previewOnly")] public bool PreviewOnly { get; set; }
-}
-
-public sealed class CleanupBackupRequirement
-{
-    [JsonPropertyName("itemId")] public string? ItemId { get; set; }
-    [JsonPropertyName("type")] public string? Type { get; set; }
-    [JsonPropertyName("target")] public string? Target { get; set; }
-    [JsonPropertyName("mode")] public string? Mode { get; set; }
-    [JsonPropertyName("required")] public bool Required { get; set; }
-    [JsonPropertyName("completed")] public bool Completed { get; set; }
-    [JsonPropertyName("previewOnly")] public bool PreviewOnly { get; set; }
 }
 
 public sealed record CleanupRecovery(string AppId, string? DisplayName, string ManifestPath);

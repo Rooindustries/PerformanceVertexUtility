@@ -10,14 +10,9 @@ function Read-Ast([string]$Path){$e=$null;$t=$null;$a=[System.Management.Automat
 . (Join-Path $Source 'tools/validation/Background/RestoreSimulation.Common.ps1')
 $ownershipMeter={
  $script:PreviewLoads=0;$script:FreshLoads=0
- $raw=Get-Command Read-RooIndustriesProcessOperationOwnership -CommandType Function -ErrorAction SilentlyContinue
- if($null -ne $raw){
-  $script:ActualOwnershipReader=$raw.ScriptBlock
-  function Read-RooIndustriesProcessOperationOwnership {if($script:Held){$script:FreshLoads++}else{$script:PreviewLoads++};& $script:ActualOwnershipReader}
- }else{
-  $script:ActualOwnershipReader=(Get-Command Get-RooIndustriesProcessOperationControls -CommandType Function).ScriptBlock
-  function Get-RooIndustriesProcessOperationControls {param($Process,[switch]$ForPreview) if($script:Held){$script:FreshLoads++}else{$script:PreviewLoads++};& $script:ActualOwnershipReader $Process}
- }
+ $script:ActualOwnershipReader=(Get-Command Read-RooIndustriesProcessOperationOwnership -CommandType Function).ScriptBlock
+ function Read-RooIndustriesProcessOperationOwnership {if($script:Held){$script:FreshLoads++}else{$script:PreviewLoads++};& $script:ActualOwnershipReader}
+
 }
 function New-OwnershipJournal($Identity,$Field,$Original,$Desired,$Status,$ChangeStatus){
  $preview=[pscustomobject]@{schemaVersion=1;operationId=[guid]::NewGuid().ToString('N');identity=$Identity;owner=@{machine='Fixture';userSid='S-1-5-21-1-2-3-1001'};topologyHash='a'*64;original=@{$Field=@{known=$true;value=$Original}};desired=@{$Field=$Desired}}
@@ -90,10 +85,8 @@ function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applie
   if($Mode -eq 'directory-error'){[IO.File]::WriteAllText((Join-Path $dataRoot 'operations'),'not a directory',$utf8)}
   if($Mode -eq 'enumeration-error'){
    [IO.Directory]::CreateDirectory((Join-Path $dataRoot 'operations'))|Out-Null
-   $actualDirectories=Get-Command Get-RooIndustriesProcessOperationDirectories -CommandType Function -ErrorAction SilentlyContinue
-   $actualDirectoryBody=if($null -ne $actualDirectories){$actualDirectories.ScriptBlock}else{$null}
+   $actualDirectoryBody=(Get-Command Get-RooIndustriesProcessOperationDirectories -CommandType Function).ScriptBlock
    function Get-RooIndustriesProcessOperationDirectories {param($Path) throw [UnauthorizedAccessException]::new('Simulated denied directory enumeration')}
-   if($null -eq $actualDirectories){function Get-ChildItem {param($LiteralPath,[switch]$Directory,$ErrorAction) throw [UnauthorizedAccessException]::new('Simulated denied directory enumeration')}}
   }
   if($Mode -eq 'unrelated-file'){
    $unrelated=Join-Path $dataRoot 'operations/cleanup-fixture';[IO.Directory]::CreateDirectory($unrelated)|Out-Null
@@ -176,7 +169,7 @@ function Invoke-Scenario([string]$Kind,[string]$Mode,[string]$RootStatus='applie
   Check ($script:Acquired -eq $script:Released -and $script:Released -eq $script:Disposed -and -not$script:Held -and $script:OutsideReads -eq 0) "$name releases acquired gates and certifies only inside them"
   if($Kind -eq 'game'){$null=Read-Status 'status-first'}
   if($retained){
-   if($Mode -eq 'enumeration-error'){if($null -ne $actualDirectoryBody){Set-Item Function:\Get-RooIndustriesProcessOperationDirectories -Value $actualDirectoryBody}else{Remove-Item Function:\Get-ChildItem}}
+   if($Mode -eq 'enumeration-error'){Set-Item Function:\Get-RooIndustriesProcessOperationDirectories -Value $actualDirectoryBody}
    if($Mode -eq 'directory-error'){[IO.File]::Delete((Join-Path $dataRoot 'operations'))}
    if($Mode -eq 'unreadable-journal'){[IO.Directory]::Delete($journalPath)}
    $journal=$repaired;Write-Journal

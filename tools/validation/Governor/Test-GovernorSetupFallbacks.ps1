@@ -73,10 +73,6 @@ function Set-Worker([string]$Status){
     $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"+'[pscustomobject]@{schemaVersion=1;status='''+$Status+''';data=[pscustomobject]@{registered=$true;enabled=$true;paused=$false;worker=[pscustomobject]@{hostRunning=$true}};errors=@([pscustomobject]@{message=''forced '+$Status+'''})}|ConvertTo-Json -Depth 5'
     [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
 }
-function Set-SilentWorker {
-    $body="param([string]`$Action,[string]`$PolicyRoot,[string]`$HostDirectory,[switch]`$ConfirmApply)`r`n# 'Sync'`r`n"
-    [IO.File]::WriteAllText((Join-Path $appRoot 'backend\scripts\Invoke-ProcessPolicyWorker.ps1'),$body,[Text.UTF8Encoding]::new($true))
-}
 function New-GovernorAction([string]$Root){return New-RooIndustriesElevatedTaskAction $hostExe @('policy-run',(Join-Path $Root 'worker-request.json')) $hostDirectory}
 function Register-Governor([string]$Name,$Description,$Action){
     $principal=New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest

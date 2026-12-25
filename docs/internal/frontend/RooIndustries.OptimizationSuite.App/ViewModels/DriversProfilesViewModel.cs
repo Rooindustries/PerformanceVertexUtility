@@ -22,9 +22,6 @@ public partial class DriversProfilesViewModel : PageViewModelBase
     [ObservableProperty] private string? _primaryGpuDriverSummary;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDriverDownloads))]
-    private bool _hasRecommendations;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasDriverDownloads))]
     private string _driverDownloadHint = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDriverTool))]
@@ -83,12 +80,10 @@ public partial class DriversProfilesViewModel : PageViewModelBase
 
     public ObservableCollection<GpuInfo> Gpus { get; } = new();
     public ObservableCollection<NetworkAdapterInfo> NetworkAdapters { get; } = new();
-    public ObservableCollection<DriverRecommendation> Recommendations { get; } = new();
-    public ObservableCollection<string> ManualGateWarnings { get; } = new();
     public ObservableCollection<NvidiaProfileEntry> NvidiaProfiles { get; } = new();
     public Func<ToolLauncherService>? Tools { get; init; }
     public bool HasDriverTool => DriverToolAction is not null;
-    public bool HasDriverDownloads => HasRecommendations || HasDriverTool || DriverDownloadHint.Length > 0 || DriverToolStatus.Length > 0;
+    public bool HasDriverDownloads => HasDriverTool || DriverDownloadHint.Length > 0 || DriverToolStatus.Length > 0;
     public bool CanCheckNvidiaAction => HasNvidiaProfiles && !NvidiaBusy;
     public bool CanApproveNvidiaProfile => HasNvidia && HasNvidiaProfiles && !NvidiaBusy;
     public bool CanApplyNvidiaProfile => CanApproveNvidiaProfile && NvidiaExportReviewed && NvidiaProfileApproved && NvidiaBenchmarkReady;
@@ -175,10 +170,6 @@ public partial class DriversProfilesViewModel : PageViewModelBase
             _nvidiaRecovery = await App.Live.ReadNvidiaProfileRecoveryAsync(NvidiaProfileId);
             OnPropertyChanged(nameof(CanRestoreNvidiaProfile));
         }
-
-        Recommendations.Clear();
-        HasRecommendations = false;
-        ManualGateWarnings.Clear();
 
         if (!HasNvidia)
         {

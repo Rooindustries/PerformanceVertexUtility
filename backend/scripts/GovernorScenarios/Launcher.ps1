@@ -285,12 +285,6 @@ function Wait-ProbeProcess([string]$Path,[double]$Seconds=20) {
     return $script:foundProbe
 }
 
-function New-ElevatedLauncherAction([string]$Launcher,[string]$Executable,[string[]]$ArgumentList=@()) {
-    $saved=$script:RooIndustriesScriptsRoot
-    $script:RooIndustriesScriptsRoot=Split-Path $Launcher -Parent
-    try {return New-RooIndustriesElevatedTaskAction $Executable $ArgumentList (Split-Path $Executable -Parent)} finally {$script:RooIndustriesScriptsRoot=$saved}
-}
-
 function Get-TrapFiles([string]$Folder) {
     return @(Get-ChildItem -LiteralPath $Folder -Force -Recurse -ErrorAction SilentlyContinue|ForEach-Object {$_.FullName.Substring($Folder.Length).TrimStart('\')})
 }

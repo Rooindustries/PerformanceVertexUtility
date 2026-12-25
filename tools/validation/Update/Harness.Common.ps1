@@ -740,7 +740,6 @@ function Read-ShippedLog($Cursor){
 function Test-ShippedRequestTimeout([string]$Text,[double]$Seconds){return $Text -ceq "Couldn't check for updates because the connection timed out. Check your internet and try again." -and $Seconds -ge 18 -and $Seconds -le 30}
 function Test-ShippedGovernorReplacement($Before,$After){return $Before -and $After -and $After.pid -ne $Before.pid -and $After.creationTimeUtc -ne $Before.creationTimeUtc}
 function Get-ShippedFinalStatus([string]$Status,$CleanupErrors){if(@($CleanupErrors).Count){return 'fail'};return $Status}
-function Remove-ShippedHostsLine([string]$Path,[string]$Line,[string]$Marker){Remove-HarnessHostsLine $Path $Line $Marker}
 
 function Ensure-HarnessOutputDirectory([string]$Path){
  $full=(Get-HarnessPlainPath $Path)
@@ -755,7 +754,6 @@ function Get-HarnessOutputPath([string]$Directory,[string]$Name){
  $path=Join-Path $Directory ([IO.Path]::GetFileNameWithoutExtension($Name)+'-'+$script:Harness.Nonce+'-'+[Guid]::NewGuid().ToString('N')+[IO.Path]::GetExtension($Name))
  if(Test-HarnessPath $path){throw 'Invocation output already exists; retained.'};return $path
 }
-function Receive-HarnessResults([string]$Scenario,[string]$Name){Read-HarnessLatestResult $Name $Scenario}
 function Invoke-HarnessProcess([string]$File,[string]$Arguments,[string]$Purpose='command'){
  $start=[Diagnostics.ProcessStartInfo]::new($File);$start.Arguments=$Arguments;$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
  $owned=Start-OwnedProcess -StartInfo $start -Purpose $Purpose

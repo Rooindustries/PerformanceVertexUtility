@@ -349,13 +349,6 @@ public sealed class FirmwareVerificationStore
         return updated;
     }
 
-    public IReadOnlyList<FirmwareVerificationTrial> ReadConfirmedUnchanged()
-        => Directory.EnumerateFiles(_root, "*.json", SearchOption.TopDirectoryOnly)
-            .Where(path => Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _))
-            .Select(path => Read(Path.GetFileNameWithoutExtension(path)))
-            .Where(trial => trial.ConfirmedUnchanged)
-            .ToArray();
-
     public IReadOnlyList<FirmwareVerificationMatch> ReadMatchingTrials(FirmwareIdentity currentIdentity,
         string packageFingerprint, string currentExportPath)
     {
@@ -384,26 +377,6 @@ public sealed class FirmwareVerificationStore
     public Task<IReadOnlyList<FirmwareVerificationMatch>> ReadMatchingTrialsAsync(FirmwareIdentity currentIdentity,
         string packageFingerprint, string currentExportPath, CancellationToken cancellationToken = default)
         => Task.Run(() => ReadMatchingTrials(currentIdentity, packageFingerprint, currentExportPath), cancellationToken);
-
-    public IReadOnlyList<FirmwareVerificationTrial> ReadConfirmedUnchanged(FirmwareIdentity currentIdentity,
-        string packageFingerprint, string currentExportPath)
-        => ReadMatchingTrials(currentIdentity, packageFingerprint, currentExportPath)
-            .Where(match => match.Matches && match.Trial.ConfirmedUnchanged)
-            .Select(match => match.Trial)
-            .ToArray();
-
-    public bool MatchesBaseline(string id, FirmwareIdentity currentIdentity, string packageFingerprint, string currentExportPath)
-    {
-        try
-        {
-            var trial = Read(id);
-            return MatchStatus(trial, ReadCurrent(currentIdentity, packageFingerprint, currentExportPath)).Status
-                == FirmwareVerificationMatchStatuses.Matched;
-        }
-        catch (InvalidDataException) { return false; }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-    }
 
     private static (FirmwareIdentity Identity, string Package, FirmwareScript? Script, string Status) ReadCurrent(
         FirmwareIdentity currentIdentity, string packageFingerprint, string currentExportPath)

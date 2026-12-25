@@ -152,7 +152,6 @@ static partial class GovernorChecks
             await Observe(check);
             await FailedSync(check);
             await TimedOut(check);
-#if !OLD_UI
             await RetryButton(check);
             await RuleValues(check);
             await EditSameName(check);
@@ -163,7 +162,6 @@ static partial class GovernorChecks
             await LeftAsSetAsync(check);
             Restore(check);
             Probe(check);
-#endif
         }
         finally
         {
@@ -432,7 +430,6 @@ static partial class GovernorChecks
         finally { App.Operations.PolicyWorkerError = null; App.Operations.RuleSaved = null; }
         check(!panel.Busy && panel.Status == "Couldn't update the rule." && panel.Detail == AppLog.TimedOut && panel.CanManageRule && !panel.Rules.Single().Rule.Enabled,
             "A rule change whose governor sync timed out shows the timed-out text, the saved rule state and keeps the rule buttons enabled");
-#if !OLD_UI
         var chrome = Process(100, Chrome);
         var failed = Host("stoppedWithConflicts", [Instance(chrome, "cpuPriority", "conflict", "denied", "Access is denied.")]);
         var (_, retry) = await Show(Snapshot(false, [off], new(failed, false, null)));
@@ -449,7 +446,6 @@ static partial class GovernorChecks
         await retry.RetryRestoreCommand.ExecuteAsync(null);
         check(App.Operations.RetryCalls == calls + 2 && !retry.Busy && retry.Status == "The old settings are back." && !retry.RetryAvailable,
             "Undo settings pressed again after a timeout runs and reports the fresh governor state");
-#endif
     }
 
     private static async Task Observe(Action<bool, string> check)
@@ -475,7 +471,6 @@ static partial class GovernorChecks
             + (panel.HasProcess ? "" : " | got status: " + panel.Status + " | " + panel.Detail));
     }
 
-#if !OLD_UI
     private static async Task EditSameName(Action<bool, string> check)
     {
         ControlRead Read<T>(T value) => ControlRead.From(value);
@@ -1076,5 +1071,4 @@ static partial class GovernorChecks
         check(exited.SetEquals([self.Id + "|1", childId + "|" + childCreated]),
             "Process list check: the running process is live, a reused process id with another start time and an exited process count as exited");
     }
-#endif
 }
