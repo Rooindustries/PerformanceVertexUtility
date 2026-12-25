@@ -658,7 +658,7 @@ param([string]$PidPath)
 Start-Sleep -Seconds 120
 '@)
     $silentFailure = try { Test-FailedSessionUndo 'silent session' 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $silentScript, '-PidPath', $silentPid) $silentRoot $existingProbe { } 10; '' } catch { $_.Exception.Message }
-    $silentLeft = @(Get-Process -Id ([int](Get-Content -LiteralPath $silentPid -Raw)) -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'powershell' }).Count
+    $silentLeft = @(Get-Process -Id ([int](Get-Content -LiteralPath $silentPid -Raw -ErrorAction SilentlyContinue)) -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'powershell' }).Count
     Add-Check ($silentFailure -like '*did not change process*was still running*The fixture session refused its profile.*' -and $silentLeft -eq 0) `
         'A session that never changes its program is reported with its own error and ended' `
         "A session that never changed its program was not reported clearly or kept running: left=$silentLeft message=$silentFailure"

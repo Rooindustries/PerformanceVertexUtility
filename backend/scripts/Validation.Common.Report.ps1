@@ -253,7 +253,7 @@ function Wait-SessionChanged {
                 try {
                     $sessionState = Get-Content -LiteralPath $sessionFile.FullName -Raw | ConvertFrom-Json
                     $match = @($sessionState.changedItems | Where-Object { $_.processId -eq $ProcessId }) | Select-Object -First 1
-                    if ($match) { return $true }
+                    if ($match) { return $sessionFile.FullName }
                 } catch { }
             }
         }
@@ -265,7 +265,7 @@ function Wait-SessionChanged {
 function Open-ChangedSessionRecord([string]$Name, [Diagnostics.Process]$Process, [string]$StateRoot, [int]$ProcessId, [string[]]$OutputPaths, [int]$TimeoutSeconds = 25) {
     $changed = Wait-SessionChanged $StateRoot $ProcessId $TimeoutSeconds
     $records = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-    if ($changed) { return [IO.FileStream]::new($records[0], [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite) }
+    if ($changed) { return [IO.FileStream]::new($changed, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite) }
     $ending = if ($Process.HasExited) { "ended with exit code $($Process.ExitCode)" } else { 'was still running' }
     Stop-RooIndustriesValidationProcess $Process
     $reported = @(foreach ($path in $OutputPaths + $records) {
