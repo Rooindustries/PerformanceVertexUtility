@@ -364,6 +364,7 @@ try {
                 $appliedControls = New-Object System.Collections.Generic.List[object]
                 $failedControls = New-Object System.Collections.Generic.List[string]
                 foreach ($change in $entryControlChanges) {
+                    $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
                     try {
                         if ($null -ne $review -and ($reviewStale -or -not (Test-RooIndustriesControlValueEqual $change.control (Get-RooIndustriesProcessControlReadback $identity.process $change.control) $change.currentValue))) {
                             $change | Add-Member -NotePropertyMembers @{ outcome = 'failed'; refused = $true } -Force
@@ -381,7 +382,8 @@ try {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                     } finally {
                         $known = $snapshotsByKey[$snapshotKey]
-                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
+                        $kept = @(if (Get-RooIndustriesPropertyValue $change 'refused' $false) { $earlier } else { $change })
+                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + $kept
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                     }
                 }

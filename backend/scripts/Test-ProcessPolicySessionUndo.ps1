@@ -620,6 +620,7 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             }
             $lockStop = Invoke-PolicyScript $kind.stop @('-SessionPath', [string]$lockStart.sessionPath, '-ConfirmApply')
             Check ($locked -eq 2 -and $lockStart.status -eq 'failed' -and $lockPriority -ne 'Normal' -and $lockStart.restorable -eq $true -and $lockStop.status -eq 'completed' -and (Get-ProbePriority $stopProbe) -eq 'Normal') "A $($kind.name) session that failed after a change was started keeps its undo" $lockDetail
+            $stopProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
         }
 
         Set-RooIndustriesProcessIoPriority $stopProbe 'Low'
@@ -653,10 +654,41 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
         $stopProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
     }
 
+    $refusedKind = @($stopKinds | Where-Object { $_.name -eq 'tune' })[0]
+    $refusedReview = Join-Path $liveRoot 'refused-review.json'
+    Write-PolicyJson $refusedReview (Invoke-PolicyScriptHere $refusedKind.start ($refusedKind.arguments + @{ PollIntervalSeconds = 1; MaxDurationSeconds = 1 })).review
+    $reviewArguments = @{ ReviewPath = $refusedReview; ReviewSha256 = (Get-FileHash -LiteralPath $refusedReview -Algorithm SHA256).Hash }
+    foreach ($case in @(
+        @{ name = 'review'; label = 'after a stale review keeps the undo of its earlier change'; arguments = $reviewArguments; intent = $null; outside = 'AboveNormal'; after = 'Normal'; reason = 'The reviewed current value changed; its value was kept.' },
+        @{ name = 'save'; label = 'during its save keeps the undo of its earlier change'; arguments = @{}; intent = 'applyIntent'; outside = 'AboveNormal'; after = 'Normal'; reason = 'The control changed externally; its current value was preserved.' },
+        @{ name = 'outside'; label = 'to another value during its save leaves that value after undo'; arguments = @{}; intent = 'applyIntent'; outside = 'High'; after = 'High'; reason = 'The control changed externally; its current value was preserved.' })) {
+        $global:RooIndustriesRefusedChange = @{ fired = $false; intent = $null; at = $case.intent; outside = $case.outside; probe = $stopProbes.tune }
+        $refusedBreaks = @(
+            (Set-PSBreakpoint -Command 'Exit-RooIndustriesGovernorGate' -Action { if ($pollIndex -eq 1 -and $changed.Count -eq 1) { $global:RooIndustriesRefusedChange.probe.PriorityClass = 'Idle' } }),
+            (Set-PSBreakpoint -Command 'Invoke-RooIndustriesProcessControlChange' -Action { if ($pollIndex -eq 2) { $global:RooIndustriesRefusedChange.intent = @((Get-Content -LiteralPath $backupPath -Raw | ConvertFrom-Json).snapshots)[0].controlChanges[0].outcome } }),
+            (Set-PSBreakpoint -Command $refusedKind.json -Action {
+                $order = $global:RooIndustriesRefusedChange
+                if ($order.fired -or $pollIndex -ne 2 -or ($order.at -and $change.outcome -ne $order.at)) { return }
+                $order.fired = $true
+                $order.probe.PriorityClass = $order.outside
+                (Get-Variable MaxDurationSeconds).Value = 1
+            }))
+        try { $refusedStart = Invoke-PolicyScriptHere $refusedKind.start ($refusedKind.arguments + $case.arguments + @{ PollIntervalSeconds = 1; MaxDurationSeconds = 60; ConfirmApply = $true; StateRoot = (Join-Path $liveRoot "state-tune-refused-$($case.name)") }) }
+        finally { $refusedBreaks | Remove-PSBreakpoint }
+        $refusedOrder = $global:RooIndustriesRefusedChange
+        $refusedPriority = Get-ProbePriority $stopProbes.tune
+        $refusedReasons = @($refusedStart.skippedItems | ForEach-Object { [string]$_.reason })
+        $refusedStop = Invoke-PolicyScript $refusedKind.stop @('-SessionPath', [string]$refusedStart.sessionPath, '-ConfirmApply')
+        $refusedAfter = Get-ProbePriority $stopProbes.tune
+        Check ($refusedOrder.fired -and $refusedOrder.intent -eq $case.intent -and @($refusedStart.changedItems).Count -eq 1 -and $refusedReasons -contains "priorityClass: $($case.reason)" -and $refusedPriority -eq $case.outside -and ($case.after -ne 'Normal' -or $refusedStart.restorable -eq $true) -and $refusedAfter -eq $case.after) "A tune session that refuses a setting changed $($case.label)" @{ fired = $refusedOrder.fired; intent = $refusedOrder.intent; status = $refusedStart.status; changed = @($refusedStart.changedItems).Count; reasons = $refusedReasons; restorable = $refusedStart.restorable; priority = $refusedPriority; stop = $refusedStop.status; after = $refusedAfter; errors = @($refusedStart.errors | ForEach-Object { $_.message }) }
+        $stopProbes.tune.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+    }
+
     $global:RooIndustriesSessionStop = @{ fired = $false; stop = $null; script = 'Stop-ProcessGovernorSession.ps1'; start = ${function:Start-SessionStop}; probe = $stopProbes.governor }
     $calmBreak = Set-PSBreakpoint -Command 'Enter-RooIndustriesGovernorGate' -Action {
         $order = $global:RooIndustriesSessionStop
         if ($changed.Count -gt 0) { $config.maxSessionDurationSeconds = 0 }
+        if ($order.fired -and (Test-Path variable:envelope)) { $order.late = $true }
         if ($order.fired -or -not (Test-Path variable:finalSample)) { return }
         $order.fired = $true
         $config.minimumRestraintSeconds = 0
@@ -672,6 +704,7 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
     $calmOrder = $global:RooIndustriesSessionStop
     $calmPriority = Get-ProbePriority $stopProbes.governor
     $calmFaults = @(Get-SessionResultFault 'governor' $calmStart)
+    Check ($calmOrder.fired -and -not $calmOrder.late) 'A governor session whose stop is already saved does not wait for its turn again' @{ fired = $calmOrder.fired; late = $calmOrder.late }
     Check ($calmOrder.fired -and $calmOrder.restored -eq 'Normal' -and $calmPriority -eq 'BelowNormal' -and $calmFaults.Count -eq 0) 'A governor session stopped before its final calm sample changes no program again' @{ fired = $calmOrder.fired; restored = $calmOrder.restored; priority = $calmPriority; faults = $calmFaults; errors = @($calmStart.errors) }
     $stopProbes.governor.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
 
