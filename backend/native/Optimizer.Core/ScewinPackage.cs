@@ -15,24 +15,19 @@ internal static class ScewinPackage
     private const long MaximumSearch = 536870912;
     private const int HeaderLength = 4096;
 
-    public static bool Extract(string archive, string installer, ScewinFile[] files, string destination, CancellationToken cancellation, long allowance = MaximumSearch)
+    public static bool Extract(Stream source, string installer, long maximumInstaller, ScewinFile[] files, string destination, CancellationToken cancellation, long allowance = MaximumSearch)
     {
-        using (var source = File.OpenRead(archive))
-        using (var output = new FileStream(installer, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        {
-            if (OpenEntry(new(source, MaximumFile, cancellation), ".exe"u8) is not { } center) return false;
-            if (NextBlock(new(center, MaximumFile, cancellation)) is not { } bundle) return false;
-            var appx = new ByteScanner(bundle, MaximumUnpacked, cancellation);
-            if (OpenEntry(appx, "DCv2/Package/MSI%20Center%20SDK.exe"u8) is not { } sdk) return false;
-            new ByteScanner(sdk, source.Length, cancellation).CopyTo(output);
-        }
-        using var stored = File.OpenRead(installer);
+        if (OpenEntry(new(source, MaximumFile, cancellation), ".exe"u8) is not { } center) return false;
+        if (NextBlock(new(center, MaximumFile, cancellation)) is not { } bundle) return false;
+        if (OpenEntry(new(bundle, MaximumUnpacked, cancellation), "DCv2/Package/MSI%20Center%20SDK.exe"u8) is not { } sdk) return false;
+        using var stored = new FileStream(installer, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 0);
+        var arriving = new StoringStream(new ByteScanner(sdk, maximumInstaller, cancellation), stored);
         var missing = files.ToList();
         var left = new Allowance(allowance);
         for (long next = 0; left.Bytes > 0;)
         {
             stored.Position = next;
-            var blocks = new ByteScanner(stored, MaximumFile, cancellation);
+            var blocks = new ByteScanner(arriving, MaximumFile, cancellation);
             if (NextBlock(blocks) is not { } block) return false;
             next += blocks.Consumed;
             var program = new ByteScanner(new CallFilterStream(block), MaximumProgram, cancellation, left);
@@ -163,6 +158,18 @@ internal sealed class ByteScanner(Stream source, long limit, CancellationToken c
         Buffered[..count].CopyTo(destination);
         _start += count;
         return count;
+    }
+}
+
+internal sealed class StoringStream(Stream source, FileStream stored) : ForwardStream
+{
+    public override int Read(Span<byte> destination)
+    {
+        var read = stored.Read(destination);
+        if (read > 0) return read;
+        read = source.Read(destination);
+        stored.Write(destination[..read]);
+        return read;
     }
 }
 

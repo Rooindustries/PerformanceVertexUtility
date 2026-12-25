@@ -282,8 +282,8 @@ public partial class RestoreLogsViewModel : PageViewModelBase
             var active = windows!.State!.Profiles.FirstOrDefault(profile => profile.Id == entry.ProfileId);
             var targets = entry.Controls is { Length: > 0 } recorded ? recorded.Select(change => change.Before) : active?.Controls?.Select(claim => claim.Target);
             var path = WindowsTweakPresentation.OwnedPaths(targets).FirstOrDefault();
-            HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", "Windows",
-                WindowsTweakPresentation.ProfileName(entry.ProfileId, profiles, targets) + " · " + changes + (changes == 1 ? " change" : " changes") + (path is null ? "" : " · " + WindowsTweakPresentation.Folder(path, owned)),
+            HistoryRows.Add(new AuditRow(entry.AtUtc.ToLocalTime().ToString("g"), "Windows", "neutral", WindowsTweakPresentation.ProfileName(entry.ProfileId, profiles, targets),
+                changes + (changes == 1 ? " change" : " changes") + (path is null ? "" : " · " + WindowsTweakPresentation.Folder(path, owned)),
                 active is not null ? "Undo in Windows" : Nothing, "neutral", path));
         }
         OnPropertyChanged(nameof(HasHistory));

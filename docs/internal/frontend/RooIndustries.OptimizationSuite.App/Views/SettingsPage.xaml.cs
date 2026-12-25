@@ -54,6 +54,7 @@ public sealed partial class SettingsPage : Page
             var state = App.Updates.State;
             UpdateStatusText.Text = state.Status;
             UpdateNotesText.Text = state.Notes;
+            UpdateNotesText.Visibility = state.Notes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             AutomaticUpdatesToggle.IsOn = App.Updates.AutomaticDownloads;
             AutomaticUpdatesToggle.IsEnabled = App.Settings.IsReady && App.Updates.Enabled;
             UpdateCheckButton.IsEnabled = App.Updates.Enabled && !state.Busy;

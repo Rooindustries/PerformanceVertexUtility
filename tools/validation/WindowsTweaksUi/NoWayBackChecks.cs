@@ -270,9 +270,10 @@ static class NoWayBackChecks
                         App.Operations = land; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
                         model.SelectedPreset = model.Presets.Single(choice => choice.Id == "soft-on");
                         await model.ReviewCommand.ExecuteAsync(null);
-                        check(model.Changes.Count == 1 && model.Detail.Contains(soft.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
-                            "Soft Landing desktop: the review lists it only as not supported and shows one change: " + model.Detail);
+                        check(model.Changes.Count(change => !change.SavedOnly) == 1 && model.Changes.Single(change => change.SavedOnly).SettingId == soft.Id && model.Detail.Contains(soft.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
+                            "Soft Landing desktop: the review shows one Windows change, the replaced saved choice and that it is not supported: " + model.Detail);
                         model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+                        check(land.Choices.Read().Profiles.Single().Selections.Contains(new(soft.Id, softOn)), "Soft Landing desktop: the replaced choice the review listed is saved");
                     }
                     check(TweakRead.SameValue(Now(land, landing), Dword(0) with { Name = "SoftLandingEnabled" }) && TweakRead.SameValue(Now(land, other), Dword(1) with { Name = "Other" }),
                         "Soft Landing " + route + ": applying leaves SoftLandingEnabled as read and writes the other pick");
@@ -505,7 +506,7 @@ static class NoWayBackChecks
                         App.Operations = drift; var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
                         model.SelectedPreset = model.Presets.Single(choice => choice.Id == "drift");
                         await model.ReviewCommand.ExecuteAsync(null);
-                        check(model.Changes.Count == 1 && model.Detail.Contains(news.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
+                        check(model.Changes.Count(change => !change.SavedOnly) == 1 && model.Changes.Single(change => change.SavedOnly).SettingId == news.Id && model.Detail.Contains(news.Name + " is not supported on this Windows build or edition.", StringComparison.Ordinal),
                             "Drift desktop: the same-choice row whose value drifted is reviewed beside the refused pick: " + model.Status + " " + model.Detail);
                         model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
                     }

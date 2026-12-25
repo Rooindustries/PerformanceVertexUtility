@@ -70,7 +70,7 @@ no "Run anyway" button. The beta can't run while it's on.
   because games started from them would inherit the same limits. The other preset lowers their CPU priority
   and memory priority instead, so Windows keeps your game's memory first
   when RAM runs low.
-- The Memory page has short guides for getting the most out of your RAM.
+- Hardware > Memory has short guides for getting the most out of your RAM.
 
 
 6. The FPS preset
@@ -113,8 +113,8 @@ the FPS preset on a PC you use for banking, work or school.
   (paste that into the File Explorer address bar to open it)
 - The saved Windows tweak state is also kept in the registry at
   HKEY_LOCAL_MACHINE\SOFTWARE\RooIndustriesOptimizationSuite
-- Backups for process and game session changes are kept in
-  C:\Program Files\Roo Industries\Optimization Suite\backend\state
+- Some backups for Games, such as Background limits and Game priority, are
+  kept in C:\Program Files\Roo Industries\Optimization Suite\backend\state
 - The app's log is in the logs folder inside the data folder above
   (Settings > Open logs folder).
 Please don't delete these while you're testing, or undo can't work.

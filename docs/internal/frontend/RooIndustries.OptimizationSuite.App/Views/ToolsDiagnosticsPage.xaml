@@ -14,7 +14,7 @@
             <Button Grid.Column="2" Content="Refresh" Click="Refresh" AutomationProperties.AutomationId="RefreshTools"/>
         </Grid>
         <Grid Grid.Row="2">
-            <ListView x:Name="ToolGrid" ItemsSource="{x:Bind ViewModel.ToolRows}" SelectionMode="None" IsItemClickEnabled="False" Padding="0,0,0,8" ItemContainerStyle="{StaticResource StretchListViewItemStyle}"
+            <ListView x:Name="ToolGrid" ItemsSource="{x:Bind ViewModel.ToolRows}" SelectionMode="None" IsItemClickEnabled="False" Margin="0,0,-32,0" Padding="0,0,32,8" ItemContainerStyle="{StaticResource StretchListViewItemStyle}"
                       ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="vm:ToolRow">

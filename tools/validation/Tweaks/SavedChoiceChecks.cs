@@ -19,7 +19,9 @@ static class SavedChoiceChecks
         check(OperationFiles.HashFile(path) == hash, "Rejected choice writes preserve every saved profile");
         reject(() => choices.Save(catalog, "bad", [new("unknown", "on")], other.Revision), "Saved choice profiles cannot inject unknown setting IDs");
         reject(() => choices.Save(catalog, "bad", [new("explorer.file-extensions", "show"), new("explorer.file-extensions", "hide")], other.Revision), "Conflicting saved choices are rejected before persistence");
-        var remaining = choices.Save(catalog, "office", [], other.Revision);
+        var emptied = choices.Save(catalog, "office", [], other.Revision, out _, keepEmpty: true);
+        check(choices.Read().Profiles.Single(profile => profile.Id == "office").Selections.Length == 0 && emptied.Profiles.Length == 2, "A profile that still has applied settings can be saved with no choices");
+        var remaining = choices.Save(catalog, "office", [], emptied.Revision);
         check(remaining.Profiles.Single().Id == "explorer", "Removing one saved profile preserves another profile");
         OperationFiles.Write(path, remaining with { Owner = remaining.Owner with { UserSid = remaining.Owner.UserSid + "-100" } });
         reject(() => choices.Read(), "Saved choices from another Windows user are rejected");

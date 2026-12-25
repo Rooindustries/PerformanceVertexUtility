@@ -9,7 +9,8 @@ $governorRootsCleanupProblems=0
 try {
 $scenarios = 'A Windows settings Apply whose check for PowerShell fails keeps its saved choices, runs no apply and names the failed check',
     'home-reads share one tweak-recovery until 10 s after it ended, then read again',
-    'home-reads share one tweak-status until 10 s after it ended, then read again'
+    'home-reads share one tweak-status until 10 s after it ended, then read again',
+    'changed-settings read is never the list Home gets'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-bounds-' + [Guid]::NewGuid().ToString('N'))
 try {
     Start-RooIndustriesFixtureGuard -Folders @($fixture)

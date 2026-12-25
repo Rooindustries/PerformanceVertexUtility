@@ -272,6 +272,139 @@ static class FreshnessChecks
             }
             finally { DataGeneration.Settled -= settled; fixture.AfterStatus = null; }
         });
+        async Task<(Fixture Fixture, WindowsTweaksViewModel Model)> Several(string name)
+        {
+            RegistryAddress Address(string value) => new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", value);
+            TweakDefinition Setting(string id, params TweakOption[] options) => new(id, id, "Apps", "Fixture", 10240, 26200, ["*"], "none", options, [new("Fixture", "fixture", "isolated UI validation")]);
+            var storage = new ControlAddress("reserved-storage", "system", "enabled");
+            var fixture = new Fixture(Path.Combine(root, name), new TweakCatalog(1, "several", [
+                Setting("mode", new("low", "Low", [new(Address("Mode"), 1)]), new("mid", "Mid", [new(Address("Mode"), 2)]), new("high", "High", [new(Address("Mode"), 3)])),
+                Setting("twin", new("high", "High", [new(Address("Mode"), 3)]), new("none", "None", [new(Address("Mode"), 0)])),
+                Setting("other", new("on", "On", [new(Address("Other"), 1)]), new("off", "Off", [new(Address("Other"), 0)])),
+                Setting("spare", new("on", "On", [new(Address("Spare"), 1)]), new("off", "Off", [new(Address("Spare"), 0)])),
+                Setting("storage", new("off", "Off", [], Controls: [new(storage, ControlValues.From(false))]), new("on", "On", [], Controls: [new(storage, ControlValues.From(true))])),
+            ], [])) { Missing = false };
+            var path = Path.Combine(root, name, "windows.json"); var data = OperationFiles.Read<TweakFixture>(path);
+            data.Controls[storage.Key] = new(storage, storage.Key, "fixture", ControlValues.From(true)); OperationFiles.Write(path, data);
+            App.Operations = fixture; var model = Fixture.OpenPage(); await model.ShowAsync();
+            return (fixture, model);
+        }
+        static WindowsTweakRow Row(WindowsTweaksViewModel model, string id) => model.Rows.Single(row => row.Id == id);
+        static void Pick(WindowsTweaksViewModel model, string id, string option) { var row = Row(model, id); row.Selected = row.Choices.Single(choice => choice.Id == option); }
+        static async Task Save(WindowsTweaksViewModel model, string id, string? option)
+        {
+            if (option is null) await model.ReviewRestoreCommand.ExecuteAsync(null);
+            else { Pick(model, id, option); await model.ReviewCommand.ExecuteAsync(null); }
+            model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
+        }
+        static string Shown(WindowsTweaksViewModel model) => string.Join("\n", model.Rows.Select(row => string.Join("|", row.Id, row.Current, row.Detail, row.Problem, row.ToggleOn, row.StateLabel, row.ChoiceStatus,
+            row.Action.Id, row.Selected.Id, row.AppliedChoice?.Id, string.Join(",", row.PickerChoices.Select(choice => choice.Id)))).Append(model.ProfileId + "|" + model.CanRestore + "|" + model.SelectionText + "|" + string.Join(",", model.Profiles)));
+        await Scenario("An apply and its undo unlock the page from a short read while the full read still runs, show what a full read shows, and keep their result", async () =>
+        {
+            var (fixture, model) = await Several("quick");
+            Action settled = () => _ = model.RevalidateAsync();
+            DataGeneration.Settled += settled;
+            try
+            {
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                async Task<string> Full()
+                {
+                    fixture.BeforeStatus = null; var page = Fixture.OpenPage(); await page.ShowAsync(); fixture.BeforeStatus = () => gate.Task;
+                    return Shown(page);
+                }
+                var start = await Full(); var rows = model.Rows; var reads = fixture.StatusReads;
+                Row(model, "other").Action = Row(model, "other").ActionChoices.Single(choice => choice.Id == "off");
+                await Save(model, "mode", "high");
+                var saved = fixture.StatusReads == reads && model.CanEdit && model.Status == "Windows settings saved" && Row(model, "twin").IsApplied
+                    && fixture.ChangedReads.Single().Order().SequenceEqual(["mode", "twin"]) && Shown(model) == await Full();
+                reads = fixture.StatusReads;
+                await Save(model, "mode", null);
+                var undone = fixture.StatusReads == reads && model.CanEdit && model.Status == "Windows settings undone" && Shown(model) == start && Shown(model) == await Full();
+                gate.SetResult(); await model.WaitForLoadAsync();
+                var kept = model.Status == "Windows settings undone" && model.StaleNotice.Length == 0 && ReferenceEquals(model.Rows, rows) && Shown(model) == start && fixture.StatusReads > reads + 1;
+                if (!saved || !undone || !kept) Console.WriteLine("  saved " + saved + ", undone " + undone + ", kept " + kept + ": " + model.Status + "\n" + Shown(model));
+                return saved && undone && kept;
+            }
+            finally { DataGeneration.Settled -= settled; }
+        });
+        await Scenario("The full read after an apply shows a side effect on other settings and keeps a pick, a typed profile name and a review", async () =>
+        {
+            var passed = true;
+            var preview = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task Review(WindowsTweaksViewModel model) { Pick(model, "other", "off"); return model.ReviewCommand.ExecuteAsync(null); }
+            foreach (var (name, act) in new (string, Func<Fixture, WindowsTweaksViewModel, Task>)[] { ("nothing", (_, _) => Task.CompletedTask), ("pick", (_, model) => { Pick(model, "other", "off"); return Task.CompletedTask; }),
+                ("name", (_, model) => { model.ProfileId = "gaming"; return Task.CompletedTask; }), ("value", (_, model) => { Row(model, "spare").Action = Row(model, "spare").ActionChoices.Single(choice => choice.Id == "off"); return Task.CompletedTask; }),
+                ("off", (_, model) => { Row(model, "twin").ToggleOn = false; return Task.CompletedTask; }),
+                ("restore point", (_, model) => model.OwnAsync(() => { DataGeneration.BeginChange().Dispose(); return Task.CompletedTask; })),
+                ("failed", (fixture, _) => { fixture.AfterStatus = () => Task.FromException(new IOException("Controlled full settings read failure")); return Task.CompletedTask; }),
+                ("review", (_, model) => Review(model)), ("reviewing", (fixture, model) => { fixture.BeforePreview = () => preview.Task; return Review(model); }) })
+            {
+                var (fixture, model) = await Several("quiet-" + name);
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); fixture.BeforeStatus = () => gate.Task;
+                await Save(model, "mode", "high"); var acted = act(fixture, model); if (name != "reviewing") await acted;
+                var (pending, status, profile, pick, value, busy) = (Row(model, "twin").StateLabel, model.Status, model.ProfileId, Row(model, "other").Selected.Id, Row(model, "spare").Action.Id, model.Busy);
+                var path = Path.Combine(root, "quiet-" + name, "windows.json"); var data = OperationFiles.Read<TweakFixture>(path); var (address, control) = (Row(model, "other").Definition.Options[0].Changes[0].Address, data.Controls.Single());
+                var values = data.Keys.Values.Single(key => key.NativeKey.EndsWith(address.KeyPath, StringComparison.OrdinalIgnoreCase)).Values;
+                values[address.ValueName!.ToUpperInvariant()] = new(address.ValueName, 4, BitConverter.GetBytes(1)); if (name == "off") values["MODE"] = new("Mode", 4, BitConverter.GetBytes(0));
+                data.Controls[control.Key] = control.Value with { Value = ControlValues.From(false) }; OperationFiles.Write(path, data);
+                gate.SetResult(); await model.WaitForLoadAsync();
+                var late = name != "failed" || Row(model, "other").Current == "Not set";
+                if (name == "failed") { fixture.AfterStatus = null; await model.ShowAsync(); }
+                var kept = late && busy == (name == "reviewing") && model.Status == (name == "off" ? model.SelectionText : status) && model.ProfileId == profile && Row(model, "other").Selected.Id == pick && Row(model, "spare").Action.Id == value && Row(model, "mode").Selected.Id == "high"
+                    && Row(model, "other").Current == "On" && Row(model, "storage").Current == "Off" && (name != "off" || pending == "Will turn off" && Row(model, "twin") is { StateLabel: "Off", ToggleOn: false }) && (name != "nothing" || status == "Windows settings saved");
+                if (name == "reviewing") { preview.SetResult(); await acted; }
+                kept &= model.HasReview == name.StartsWith("review", StringComparison.Ordinal) && Row(model, "other").Selected.Id == pick;
+                if (!kept) Console.WriteLine("  " + name + ": " + status + " then " + model.Status + "\n" + Shown(model));
+                passed &= kept;
+            }
+            return passed;
+        });
+        await Scenario("Three quick applies share at most two full reads", async () =>
+        {
+            var (fixture, model) = await Several("three-applies");
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var started = 0;
+            fixture.BeforeStatus = () => { started++; return gate.Task; };
+            await Save(model, "other", "on"); await Save(model, "mode", "low"); await Save(model, "mode", "high");
+            var during = started;
+            gate.SetResult(); await model.WaitForLoadAsync();
+            return fixture.Applies == 3 && during == 1 && started == 2 && Row(model, "other").Current == "On" && Row(model, "mode").Current == "High" && model.Status == "Windows settings saved";
+        });
+        await Scenario("An apply reads every setting before the page unlocks when the short read cannot be trusted", async () =>
+        {
+            var passed = true;
+            foreach (var (name, id, option, status, shorts, prepare) in new (string, string, string, string, int, Action<Fixture>)[]
+            {
+                ("failed-short-read", "mode", "high", "Windows settings saved", 1, fixture => fixture.FailChangedRead = true),
+                ("busy-service", "mode", "high", "Windows settings saved", 1, fixture => fixture.TransformStatus = inspection => inspection.Settings.Length == 5 ? inspection
+                    : inspection with { Settings = [.. inspection.Settings.Select(item => item with { Error = "The service is transitioning." })] }),
+                ("features", "storage", "off", "Windows settings saved", 0, _ => { }),
+                ("elsewhere", "mode", "high", "Windows settings saved", 0, fixture => fixture.BeforePreview = () => { AsForeign(() => { using (DataGeneration.BeginChange()) { } }); return Task.CompletedTask; }),
+                ("interrupted", "mode", "high", "Windows settings saved", 1, fixture => fixture.AfterApply = () => fixture.Recovery = new(fixture.Windows.ReadState(), new ControlJournal(fixture.Engine.Preview("interrupted", [new("other", "on")]), "interrupted", 0), "interrupted")),
+                ("failed-apply", "mode", "high", "Choices saved; Windows changes were not confirmed", 0, fixture => fixture.FailApply = true),
+            })
+            {
+                var (fixture, model) = await Several("full-" + name); prepare(fixture); var reads = fixture.StatusReads; var unlocked = false;
+                fixture.AfterStatus = () => { unlocked |= !model.Busy; return Task.CompletedTask; };
+                await Save(model, id, option);
+                var full = fixture.StatusReads == reads + 1 && !unlocked && fixture.ChangedReads.Count == shorts && model.Status == status && model.HasPendingRecovery == (name == "interrupted") && model.CanEdit != (name == "interrupted")
+                    && Row(model, id).IsApplied == (name != "failed-apply");
+                if (!full) Console.WriteLine("  " + name + ": " + (fixture.StatusReads - reads) + " full, " + fixture.ChangedReads.Count + " short, " + model.Status + ": " + model.Detail + "\n" + Shown(model));
+                passed &= full;
+            }
+            return passed;
+        });
+        await Scenario("Undoing reserved storage that was turned back on outside the app shows its value now", async () =>
+        {
+            var (fixture, model) = await Several("kept-outside");
+            await Save(model, "storage", "off");
+            var path = Path.Combine(root, "kept-outside", "windows.json"); var data = OperationFiles.Read<TweakFixture>(path);
+            var (key, control) = data.Controls.Single(item => item.Value.Address.Kind == "reserved-storage");
+            data.Controls[key] = control with { Value = ControlValues.From(true) }; OperationFiles.Write(path, data);
+            await Save(model, "storage", null);
+            var shown = Shown(model); var fresh = Fixture.OpenPage(); await fresh.ShowAsync();
+            if (shown != Shown(fresh) || fixture.ChangedReads.Count > 0) Console.WriteLine("  " + fixture.ChangedReads.Count + " short, " + model.Status + ": " + model.Detail + "\n" + shown + "\n" + Shown(fresh));
+            return shown == Shown(fresh) && fixture.ChangedReads.Count == 0;
+        });
         await Scenario("A foreign change that settles while the page is busy with a review is noticed when the review ends", async () =>
         {
             var (fixture, model) = await Load("busy-review");
@@ -287,7 +420,7 @@ static class FreshnessChecks
             }
             finally { DataGeneration.Settled -= settled; }
         });
-        await Scenario("Clearing the selection and picking one setting sends only that pick after a change elsewhere", async () =>
+        await Scenario("Clearing the selection and picking one setting sends that pick with the saved choices after a change elsewhere", async () =>
         {
             var first = new RegistryAddress("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", "First");
             var second = new RegistryAddress("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", "Second");
@@ -304,7 +437,7 @@ static class FreshnessChecks
             await model.RevalidateAsync();
             await model.ReviewCommand.ExecuteAsync(null);
             var sent = fixture.LastPreviewSelections ?? [];
-            return sent.Length == 1 && sent[0].SettingId == "third";
+            return sent.Select(item => item.SettingId).Order().SequenceEqual(["first", "second", "third"]);
         });
         await Scenario("Picking a preset that sets a hidden advanced row keeps that row visible in simple mode", async () =>
         {
