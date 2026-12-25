@@ -163,7 +163,7 @@ def contracts(receipt, builds, pc_out, installer, valid):
 def main():
     global OUT, HOST, MACHINE, FEED, KEY, VERSION_A, VERSION_B, FRAME_RECEIPT
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", default="all", choices=["all", "build", "seed", "manual-install", "feed-down", "slow-feed", "close-during-check", "malformed-feed", "bad-signature", "wrong-product", "wrong-channel", "same-version", "cache-cleanup", "older-version", "tampered", "tampered-size", "manual-download", "ready", "scheduled-download", "blocked", "cancel", "install", "failure", "copy-failure", "cleanup", "contracts", "transport-error", "manual-timeout", "settings-readonly", "timer-read-failure"])
+    parser.add_argument("--scenario", default="all", choices=["all", "build", "seed", "manual-install", "feed-down", "slow-feed", "close-during-check", "malformed-feed", "bad-signature", "wrong-product", "wrong-channel", "same-version", "cache-cleanup", "older-version", "tampered", "tampered-size", "manual-download", "ready", "scheduled-download", "blocked", "cancel", "install", "failure", "copy-failure", "cleanup", "contracts", "transport-error", "manual-timeout", "slow-download", "settings-readonly", "timer-read-failure"])
     parser.add_argument("--host", default=os.environ.get("ROO_TEST_SSH_HOST"))
     parser.add_argument("--expected-machine", default=os.environ.get("ROO_TEST_COMPUTER"))
     parser.add_argument("--feed-url", default=os.environ.get("ROO_TEST_UPDATE_FEED"))
@@ -329,7 +329,7 @@ def main():
             if not args.fixture_exe:
                 raise RuntimeError("timer-read-failure requires --fixture-exe from the hook-only app copy")
             fields["FixtureExe"] = args.fixture_exe
-        last_invocation = interactive(receipt, args.scenario_script, fields, name.replace("-", "_"), 24 if name == "manual-timeout" else 12)
+        last_invocation = interactive(receipt, args.scenario_script, fields, name.replace("-", "_"), 45 if name == "slow-download" else 12)
         return last_invocation
     def fixture(action):
         interactive(receipt, "tools/validation/Update/Invoke-UpdateFixture.ps1", {"Source": source, "OutRoot": pc_out, "Action": action, "Version": VERSION_B, "CurrentVersion": VERSION_A}, action.replace("-", "_"), 8)
@@ -364,13 +364,13 @@ def main():
         ledger_path.write_text(json.dumps(ledger, indent=2))
         for name in sequence:
             ledger["current"] = name
-            if name in ("seed", "manual-install", "feed-down", "slow-feed", "close-during-check", "malformed-feed", "bad-signature", "wrong-product", "wrong-channel", "same-version", "older-version", "tampered", "tampered-size", "manual-download", "transport-error", "manual-timeout"):
+            if name in ("seed", "manual-install", "feed-down", "slow-feed", "close-during-check", "malformed-feed", "bad-signature", "wrong-product", "wrong-channel", "same-version", "older-version", "tampered", "tampered-size", "manual-download", "transport-error", "manual-timeout", "slow-download"):
                 fixture("reset-download")
             if name == "feed-down":
                 stop_server()
-            elif name in ("slow-feed", "close-during-check", "transport-error", "manual-timeout"):
+            elif name in ("slow-feed", "close-during-check", "transport-error", "manual-timeout", "slow-download"):
                 stop_server()
-                start_server(fault={"slow-feed": "slow-feed", "close-during-check": "slow-feed", "transport-error": args.transport_fault, "manual-timeout": "stall-installer"}[name])
+                start_server(fault={"slow-feed": "slow-feed", "close-during-check": "slow-feed", "transport-error": args.transport_fault, "manual-timeout": "stall-installer", "slow-download": "slow-installer"}[name])
             else:
                 if name == "malformed-feed":
                     stop_server()
