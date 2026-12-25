@@ -234,7 +234,7 @@ static class CleanupUndoChecks
                 if (snapshot is not null) Rewind(folders, snapshot, point.Mode == "insert-stop" ? fileJournal : null);
                 if (point.Mode == "insert-stop")
                 {
-                    var interrupted = OperationFiles.Read<FileCleanupJournal>(fileJournal);
+                    var interrupted = FileCleanupLog.Read(fileJournal);
                     interrupted.Status = "deleting";
                     foreach (var entry in interrupted.Entries) entry.Error = null;
                     OperationFiles.Write(fileJournal, interrupted);
@@ -336,7 +336,15 @@ static class CleanupUndoChecks
     private static Dictionary<string, byte[]> Snapshot(string[] folders)
         => folders.SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
             .Where(path => !path.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
-            .ToDictionary(path => path, File.ReadAllBytes, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(path => path, Bytes, StringComparer.OrdinalIgnoreCase);
+
+    private static byte[] Bytes(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var bytes = new byte[file.Length];
+        file.ReadExactly(bytes);
+        return bytes;
+    }
 
     private static void Rewind(string[] folders, Dictionary<string, byte[]> snapshot, string? kept)
     {

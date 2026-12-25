@@ -36,12 +36,49 @@ static class FileChecks
             var reviewPath = Path.Combine(reviews, "review.json");
             var journalPath = Path.Combine(operations, "journal.json");
             OperationFiles.Write(reviewPath, preview);
+#if GOVERNOR_TEST_HOOKS
+            var steps = FileCleanupLog.StepsPath(journalPath);
+            byte[] latest = [];
+            var (compared, different) = (0, 0);
+            string Settled(FileCleanupJournal journal)
+            {
+                (journal.SchemaVersion, journal.UpdatedAtUtc, journal.StepsId) = (0, default, null);
+                return System.Text.Json.JsonSerializer.Serialize(journal, OperationFiles.Json);
+            }
+            OperationFiles.Writing = (path, bytes) => { if (path == journalPath) latest = bytes; };
+            OperationFiles.Written = path =>
+            {
+                if (path != journalPath) return;
+                compared++;
+                if (Settled(FileCleanupLog.Read(path)) != Settled(OperationFiles.Deserialize<FileCleanupJournal>(latest))) different++;
+            };
+#endif
             var applied = engine.Apply(reviewPath, OperationFiles.HashFile(reviewPath), journalPath);
             if (applied.Status != "applied") Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(applied, OperationFiles.Json));
             check(applied.Status == "applied" && !Directory.Exists(source) && File.ReadAllText(sentinel) == "unrelated", "Verified backups precede deletion of exactly the reviewed file objects");
             var restored = engine.Restore(journalPath);
             if (restored.Status != "restored") Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(restored, OperationFiles.Json));
             check(restored.Status == "restored" && File.ReadAllBytes(text).SequenceEqual(originalText) && File.ReadAllBytes(text + ":extra").SequenceEqual(originalStreams) && File.ReadAllBytes(settings).SequenceEqual(originalSettings), "File restoration returns main data and alternate-stream bytes independently");
+#if GOVERNOR_TEST_HOOKS
+            (OperationFiles.Writing, OperationFiles.Written) = (null, null);
+            check(compared > 30 && different == 0 && !File.Exists(steps), $"The saved cleanup steps read back the same as memory after every step ({different} of {compared} differ) and go away at the end");
+            using (var log = new FileCleanupLog(journalPath))
+            {
+                var kept = Settled(FileCleanupLog.Read(journalPath));
+                var changing = FileCleanupLog.Read(journalPath);
+                log.SaveStep(changing);
+                log.Dispose();
+                File.AppendAllText(steps, "{\"status\":\"applied\"");
+                check(Settled(FileCleanupLog.Read(journalPath)) == kept && OperationFiles.Read<FileCleanupJournal>(journalPath).SchemaVersion == 3,
+                    "A step cut off by a power loss is ignored, and older app versions refuse the unfinished log");
+                string Refused() { try { FileCleanupLog.Read(journalPath); return ""; } catch (InvalidDataException error) { return error.Message; } }
+                File.WriteAllText(steps, Guid.NewGuid().ToString("N") + "\n");
+                var foreign = Refused();
+                File.Delete(steps);
+                check(foreign.Contains("another save") && Refused().Contains("missing"), "Missing or foreign cleanup steps are refused instead of read as an older state");
+                log.Save(changing);
+            }
+#endif
             check((File.GetAttributes(text) & FileAttributes.ReadOnly) != 0 && File.ReadAllText(sentinel) == "unrelated", "Read-only metadata and unrelated sibling data survive file recovery");
             var renamed = restored.Entries.Single(entry => entry.Original.Path == text);
             renamed.Status = "restoreIntent";
@@ -51,7 +88,7 @@ static class FileChecks
             File.SetAttributes(text, FileAttributes.ReadOnly | FileAttributes.Hidden);
             check(engine.Restore(journalPath).Status == "needsReconciliation" && File.GetAttributes(text).HasFlag(FileAttributes.Hidden),
                 "Restart leaves an unrelated attribute change on the published restore file alone");
-            check(OperationFiles.Read<FileCleanupJournal>(journalPath).SchemaVersion == 2, "An unfinished rename that can change file attributes requires the newer recovery host");
+            check(FileCleanupLog.Read(journalPath).SchemaVersion == 2, "An unfinished rename that can change file attributes requires the newer recovery host");
             File.SetAttributes(text, FileAttributes.ReadOnly | FileAttributes.Archive);
             var finished = engine.Restore(journalPath);
             var placed = finished.Entries.Single(entry => entry.Original.Path == text);
@@ -70,7 +107,7 @@ static class FileChecks
             File.WriteAllText(copy, "replacement");
             OperationFiles.Write(journalPath, finished);
             check(FileLease.IdentityOf(copy) != finished.VerificationCopies[copyId] && engine.Restore(journalPath).Status == "restored" &&
-                OperationFiles.Read<FileCleanupJournal>(journalPath).VerificationCopies is null && File.ReadAllText(copy) == "replacement",
+                FileCleanupLog.Read(journalPath).VerificationCopies is null && File.ReadAllText(copy) == "replacement",
                 "Undo clears the stale verification record and keeps a replacement at the same path");
             File.SetAttributes(text, FileAttributes.Normal);
             File.WriteAllText(text, "new user data");
@@ -377,6 +414,7 @@ static class FileChecks
                 FileStream? held = null;
                 string? backup = null;
                 byte[]? checkpointBytes = null;
+                string? stepsId = null;
                 OperationFiles.Writing = (path, bytes) =>
                 {
                     if (path != journal || backup is not null) return;
@@ -384,7 +422,8 @@ static class FileChecks
                     var entry = saved.Entries.Single();
                     if (cut is "held" or "stream" && entry.BackupHash is null || cut == "replaced" && saved.Status != "deleting") return;
                     backup = entry.BackupPath;
-                    checkpointBytes = cut == "reserved" ? bytes : File.ReadAllBytes(path);
+                    stepsId = cut == "reserved" ? saved.StepsId : null;
+                    checkpointBytes = cut == "reserved" ? bytes : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(FileCleanupLog.Read(path), OperationFiles.Json);
                     if (cut == "held") held = File.OpenRead(backup);
                     else if (cut == "stream") File.WriteAllBytes(backup + ":extra", originalStreams);
                     else
@@ -408,9 +447,10 @@ static class FileChecks
                             File.ReadAllBytes(backup + ":extra").SequenceEqual(originalStreams), "Undo keeps a backup with a new stream and finishes recovery");
                     }
                     OperationFiles.WriteBytes(journal, checkpointBytes!);
+                    if (stepsId is not null) File.WriteAllText(FileCleanupLog.StepsPath(journal), stepsId + "\n");
                     var retry = engine.Apply(review, hash, journal);
                     var undo = engine.Restore(journal);
-                    var blocked = OperationFiles.Read<FileCleanupJournal>(journal);
+                    var blocked = FileCleanupLog.Read(journal);
                     var recorded = blocked.Entries.Single();
                     if (cut == "stream")
                     {
@@ -419,7 +459,7 @@ static class FileChecks
                             "Retry uses a fresh backup and Undo leaves the stream backup intact");
                         continue;
                     }
-                    check(OperationFiles.Deserialize<FileCleanupJournal>(checkpointBytes!).SchemaVersion == (cut == "reserved" ? 1 : 2) && blocked.SchemaVersion == 2 &&
+                    check(OperationFiles.Deserialize<FileCleanupJournal>(checkpointBytes!).SchemaVersion == (cut == "reserved" ? 3 : 2) && blocked.SchemaVersion == 2 &&
                         stopped.Status == "needsReconciliation" && retry.Status == "needsReconciliation" && undo.Status == "needsReconciliation" &&
                         backup is not null && recorded.BackupPath == backup && recorded.Error?.Contains(backup) == true && File.ReadAllText(target) == "reviewed" &&
                         (cut == "held" ? held!.Length > 0 && File.Exists(backup) : File.ReadAllText(backup) == "other"),
@@ -444,7 +484,7 @@ static class FileChecks
                 }
                 else if (cut == "reserved") File.Move(backup!, backup + ".other");
                 var settled = engine.Restore(journal);
-                check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && OperationFiles.Read<FileCleanupJournal>(journal).Entries.Single().BackupHash is null,
+                check(settled.Status == "restored" && !File.Exists(backup) && File.Exists(target) && File.ReadAllText(target) == "reviewed" && FileCleanupLog.Read(journal).Entries.Single().BackupHash is null,
                     "Undo finishes retiring the " + cut + " backup once the path is clear");
             }
 #endif
