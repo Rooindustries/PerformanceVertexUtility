@@ -22,4 +22,5 @@ StutterOptimization.Common.ps1
 UninstallCleanup.Common.ps1
 UninstallOutcome.Common.ps1
 Validation.Common.Process.ps1
+Validation.Common.Report.ps1
 Validation.Common.ps1

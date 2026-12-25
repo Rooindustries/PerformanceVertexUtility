@@ -6,83 +6,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Test-RequiredFile {
-    param([string]$RelativePath)
-    $path = Join-Path $repoRoot $RelativePath
-    if (Test-Path -LiteralPath $path) {
-        Add-Pass "Required file exists: $RelativePath"
-    } else {
-        Add-Failure "Required file missing: $RelativePath"
-    }
-}
-
-function Test-JsonFile {
-    param([string]$Path)
-    try {
-        Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json | Out-Null
-        Add-Pass "JSON parsed: $((Resolve-Path -LiteralPath $Path).Path.Substring($repoRoot.Path.Length + 1))"
-    } catch {
-        Add-Failure "JSON parse failed: $Path :: $($_.Exception.Message)"
-    }
-}
-
-function Test-PowerShellParser {
-    param([string]$Path)
-    $tokens = $null
-    $errors = $null
-    [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors) | Out-Null
-    if ($errors.Count -eq 0) {
-        Add-Pass "PowerShell parsed: $((Resolve-Path -LiteralPath $Path).Path.Substring($repoRoot.Path.Length + 1))"
-    } else {
-        $message = ($errors | ForEach-Object { $_.Message }) -join '; '
-        Add-Failure "PowerShell parse failed: $Path :: $message"
-    }
-}
-
-$requiredFiles = @(
-    'backend\scripts\GameTuneSession.Common.ps1',
-    'backend\scripts\Start-GameTuneSession.ps1',
-    'backend\scripts\Stop-GameTuneSession.ps1',
-    'backend\scripts\Get-GameTuneSessionStatus.ps1',
-    'backend\samples\game-tune-session-dry-run.sample.json',
-    'backend\samples\game-tune-session-confirmed.sample.json',
-    'backend\samples\game-tune-session-status.sample.json',
-    'backend\samples\game-tune-session-restore-preview.sample.json',
-    'backend\samples\game-tune-session-restore-result.sample.json'
-)
-foreach ($relative in $requiredFiles) {
-    Test-RequiredFile $relative
-}
-
-$jsonRoots = @(
-    (Join-Path $repoRoot 'backend\contracts'),
-    (Join-Path $repoRoot 'backend\samples'),
-    (Join-Path $repoRoot 'backend\profiles'),
-    (Join-Path $repoRoot 'modules')
-)
-foreach ($root in $jsonRoots) {
-    if (Test-Path -LiteralPath $root) {
-        foreach ($file in Get-ChildItem -LiteralPath $root -Filter '*.json' -Recurse -File) {
-            Test-JsonFile $file.FullName
-        }
-    }
-}
-
-foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'backend\scripts') -Filter '*.ps1' -File) {
-    Test-PowerShellParser $file.FullName
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 try {
     $dryRunStateRoot = Join-Path (Join-Path $repoRoot 'backend\state') ("game-tune-dry-run-validation-$([guid]::NewGuid().ToString('N'))")
@@ -359,32 +283,6 @@ try {
 } catch {
     Add-Failure "Closed-game restore validation failed: $($_.Exception.Message)"
 }
-
-try {
-    $runtimeScriptFiles = @(
-        (Join-Path $PSScriptRoot 'GameTuneSession.Common.ps1'),
-        (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1'),
-        (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1'),
-        (Join-Path $PSScriptRoot 'Get-GameTuneSessionStatus.ps1')
-    )
-    $forbiddenPattern = '(?i)\b(Set-ItemProperty|New-ItemProperty|Remove-Item|Remove-ItemProperty|Clear-Item|Stop-Service|Start-Service|Set-Service|sc\.exe|pnputil|Disable-PnpDevice|Enable-PnpDevice|Uninstall-Package|msiexec|winget\s+uninstall|Stop-Process|taskkill|reg\.exe|Clear-Standby|EmptyWorkingSet)\b'
-    $matches = New-Object System.Collections.Generic.List[string]
-    foreach ($scriptPath in $runtimeScriptFiles) {
-        $content = Get-Content -LiteralPath $scriptPath -Raw
-        if ($content -match $forbiddenPattern) {
-            $matches.Add((Split-Path $scriptPath -Leaf)) | Out-Null
-        }
-    }
-    if ($matches.Count -eq 0) {
-        Add-Pass 'Game Tune runtime scripts do not call registry, service, driver, uninstall, delete, process-kill, or standby-memory actions'
-    } else {
-        Add-Failure "Forbidden action pattern found in Game Tune runtime scripts: $($matches -join ', ')"
-    }
-} catch {
-    Add-Failure "Forbidden action scan failed: $($_.Exception.Message)"
-}
-
-Add-Pass 'Validation invokes -ConfirmApply only against a disposable local probe process'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

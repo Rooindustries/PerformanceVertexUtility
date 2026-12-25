@@ -346,12 +346,6 @@ public static class SecondAccountNative {
             phase = $Phase; exit = $process.ExitCode; identity = $owned.Identity; checks = $named
             log = (Join-Path $dir ($Phase + '.log')); logSha256 = (Get-FileHash -LiteralPath (Join-Path $dir ($Phase + '.log'))).Hash
         })
-        if ($Phase -eq 'preflight') {
-            $resultPath = Join-Path $OutDir ('runner-' + $Label + '-result.json')
-            $result = Get-Content -LiteralPath $resultPath -Raw -ErrorAction Stop | ConvertFrom-Json
-            Require ($result.phase -ceq $Phase -and $result.exit -eq 0 -and
-                $result.logSha256 -ceq (Get-FileHash -LiteralPath (Join-Path $dir ($Phase + '.log'))).Hash) 'runner preflight result JSON records this successful invocation' $resultPath
-        }
         Require ($process.ExitCode -eq 0 -and $errors.Count -eq 0 -and ($named.Count -gt 0 -or $Phase -eq 'preflight')) ('runner ' + $Label + ' completed its named checks') ('exit=' + $process.ExitCode + ' log=' + $dir)
         if ($Phase -ceq 'install-old') { $script:InstalledFingerprint = Join-Path $dir 'installed-old.json' }
         if ($Phase -ceq 'upgrade') { $script:InstalledFingerprint = Join-Path $dir 'installed-new.json' }

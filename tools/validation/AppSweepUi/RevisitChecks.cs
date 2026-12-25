@@ -397,20 +397,7 @@ static class RevisitChecks
             return cleanup.Apps.Count == 1 && cleanup.IsReady && cleanup.StaleNotice.Length == 0;
         });
 
-        await Scenario("A background reload that fails keeps the shown page and its numbers", async () =>
-        {
-            App.Live.LastError = null;
-            App.Live.Classification = Background(2);
-            var startup = new StartupServicesViewModel();
-            await startup.InitializeAsync();
-            App.Live.Classification = null; App.Live.LastError = "Controlled background failure";
-            using (DataGeneration.BeginChange()) { }
-            await startup.RevalidateAsync();
-            App.Live.LastError = null;
-            return startup.IsReady && startup.ErrorMessage is null && startup.BackgroundRows.Count == 2;
-        });
-
-        await Scenario("A background reload that fails says the page may be out of date and logs the reason", async () =>
+        await Scenario("A background reload that fails keeps the page and its numbers, says it may be out of date and logs the reason", async () =>
         {
             App.Live.LastError = null;
             App.Live.Classification = Background(2);
@@ -425,7 +412,7 @@ static class RevisitChecks
                 await startup.RevalidateAsync();
             }
             finally { AppLog.Observer = null; App.Live.LastError = null; }
-            return startup.OutOfDateNotice.Length > 0 && startup.IsReady && logged.Any(line => line.StartsWith("StartupServicesViewModel", StringComparison.Ordinal) && line.Contains("Controlled background failure", StringComparison.Ordinal));
+            return startup.OutOfDateNotice.Length > 0 && startup.IsReady && startup.ErrorMessage is null && startup.BackgroundRows.Count == 2 && logged.Any(line => line.StartsWith("StartupServicesViewModel", StringComparison.Ordinal) && line.Contains("Controlled background failure", StringComparison.Ordinal));
         });
 
         await Scenario("Refresh from the out-of-date notice reads again and clears the notice", async () =>

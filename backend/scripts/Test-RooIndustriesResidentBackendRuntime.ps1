@@ -11,26 +11,12 @@ $governorRedirect = $null
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Add-Failure {
     param([string]$Message)
     $failures.Add($Message) | Out-Null
     Write-Host ("FAIL $Message" + [RooIndustriesJobChild]::Report())
-}
-
-function Test-RequiredFile {
-    param([string]$RelativePath)
-    $path = Join-Path $repoRoot $RelativePath
-    if (Test-Path -LiteralPath $path) {
-        Add-Pass "Required file exists: $RelativePath"
-    } else {
-        Add-Failure "Required file missing: $RelativePath"
-    }
 }
 
 function Get-FrontendProcessIds {

@@ -761,8 +761,6 @@ static class BugReportChecks
         foreach (var macro in new[] { "%USERPROFILE%", "%USERPROFILE%%USERPROFILE%" })
         {
             var separator = profileRoot[^1].ToString();
-            foreach (var suffix in new[] { marker + "Zqxsmith", "'Zqxsmith", "😀Zqxsmith", "\u007FZqxsmith", "AZqxsmith" })
-                cases.Add((profileRoot + marker + macro + suffix + separator + "x", profileRoot + "<user>" + separator + "x", false));
             var encodedRoot = profileRoot.Replace(@"\", @"\\", StringComparison.Ordinal);
             var encodedSeparator = separator.Replace(@"\", @"\\", StringComparison.Ordinal);
             foreach (var suffix in new[] { @"\u0027", @"\uD83D\uDE00", @"\u007F", @"\u0041" })

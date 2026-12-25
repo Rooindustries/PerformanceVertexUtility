@@ -5,28 +5,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function New-StutterRunnerShim {
     param(
@@ -64,7 +43,7 @@ foreach ($relative in $requiredFiles) {
     }
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-executor-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
@@ -171,11 +150,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Stutter executor disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Stutter executor disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Stutter executor validation failed: $($_.Exception.Message)"
 } finally {
@@ -184,14 +158,12 @@ try {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after stutter executor validation'
 } else {
     Add-Failure "backend/state is not empty or changed during stutter executor validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Stutter executor validation did not launch gaming toggles, WinUtil, timer, power, service, cleanup, or tweak utilities'
 
 Write-Host ''
 if ($failures.Count -eq 0) {

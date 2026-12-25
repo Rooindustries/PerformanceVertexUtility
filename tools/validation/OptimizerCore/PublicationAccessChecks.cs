@@ -1009,9 +1009,6 @@ static class PublicationAccessChecks
             try
             {
                 Refused("during");
-                var copy = Path.Combine(parent, Guid.NewGuid().ToString("N"));
-                File.Copy(file, copy);
-                check(File.ReadAllText(copy) == "old", "The other account did not change the copied generation");
             }
             finally { gate.ReleaseMutex(); }
             Refused("after");

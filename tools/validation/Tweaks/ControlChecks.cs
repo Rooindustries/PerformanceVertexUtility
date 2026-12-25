@@ -26,7 +26,6 @@ static class ControlChecks
         Apply("two", new TweakSelection("disabled", "set")); Apply("one");
         check(store.ReadControl(startup).Value.GetInt32() == 4 && store.ReadControl(running).Value.GetBoolean(), "Native fields retain shared ownership while released fields restore");
         check(OperationFiles.Read<TweakFixture>(path).Writes == writes + 1, "Repeated native selection does not repeat a native write");
-        reject(() => engine.Preview("conflict", [new("manual", "set")]), "Conflicting native startup choices fail before mutation");
         string? controlConflict = null; try { engine.Preview("conflict", [new("manual", "set")]); } catch (InvalidDataException error) { controlConflict = error.Message; }
         check(controlConflict == "Your \"two\" profile already sets manual to a different choice. Pick the same choice, or restore that profile first.", "A Windows control conflict with another profile names that profile and the setting");
         Apply("two");
@@ -185,7 +184,6 @@ static class ControlChecks
         fixture.Controls.Add(policyAddress.Key, policyOriginal); OperationFiles.Write(path, fixture); engine = new(policyCatalog, store);
         Apply("dep-owner", new TweakSelection("dep", "set")); Apply("cfg-owner", new TweakSelection("cfg", "set"));
         check(store.ReadControl(policyAddress).Value.GetProperty("dep").GetString() == "ON" && store.ReadControl(policyAddress).Value.GetProperty("cfg").GetString() == "OFF", "Shared native policy fields compose without replacing sibling settings");
-        reject(() => engine.Preview("conflict", [new("cfg-on", "set")]), "Conflicting native policy fields are rejected before execution");
         string? policyConflict = null; try { engine.Preview("conflict", [new("cfg-on", "set")]); } catch (InvalidDataException error) { policyConflict = error.Message; }
         check(policyConflict == "Your \"cfg-owner\" profile already sets cfg-on to a different choice. Pick the same choice, or restore that profile first.", "A policy field conflict names only the profile that owns that field");
         Apply("dep-owner");

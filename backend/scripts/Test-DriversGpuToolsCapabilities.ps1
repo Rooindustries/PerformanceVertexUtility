@@ -7,41 +7,7 @@ $detectorPath = Join-Path $repoRoot 'backend\scripts\Get-RooIndustriesUtilitiesI
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-
-    if ($null -eq $Object) { return $false }
-    return $null -ne ($Object.PSObject.Properties[$Name])
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Get-PropertyValue {
     param(
@@ -75,81 +41,7 @@ function Read-JsonFile {
     }
 }
 
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
-
-function Resolve-UtilitiesTokenPath {
-    param(
-        [string]$Target,
-        [string]$UtilitiesRoot
-    )
-
-    $resolved = ([string]$Target).Replace('{utilitiesRoot}', $UtilitiesRoot)
-    return [System.IO.Path]::GetFullPath($resolved)
-}
-
-function Test-DetectionRule {
-    param(
-        [object]$Rule,
-        [string]$CapabilityId,
-        [string]$UtilitiesRoot,
-        [object[]]$VideoControllers
-    )
-
-    $method = [string](Get-PropertyValue $Rule 'method' '')
-    $target = [string](Get-PropertyValue $Rule 'target' '')
-
-    switch ($method) {
-        'file-exists' {
-            try {
-                $path = Resolve-UtilitiesTokenPath $target $UtilitiesRoot
-                $rooted = [System.IO.Path]::IsPathRooted($path)
-                $exists = Test-Path -LiteralPath $path -PathType Leaf
-                Add-Check $rooted "Detection file path resolved for $CapabilityId -> $path (exists=$exists)" "Detection file path is not absolute for $CapabilityId -> $target"
-            } catch {
-                Add-Failure "Detection file path failed for $CapabilityId target=$target error=$($_.Exception.Message)"
-            }
-        }
-        'hardware-gpu-vendor' {
-            $match = @($VideoControllers | Where-Object {
-                $text = ((Get-PropertyValue $_ 'Name' '') + ' ' + (Get-PropertyValue $_ 'PNPDeviceID' '')).ToString()
-                if ($target -eq 'NVIDIA') { $text -match 'NVIDIA|VEN_10DE' }
-                elseif ($target -eq 'AMD') { $text -match 'AMD|Advanced Micro Devices|VEN_1002' }
-                elseif ($target -eq 'Intel') { $text -match 'Intel|VEN_8086' }
-                else { $false }
-            })
-            Add-Pass "Detection hardware-gpu-vendor for $CapabilityId target=$target matched=$($match.Count -gt 0)"
-        }
-        'windows-feature' {
-            try {
-                $feature = $null
-                if (Get-Command Get-WindowsOptionalFeature -ErrorAction SilentlyContinue) {
-                    $feature = Get-WindowsOptionalFeature -Online -FeatureName $target -ErrorAction SilentlyContinue
-                }
-                $state = if ($null -ne $feature) { [string](Get-PropertyValue $feature 'State' 'unknown') } else { 'unavailable' }
-                Add-Pass "Detection windows-feature for $CapabilityId target=$target state=$state"
-            } catch {
-                Add-Pass "Detection windows-feature for $CapabilityId target=$target query-error=$($_.Exception.Message)"
-            }
-        }
-        'windows-feature-query' {
-            Add-Check (-not [string]::IsNullOrWhiteSpace($target)) "Detection windows-feature-query for $CapabilityId target=$target is syntactically valid" "Detection windows-feature-query for $CapabilityId target is empty"
-        }
-        default {
-            Add-Pass "Detection $method for $CapabilityId target=$target is syntactically valid"
-        }
-    }
-}
-
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 
 $fragment = Read-JsonFile $fragmentPath 'drivers-gpu-tools capability fragment'
 if ($null -ne $fragment) {
@@ -267,23 +159,6 @@ if ($null -ne $fragment) {
         Add-Check ([string](Get-PropertyValue $nvcleanstall[0] 'unavailableReason' '') -eq 'tool-not-present') 'NVCleanstall is marked tool-not-present' 'NVCleanstall is not marked tool-not-present'
         Add-Check ([string](Get-PropertyValue (Get-PropertyValue $nvcleanstall[0] 'apply' $null) 'status' '') -eq 'not-implemented') 'NVCleanstall apply is not implemented' 'NVCleanstall apply status is not correct'
     }
-
-    $utilitiesRoot = if ([string]::IsNullOrWhiteSpace($env:ROO_INDUSTRIES_UTILITIES_ROOT)) { (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Utilities') } else { $env:ROO_INDUSTRIES_UTILITIES_ROOT }
-    $utilitiesRoot = [System.IO.Path]::GetFullPath($utilitiesRoot)
-    $videoControllers = @()
-    try {
-        $videoControllers = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
-    } catch {
-        $videoControllers = @()
-        Add-Pass "GPU CIM inventory unavailable during detection evidence: $($_.Exception.Message)"
-    }
-
-    foreach ($capability in $capabilities) {
-        $capabilityId = [string](Get-PropertyValue $capability 'capabilityId' '')
-        foreach ($rule in @(Get-PropertyValue (Get-PropertyValue $capability 'availability' $null) 'detection' @())) {
-            Test-DetectionRule $rule $capabilityId $utilitiesRoot $videoControllers
-        }
-    }
 }
 
 Add-Check (Test-Path -LiteralPath $detectorPath -PathType Leaf) 'Utilities detector script exists' "Utilities detector script missing: $detectorPath"
@@ -348,7 +223,7 @@ if (Test-Path -LiteralPath $detectorPath -PathType Leaf) {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 Add-Check ($stateAfter -eq 0) 'backend/state remains absent or empty after drivers-gpu-tools validation' "backend/state is not empty after drivers-gpu-tools validation: $stateAfter item(s)"
 

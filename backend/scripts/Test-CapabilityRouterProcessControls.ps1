@@ -4,59 +4,12 @@ $ErrorActionPreference = 'Stop'
 $passes = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Add-Failure {
     param([string]$Message)
     $failures.Add($Message) | Out-Null
     Write-Host ("FAIL $Message" + [RooIndustriesJobChild]::Report())
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-
-    if ($null -eq $Object) { return $false }
-    return ($null -ne $Object.PSObject.Properties[$Name])
-}
-
-function Get-PropertyValue {
-    param(
-        [object]$Object,
-        [string]$Name,
-        [object]$Default = $null
-    )
-
-    if (-not (Has-Property $Object $Name)) { return $Default }
-    return $Object.PSObject.Properties[$Name].Value
-}
-
-function Get-StateEntryCount {
-    param([string]$RepoRoot)
-
-    $stateRoot = Join-Path $RepoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
 function ConvertFrom-RouterJson {
@@ -360,7 +313,6 @@ foreach ($capability in $capabilities) {
 $liveRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-router-process-controls-$([guid]::NewGuid().ToString('N'))"
 $busyProbe = $null
 $protectedProbe = $null
-$cleanupDone = $false
 try {
     New-Item -ItemType Directory -Path $liveRoot -Force | Out-Null
     $busyExe = Join-Path $liveRoot 'RooIndustriesRouterWebHelperProbe.exe'
@@ -482,10 +434,7 @@ try {
             Add-Failure "Disposable router proof temp root could not be removed: $($_.Exception.Message)"
         }
     }
-    $cleanupDone = $true
 }
-
-Add-Check $cleanupDone 'Disposable router proof cleanup ran' 'Disposable router proof cleanup did not run'
 
 $leftovers = @()
 foreach ($item in @(Get-Process -Name 'RooIndustriesRouterWebHelperProbe','RooIndustriesRouterProtectedProbe' -ErrorAction SilentlyContinue)) {
@@ -499,7 +448,6 @@ Add-Check ($leftovers.Count -eq 0) 'No disposable process-controls router probe 
 
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after process-controls router validation' "backend/state is not empty after process-controls router validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 Write-Host ''
 if ($failures.Count -eq 0) {

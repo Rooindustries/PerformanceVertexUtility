@@ -272,13 +272,10 @@ function ToolBoundaryChecks{
  $tools=Fixture 'tool-boundary'
  $long=Join-Path (Join-Path (Join-Path $tools ('a'*90)) ('b'*90)) ('c'*90)
  $longFile=Join-Path $long 'never-created.json'
- $refusals=@('Invoke-WebRequest -OutFile','Add-Type -OutputAssembly','Start-Process working directory and argument','Get-AuthenticodeSignature','Set-Location','Get-Acl','Expand-Archive','New-Item junction','script invocation','external executable','Get-Content','Copy-Item','Get-FileHash','Get-ChildItem','Remove-Item','Resolve-Path')
- foreach($category in $refusals){
-  $called=$false;$message=$null
-  try{$path=Get-HarnessToolPath $longFile;$called=$true;throw 'Tool guard unexpectedly allowed a long path'}catch{$message=$_.Exception.Message}
-  if($called -or $message -notlike 'Path reaches the 260-character tool limit;*' -or (Test-HarnessPath $longFile)){throw ('Tool boundary did not refuse before '+$category)}
-  Passed ('tool boundary refuses long path before '+$category) @{length=$longFile.Length;called=$called;message=$message}
- }
+ $called=$false;$message=$null
+ try{$path=Get-HarnessToolPath $longFile;$called=$true;throw 'Tool guard unexpectedly allowed a long path'}catch{$message=$_.Exception.Message}
+ if($called -or $message -notlike 'Path reaches the 260-character tool limit;*' -or (Test-HarnessPath $longFile)){throw 'Tool boundary accepted a long path'}
+ Passed 'tool boundary refuses a long path' @{length=$longFile.Length;called=$called;message=$message}
  $source=Join-Path $tools 'tool-fixture.cs';$assembly=Join-Path $tools 'tool-fixture.exe'
  $code=@'
 using System;
@@ -367,9 +364,8 @@ try{
  ToolBoundaryChecks
  $fixture=Fixture 'present-data';$sentinel=Join-Path $fixture 'keep.txt'
  Rejected 'active current data root present in preflight' {Move-ShippedFreshData $fixture @{dataRoots=@(@{path=$fixture;exists=$true})} (Join-Path $directory 'moved-data')} {[IO.File]::ReadAllText((Get-HarnessLongPath $sentinel)) -ceq 'untouched'}
- $staleP0=@{dataRoots=@(@{path=$fixture;exists=$false})}
  $p5=@{dataRoots=@(@{path=$fixture;exists=(Test-HarnessPath $fixture)})}
- Rejected 'F1 P5 resnapshot refuses root created since P0' {Assert-HarnessFreshData $fixture $p5} {[IO.File]::ReadAllText((Get-HarnessLongPath $sentinel)) -ceq 'untouched' -and -not$staleP0.dataRoots[0].exists}
+ Rejected 'F1 P5 resnapshot refuses root created since P0' {Assert-HarnessFreshData $fixture $p5} {[IO.File]::ReadAllText((Get-HarnessLongPath $sentinel)) -ceq 'untouched'}
  $foreign=ForeignScope
  $name='RooTest-ShippedOffline-'+[Guid]::NewGuid().ToString('N');$foreignNonce='OtherOwner-'+[Guid]::NewGuid().ToString('N')
  New-ShippedFirewall $name $foreignNonce "$env:SystemRoot\System32\PING.EXE"

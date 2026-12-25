@@ -120,10 +120,8 @@ static partial class GovernorChecks
             {
                 var snapshot = Snapshot(paused, [rule], new(Host("stopped", [left, owned]), false, null));
                 var view = await View(snapshot);
-                Console.WriteLine(string.Join("\n", view));
                 check(view.Any(line => line.StartsWith("Rule ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "Processes shows the reason the terminal stepped-back field was left alone");
                 check(view.Any(line => line.StartsWith("History: ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "Undo reports the foreign value instead of claiming every setting was put back");
-                check(view.Any(line => line.StartsWith("History: ", StringComparison.Ordinal) && line.Contains("Left as another program set it.", StringComparison.Ordinal)), "The closed governor history says Left as another program set it");
                 check(GovernorDisplay.Changed(snapshot) == 0 && GovernorDisplay.Kept(snapshot) == 0, "A closed leftAsSet field is not counted as an owned setting needing recovery");
             }
             var denied = Snapshot(false, [rule], new(Host("running", [left], [new(RuleId, process.ProcessId, process.ExecutablePath, "Access is denied.") { Kind = "denied", Field = "cpuPriority" }]), true, null));
