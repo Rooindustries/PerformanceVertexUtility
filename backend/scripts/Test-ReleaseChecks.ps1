@@ -75,7 +75,7 @@ try {
     Copy-Sources $copy
     $list = Join-Path $copy 'tools\release\shipped-scripts.txt'
     $all = [IO.File]::ReadAllText($list)
-    foreach ($called in @(@('Invoke-ProcessPolicyWorker.ps1', 'application code'), @('OperationState.Common.ps1', 'a shipped script'), @('Start-RooIndustriesHelper.cmd', 'a shipped script'), @('Preview-LeftoverScan.ps1', 'application code'), @('FullLanguage.Common.ps1', 'every guarded shipped script'))) {
+    foreach ($called in @(@('Invoke-ProcessPolicyWorker.ps1', 'application code'), @('OperationState.Common.ps1', 'a shipped script'), @('Start-RooIndustriesHelper.cmd', 'a shipped script'), @('Get-ProcessGovernorSessionStatus.ps1', 'application code'), @('FullLanguage.Common.ps1', 'every guarded shipped script'))) {
         $name = $called[0]
         [IO.File]::WriteAllText($list, (($all -split "`r?`n" | Where-Object { $_ -and $_ -ne $name }) -join "`n") + "`n")
         $short = New-Stage $copy ('short-' + $name)
