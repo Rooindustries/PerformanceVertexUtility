@@ -58,12 +58,12 @@ no "Run anyway" button. The beta can't run while it's on.
 
 5. Games, background apps and memory
 ------------------------------------
-- Games > Processes changes a running app's priorities and CPU
+- Games > Running apps changes a running app's priorities and CPU
   cores. Games with anti-cheat (for example Call of Duty) don't let other apps
   change them while they run. The app tells you which settings are blocked.
-  For those games use the Games tab: set it up while the game is closed, press
-  Start, then start the game from its launcher (Steam, Battle.net and so on).
-- Background apps has a preset that keeps background apps at normal priority
+  For those games use Games > Boost a game: set it up while the game is closed,
+  press Start boost, then start the game from its launcher (Steam, Battle.net and so on).
+- Games > Background limits has a preset that keeps background apps at normal priority
   and moves them to your E-cores (Intel) or your second CCD (AMD Ryzen with two
   CCDs). Your game can still use every core; the preset only limits the
   background apps. Game launchers such as Steam and Battle.net are left alone,
@@ -166,7 +166,7 @@ After that, what carries over and what does not:
   The files stay on your PC, in the data folder. The app tells you this where
   the restore button was.
 - Programs and BIOS tool packages that an older beta unpacked are not reused.
-  The app unpacks them again when you open them, and the Firmware page asks you
+  The app unpacks them again when you open them, and Hardware > BIOS asks you
   to set up the BIOS tool again. Import your custom Windows settings file again
   if you had one.
 - A removal that an older beta left half done cannot be resumed. Choose the
