@@ -23,6 +23,5 @@ public static class Format
         return string.Format(CultureInfo.InvariantCulture, "{0:" + format + "} {1}", bytes, units[order]);
     }
 
-
     public static string Percent(double value) => value.ToString("0.0", CultureInfo.InvariantCulture) + "%";
 }
