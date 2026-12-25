@@ -794,13 +794,15 @@ try {
     $state.warnings = @($warnings.ToArray())
     $state.errors = @($errors.ToArray())
     $state.logs = @($logs.ToArray())
-    $gate = Enter-RooIndustriesGovernorGate
-    if ($null -eq $gate) { throw 'Background limits were busy, so the session record was not saved.' }
-    try {
-        $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
-        if ($null -eq $stopRecord) { Write-GovernorSessionState $state $sessionDirectory }
-    } finally {
-        Exit-RooIndustriesGovernorGate $gate
+    if ($null -eq $stopRecord) {
+        $gate = Enter-RooIndustriesGovernorGate
+        if ($null -eq $gate) { throw 'Background limits were busy, so the session record was not saved.' }
+        try {
+            $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
+            if ($null -eq $stopRecord) { Write-GovernorSessionState $state $sessionDirectory }
+        } finally {
+            Exit-RooIndustriesGovernorGate $gate
+        }
     }
     if ($null -ne $stopRecord) { Copy-RooIndustriesSessionStop $envelope $stopRecord 'activeRestraints' }
     $result.summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($envelope.restoredItems.Count) restore(s), $($envelope.skippedItems.Count) skip(s), and $($envelope.activeRestraints.Count) active restraint(s)."
