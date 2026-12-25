@@ -92,6 +92,7 @@ static class PickReviewChecks
         await NothingToReview(root, check);
         foreach (var advanced in new[] { true, false }) await DroppedPicks(root, advanced, check);
         await LastChoice(root, check);
+        await DroppedChoiceChecks.Run(root, check);
         await SavedPicks(root, check);
         foreach (var clearedFirst in new[] { true, false }) await ClearedName(root, clearedFirst, check);
         await Interrupted(root, catalog, check);
@@ -158,7 +159,7 @@ static class PickReviewChecks
                 ("beside an applied one", "waiting: On → Removed", "Save profile"),
                 ("beside a new pick", "picked: Not set → On | waiting: On → Removed", "Apply changes"),
                 ("beside a new pick saved for later", "waiting: On → Removed", "Save choices"),
-                ("when Windows can't be reviewed", "waiting: On → Removed", "Save choices"),
+                ("when Windows can't be reviewed", "waiting: On → Removed", "Save profile"),
                 ("on its own", "waiting: On → Removed", "Remove saved choices"),
                 ("applied, then changed outside", "setting: On → Not set", "Undo changes"),
                 ("applied, then put back outside", "setting: On → Removed", "Remove saved choices"),
@@ -192,7 +193,7 @@ static class PickReviewChecks
                 if (kind.StartsWith("beside a new pick", StringComparison.Ordinal)) { model.ShowAdvanced = true; var picked = model.Rows.Single(row => row.Id == "picked"); picked.Selected = picked.Choices.Single(choice => choice.Id == "on"); model.ShowAdvanced = advanced; }
                 if (kind == "when Windows can't be reviewed") fixture.BeforePreview = () => throw new IOException("Controlled preview failure");
                 await model.ReviewCommand.ExecuteAsync(null);
-                var count = lines.Split(" | ").Length; var status = fixture.BeforePreview is not null ? "Couldn't review Windows changes" : count + (count == 1 ? " change" : " changes") + " ready to review";
+                var count = lines.Split(" | ").Length; var status = count + (count == 1 ? " change" : " changes") + " ready to review";
                 var shown = string.Join(" | ", model.Changes.Select(change => change.ToString()));
                 check(shown == lines && model.HasValueChanges && model.Status == status && !model.Detail.Contains("will be removed:", StringComparison.Ordinal), label + "the review lists what goes: " + shown + ", " + model.Status + ", " + model.Detail);
                 check(model.ApplyLabel == apply, label + "the button says what it does: " + model.ApplyLabel);
@@ -224,7 +225,7 @@ static class PickReviewChecks
         {
             folder = Path.Combine(root, "last-choice-" + name.Replace(" ", "")); label = "The last saved choice, " + name + ": ";
             fixture = new(folder, listed ?? catalog) { Missing = false }; App.Operations = fixture;
-            Set(own, [.. owns ? [applied] : Array.Empty<string>(), .. kind == never ? Array.Empty<string>() : [dropped]]);
+            Set(own, [.. owns ? [applied] : Array.Empty<string>(), .. listed is null ? Array.Empty<string>() : ["setting"], .. kind == never ? Array.Empty<string>() : [dropped]]);
             if (shared) Set(other, applied, dropped);
             fixture.Choices.Save(catalog, own, [new(dropped, "on")], null);
             fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id != dropped ? status : kind == outside ? status with { ConfiguredChoices = [] }
@@ -283,9 +284,9 @@ static class PickReviewChecks
 
             await Start("beside a setting this version no longer lists", outside, true, false, true, catalog with { Settings = [.. catalog.Settings.Where(item => item.Id != applied)], Presets = [] });
             await model.ReviewCommand.ExecuteAsync(null); var shown = model.ApplyLabel; await Apply();
-            check(shown == "Remove saved choices" && On(applied) && Owned(own) == applied + "," + dropped && Saved() == own + ":", label + "nothing in Windows is undone: " + shown + ", " + On(applied) + ", " + Owned(own) + ", " + Saved());
+            check(shown == "Remove saved choices" && On(applied) && Owned(own) == applied + ",setting," + dropped && On("setting") && Saved() == own + ":", label + "nothing in Windows is undone: " + shown + ", " + On(applied) + ", " + Owned(own) + ", " + Saved());
             await Open(true); await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply();
-            check(!On(applied) && !On(dropped) && Owned(own) == "" && Saved() == "", label + "Undo still restores both: " + model.Status + ", " + Owned(own) + ", " + Saved());
+            check(!On(applied) && !On(dropped) && !On("setting") && Owned(own) == "" && Saved() == "", label + "Undo still restores them: " + model.Status + ", " + Owned(own) + ", " + Saved());
         }
         finally { App.Operations = kept; }
     }

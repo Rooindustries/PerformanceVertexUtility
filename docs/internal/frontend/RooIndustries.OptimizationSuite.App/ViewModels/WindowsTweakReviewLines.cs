@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
@@ -34,6 +35,23 @@ public partial class WindowsTweaksViewModel
         foreach (var row in resaved.Where(row => Changes.All(change => change.SettingId != row.Id)))
             Changes.Add(new(row.Id, row.Name, [Shown(row.Saved)], [row.Selected.Id.Length == 0 ? "Removed" : Shown(row.Selected)], row.Scope, SavedOnly: true));
         string Shown(TweakChoice choice) => ShowAdvanced ? choice.Name : WindowsTweakPresentation.PlainChoice(choice.Name);
+    }
+
+    private static bool Spares(TweakState state, TweakPlan plan, WindowsTweakRow[] dropped)
+    {
+        bool Dropped(string profile, string setting) => profile == plan.ProfileId && dropped.Any(row => row.Id == setting);
+        var claims = state.Profiles.SelectMany(profile => profile.Claims.Select(claim => (claim.Target.Id, claim.SettingId))
+            .Concat((profile.Controls ?? []).Select(claim => (claim.Target.Id, claim.SettingId)))
+            .Select(claim => (claim.Id, Dropped: Dropped(profile.Id, claim.SettingId)))).ToLookup(claim => claim.Dropped, claim => claim.Id);
+        var free = claims[true].Except(claims[false]).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> Rest(TweakProfile[] profiles, TweakHeldValue[] values, ControlHeld[]? controls) =>
+        [
+            .. profiles.SelectMany(profile => profile.Selections.Where(item => !Dropped(profile.Id, item.SettingId)).Select(item => profile.Id + ": " + item)),
+            .. values.Where(item => !free.Contains(item.Original.Id)).Select(item => JsonSerializer.Serialize(item, OperationFiles.Json)),
+            .. (controls ?? []).Where(item => !free.Contains(item.Original.Id)).Select(item => JsonSerializer.Serialize(item, OperationFiles.Json)),
+        ];
+        return Rest(state.Profiles, state.Held, state.Controls).SetEquals(Rest(plan.Profiles, plan.Held, plan.Controls?.Held))
+            && plan.Changes.Select(change => change.Before.Id).Concat((plan.Controls?.Changes ?? []).Select(change => change.Before.Id)).All(free.Contains);
     }
 
     private void AddValueChanges(IEnumerable<TweakMutation> changes, TweakProfile[] profiles)

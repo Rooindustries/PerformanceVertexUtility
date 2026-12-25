@@ -442,8 +442,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool HasRows => Rows.Count > 0;
     public bool ShowEmpty => !Busy && _inspection is not null && !HasRows;
     public bool CheckingRestart => _recovery?.Pending is { Phase: "awaiting-restart" } pending && _recovery.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
-    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _reviewedChoices is { Length: 0 } && (_review is null || HasValueChanges && !ChangesWindows) ? "Remove saved choices" : _restoringChoices ? "Undo changes" : _review is null && _reviewedChoices is not null ? "Save choices" : _review is not null && !ChangesWindows ? "Save profile" : _review?.Plan.Restore == true ? "Undo changes" : "Apply changes";
-    public string SelectionText => _all.Count(IsPick) switch { 0 => CanPickReview ? "Profile not saved" : "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
+    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _reviewedChoices is { Length: 0 } && (_review is null || HasValueChanges && !ChangesWindows) ? "Remove saved choices" : _restoringChoices ? "Undo changes" : _review is null && _reviewedChoices is not null ? DropsOnly ? "Save profile" : "Save choices" : _review is not null && !ChangesWindows ? "Save profile" : _review?.Plan.Restore == true ? "Undo changes" : "Apply changes";
+    public string SelectionText => Picks.Count() switch { 0 => CanPickReview ? "Profile not saved" : "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
     partial void OnShowAdvancedChanged(bool value)
     {
         foreach (var row in _all) row.ShowDetails = value;
@@ -526,6 +526,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private bool Resaves(WindowsTweakRow row) => row.ChangesSaved && ProfileId.Trim() == _profileLoaded;
     private bool IsPick(WindowsTweakRow row) => row.HasPendingChange || Resaves(row);
     private bool HasPicks => _all.Any(IsPick);
+    private bool DropsOnly => _all.Any(Resaves) && _all.All(row => row.Selected.Id.Length == 0 || row.Selected == row.Saved);
+    private IEnumerable<WindowsTweakRow> Picks => _all.Where(DropsOnly ? Resaves : IsPick);
     private bool HasNewProfileName => ShowAdvanced && ShowProfileName && ProfileId.Trim() != _profileLoaded;
     public bool HasPendingChanges => HasUserWork;
     private bool _userPicked;
@@ -749,8 +751,9 @@ public partial class WindowsTweaksViewModel : ObservableObject
     }
     private void UpdateSections()
     {
+        var picks = Picks.ToArray();
         foreach (var section in Sections)
-            section.SelectedCount = _all.Count(row => (section.Id == "all" || row.SectionId == section.Id) && IsPick(row));
+            section.SelectedCount = picks.Count(row => section.Id == "all" || row.SectionId == section.Id);
     }
     private void UpdateTopics()
     {
@@ -788,7 +791,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         try
         {
             var state = _inspection?.State;
-            Func<WindowsTweakRow, string> choice = row => row.Selected.Id;
+            Func<WindowsTweakRow, string> choice = row => row.Selected.Id, before = row => row.Saved.Id;
             if (!DataGeneration.IsCurrent(_loadedGeneration))
             {
                 state = (await App.Operations.ReadWindowsRecoveryAsync(true)).State;
@@ -796,7 +799,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 if (revision != _revision) return;
                 _savedChoices = saved;
                 var profile = saved?.Profiles.SingleOrDefault(item => item.Id == _profileLoaded)?.Selections ?? state?.Profiles.SingleOrDefault(item => item.Id == _profileLoaded)?.Selections ?? [];
-                choice = row => _userRows.Contains(row.Id) ? row.Selected.Id : profile.FirstOrDefault(item => item.SettingId == row.Id)?.OptionId ?? "";
+                before = row => profile.FirstOrDefault(item => item.SettingId == row.Id)?.OptionId ?? "";
+                choice = row => _userRows.Contains(row.Id) ? row.Selected.Id : before(row);
             }
             if (revision != _revision) return;
             var chosen = _all.Select(row => (Row: row, Id: choice(row))).Where(item => item.Id.Length > 0).ToArray();
@@ -804,7 +808,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
             var resaved = restore ? [] : _all.Where(row => choice(row) == row.Selected.Id && Resaves(row)).ToArray();
             var dropped = resaved.Where(row => row.Selected.Id.Length == 0).ToArray();
             if (!restore && selections.Length + dropped.Length == 0) return;
-            var selectedReady = restore ? selections : chosen.Where(item => item.Row.CanApplyChoice(item.Id)).Select(item => new TweakSelection(item.Row.Id, item.Id)).ToArray();
+            var dropping = dropped.Length > 0 && chosen.All(item => item.Row.ChoiceId(item.Id) == item.Row.ChoiceId(before(item.Row)));
+            var selectedReady = restore ? selections : dropping ? [] : chosen.Where(item => item.Row.CanApplyChoice(item.Id)).Select(item => new TweakSelection(item.Row.Id, item.Id)).ToArray();
             var owned = state?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections;
             bool Released(TweakSelection selection) => dropped.Any(row => row.Id == selection.SettingId && row.CanApplyChoice(selection.OptionId) && !row.IsSet(selection.OptionId));
             _restoringChoices = restore;
@@ -819,16 +824,17 @@ public partial class WindowsTweaksViewModel : ObservableObject
                     return option is null || _inspection is null || TweakEngine.SupportsWindows(definition, option, _inspection.Context);
                 }).ToArray();
             var ready = selectedReady.Concat(retained).ToArray();
-            var deferred = restore ? Array.Empty<WindowsTweakRow>() : chosen.Where(item => !ready.Contains(new TweakSelection(item.Row.Id, item.Id))).Select(item => item.Row).ToArray();
+            var deferred = restore || dropping ? Array.Empty<WindowsTweakRow>() : chosen.Where(item => !ready.Contains(new TweakSelection(item.Row.Id, item.Id))).Select(item => item.Row).ToArray();
             _deferredDetail = string.Join("\n", deferred.Select(row => row.Name + ": " + (row.Detail.Length == 0 ? "This choice needs a matching Windows or app version." : row.Detail)));
             _reviewedChoices = selections;
-            if (ready.Length == 0 && (restore ? owned is null : owned is not { Length: > 0 } || !owned.All(Released)))
+            void ReviewChoices()
             {
                 AddResaved(resaved);
                 Status = HasValueChanges ? ReviewCount : restore ? "Remove this saved profile" : "Save the selected choices";
-                Detail = selections.Length == 0 ? "Only this profile's saved choices will be removed." : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail;
-                Notify(); return;
+                Detail = selections.Length == 0 ? "Only this profile's saved choices will be removed." : dropping ? "" : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail;
+                Notify();
             }
+            if (dropping ? owned?.Any(Released) != true : ready.Length == 0 && (restore ? owned is null : owned is not { Length: > 0 } || !owned.All(Released))) { ReviewChoices(); return; }
             WindowsTweakReview review;
             try { review = await App.Operations.PreviewWindowsTweaksAsync(ProfileId.Trim(), ready); }
             catch (Exception error) when (!restore)
@@ -840,6 +846,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 Notify(); return;
             }
             if (revision != _revision) return;
+            if (dropping && !Spares(state!, review.Plan, dropped)) { ReviewChoices(); return; }
             _review = review;
             _profileStays = review.Plan.Profiles.Any(profile => profile.Id == review.Plan.ProfileId);
             var profiles = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).ToArray();
