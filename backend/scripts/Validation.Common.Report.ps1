@@ -236,3 +236,56 @@ function Get-FrontendProcessIds {
     }
     return @($items.ToArray())
 }
+
+function Wait-SessionChanged {
+    param(
+        [string]$StateRoot,
+        [int]$ProcessId,
+        [int]$TimeoutSeconds = 20
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $StateRoot) {
+            $sessionFile = Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTimeUtc -Descending |
+                Select-Object -First 1
+            if ($sessionFile) {
+                try {
+                    $sessionState = Get-Content -LiteralPath $sessionFile.FullName -Raw | ConvertFrom-Json
+                    $match = @($sessionState.changedItems | Where-Object { $_.processId -eq $ProcessId }) | Select-Object -First 1
+                    if ($match) { return $true }
+                } catch { }
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    return $false
+}
+
+function Open-SessionRecord([string]$StateRoot) {
+    $record = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File)[0].FullName
+    return [IO.FileStream]::new($record, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+}
+
+function Test-FailedSessionUndo([string]$Name, [string]$FilePath, [string[]]$Arguments, [string]$StateRoot, [Diagnostics.Process]$Probe, [scriptblock]$Stop) {
+    $output = "$StateRoot-output.json"
+    $before = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
+    $process = Start-Process -FilePath $FilePath -ArgumentList (Join-RooIndustriesWindowsArguments $Arguments) -WindowStyle Hidden -RedirectStandardOutput $output -PassThru
+    try {
+        $null = $process.Handle
+        $changed = Wait-SessionChanged $StateRoot $Probe.Id 25
+        $hold = Open-SessionRecord $StateRoot
+        try { Wait-RooIndustriesValidationProcess $process 30 } finally { $hold.Dispose() }
+        $exitCode = $process.ExitCode
+    } finally {
+        Stop-RooIndustriesValidationProcess $process
+    }
+    $failed = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    $held = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
+    $listed = @($failed.changedItems | Where-Object { $_.processId -eq $Probe.Id }).Count
+    if ($failed.sessionPath -and $failed.backupManifestPath) { & $Stop $failed | Out-Null }
+    $after = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
+    Add-Check ($changed -and $exitCode -eq 1 -and $failed.status -eq 'failed' -and $failed.restorable -eq $true -and $listed -ge 1 -and $held -ne $before -and $after -eq $before) `
+        "A $Name that fails after changing a program reports its undo, and stop restores the program" `
+        "A $Name that failed after changing a program lost its undo: exit=$exitCode status=$($failed.status) restorable=$($failed.restorable) listed=$listed path=$($failed.sessionPath) before=$before failed=$held after=$after errors=$(@($failed.errors | ForEach-Object { $_.message }) -join '; ')"
+}

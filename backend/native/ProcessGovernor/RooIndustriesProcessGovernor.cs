@@ -74,6 +74,7 @@ public sealed partial class RooIndustriesProcessGovernor
         MeasurementStart measurement = MeasurementStart.Capture();
         Dictionary<string, object> result;
         int exitCode = 0;
+        Func<Dictionary<string, object>> readUndo = null;
 
         try
         {
@@ -82,7 +83,7 @@ public sealed partial class RooIndustriesProcessGovernor
                 throw new InvalidOperationException("Missing --policy <path> argument.");
             }
 
-            result = RunPolicy(Path.GetFullPath(policyPath), measurement);
+            result = RunPolicy(Path.GetFullPath(policyPath), measurement, ref readUndo);
             string status = AsString(result, "status");
             if (StringEquals(status, "failed"))
             {
@@ -93,6 +94,10 @@ public sealed partial class RooIndustriesProcessGovernor
         {
             exitCode = 1;
             result = NewFailureResult(policyPath, ex, measurement);
+            if (readUndo != null)
+            {
+                foreach (KeyValuePair<string, object> item in readUndo()) result[item.Key] = item.Value;
+            }
         }
 
         WriteJson(result, outputPath);
@@ -308,7 +313,7 @@ public sealed partial class RooIndustriesProcessGovernor
         return exitCode;
     }
 
-    private static Dictionary<string, object> RunPolicy(string policyPath, MeasurementStart measurement)
+    private static Dictionary<string, object> RunPolicy(string policyPath, MeasurementStart measurement, ref Func<Dictionary<string, object>> readUndo)
     {
         JavaScriptSerializer serializer = NewSerializer();
         GovernorPolicy policy = serializer.Deserialize<GovernorPolicy>(ReadShared(policyPath));
@@ -375,6 +380,29 @@ public sealed partial class RooIndustriesProcessGovernor
         Stopwatch timer = Stopwatch.StartNew();
         DateTime startedAtUtc = DateTime.UtcNow;
         int pollIndex = 0;
+        if (confirmApply)
+        {
+            readUndo = delegate
+            {
+                return Dict(
+                    "policyId", policyId,
+                    "correlationId", sessionId,
+                    "sessionId", sessionId,
+                    "dryRun", false,
+                    "confirmApply", true,
+                    "startedAtUtc", startedAtUtc.ToString("o"),
+                    "pollCount", pollIndex,
+                    "stateRoot", stateRoot,
+                    "sessionPath", sessionPath,
+                    "backupManifestPath", File.Exists(backupPath) ? backupPath : null,
+                    "restorable", active.Count > 0 || restoredItems.Exists(delegate(Dictionary<string, object> item) { return AsBool(item, "blocked", false); }),
+                    "activeRestraints", SnapshotsToDictionaries(active.Values),
+                    "changedItems", changedItems,
+                    "skippedItems", skippedItems,
+                    "restoredItems", restoredItems
+                );
+            };
+        }
 
         while (timer.Elapsed.TotalSeconds < maxDurationSeconds)
         {

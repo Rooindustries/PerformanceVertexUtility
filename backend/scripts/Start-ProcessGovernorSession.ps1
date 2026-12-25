@@ -249,6 +249,7 @@ function Invoke-GovernorActiveRestore {
     return $true
 }
 
+$state = $null
 try {
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
@@ -825,6 +826,7 @@ try {
         errors = @((New-RooIndustriesIssue 'PROCESS_GOVERNOR_SESSION_FAILED' $_.Exception.Message 'error' 'performance.governor' $ProfilePath $true 'Review profile path, process permissions, and governor thresholds.' $null))
         logs = @((New-RooIndustriesLog 'Process governor session failed.' 'error'))
     }
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeRestraints $pollIndex
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }

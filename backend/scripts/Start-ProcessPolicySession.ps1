@@ -151,7 +151,6 @@ try {
     $skipKeys = New-Object 'System.Collections.Generic.HashSet[string]'
     $exitSkipKeys = New-Object 'System.Collections.Generic.HashSet[string]'
     $activeApplications = @{}
-    $pollIndex = 0
 
     $backupManifest = [pscustomobject]@{
         schemaVersion = 1
@@ -200,6 +199,7 @@ try {
     $stopRecord = $null
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $pollIndex = 0
     while ($true) {
         $pollIndex++
         $pollStartedAtUtc = Get-RooIndustriesUtcStamp
@@ -550,14 +550,7 @@ try {
         errors = @((New-RooIndustriesIssue 'PROCESS_POLICY_SESSION_FAILED' $_.Exception.Message 'error' 'performance.policy' $ProfilePath $true 'Review policy profile path, process permissions, and safety gates.' $null))
         logs = @((New-RooIndustriesLog 'Persistent policy session failed.' 'error'))
     }
-    if ($null -ne $state) {
-        $state.changedItems = @($changed.ToArray())
-        $state.skippedItems = @($skipped.ToArray())
-        $state.activeApplications = @($activeApplications.Values)
-        $errorEnvelope.correlationId = $sessionId
-        $errorEnvelope.pollCount = $pollIndex
-        foreach ($name in @('sessionId', 'profileId', 'startedAtUtc', 'stateRoot', 'sessionPath', 'backupManifestPath', 'restorable', 'activeApplications', 'changedItems', 'skippedItems')) { $errorEnvelope.$name = $state.$name }
-    }
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeApplications $pollIndex
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }

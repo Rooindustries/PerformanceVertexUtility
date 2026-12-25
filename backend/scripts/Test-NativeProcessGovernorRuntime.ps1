@@ -59,7 +59,8 @@ function Write-NativeGovernorPolicy {
         [int64]$AffinityMask = 1,
         [string]$IoPriority = 'Low',
         [string]$GpuPriority = '',
-        [string[]]$DisposableNamePatterns = @('RooIndustriesNativeGovernor*Probe.exe')
+        [string[]]$DisposableNamePatterns = @('RooIndustriesNativeGovernor*Probe.exe'),
+        [bool]$RestoreOnExit = $true
     )
     $protected = @()
     if (-not [string]::IsNullOrWhiteSpace($ProtectedName)) {
@@ -82,7 +83,7 @@ function Write-NativeGovernorPolicy {
             pollIntervalMilliseconds = $PollIntervalMilliseconds
             foregroundProcessId = $ForegroundProcessId
             stateRoot = $StateRoot
-            restoreOnExit = $true
+            restoreOnExit = $RestoreOnExit
         }
         safety = [pscustomobject]@{
             allowLiveApply = $AllowLiveApply
@@ -326,6 +327,19 @@ try {
     } else {
         Add-Failure 'Native confirmed session did not write session state and backup under the temp state root'
     }
+
+    $failedPolicy = Join-Path $tempRoot 'failed-policy.json'
+    $failedRoot = Join-Path $tempRoot 'failed-state'
+    Write-NativeGovernorPolicy `
+        -Path $failedPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $failedRoot `
+        -MaxDurationSeconds 30 `
+        -AffinityMask $affinityTarget `
+        -RestoreOnExit:$false
+    Test-FailedSessionUndo 'native governor session' $workerPath @('--policy', $failedPolicy) $failedRoot $busyProbe { param($failed) & (Join-Path $PSScriptRoot 'Start-NativeProcessGovernorSession.ps1') -Mode restore -BackupPath $failed.backupManifestPath -WorkerPath $workerPath }
 
     $regularProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
     $probes.Add($regularProbe) | Out-Null

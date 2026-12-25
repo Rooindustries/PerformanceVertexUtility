@@ -38,6 +38,21 @@ function Resolve-RooIndustriesPath {
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
+function Set-RooIndustriesFailedSessionUndo {
+    param([object]$Envelope, [object]$State, [object]$Changed, [object]$Skipped, [object]$Restored, [object]$Active, [int]$PollCount)
+    if ($null -eq $State -or $State.dryRun) { return }
+    foreach ($name in @('sessionId', 'profileId', 'startedAtUtc', 'stateRoot', 'sessionPath', 'restorable')) { $Envelope.$name = $State.$name }
+    if ($State.backupManifestPath -and (Test-Path -LiteralPath $State.backupManifestPath)) { $Envelope.backupManifestPath = $State.backupManifestPath }
+    $Envelope.correlationId = $State.sessionId
+    $Envelope.pollCount = $PollCount
+    $Envelope.changedItems = @($Changed.ToArray())
+    $Envelope.skippedItems = @($Skipped.ToArray())
+    $Envelope.restoredItems = @($Restored.ToArray())
+    foreach ($name in @('activeApplications', 'activeRestraints')) {
+        if ($null -ne $Envelope.PSObject.Properties[$name]) { $Envelope.$name = @($Active.Values) }
+    }
+}
+
 function Read-RooIndustriesSessionRecord([string]$Path,$SessionId,[switch]$Found) {
     if ($Found -and $null -eq $SessionId) { $SessionId = Split-Path (Split-Path $Path -Parent) -Leaf }
     $record = Read-RooIndustriesJsonFile $Path

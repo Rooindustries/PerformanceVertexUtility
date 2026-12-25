@@ -60,6 +60,7 @@ function New-RefusedEnvelope {
     }
 }
 
+$state = $null
 try {
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
@@ -570,6 +571,7 @@ try {
         errors = @((New-RooIndustriesIssue 'GAME_TUNE_SESSION_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $ProfilePath $true 'Review profile path, permissions, and process inventory availability.' $null))
         logs = @((New-RooIndustriesLog 'Game Tune session failed.' 'error'))
     }
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $null $pollIndex
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }
