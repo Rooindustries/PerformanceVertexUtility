@@ -74,7 +74,7 @@ static class FakeHost
                 data = JsonSerializer.Serialize(new PolicyHostState { SchemaVersion = 1, Owner = OperationOwner.Current(), Status = "stopped", Host = null, Instances = [], Errors = [], UpdatedAtUtc = DateTime.UtcNow }, OperationFiles.Json);
                 break;
             case "tweak-status":
-                data = "{\"settings\":[]}";
+                data = request.Contains("settingIds", StringComparison.Ordinal) ? "{\"settings\":[],\"catalogVersion\":\"changed\"}" : "{\"settings\":[]}";
                 break;
             case "tweak-preview" when File.Exists(Path.Combine(state, "preview-fail")):
                 Console.WriteLine("{\"schemaVersion\":1,\"status\":\"failed\",\"error\":{\"type\":\"InvalidOperationException\",\"message\":\"" + PreviewFailure + "\"}}");
