@@ -10,7 +10,7 @@ on:
         type: boolean
         default: true
       shard:
-        description: Optional single Windows matrix shard (governor-1, governor-2, suites-1..5)
+        description: Optional single Windows matrix shard (governor-1, governor-2, suites-1..5; main splits differently, so use test_name to repeat one of its suites)
         type: string
         default: ''
       test_name:
