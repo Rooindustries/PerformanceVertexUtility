@@ -366,7 +366,7 @@ try {
                 foreach ($change in $entryControlChanges) {
                     try {
                         if ($null -ne $review -and ($reviewStale -or -not (Test-RooIndustriesControlValueEqual $change.control (Get-RooIndustriesProcessControlReadback $identity.process $change.control) $change.currentValue))) {
-                            $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'failed' -Force
+                            $change | Add-Member -NotePropertyMembers @{ outcome = 'failed'; refused = $true } -Force
                             if (-not $reviewStale) { $errors.Add((New-RooIndustriesIssue 'GAME_TUNE_REVIEW_PLAN_CHANGED' 'An app setting changed after your review. Review again before starting.' 'error' 'performance.gameTune' $entry.processName $true 'Review again, then start.' $null)) | Out-Null }
                             $reviewStale = $true
                             throw 'The reviewed current value changed; its value was kept.'
