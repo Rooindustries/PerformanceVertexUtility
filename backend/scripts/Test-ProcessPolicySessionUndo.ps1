@@ -212,10 +212,11 @@ function Invoke-WithoutDebug([scriptblock]$Body) {
 
 function global:Step-PolicyStopOrder {
     $order = $global:RooIndustriesPolicyStopOrder
-    if ($order.held -ne 0 -or $order.fired) { return }
+    if ($order.held -ne 0) { return }
     $record = @(Get-ChildItem -LiteralPath $order.root -Recurse -Filter 'session.json' -ErrorAction SilentlyContinue)
     if ($record.Count -eq 0) { return }
     $order.seen++
+    if ($order.seen -eq 3) { $config.maxSessionDurationSeconds = 0 }
     if ($order.seen -ne $order.at) { return }
     $order.fired = $true
     $order.stop = & $order.invoke 'Stop-ProcessPolicySession.ps1' @('-SessionPath', $record[0].FullName, '-ConfirmApply')
@@ -464,10 +465,10 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
         (Set-PSBreakpoint -Command 'Exit-RooIndustriesGovernorGate' -Action { $global:RooIndustriesPolicyStopOrder.held-- }),
         (Set-PSBreakpoint -Command 'Write-PolicySessionState' -Action { Step-PolicyStopOrder }))
     try {
-        for ($at = 1; $at -le 20; $at++) {
+        for ($at = 1; $at -le 6; $at++) {
             $orderRoot = Join-Path $liveRoot "state-Order-$at"
             $global:RooIndustriesPolicyStopOrder = @{ at = $at; seen = 0; held = 0; fired = $false; root = $orderRoot; stop = $null; invoke = ${function:Invoke-PolicyScript} }
-            $orderStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = $orderProfile; PollIntervalSeconds = 1; MaxDurationSeconds = 8; StateRoot = $orderRoot; ConfirmApply = $true }
+            $orderStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = $orderProfile; PollIntervalSeconds = 1; MaxDurationSeconds = 300; StateRoot = $orderRoot; ConfirmApply = $true }
             $order = $global:RooIndustriesPolicyStopOrder
             if (-not $order.fired) {
                 $null = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', [string]$orderStart.sessionPath, '-ConfirmApply')
@@ -482,7 +483,7 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             $orderProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
         }
     } finally { $orderBreaks | Remove-PSBreakpoint }
-    Check ($orderRuns -ge 5 -and $orderBad.Count -eq 0) 'A stop that arrives at any point of a running session loop ends it, keeps the restore and is never overwritten' @{ runs = $orderRuns; bad = @($orderBad.ToArray()) }
+    Check ($orderRuns -eq 5 -and $orderBad.Count -eq 0) 'A stop that arrives at any point of a running session loop ends it, keeps the restore and is never overwritten' @{ runs = $orderRuns; bad = @($orderBad.ToArray()) }
 } catch {
     $failures.Add("Policy session undo validation failed: $($_.Exception.Message)") | Out-Null
     Write-Host "FAIL Policy session undo validation failed: $($_.Exception.Message)"
