@@ -236,3 +236,66 @@ function Get-FrontendProcessIds {
     }
     return @($items.ToArray())
 }
+
+function Wait-SessionChanged {
+    param(
+        [string]$StateRoot,
+        [int]$ProcessId,
+        [int]$TimeoutSeconds = 20
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $StateRoot) {
+            $sessionFile = Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTimeUtc -Descending |
+                Select-Object -First 1
+            if ($sessionFile) {
+                try {
+                    $sessionState = Get-Content -LiteralPath $sessionFile.FullName -Raw | ConvertFrom-Json
+                    $match = @($sessionState.changedItems | Where-Object { $_.processId -eq $ProcessId }) | Select-Object -First 1
+                    if ($match) { return $sessionFile.FullName }
+                } catch { }
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    return $false
+}
+
+function Open-ChangedSessionRecord([string]$Name, [Diagnostics.Process]$Process, [string]$StateRoot, [int]$ProcessId, [string[]]$OutputPaths, [int]$TimeoutSeconds = 25) {
+    $changed = Wait-SessionChanged $StateRoot $ProcessId $TimeoutSeconds
+    $records = @(Get-ChildItem -LiteralPath $StateRoot -Filter 'session.json' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    if ($changed) { return [IO.FileStream]::new($changed, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite) }
+    $ending = if ($Process.HasExited) { "ended with exit code $($Process.ExitCode)" } else { 'was still running' }
+    Stop-RooIndustriesValidationProcess $Process
+    $reported = @(foreach ($path in $OutputPaths + $records) {
+        $text = [string](Get-Content -LiteralPath $path -Raw)
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        try { ($text | ConvertFrom-Json).errors | Where-Object { $_ } | ForEach-Object { $_.message } } catch { $text.Trim() }
+    }) -join '; '
+    if (-not $reported) { $reported = 'no error' }
+    throw "The $Name did not change process $ProcessId within $TimeoutSeconds seconds and $ending. It reported: $reported"
+}
+
+function Test-FailedSessionUndo([string]$Name, [string]$FilePath, [string[]]$Arguments, [string]$StateRoot, [Diagnostics.Process]$Probe, [scriptblock]$Stop, [int]$TimeoutSeconds = 25) {
+    $output = "$StateRoot-output.json"
+    $errorOutput = "$StateRoot-error.txt"
+    $before = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
+    $process = Start-Process -FilePath $FilePath -ArgumentList (Join-RooIndustriesWindowsArguments $Arguments) -WindowStyle Hidden -RedirectStandardOutput $output -RedirectStandardError $errorOutput -PassThru
+    try {
+        $null = $process.Handle
+        $hold = Open-ChangedSessionRecord $Name $process $StateRoot $Probe.Id @($output, $errorOutput) $TimeoutSeconds
+        try { Wait-RooIndustriesValidationProcess $process 30 } finally { $hold.Dispose() }
+        $exitCode = $process.ExitCode
+    } finally {
+        Stop-RooIndustriesValidationProcess $process
+    }
+    $failed = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+    $held = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
+    $listed = @($failed.changedItems | Where-Object { $_.processId -eq $Probe.Id }).Count
+    if ($failed.sessionPath -and $failed.backupManifestPath) { & $Stop $failed | Out-Null }
+    $after = (Get-RooIndustriesProcessControlState $Probe.Id $null).priorityClass
+    Add-Check ($exitCode -eq 1 -and $failed.status -eq 'failed' -and $failed.restorable -eq $true -and $listed -ge 1 -and $held -ne $before -and $after -eq $before) `
+        "A $Name that fails after changing a program reports its undo, and stop restores the program" `
+        "A $Name that failed after changing a program lost its undo: exit=$exitCode status=$($failed.status) restorable=$($failed.restorable) listed=$listed path=$($failed.sessionPath) before=$before failed=$held after=$after errors=$(@($failed.errors | ForEach-Object { $_.message }) -join '; ')"
+}

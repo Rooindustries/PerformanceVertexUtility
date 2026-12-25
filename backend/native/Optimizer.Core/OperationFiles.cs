@@ -177,12 +177,12 @@ public static partial class OperationFiles
         return element.Deserialize<T>(Json) ?? throw new InvalidDataException("Operation data is empty.").WithReason(GovernorReason.EmptyDocument);
     }
 
-    public static void Write<T>(string path, T value, string? within = null) =>
-        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), within);
+    public static void Write<T>(string path, T value, string? within = null, bool waitInUse = true) =>
+        WriteBytes(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), true, bytes => Accepts<T>(bytes, null), within, waitInUse);
 
-    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, null);
+    public static void WriteBytes(string path, byte[] bytes, bool replace = true) => WriteBytes(path, bytes, replace, null, null, true);
 
-    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, string? within)
+    private static void WriteBytes(string path, byte[] bytes, bool replace, Func<byte[], bool>? accept, string? within, bool waitInUse)
     {
         path = Path.GetFullPath(path);
 #if GOVERNOR_TEST_HOOKS
@@ -198,7 +198,7 @@ public static partial class OperationFiles
 #if GOVERNOR_TEST_HOOKS
             Writing?.Invoke(path, bytes);
 #endif
-            file.Publish(replace);
+            file.Publish(replace, waitInUse);
 #if GOVERNOR_TEST_HOOKS
             Written?.Invoke(path);
 #endif
@@ -432,20 +432,20 @@ public static partial class OperationFiles
             }
         }
 
-        public void Publish(bool replace)
+        public void Publish(bool replace, bool waitInUse)
         {
             var current = new FileInfo(target);
             if (replace && current.Exists) File.SetCreationTimeUtc(Stream.SafeFileHandle, current.CreationTimeUtc);
             if (link)
             {
-                Publication.Link(Stream, target, () => PublishByRename(replace));
+                Publication.Link(Stream, target, () => PublishByRename(replace, waitInUse), waitInUse);
                 published = true;
                 return;
             }
-            PublishByRename(replace);
+            PublishByRename(replace, waitInUse);
         }
 
-        private void PublishByRename(bool replace)
+        private void PublishByRename(bool replace, bool waitInUse)
         {
             if (link)
             {
@@ -456,13 +456,13 @@ public static partial class OperationFiles
             {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfoEx, replace ? ReplacePosix : Posix);
                 if (!published && !RenameExUnsupported.Contains(Marshal.GetLastWin32Error())) Fail();
-            });
+            }, waitInUse);
             if (published) return;
             Publication.WhileDenied(target, () =>
             {
                 published = Rename(Stream.SafeFileHandle, target, RenameInfo, replace ? ReplaceExisting : (byte)0);
                 if (!published && !replace) Fail();
-            });
+            }, waitInUse);
             if (published) return;
             identity = Identity(Stream.SafeFileHandle);
             Stream.Dispose();
@@ -483,7 +483,7 @@ public static partial class OperationFiles
                         BeforeFileMove(target);
                         File.Move(name, target);
                     }
-                });
+                }, waitInUse);
             }
             catch (IOException error) when ((error.HResult & 0xffff) is 1176 or 1177 && !File.Exists(target))
             {
@@ -492,7 +492,7 @@ public static partial class OperationFiles
                     Owned();
                     BeforeFileMove(target);
                     File.Move(name, target);
-                });
+                }, waitInUse);
             }
             published = true;
         }

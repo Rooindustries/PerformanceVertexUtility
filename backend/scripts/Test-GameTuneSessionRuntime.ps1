@@ -204,6 +204,10 @@ try {
         } else {
             Add-Failure "Live probe restore mismatch: priority $($afterRestore.priorityClass)/$($before.priorityClass), affinity $($afterRestore.affinityMask)/$($before.affinityMask), I/O $($afterRestore.ioPriority)/$($before.ioPriority), GPU $($afterRestore.gpuPriority)/$($before.gpuPriority)"
         }
+
+        $failedRoot = Join-Path $liveRoot 'failed-state'
+        $failedArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Start-GameTuneSession.ps1'), '-ProfilePath', $profilePath, '-TargetGameProcessName', 'RooIndustriesTuneProbe.exe', '-PollIntervalSeconds', '1', '-MaxDurationSeconds', '30', '-StateRoot', $failedRoot, '-ConfirmApply')
+        Test-FailedSessionUndo 'Game Tune session' 'powershell.exe' $failedArgs $failedRoot $probe { param($failed) & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $failed.sessionPath -ConfirmApply }
     } finally {
         if ($probe) { Stop-RooIndustriesValidationProcess $probe }
         $tempRoot = [System.IO.Path]::GetTempPath()

@@ -59,7 +59,8 @@ function Write-NativeGovernorPolicy {
         [int64]$AffinityMask = 1,
         [string]$IoPriority = 'Low',
         [string]$GpuPriority = '',
-        [string[]]$DisposableNamePatterns = @('RooIndustriesNativeGovernor*Probe.exe')
+        [string[]]$DisposableNamePatterns = @('RooIndustriesNativeGovernor*Probe.exe'),
+        [bool]$RestoreOnExit = $true
     )
     $protected = @()
     if (-not [string]::IsNullOrWhiteSpace($ProtectedName)) {
@@ -82,7 +83,7 @@ function Write-NativeGovernorPolicy {
             pollIntervalMilliseconds = $PollIntervalMilliseconds
             foregroundProcessId = $ForegroundProcessId
             stateRoot = $StateRoot
-            restoreOnExit = $true
+            restoreOnExit = $RestoreOnExit
         }
         safety = [pscustomobject]@{
             allowLiveApply = $AllowLiveApply
@@ -325,6 +326,86 @@ try {
         Add-Pass 'Native confirmed session wrote session state and backup under the disposable temp state root'
     } else {
         Add-Failure 'Native confirmed session did not write session state and backup under the temp state root'
+    }
+
+    $failedPolicy = Join-Path $tempRoot 'failed-policy.json'
+    $failedRoot = Join-Path $tempRoot 'failed-state'
+    Write-NativeGovernorPolicy `
+        -Path $failedPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $failedRoot `
+        -MaxDurationSeconds 30 `
+        -AffinityMask $affinityTarget `
+        -RestoreOnExit:$false
+    Test-FailedSessionUndo 'native governor session' $workerPath @('--policy', $failedPolicy) $failedRoot $busyProbe { param($failed) & (Join-Path $PSScriptRoot 'Start-NativeProcessGovernorSession.ps1') -Mode restore -BackupPath $failed.backupManifestPath -WorkerPath $workerPath }
+
+    $refusedPolicy = Join-Path $tempRoot 'refused-policy.json'
+    $refusedRoot = Join-Path $tempRoot 'refused-state'
+    New-Item -ItemType Directory -Path $refusedRoot | Out-Null
+    $refusedAcl = Get-Acl -LiteralPath $refusedRoot
+    $refusedAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'), 'CreateFiles', 'ContainerInherit', 'None', 'Deny'))
+    Set-Acl -LiteralPath $refusedRoot -AclObject $refusedAcl
+    Write-NativeGovernorPolicy `
+        -Path $refusedPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $refusedRoot `
+        -MaxDurationSeconds 10 `
+        -AffinityMask $affinityTarget `
+        -RestoreOnExit:$false
+    $beforeRefused = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+    $refused = & $workerPath --policy $refusedPolicy | ConvertFrom-Json
+    $afterRefused = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+    $refusedSkip = @($refused.skippedItems | Where-Object { $_.processId -eq $busyProbe.Id -and $_.reason -like 'Apply failed:*' }).Count
+    Add-Check ($refused.status -eq 'failed' -and $refused.restorable -eq $false -and $null -eq $refused.backupManifestPath -and $refusedSkip -eq 1 -and $afterRefused -eq $beforeRefused) `
+        'A native governor session that could not save its first backup changes nothing and offers no undo' `
+        "A native governor session without a backup reported wrong undo: status=$($refused.status) restorable=$($refused.restorable) backup=$($refused.backupManifestPath) skips=$refusedSkip priority=$beforeRefused/$afterRefused"
+
+    $pendingPolicy = Join-Path $tempRoot 'pending-policy.json'
+    $pendingRoot = Join-Path $tempRoot 'pending-state'
+    $pendingOutput = Join-Path $tempRoot 'pending-output.json'
+    $pendingWorker = Join-Path $tempRoot 'RooIndustriesNativeGovernorPending.exe'
+    Write-NativeGovernorPolicy `
+        -Path $pendingPolicy `
+        -CandidateNames @($busyName) `
+        -ConfirmApply:$true `
+        -AllowLiveApply:$true `
+        -StateRoot $pendingRoot `
+        -MaxDurationSeconds 1 `
+        -AffinityMask $affinityTarget `
+        -RestoreOnExit:$false
+    $pendingMarker = Join-Path $tempRoot 'PolicyRootSecurity.cs'
+    [IO.File]::WriteAllText($pendingMarker, 'namespace RooIndustries.Optimizer { static class PolicyRootSecurity { public static string MarkerKey { get { return RooIndustries.Storage.Publication.MarkerKey; } } } }')
+    $pendingBuild = & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe /platform:x64 /define:GOVERNOR_TEST_HOOKS "/out:$pendingWorker" /reference:System.Web.Extensions.dll $pendingMarker @('ProcessGovernor\RooIndustriesProcessGovernor.cs', 'Optimizer.Core\ClaimSnapshot.cs', 'Storage\RooIndustriesPublication.cs' | ForEach-Object { Join-Path $repoRoot "backend\native\$_" }) 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "The governor with test hooks did not build: $($pendingBuild -join ' ')" }
+    $pendingAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($pendingWorker))
+    $pendingFlags = [Reflection.BindingFlags]'Public,NonPublic,Static'
+    if (-not $pendingAssembly.GetType('RooIndustries.Storage.Publication').GetMethod('SupportsLinks', $pendingFlags).Invoke($null, @([string]$pendingOutput))) {
+        Write-Host 'NOT RUN The native governor session whose only change was refused, and could not save that: this volume does not support the save it interrupts'
+    } else {
+        $pendingStep = $pendingAssembly.GetType('RooIndustries.Storage.Publication').GetField('Step', $pendingFlags)
+        $pendingSave = @{ changed = $false; failed = $false }
+        $pendingStep.SetValue($null, [Action[string]]{
+            param($At)
+            $backup = @(Get-ChildItem -LiteralPath $pendingRoot -Filter 'backup.json' -Recurse -File -ErrorAction SilentlyContinue)
+            if ($At -ne 'locked' -or $pendingSave.failed -or $backup.Count -eq 0) { return }
+            $states = @((Get-Content -LiteralPath $backup[0].FullName -Raw | ConvertFrom-Json).snapshots[0].appliedControls | ForEach-Object { $_.state })
+            if ($states -contains 'applyIntent') { $pendingSave.failed = $true; throw 'The fixture refused this save.' }
+            $busyProbe.PriorityClass = 'Idle'
+            $pendingSave.changed = $true
+        })
+        try { $null = $pendingAssembly.GetType('RooIndustriesProcessGovernor').GetMethod('Main', $pendingFlags).Invoke($null, @(, [string[]]@('--policy', $pendingPolicy, '--output', $pendingOutput))) }
+        finally { $pendingStep.SetValue($null, $null) }
+        $pending = Get-Content -LiteralPath $pendingOutput -Raw | ConvertFrom-Json
+        $pendingPriority = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+        $busyProbe.PriorityClass = $beforeRefused
+        $pendingReasons = @($pending.skippedItems | Where-Object { $_.processId -eq $busyProbe.Id } | ForEach-Object { $_.reason }) -join '; '
+        Add-Check ($pendingSave.changed -and $pendingSave.failed -and $pendingPriority -eq 'Idle' -and @($pending.changedItems).Count -eq 0 -and $pending.restorable -eq $false) `
+            'A native governor session whose only change was refused, and could not save that, offers no undo' `
+            "A native governor session that wrote nothing reported wrong undo: outside=$($pendingSave.changed) refusedSave=$($pendingSave.failed) status=$($pending.status) restorable=$($pending.restorable) changed=$(@($pending.changedItems).Count) priority=$pendingPriority reasons=$pendingReasons"
     }
 
     $regularProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru

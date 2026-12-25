@@ -249,6 +249,8 @@ function Invoke-GovernorActiveRestore {
     return $true
 }
 
+$state = $null
+$mayHaveChanged = $false
 try {
     if ($SampleIntervalMilliseconds -lt 100) { $SampleIntervalMilliseconds = 100 }
     $defaultProfilePath = Join-Path $PSScriptRoot '..\profiles\probalance-governor.profile.json'
@@ -367,6 +369,7 @@ try {
         snapshots = @()
     }
 
+    $stopRecord = $null
     $state = [pscustomobject]@{
         schemaVersion = 1
         productName = $script:RooIndustriesProcessProductName
@@ -420,6 +423,8 @@ try {
         }
         try {
             if ($null -ne $gate) {
+                $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
+                if ($null -ne $stopRecord) { break }
                 $releasePoll = @{}
                 $pollDecisions = @{}
                 foreach ($proc in @(Get-RooIndustriesPropertyArray $sample 'processes')) {
@@ -555,7 +560,8 @@ try {
                     $failedControls = New-Object System.Collections.Generic.List[string]
                     foreach ($change in $entryChanges) {
                         try {
-                            Invoke-RooIndustriesProcessControlChange $identity.process $change
+                            try { Invoke-RooIndustriesProcessControlChange $identity.process $change }
+                            finally { if (-not (Get-RooIndustriesPropertyValue $change 'refused' $false)) { $mayHaveChanged = $true } }
                             $appliedControls.Add($change) | Out-Null
                         } catch {
                             $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
@@ -628,7 +634,7 @@ try {
                 $state.skippedItems = @($skipped.ToArray())
                 $state.restoredItems = @($restored.ToArray())
                 $state.activeRestraints = @($activeRestraints.Values)
-                $state.restorable = ($activeRestraints.Count -gt 0)
+                $state.restorable = $mayHaveChanged = ($activeRestraints.Count -gt 0)
                 $state.warnings = @($warnings.ToArray())
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())
@@ -645,7 +651,7 @@ try {
         Start-Sleep -Seconds ([int]$config.pollIntervalSeconds)
     }
 
-    if ($activeRestraints.Count -gt 0) {
+    if ($activeRestraints.Count -gt 0 -and $null -eq $stopRecord) {
         $finalSample = Get-RooIndustriesGovernorCpuSample -SampleIntervalMilliseconds $SampleIntervalMilliseconds -IncludeCommandLine:$IncludeCommandLine
         $finalPollIndex = $pollIndex + 1
         $finalPollStartedAtUtc = Get-RooIndustriesUtcStamp
@@ -660,7 +666,7 @@ try {
         try {
             if ($null -eq $gate) {
                 $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_BUSY' 'A rule change kept the governor busy during the final sample.' 'warning' 'performance.governor' $sessionId $false 'Stop the session to restore remaining changes.' $null)) | Out-Null
-            } else {
+            } elseif ($null -eq ($stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId)) {
                 foreach ($key in @($activeRestraints.Keys)) {
                     if ($finalProcessByKey.ContainsKey([string]$key)) {
                         $finalNow = Get-Date
@@ -732,7 +738,7 @@ try {
         status = $resultStatus
         startedAtUtc = $startedAtUtc
         completedAtUtc = $completedAtUtc
-        summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($restored.Count) restore(s), $($skipped.Count) skip(s), and $($activeRestraints.Count) active restraint(s)."
+        summary = ''
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
         restoredItems = @($restored.ToArray())
@@ -782,13 +788,24 @@ try {
     $state.skippedItems = @($skipped.ToArray())
     $state.restoredItems = @($restored.ToArray())
     $state.activeRestraints = @($activeRestraints.Values)
-    $state.restorable = ($activeRestraints.Count -gt 0)
+    $state.restorable = $mayHaveChanged = ($activeRestraints.Count -gt 0)
     $state.backupManifestPath = if ($backupMetadata) { $backupPath } else { $null }
     $state.runtimeEvidence = New-RooIndustriesProcessGovernorRuntimeEvidence -Session $state -StateRoot $resolvedGovernorStateRoot -SessionPath $sessionStatePath -BackupManifestPath $(if ($backupMetadata) { $backupPath } else { $null })
     $state.warnings = @($warnings.ToArray())
     $state.errors = @($errors.ToArray())
     $state.logs = @($logs.ToArray())
-    Write-GovernorSessionState $state $sessionDirectory
+    if ($null -eq $stopRecord) {
+        $gate = Enter-RooIndustriesGovernorGate
+        if ($null -eq $gate) { throw 'Background limits were busy, so the session record was not saved.' }
+        try {
+            $stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId
+            if ($null -eq $stopRecord) { Write-GovernorSessionState $state $sessionDirectory }
+        } finally {
+            Exit-RooIndustriesGovernorGate $gate
+        }
+    }
+    if ($null -ne $stopRecord) { Copy-RooIndustriesSessionStop $envelope $stopRecord 'activeRestraints' }
+    $result.summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($envelope.restoredItems.Count) restore(s), $($envelope.skippedItems.Count) skip(s), and $($envelope.activeRestraints.Count) active restraint(s)."
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {
@@ -825,6 +842,7 @@ try {
         errors = @((New-RooIndustriesIssue 'PROCESS_GOVERNOR_SESSION_FAILED' $_.Exception.Message 'error' 'performance.governor' $ProfilePath $true 'Review profile path, process permissions, and governor thresholds.' $null))
         logs = @((New-RooIndustriesLog 'Process governor session failed.' 'error'))
     }
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $activeRestraints $pollIndex $mayHaveChanged
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }

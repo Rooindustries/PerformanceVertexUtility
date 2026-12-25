@@ -271,6 +271,10 @@ try {
         Add-Failure "Confirmed process governor stop did not restore busy probe: restored=$($afterRestoreBusy.priorityClass) expected=$($beforeBusy.priorityClass)"
     }
 
+    $failedRoot = Join-Path $liveRoot 'failed-state'
+    $failedArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Start-ProcessGovernorSession.ps1'), '-ProfilePath', $profilePath, '-SampleIntervalMilliseconds', '400', '-MaxDurationSeconds', '30', '-ForegroundProcessId', [string]$protectedProbe.Id, '-StateRoot', $failedRoot, '-ConfirmApply')
+    Test-FailedSessionUndo 'governor session' 'powershell.exe' $failedArgs $failedRoot $busyProbe { param($failed) & (Join-Path $PSScriptRoot 'Stop-ProcessGovernorSession.ps1') -SessionPath $failed.sessionPath -ConfirmApply }
+
     if ($busyProbe -and -not $busyProbe.HasExited) {
         Stop-RooIndustriesValidationProcess $busyProbe
     }

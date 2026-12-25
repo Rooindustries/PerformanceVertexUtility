@@ -1498,7 +1498,7 @@ public sealed partial class ProcessPolicyHost
         var bytes = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         if (_lastSavedState is not null && bytes.AsSpan().SequenceEqual(_lastSavedState)) return;
         _state.UpdatedAtUtc = DateTime.UtcNow;
-        OperationFiles.Write(_store.StatePath, _state, within: _store.Root);
+        OperationFiles.Write(_store.StatePath, _state, within: _store.Root, waitInUse: false);
         _lastSavedState = JsonSerializer.SerializeToUtf8Bytes(_state, OperationFiles.Json);
         foreach (var directory in _pruned) DeleteOperation(directory);
         _pruned.Clear();

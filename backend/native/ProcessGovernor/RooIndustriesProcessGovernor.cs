@@ -74,6 +74,7 @@ public sealed partial class RooIndustriesProcessGovernor
         MeasurementStart measurement = MeasurementStart.Capture();
         Dictionary<string, object> result;
         int exitCode = 0;
+        Func<Dictionary<string, object>> readUndo = null;
 
         try
         {
@@ -82,7 +83,7 @@ public sealed partial class RooIndustriesProcessGovernor
                 throw new InvalidOperationException("Missing --policy <path> argument.");
             }
 
-            result = RunPolicy(Path.GetFullPath(policyPath), measurement);
+            result = RunPolicy(Path.GetFullPath(policyPath), measurement, ref readUndo);
             string status = AsString(result, "status");
             if (StringEquals(status, "failed"))
             {
@@ -93,6 +94,10 @@ public sealed partial class RooIndustriesProcessGovernor
         {
             exitCode = 1;
             result = NewFailureResult(policyPath, ex, measurement);
+            if (readUndo != null)
+            {
+                foreach (KeyValuePair<string, object> item in readUndo()) result[item.Key] = item.Value;
+            }
         }
 
         WriteJson(result, outputPath);
@@ -308,7 +313,7 @@ public sealed partial class RooIndustriesProcessGovernor
         return exitCode;
     }
 
-    private static Dictionary<string, object> RunPolicy(string policyPath, MeasurementStart measurement)
+    private static Dictionary<string, object> RunPolicy(string policyPath, MeasurementStart measurement, ref Func<Dictionary<string, object>> readUndo)
     {
         JavaScriptSerializer serializer = NewSerializer();
         GovernorPolicy policy = serializer.Deserialize<GovernorPolicy>(ReadShared(policyPath));
@@ -375,6 +380,29 @@ public sealed partial class RooIndustriesProcessGovernor
         Stopwatch timer = Stopwatch.StartNew();
         DateTime startedAtUtc = DateTime.UtcNow;
         int pollIndex = 0;
+        if (confirmApply)
+        {
+            readUndo = delegate
+            {
+                return Dict(
+                    "policyId", policyId,
+                    "correlationId", sessionId,
+                    "sessionId", sessionId,
+                    "dryRun", false,
+                    "confirmApply", true,
+                    "startedAtUtc", startedAtUtc.ToString("o"),
+                    "pollCount", pollIndex,
+                    "stateRoot", stateRoot,
+                    "sessionPath", sessionPath,
+                    "backupManifestPath", File.Exists(backupPath) ? backupPath : null,
+                    "restorable", active.Count > 0 || restoredItems.Exists(delegate(Dictionary<string, object> item) { return AsBool(item, "blocked", false); }),
+                    "activeRestraints", SnapshotsToDictionaries(active.Values),
+                    "changedItems", changedItems,
+                    "skippedItems", skippedItems,
+                    "restoredItems", restoredItems
+                );
+            };
+        }
 
         while (timer.Elapsed.TotalSeconds < maxDurationSeconds)
         {
@@ -484,10 +512,15 @@ public sealed partial class RooIndustriesProcessGovernor
                     live = Process.GetProcessById(process.pid);
                     BackupSnapshot snapshot = BackupSnapshot.FromProcess(process, live, applicableChanges, policyId, sessionId);
                     snapshots.Add(snapshot);
-                    active[itemKey] = snapshot;
                     appliedKeys.Add(itemKey);
                     WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
-                    ApplyChanges(live, snapshot.appliedControls, delegate { WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots); });
+                    ApplyChanges(live, snapshot.appliedControls, delegate
+                    {
+                        bool pending = snapshot.appliedControls.TrueForAll(delegate(Dictionary<string, object> change) { return StringEquals(AsString(change, "state"), "pending"); });
+                        if (pending) active.Remove(itemKey);
+                        WriteBackup(backupPath, policyId, sessionId, startedAtUtc, snapshots);
+                        if (!pending) active[itemKey] = snapshot;
+                    });
                     ProcessSnapshot after = SnapshotProcess(live);
 
                     Dictionary<string, object> changed = Dict(
@@ -1044,14 +1077,22 @@ public sealed partial class RooIndustriesProcessGovernor
         for (int i = 0; i < changes.Count; i++)
         {
             string control = AsString(changes[i], "control");
+            string conflict = "The reviewed original " + control + " changed or could not be read.";
             process.Refresh();
             string current = SnapshotControl(SnapshotProcess(process), control);
             string proposed = AsString(changes[i], "proposedValue");
             if (String.IsNullOrWhiteSpace(current) || !StringEquals(current, AsString(changes[i], "currentValue")))
-                throw new InvalidOperationException("The reviewed original " + control + " changed or could not be read.");
+                throw new InvalidOperationException(conflict);
             if (StringEquals(current, proposed)) { changes[i]["state"] = "unchanged"; checkpoint(); continue; }
             changes[i]["state"] = "applyIntent";
             checkpoint();
+            process.Refresh();
+            if (!StringEquals(SnapshotControl(SnapshotProcess(process), control), current))
+            {
+                changes[i]["state"] = "pending";
+                checkpoint();
+                throw new InvalidOperationException(conflict);
+            }
             if (StringEquals(control, "priorityClass"))
             {
                 string priority = NormalizePriority(AsString(changes[i], "proposedValue"));
@@ -2121,7 +2162,7 @@ public sealed partial class RooIndustriesProcessGovernor
                     if (published) return;
                     identity = FileIdentity(stream.SafeFileHandle);
                     stream.Dispose();
-                    WhileDenied(path, delegate
+                    Publication.WhileDenied(path, delegate
                     {
                         if (FileIdentity(temporary) != identity)
                             throw new IOException("Another program replaced " + temporary + ".");
@@ -2225,7 +2266,7 @@ public sealed partial class RooIndustriesProcessGovernor
         BitConverter.GetBytes(name.Length).CopyTo(rename, 16);
         name.CopyTo(rename, 20);
         bool renamed = false;
-        WhileDenied(path, delegate
+        Publication.WhileDenied(path, delegate
         {
             renamed = SetFileInformationByHandle(file, RenameInfoEx, rename, rename.Length);
             if (!renamed && Array.IndexOf(RenameExUnsupported, Marshal.GetLastWin32Error()) < 0) Marshal.ThrowExceptionForHR(Marshal.GetHRForLastWin32Error());
@@ -2233,25 +2274,6 @@ public sealed partial class RooIndustriesProcessGovernor
         if (renamed) return true;
         rename[0] = ReplaceExisting;
         return SetFileInformationByHandle(file, RenameInfo, rename, rename.Length);
-    }
-
-    private static void WhileDenied(string path, Action move)
-    {
-        Stopwatch timer = Stopwatch.StartNew();
-        for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
-        {
-            try
-            {
-                move();
-                return;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                FileInfo target = new FileInfo(path);
-                if (timer.ElapsedMilliseconds >= 5000 || target.Exists && target.IsReadOnly) throw;
-            }
-            Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
-        }
     }
 
     private static string FileIdentity(string path)

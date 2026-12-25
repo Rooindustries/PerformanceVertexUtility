@@ -172,7 +172,8 @@ try {
     Add-Check ((Get-Priority $kept) -eq 'Normal') 'A reviewed helper stays unchanged when no game was reviewed' "The helper changed to $(Get-Priority $kept)"
     Stop-Probe $kept
 
-    foreach ($race in @('gate-race', 'setter-race')) {
+    foreach ($race in @('gate-race', 'setter-race', 'same-value-race')) {
+        $outside = if ($race -eq 'same-value-race') { 'AboveNormal' } else { 'BelowNormal' }
         $a = Start-Probe $gameA
         $review = Invoke-Review $race
         $stateRoot = Join-Path $root "$race-state"
@@ -201,15 +202,16 @@ try {
                 Start-Sleep -Milliseconds 50
             } while ([datetime]::UtcNow -lt $deadline -and -not $worker.HasExited)
             if (-not $found.Count) { throw "The $race fixture did not reach $checkpoint." }
-            $a.PriorityClass = 'BelowNormal'
+            $a.PriorityClass = $outside
         } finally { Exit-RooIndustriesGovernorGate $gate }
         if (-not $worker.WaitForExit(45000)) { throw "The $race worker did not finish." }
         $result = Read-RooIndustriesJsonFile $output
-        Add-Check ((Get-Priority $a) -eq 'BelowNormal' -and @($result.changedItems).Count -eq 0 -and $result.status -eq 'failed' -and @($result.errors | Where-Object code -eq 'GAME_TUNE_REVIEW_PLAN_CHANGED').Count -eq 1) `
+        Add-Check ((Get-Priority $a) -eq $outside -and @($result.changedItems).Count -eq 0 -and $result.status -eq 'failed' -and @($result.errors | Where-Object code -eq 'GAME_TUNE_REVIEW_PLAN_CHANGED').Count -eq 1) `
             "$race preserves the value changed after validation and reports a stale review" "$race overwrote an unreviewed current value or hid the refusal"
+        Add-Check ($result.restorable -eq $false) "$race offers no undo for a control it never wrote" "$race offered an undo for a control it never wrote"
         if ($result.restorable) {
             & (Join-Path $PSScriptRoot 'Stop-GameTuneSession.ps1') -SessionPath $result.sessionPath -ConfirmApply | Out-Null
-            Add-Check ((Get-Priority $a) -eq 'BelowNormal') "$race Stop leaves the control we never wrote" "$race Stop overwrote an unwritten control"
+            Add-Check ((Get-Priority $a) -eq $outside) "$race Stop leaves the control we never wrote" "$race Stop overwrote an unwritten control"
         }
         if ($hookOwned -and [IO.File]::ReadAllText($hookPath) -eq $hookToken) { Remove-Item -LiteralPath $hookPath; $hookOwned = $false }
         Stop-Probe $a

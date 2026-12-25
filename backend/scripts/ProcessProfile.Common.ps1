@@ -38,6 +38,38 @@ function Resolve-RooIndustriesPath {
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $Path))
 }
 
+function Set-RooIndustriesFailedSessionUndo {
+    param([object]$Envelope, [object]$State, [object]$Changed, [object]$Skipped, [object]$Restored, [object]$Active, [int]$PollCount, [bool]$MayHaveChanged)
+    if ($null -eq $State -or $State.dryRun) { return }
+    foreach ($name in @('sessionId', 'profileId', 'startedAtUtc', 'stateRoot', 'sessionPath')) { $Envelope.$name = $State.$name }
+    $Envelope.restorable = $MayHaveChanged
+    if ($State.backupManifestPath -and (Test-Path -LiteralPath $State.backupManifestPath)) { $Envelope.backupManifestPath = $State.backupManifestPath }
+    $Envelope.correlationId = $State.sessionId
+    $Envelope.pollCount = $PollCount
+    $Envelope.changedItems = @($Changed.ToArray())
+    $Envelope.skippedItems = @($Skipped.ToArray())
+    $Envelope.restoredItems = @($Restored.ToArray())
+    foreach ($name in @('activeApplications', 'activeRestraints')) {
+        if ($null -ne $Envelope.PSObject.Properties[$name]) { $Envelope.$name = @($Active.Values) }
+    }
+}
+
+function Get-RooIndustriesSessionStopRecord {
+    param(
+        [string]$SessionPath,
+        [string]$SessionId
+    )
+    $saved = Read-RooIndustriesSessionRecord $SessionPath $SessionId
+    if ([string](Get-RooIndustriesPropertyValue $saved 'sessionStatus' '') -eq 'running') { return $null }
+    return $saved
+}
+
+function Copy-RooIndustriesSessionStop([object]$Envelope, [object]$StopRecord, [string]$ActiveName) {
+    foreach ($name in 'sessionStatus', 'status', 'completedAtUtc', 'restorable') { $Envelope.$name = Get-RooIndustriesPropertyValue $StopRecord $name $null }
+    foreach ($name in $ActiveName, 'restoredItems', 'skippedItems') { $Envelope.$name = @(Get-RooIndustriesPropertyArray $StopRecord $name) }
+    foreach ($name in 'completedAtUtc', 'restoredItems', 'skippedItems') { $Envelope.result.$name = $Envelope.$name }
+}
+
 function Read-RooIndustriesSessionRecord([string]$Path,$SessionId,[switch]$Found) {
     if ($Found -and $null -eq $SessionId) { $SessionId = Split-Path (Split-Path $Path -Parent) -Leaf }
     $record = Read-RooIndustriesJsonFile $Path
@@ -1365,7 +1397,7 @@ function Get-RooIndustriesOwnedControlValues {
     param($Record)
     $outcome = [string](Get-RooIndustriesPropertyValue $Record 'outcome' '')
     $values = @()
-    if ($outcome -cin 'applied', 'applyIntent', 'failed') { $values += @(Get-RooIndustriesPropertyValue $Record 'proposedValue' $null) }
+    if ($outcome -cin 'applied', 'applyIntent' -or ($outcome -ceq 'failed' -and -not (Get-RooIndustriesPropertyValue $Record 'refused' $false))) { $values += @(Get-RooIndustriesPropertyValue $Record 'proposedValue' $null) }
     if ($outcome -cne 'applied') { $values += @(Get-RooIndustriesPropertyValue $Record 'writtenValue' $null) }
     return @($values | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 }
@@ -1742,13 +1774,15 @@ function Invoke-RooIndustriesProcessControlChange {
     $value = Get-RooIndustriesPropertyValue $Change 'proposedValue' $null
     $action = [string](Get-RooIndustriesPropertyValue $Change 'action' '')
     $Change | Add-Member -NotePropertyName outcome -NotePropertyValue 'pending' -Force
+    $refused = $true
     try {
         if (Test-RooIndustriesGovernorOwnsControl $Process $control) { throw $script:RooIndustriesGovernorManaged }
-        if ($action -like 'restore*' -and -not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
         if ([string](Get-RooIndustriesPropertyValue $Change 'priorityDirection' '') -in 'lower','raise') {
             $directionReason = Get-RooIndustriesPriorityDirectionReason $Change (Get-RooIndustriesProcessControlReadback $Process $control)
             if ($directionReason) { throw $directionReason }
         }
+        if (-not (Test-RooIndustriesControlValueEqual $control (Get-RooIndustriesProcessControlReadback $Process $control) (Get-RooIndustriesPropertyValue $Change 'currentValue' $null))) { throw $script:RooIndustriesChangedExternally }
+        $refused = $false
         switch ($control) {
             'priorityClass' {
                 $priority = [string]$value
@@ -1781,6 +1815,7 @@ function Invoke-RooIndustriesProcessControlChange {
         $Change.outcome = 'applied'
     } catch {
         $Change.outcome = 'failed'
+        $Change | Add-Member -NotePropertyName refused -NotePropertyValue $refused -Force
         throw
     }
 }

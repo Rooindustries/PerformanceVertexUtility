@@ -1013,15 +1013,16 @@ namespace RooIndustries.Storage
             finally { mutex.Dispose(); }
         }
 
-        static bool WaitAfterDenial(string target, System.Diagnostics.Stopwatch timer, int wait)
+        static bool WaitAfterDenial(int error, string target, System.Diagnostics.Stopwatch timer, int wait, bool waitInUse)
         {
+            if (error != 5 && (error != 32 || !waitInUse)) return false;
             var current = new FileInfo(target);
             if (timer.ElapsedMilliseconds >= 5000 || current.Exists && current.IsReadOnly) return false;
             Thread.Sleep((int)Math.Max(0, Math.Min(wait, 5000 - timer.ElapsedMilliseconds)));
             return true;
         }
 
-        public static void WhileDenied(string target, Action move)
+        public static void WhileDenied(string target, Action move, bool waitInUse = true)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
             for (int wait = 25; ; wait = Math.Min(wait * 2, 250))
@@ -1029,12 +1030,13 @@ namespace RooIndustries.Storage
                 try { move(); return; }
                 catch (Exception error)
                 {
-                    if (error.HResult != unchecked((int)0x80070005) || !WaitAfterDenial(target, timer, wait)) throw;
+                    if ((error.HResult & ~0xffff) != unchecked((int)0x80070000)
+                        || !WaitAfterDenial(error.HResult & 0xffff, target, timer, wait, waitInUse)) throw;
                 }
             }
         }
 
-        public static void Link(FileStream stream, string path, Action rename)
+        public static void Link(FileStream stream, string path, Action rename, bool waitInUse = true)
         {
             byte[] name = Encoding.Unicode.GetBytes(Path.GetFileName(path));
             int offset = IntPtr.Size == 8 ? 20 : 12;
@@ -1072,7 +1074,7 @@ namespace RooIndustries.Storage
                     }
                 }
                 int error = RtlNtStatusToDosError(status);
-                if (error != 5 || !WaitAfterDenial(path, timer, wait))
+                if (!WaitAfterDenial(error, path, timer, wait, waitInUse))
                     Marshal.ThrowExceptionForHR(unchecked((int)0x80070000) | error);
             }
         }

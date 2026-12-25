@@ -60,6 +60,8 @@ function New-RefusedEnvelope {
     }
 }
 
+$state = $null
+$mayHaveChanged = $false
 try {
     if ($PollIntervalSeconds -lt 1) { $PollIntervalSeconds = 1 }
     if ($MaxDurationSeconds -lt 1) { $MaxDurationSeconds = 1 }
@@ -324,7 +326,7 @@ try {
                     if ($entryControlChanges.Count -eq 0) { continue }
                     $kept = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object {
                         $wrote = @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0
-                        (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote
+                        (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote -or $entryControlChanges.control -notcontains $_.control
                     })
                     $recordedControls = @($kept | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
                     $later = @($entryControlChanges | Where-Object { $recordedControls -notcontains [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
@@ -345,7 +347,7 @@ try {
                     $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
                     $owned = @($earlier | ForEach-Object { Get-RooIndustriesOwnedControlValues $_ })
                     $live = Get-RooIndustriesPropertyValue $originalState $change.control $null
-                    $written = @($owned | Where-Object { Test-RooIndustriesControlValueEqual $change.control $_ $live })
+                    $written = @($owned | Where-Object { Test-RooIndustriesControlValueEqual $change.control $_ $live }) + $owned
                     if ($written.Count -gt 0) { $change | Add-Member -NotePropertyName writtenValue -NotePropertyValue $written[0] -Force }
                     if ($owned.Count -eq 0) {
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
@@ -364,7 +366,7 @@ try {
                 foreach ($change in $entryControlChanges) {
                     try {
                         if ($null -ne $review -and ($reviewStale -or -not (Test-RooIndustriesControlValueEqual $change.control (Get-RooIndustriesProcessControlReadback $identity.process $change.control) $change.currentValue))) {
-                            $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'failed' -Force
+                            $change | Add-Member -NotePropertyMembers @{ outcome = 'failed'; refused = $true } -Force
                             if (-not $reviewStale) { $errors.Add((New-RooIndustriesIssue 'GAME_TUNE_REVIEW_PLAN_CHANGED' 'An app setting changed after your review. Review again before starting.' 'error' 'performance.gameTune' $entry.processName $true 'Review again, then start.' $null)) | Out-Null }
                             $reviewStale = $true
                             throw 'The reviewed current value changed; its value was kept.'
@@ -372,7 +374,8 @@ try {
                         $change | Add-Member -NotePropertyName outcome -NotePropertyValue 'applyIntent' -Force
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
-                        Invoke-RooIndustriesProcessControlChange $identity.process $change
+                        try { Invoke-RooIndustriesProcessControlChange $identity.process $change }
+                        finally { if (-not (Get-RooIndustriesPropertyValue $change 'refused' $false)) { $mayHaveChanged = $true } }
                         $appliedControls.Add($change) | Out-Null
                     } catch {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
@@ -427,7 +430,7 @@ try {
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())
                 $state.backupManifestPath = $backupPath
-                $state.restorable = ($snapshots.Count -gt 0)
+                $state.restorable = $mayHaveChanged = @($snapshots | ForEach-Object { $_.controlChanges } | Where-Object { @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0 }).Count -gt 0
                 Write-SessionState $state $sessionDirectory
             }
         } finally {
@@ -485,7 +488,7 @@ try {
         stateRoot = $resolvedGameTuneStateRoot
         sessionPath = $sessionStatePath
         backupManifestPath = $backupPath
-        restorable = ($null -ne $backupMetadata)
+        restorable = $mayHaveChanged
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
         restoredItems = @($restored.ToArray())
@@ -517,7 +520,7 @@ try {
                 $state.skippedItems = @($skipped.ToArray())
                 $state.restoredItems = @($restored.ToArray())
                 $state.backupManifestPath = $backupPath
-                $state.restorable = ($null -ne $backupMetadata)
+                $state.restorable = $mayHaveChanged
                 $state.warnings = @($warnings.ToArray())
                 $state.errors = @($errors.ToArray())
                 $state.logs = @($logs.ToArray())
@@ -532,6 +535,7 @@ try {
         $envelope.sessionStatus = $state.sessionStatus
         $envelope.restorable = $state.restorable
         $envelope.restoredItems = @(Get-RooIndustriesPropertyArray $state 'restoredItems')
+        $envelope.result.restoredItems = $envelope.restoredItems
         $envelope.errors = @(Get-RooIndustriesPropertyArray $state 'errors')
         $envelope.result.status = if ($state.restorable) { 'failed' } else { 'rolledBack' }
         $envelope.result.summary = 'The game session controller ended. Recovery used its saved backup.'
@@ -570,6 +574,7 @@ try {
         errors = @((New-RooIndustriesIssue 'GAME_TUNE_SESSION_FAILED' $_.Exception.Message 'error' 'performance.gameTune' $ProfilePath $true 'Review profile path, permissions, and process inventory availability.' $null))
         logs = @((New-RooIndustriesLog 'Game Tune session failed.' 'error'))
     }
+    Set-RooIndustriesFailedSessionUndo $errorEnvelope $state $changed $skipped $restored $null $pollIndex $mayHaveChanged
     Write-RooIndustriesJsonOutput $errorEnvelope $OutputPath
     exit 1
 }
