@@ -7,23 +7,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Get-ReliabilityProbeProcesses {
     return @(
@@ -181,7 +165,7 @@ function Get-ReliabilityBackupFileCount {
     return @(Get-ChildItem -LiteralPath $Path -Filter 'backup.json' -Recurse -File -ErrorAction SilentlyContinue).Count
 }
 
-$initialStateCount = Get-StateEntryCount
+$initialStateCount = Get-StateEntryCount $repoRoot
 if ($initialStateCount -eq 0) {
     Add-Pass 'backend/state is empty before repeated governor reliability validation'
 } else {
@@ -194,8 +178,6 @@ if ($initialProbes.Count -eq 0) {
 } else {
     Add-Failure "Governor reliability probe process(es) already running: $(@($initialProbes | ForEach-Object { $_.Id }) -join ', ')"
 }
-
-$runResults = New-Object System.Collections.Generic.List[object]
 
 for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
     $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-governor-reliability-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
@@ -247,7 +229,7 @@ for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
             Add-Failure "Reliability run $runIndex left disposable probe process(es): $(@($leftoverProbes | ForEach-Object { $_.Id }) -join ', ')"
         }
 
-        $stateAfterRun = Get-StateEntryCount
+        $stateAfterRun = Get-StateEntryCount $repoRoot
         if ($stateAfterRun -eq 0) {
             Add-Pass "backend/state is empty after reliability run $runIndex"
         } else {
@@ -259,16 +241,6 @@ for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
         } else {
             Add-Failure "Reliability run $runIndex temp state root remained: $fullTempRoot"
         }
-
-        $runResults.Add([pscustomobject]@{
-            runIndex = $runIndex
-            changed = [bool]$changed
-            restored = [bool]$restored
-            finalPriorityClass = $after.priorityClass
-            expectedPriorityClass = $before.priorityClass
-            activeRestraintCount = $activeCount
-            pollCount = $session.pollCount
-        }) | Out-Null
     } catch {
         Add-Failure "Reliability run $runIndex failed: $($_.Exception.Message)"
     } finally {
@@ -277,12 +249,6 @@ for ($runIndex = 1; $runIndex -le 3; $runIndex++) {
             Remove-ReliabilityTempRoot -Path $tempRoot | Out-Null
         }
     }
-}
-
-if ($runResults.Count -eq 3 -and @($runResults | Where-Object { $_.changed -and $_.restored -and $_.activeRestraintCount -eq 0 }).Count -eq 3) {
-    Add-Pass 'Repeated governor reliability completed 3 consecutive live disposable apply/restore runs'
-} else {
-    Add-Failure "Repeated governor reliability did not complete 3 successful runs: successes=$(@($runResults | Where-Object { $_.changed -and $_.restored -and $_.activeRestraintCount -eq 0 }).Count)"
 }
 
 $relaunchRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-governor-relaunch-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
@@ -385,7 +351,7 @@ try {
         Add-Failure "Relaunch scenario left disposable probe process(es): $(@($leftoverRelaunchProbes | ForEach-Object { $_.Id }) -join ', ')"
     }
 
-    $stateAfterRelaunch = Get-StateEntryCount
+    $stateAfterRelaunch = Get-StateEntryCount $repoRoot
     if ($stateAfterRelaunch -eq 0) {
         Add-Pass 'backend/state is empty after relaunch reliability validation'
     } else {

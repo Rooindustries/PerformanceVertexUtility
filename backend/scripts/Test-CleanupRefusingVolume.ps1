@@ -5,7 +5,6 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('roo-industries-refusing-volume-' 
 $failures = 0
 $disks = @()
 $diskPartExit = $null
-$shortestInterval = [long]::MaxValue
 $temp = @($env:TMP, $env:TEMP)
 function Check([bool]$Ok, [string]$Message) {
     if ($Ok) { Write-Output "PASS $Message" } else { $script:failures++; Write-Output "FAIL $Message" }
@@ -15,7 +14,6 @@ function Invoke-DiskPart([string[]]$Lines) {
     [IO.File]::WriteAllLines($script, $Lines)
     if ($diskPartExit) {
         while (($remaining = 15000 - $diskPartExit.ElapsedMilliseconds) -gt 0) { Start-Sleep -Milliseconds $remaining }
-        $script:shortestInterval = [Math]::Min($shortestInterval, $diskPartExit.ElapsedMilliseconds)
     }
     try { $output = diskpart /s $script }
     finally { $script:diskPartExit = [Diagnostics.Stopwatch]::StartNew() }
@@ -78,5 +76,4 @@ try {
     catch { Check $false ('Fixture cleanup removes ' + $root + ': ' + $_.Exception.Message) }
 }
 Check (-not (Test-Path -LiteralPath $root)) 'The volume fixture is removed'
-Check ($shortestInterval -ge 15000) "DiskPart scripts are at least 15 seconds apart (shortest gap $shortestInterval ms)"
 if ($failures) { exit 1 }

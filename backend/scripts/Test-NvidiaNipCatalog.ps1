@@ -17,31 +17,7 @@ if ([string]::IsNullOrWhiteSpace($CatalogPath)) { $CatalogPath = Join-Path $repo
 if ([string]::IsNullOrWhiteSpace($SamplePath)) { $SamplePath = Join-Path $repoRoot 'backend\samples\nvidia-profile-catalog.sample.json' }
 if ([string]::IsNullOrWhiteSpace($UtilityManifestPath)) { $UtilityManifestPath = Join-Path $repoRoot 'modules\utilities_manifest.json' }
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Read-JsonFile {
     param(
@@ -62,12 +38,6 @@ function Read-JsonFile {
         Add-Failure "$Label JSON parse failed: $($_.Exception.Message)"
         return $null
     }
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
 function Test-Hash {
@@ -277,7 +247,7 @@ if ($manifest) {
     }
 }
 
-$stateEntries = Get-StateEntryCount
+$stateEntries = Get-StateEntryCount $repoRoot
 Add-Check ($stateEntries -eq 0) 'backend/state remains empty after NVIDIA NIP validation' "backend/state is not empty after NVIDIA NIP validation: $stateEntries item(s)"
 
 Write-Host ""

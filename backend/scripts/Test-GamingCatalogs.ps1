@@ -4,17 +4,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $failures = New-Object System.Collections.Generic.List[string]
 $passes = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function Read-CatalogJson {
     param([string]$RelativePath)
@@ -32,12 +22,6 @@ function Read-CatalogJson {
         Add-Failure "Catalog JSON parse failed: $RelativePath :: $($_.Exception.Message)"
         return $null
     }
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
 }
 
 function Test-RelativePathExists {
@@ -211,7 +195,7 @@ if ($playbook -and $dash -and $gap) {
     }
 }
 
-$stateEntries = Get-StateEntryCount
+$stateEntries = Get-StateEntryCount $repoRoot
 if ($stateEntries -eq 0) {
     Add-Pass 'backend/state remains empty after gaming catalog validation'
 } else {

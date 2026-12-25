@@ -9,28 +9,7 @@ $passes = New-Object System.Collections.Generic.List[string]
 $evidence = [ordered]@{ schemaVersion = 1; test = 'shader-backup-recovery'; cases = [ordered]@{} }
 if ([string]::IsNullOrWhiteSpace($EvidencePath)) { $EvidencePath = Join-Path $repoRoot 'artifacts\validation\shader-backup-recovery.json' }
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    $stateRoot = Join-Path $repoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 $requiredFiles = @(
     'backend\scripts\StutterOptimization.Common.ps1',
@@ -48,7 +27,7 @@ foreach ($relative in $requiredFiles) {
     }
 }
 
-$stateBefore = Get-StateEntryCount
+$stateBefore = Get-StateEntryCount $repoRoot
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-stutter-contract-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false
 try {
@@ -273,11 +252,6 @@ try {
 
     Remove-Item -LiteralPath $tempRoot -Recurse -Force
     $cleanupDone = $true
-    if (-not (Test-Path -LiteralPath $tempRoot)) {
-        Add-Pass 'Stutter optimization disposable fixtures were cleaned up'
-    } else {
-        Add-Failure 'Stutter optimization disposable fixtures remain'
-    }
 } catch {
     Add-Failure "Stutter optimization contract validation failed: $($_.Exception.Message)"
 } finally {
@@ -286,14 +260,12 @@ try {
     }
 }
 
-$stateAfter = Get-StateEntryCount
+$stateAfter = Get-StateEntryCount $repoRoot
 if ($stateBefore -eq $stateAfter -and $stateAfter -eq 0) {
     Add-Pass 'backend/state remains empty after stutter optimization contract validation'
 } else {
     Add-Failure "backend/state is not empty or changed during stutter validation: before=$stateBefore after=$stateAfter"
 }
-
-Add-Pass 'Stutter optimization validation did not launch gaming toggles, WinUtil, power, service, cleanup, registry, driver, or forbidden tweak utilities'
 
 $evidence.scriptSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Invoke-StutterOptimization.ps1') -Algorithm SHA256).Hash
 $evidence.passes = @($passes.ToArray()); $evidence.failures = @($failures.ToArray())

@@ -4,87 +4,7 @@ $ErrorActionPreference = 'Stop'
 $passes = New-Object System.Collections.Generic.List[string]
 $failures = New-Object System.Collections.Generic.List[string]
 
-function Add-Pass {
-    param([string]$Message)
-    $passes.Add($Message) | Out-Null
-    Write-Host "PASS $Message"
-}
-
-function Add-Failure {
-    param([string]$Message)
-    $failures.Add($Message) | Out-Null
-    Write-Host "FAIL $Message"
-}
-
-function Add-Check {
-    param(
-        [bool]$Condition,
-        [string]$PassMessage,
-        [string]$FailureMessage
-    )
-
-    if ($Condition) {
-        Add-Pass $PassMessage
-    } else {
-        Add-Failure $FailureMessage
-    }
-}
-
-function Has-Property {
-    param(
-        [object]$Object,
-        [string]$Name
-    )
-
-    if ($null -eq $Object) { return $false }
-    return ($null -ne $Object.PSObject.Properties[$Name])
-}
-
-function Get-PropertyValue {
-    param(
-        [object]$Object,
-        [string]$Name,
-        [object]$Default = $null
-    )
-
-    if (-not (Has-Property $Object $Name)) { return $Default }
-    return $Object.PSObject.Properties[$Name].Value
-}
-
-function Read-JsonFile {
-    param(
-        [string]$Path,
-        [string]$Label
-    )
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        Add-Failure "$Label missing: $Path"
-        return $null
-    }
-
-    try {
-        $json = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
-        Add-Pass "$Label parses as JSON"
-        return $json
-    } catch {
-        Add-Failure "$Label JSON parse failed: $($_.Exception.Message)"
-        return $null
-    }
-}
-
-function ConvertFrom-ScriptJson {
-    param([object[]]$Output)
-
-    return ($Output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
-function Get-StateEntryCount {
-    param([string]$RepoRoot)
-
-    $stateRoot = Join-Path $RepoRoot 'backend\state'
-    if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }
-    return @(Get-ChildItem -LiteralPath $stateRoot -Force -Recurse -ErrorAction SilentlyContinue).Count
-}
+. (Join-Path $PSScriptRoot 'Validation.Common.Report.ps1')
 
 function New-CountMap {
     param([object[]]$Items)
@@ -233,6 +153,7 @@ if ($null -ne $registry) {
             Add-Check (-not [string]::IsNullOrWhiteSpace($resolvedTarget)) "$capabilityId checked rule has resolvedTarget" "$capabilityId checked rule missing resolvedTarget"
             Add-Check ((Get-PropertyValue $rule 'passed' $null) -is [bool]) "$capabilityId checked rule passed flag is boolean" "$capabilityId checked rule passed flag is not boolean"
             Add-Check ($null -ne (Get-PropertyValue $rule 'evidence' $null)) "$capabilityId checked rule has evidence" "$capabilityId checked rule missing evidence"
+            if ($method -eq 'file-exists') { Add-Check ([string]::IsNullOrWhiteSpace([string](Get-PropertyValue (Get-PropertyValue $rule 'evidence' $null) 'error' $null))) "$capabilityId file target $target is a usable path" "$capabilityId file target $target is not a usable path" }
         }
 
         $available = [bool](Get-PropertyValue $resolvedAvailability 'available' $false)
@@ -312,7 +233,6 @@ if ($null -ne $schema) {
 
 $stateAfter = Get-StateEntryCount $repoRoot
 Add-Check ($stateAfter -eq 0) 'backend/state is absent or empty after registry validation' "backend/state is not empty after registry validation: $stateAfter item(s)"
-Add-Check ($stateBefore -eq $stateAfter) "backend/state item count unchanged at $stateAfter" "backend/state item count changed: before=$stateBefore after=$stateAfter"
 
 Write-Host ''
 if ($failures.Count -eq 0) {

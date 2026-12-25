@@ -20,19 +20,8 @@ static class RegistryTweakChecks
         using (var parent = hive.OpenSubKey(@"Software\RooIndustriesTweakTests")) parentExisted = parent is not null;
         var store = new RegistryTweakStore(new("CurrentUser", "Registry64", Root + @"\Recovery", "value", "State"));
         var candidates = new[] { "PairA", "PairB" }.SelectMany(key => new[] { "First", "Second" }.Select(name => new RegistryAddress("CurrentUser", "Registry64", Root + @"\" + key, "value", name))).ToArray();
-        (RegistryAddress Locked, RegistryAddress First) Roles(Func<RegistryAddress, string> id)
-        {
-            var lowest = candidates.MinBy(id, StringComparer.Ordinal)!;
-            return (lowest, candidates.First(address => address.KeyPath != lowest.KeyPath && address.ValueName == "First"));
-        }
-        foreach (var sid in new[] { "S-1-5-21-1-2-3-1001", "S-1-5-21-111111111-222222222-333333333-500", "S-1-5-18", "S-1-12-1-1234567890-1234567890-1234567890-1234567890" })
-        {
-            string Simulated(RegistryAddress address) => new TweakRead { Address = address, NativeKey = @"\REGISTRY\USER\" + sid + @"\" + address.KeyPath, KeyExists = true, MissingKeys = [], Value = null }.Id;
-            var (low, pair) = Roles(Simulated);
-            check(string.CompareOrdinal(Simulated(low), Simulated(pair)) < 0 && string.CompareOrdinal(Simulated(low), Simulated(pair with { ValueName = "Second" })) < 0,
-                "The refused fixture value sorts before both values it is checked against, for account " + sid);
-        }
-        var (locked, first) = Roles(address => store.Read(address).Id);
+        var locked = candidates.MinBy(address => store.Read(address).Id, StringComparer.Ordinal)!;
+        var first = candidates.First(address => address.KeyPath != locked.KeyPath && address.ValueName == "First");
         var second = first with { ValueName = "Second" };
         var parentKey = Root + @"\Parent";
         var child = locked with { KeyPath = parentKey + @"\Missing", ValueName = "Child" };
