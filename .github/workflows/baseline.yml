@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.shard || inputs.test_name || 'full' }}
+  group: ${{ github.workflow }}-${{ github.ref }}:${{ inputs.shard || inputs.test_name || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   linux:
