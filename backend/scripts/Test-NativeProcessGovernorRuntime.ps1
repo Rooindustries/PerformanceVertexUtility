@@ -383,26 +383,30 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "The governor with test hooks did not build: $($pendingBuild -join ' ')" }
     $pendingAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($pendingWorker))
     $pendingFlags = [Reflection.BindingFlags]'Public,NonPublic,Static'
-    $pendingStep = $pendingAssembly.GetType('RooIndustries.Storage.Publication').GetField('Step', $pendingFlags)
-    $pendingSave = @{ changed = $false; failed = $false }
-    $pendingStep.SetValue($null, [Action[string]]{
-        param($At)
-        $backup = @(Get-ChildItem -LiteralPath $pendingRoot -Filter 'backup.json' -Recurse -File -ErrorAction SilentlyContinue)
-        if ($At -ne 'locked' -or $pendingSave.failed -or $backup.Count -eq 0) { return }
-        $states = @((Get-Content -LiteralPath $backup[0].FullName -Raw | ConvertFrom-Json).snapshots[0].appliedControls | ForEach-Object { $_.state })
-        if ($states -contains 'applyIntent') { $pendingSave.failed = $true; throw 'The fixture refused this save.' }
-        $busyProbe.PriorityClass = 'Idle'
-        $pendingSave.changed = $true
-    })
-    try { $null = $pendingAssembly.GetType('RooIndustriesProcessGovernor').GetMethod('Main', $pendingFlags).Invoke($null, @(, [string[]]@('--policy', $pendingPolicy, '--output', $pendingOutput))) }
-    finally { $pendingStep.SetValue($null, $null) }
-    $pending = Get-Content -LiteralPath $pendingOutput -Raw | ConvertFrom-Json
-    $pendingPriority = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
-    $busyProbe.PriorityClass = $beforeRefused
-    $pendingReasons = @($pending.skippedItems | Where-Object { $_.processId -eq $busyProbe.Id } | ForEach-Object { $_.reason }) -join '; '
-    Add-Check ($pendingSave.changed -and $pendingSave.failed -and $pendingPriority -eq 'Idle' -and @($pending.changedItems).Count -eq 0 -and $pending.restorable -eq $false) `
-        'A native governor session whose only change was refused, and could not save that, offers no undo' `
-        "A native governor session that wrote nothing reported wrong undo: outside=$($pendingSave.changed) refusedSave=$($pendingSave.failed) status=$($pending.status) restorable=$($pending.restorable) changed=$(@($pending.changedItems).Count) priority=$pendingPriority reasons=$pendingReasons"
+    if (-not $pendingAssembly.GetType('RooIndustries.Storage.Publication').GetMethod('SupportsLinks', $pendingFlags).Invoke($null, @([string]$pendingOutput))) {
+        Write-Host 'NOT RUN The native governor session whose only change was refused, and could not save that: this volume does not support the save it interrupts'
+    } else {
+        $pendingStep = $pendingAssembly.GetType('RooIndustries.Storage.Publication').GetField('Step', $pendingFlags)
+        $pendingSave = @{ changed = $false; failed = $false }
+        $pendingStep.SetValue($null, [Action[string]]{
+            param($At)
+            $backup = @(Get-ChildItem -LiteralPath $pendingRoot -Filter 'backup.json' -Recurse -File -ErrorAction SilentlyContinue)
+            if ($At -ne 'locked' -or $pendingSave.failed -or $backup.Count -eq 0) { return }
+            $states = @((Get-Content -LiteralPath $backup[0].FullName -Raw | ConvertFrom-Json).snapshots[0].appliedControls | ForEach-Object { $_.state })
+            if ($states -contains 'applyIntent') { $pendingSave.failed = $true; throw 'The fixture refused this save.' }
+            $busyProbe.PriorityClass = 'Idle'
+            $pendingSave.changed = $true
+        })
+        try { $null = $pendingAssembly.GetType('RooIndustriesProcessGovernor').GetMethod('Main', $pendingFlags).Invoke($null, @(, [string[]]@('--policy', $pendingPolicy, '--output', $pendingOutput))) }
+        finally { $pendingStep.SetValue($null, $null) }
+        $pending = Get-Content -LiteralPath $pendingOutput -Raw | ConvertFrom-Json
+        $pendingPriority = (Get-RooIndustriesProcessControlState $busyProbe.Id $null).priorityClass
+        $busyProbe.PriorityClass = $beforeRefused
+        $pendingReasons = @($pending.skippedItems | Where-Object { $_.processId -eq $busyProbe.Id } | ForEach-Object { $_.reason }) -join '; '
+        Add-Check ($pendingSave.changed -and $pendingSave.failed -and $pendingPriority -eq 'Idle' -and @($pending.changedItems).Count -eq 0 -and $pending.restorable -eq $false) `
+            'A native governor session whose only change was refused, and could not save that, offers no undo' `
+            "A native governor session that wrote nothing reported wrong undo: outside=$($pendingSave.changed) refusedSave=$($pendingSave.failed) status=$($pending.status) restorable=$($pending.restorable) changed=$(@($pending.changedItems).Count) priority=$pendingPriority reasons=$pendingReasons"
+    }
 
     $regularProbe = Start-Process -FilePath (Join-Path $tempRoot $regularName) -ArgumentList (Join-RooIndustriesWindowsArguments @('--probe','sleep','0','120')) -WindowStyle Hidden -PassThru
     $probes.Add($regularProbe) | Out-Null

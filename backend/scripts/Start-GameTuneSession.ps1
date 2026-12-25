@@ -326,7 +326,7 @@ try {
                     if ($entryControlChanges.Count -eq 0) { continue }
                     $kept = @(Get-RooIndustriesPropertyArray $known 'controlChanges' | Where-Object {
                         $wrote = @(Get-RooIndustriesOwnedControlValues $_).Count -gt 0
-                        (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote
+                        (Get-RooIndustriesPropertyValue $_ 'outcome' '') -ne 'failed' -or $wrote -or $entryControlChanges.control -notcontains $_.control
                     })
                     $recordedControls = @($kept | ForEach-Object { [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
                     $later = @($entryControlChanges | Where-Object { $recordedControls -notcontains [string](Get-RooIndustriesPropertyValue $_ 'control' '') })
@@ -347,7 +347,7 @@ try {
                     $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
                     $owned = @($earlier | ForEach-Object { Get-RooIndustriesOwnedControlValues $_ })
                     $live = Get-RooIndustriesPropertyValue $originalState $change.control $null
-                    $written = @($owned | Where-Object { Test-RooIndustriesControlValueEqual $change.control $_ $live })
+                    $written = @($owned | Where-Object { Test-RooIndustriesControlValueEqual $change.control $_ $live }) + $owned
                     if ($written.Count -gt 0) { $change | Add-Member -NotePropertyName writtenValue -NotePropertyValue $written[0] -Force }
                     if ($owned.Count -eq 0) {
                         $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
@@ -364,7 +364,6 @@ try {
                 $appliedControls = New-Object System.Collections.Generic.List[object]
                 $failedControls = New-Object System.Collections.Generic.List[string]
                 foreach ($change in $entryControlChanges) {
-                    $earlier = @($known.controlChanges | Where-Object { $_.control -eq $change.control })
                     try {
                         if ($null -ne $review -and ($reviewStale -or -not (Test-RooIndustriesControlValueEqual $change.control (Get-RooIndustriesProcessControlReadback $identity.process $change.control) $change.currentValue))) {
                             $change | Add-Member -NotePropertyMembers @{ outcome = 'failed'; refused = $true } -Force
@@ -382,8 +381,7 @@ try {
                         $failedControls.Add("$([string](Get-RooIndustriesPropertyValue $change 'control' 'unknown')): $($_.Exception.Message)") | Out-Null
                     } finally {
                         $known = $snapshotsByKey[$snapshotKey]
-                        $kept = @(if (Get-RooIndustriesPropertyValue $change 'refused' $false) { $earlier } else { $change })
-                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + $kept
+                        $known.controlChanges = @($known.controlChanges | Where-Object { $_.control -ne $change.control }) + @($change)
                         Write-RooIndustriesGameTuneJsonFile $backupManifest $backupPath
                     }
                 }

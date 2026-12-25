@@ -689,6 +689,31 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
         Check ($refusedOrder.fired -and $refusedOrder.intent -eq $case.intent -and @($refusedStart.changedItems).Count -eq 1 -and $refusedReasons -contains "priorityClass: $($case.reason)" -and $refusedPriority -eq $case.outside -and ($case.after -ne 'Normal' -or $refusedStart.restorable -eq $true) -and $refusedAfter -eq $case.after) "A tune session that refuses a setting changed $($case.label)" @{ fired = $refusedOrder.fired; intent = $refusedOrder.intent; status = $refusedStart.status; changed = @($refusedStart.changedItems).Count; reasons = $refusedReasons; restorable = $refusedStart.restorable; priority = $refusedPriority; stop = $refusedStop.status; after = $refusedAfter; errors = @($refusedStart.errors | ForEach-Object { $_.message }) }
         $stopProbes.tune.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
     }
+    foreach ($case in @(
+        @{ name = 'left'; label = 'and later changes only another one leaves the refused value and finishes its undo'; outside = 'High'; second = 'High' },
+        @{ name = 'again'; label = 'and changes it at its next check puts back the value from before that change'; outside = 'Idle'; second = 'AboveNormal' })) {
+        Set-RooIndustriesProcessMemoryPriority $stopProbes.tune 5
+        $global:RooIndustriesRefusedChange = @{ fired = $false; outside = $case.outside; probe = $stopProbes.tune }
+        $laterBreaks = @(
+            (Set-PSBreakpoint -Command $refusedKind.json -Action {
+                $order = $global:RooIndustriesRefusedChange
+                if ($order.fired -or $pollIndex -ne 1) { return }
+                $order.fired = $true
+                $order.probe.PriorityClass = $order.outside
+            }),
+            (Set-PSBreakpoint -Command 'Exit-RooIndustriesGovernorGate' -Action {
+                if ($pollIndex -eq 1) { Set-RooIndustriesProcessMemoryPriority $global:RooIndustriesRefusedChange.probe 2 }
+                elseif ($pollIndex -eq 2) { (Get-Variable MaxDurationSeconds).Value = 1 }
+            }))
+        try { $laterStart = Invoke-PolicyScriptHere $refusedKind.start ($refusedKind.arguments + @{ PollIntervalSeconds = 1; MaxDurationSeconds = 60; ConfirmApply = $true; StateRoot = (Join-Path $liveRoot "state-tune-later-$($case.name)") }) }
+        finally { $laterBreaks | Remove-PSBreakpoint }
+        $laterPriority = Get-ProbePriority $stopProbes.tune
+        $laterSaved = @((Get-Content -LiteralPath ([string]$laterStart.backupManifestPath) -Raw | ConvertFrom-Json).snapshots[0].controlChanges | ForEach-Object { $_.control } | Sort-Object) -join ','
+        $laterStop = Invoke-PolicyScript $refusedKind.stop @('-SessionPath', [string]$laterStart.sessionPath, '-ConfirmApply')
+        $laterAfter = Get-RooIndustriesProcessControlState $stopProbes.tune.Id $null
+        Check ($global:RooIndustriesRefusedChange.fired -and $laterPriority -eq $case.second -and $laterSaved -eq 'memoryPriority,priorityClass' -and $laterStop.status -eq 'completed' -and $laterStop.restorable -eq $false -and $laterAfter.priorityClass -eq $case.outside -and $laterAfter.memoryPriority -eq 2) "A tune session that refuses its first change to a setting $($case.label)" @{ fired = $global:RooIndustriesRefusedChange.fired; status = $laterStart.status; priority = $laterPriority; saved = $laterSaved; stop = $laterStop.status; restorable = $laterStop.restorable; reasons = @($laterStop.skippedItems | ForEach-Object { $_.reason }); after = $laterAfter.priorityClass; memory = $laterAfter.memoryPriority; errors = @($laterStart.errors | ForEach-Object { $_.message }) }
+        $stopProbes.tune.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+    }
 
     $global:RooIndustriesSessionStop = @{ fired = $false; stop = $null; script = 'Stop-ProcessGovernorSession.ps1'; start = ${function:Start-SessionStop}; probe = $stopProbes.governor }
     $calmBreak = Set-PSBreakpoint -Command 'Enter-RooIndustriesGovernorGate' -Action {
