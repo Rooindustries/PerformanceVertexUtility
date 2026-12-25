@@ -89,6 +89,7 @@ static class PickReviewChecks
         await Outside(root, catalog, check);
         await Ownership(root, check);
         await UndoTarget(root, check);
+        await NothingToReview(root, check);
         await Interrupted(root, catalog, check);
 
         var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
@@ -105,6 +106,37 @@ static class PickReviewChecks
         TweakDefinition Setting(string id) => new(id, id, "Apps", "Fixture", 10240, 26200, ["*"], "none",
             [new("on", "On", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 1)]), new("off", "Off", [new(new("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", id), 0)])], [new("Fixture", "fixture", "isolated UI validation")]);
         return new(1, "ownership", [Setting("setting"), Setting("waiting"), Setting("picked")], [new(WindowsTweaksViewModel.FpsPresetId, "Fixture preset", [new("picked", "on")])]);
+    }
+    private static async Task NothingToReview(string root, Action<bool, string> check)
+    {
+        var kept = App.Operations; App.Operations = new Fixture(Path.Combine(root, "nothing-to-review"), OwnershipCatalog()) { Missing = false };
+        WindowsTweaksViewModel model = null!;
+        async Task Open() { model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null); }
+        async Task Apply() { model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
+        void Pick() { var row = model.Rows.Single(item => item.Id == "setting"); row.Selected = row.Choices.Single(choice => choice.Id == "on"); }
+        void Shows(string text, string step)
+        {
+            var on = text != "No changes picked";
+            check(model.ShowAdvanced && model.SelectionText == text && model.CanPickReview == on && model.CanClear == on,
+                "Review changes and Clear are " + (on ? "on" : "off") + " after " + step + ": " + model.SelectionText + ", " + model.CanPickReview + ", " + model.CanClear);
+        }
+        try
+        {
+            await Open(); Shows("No changes picked", "a first load");
+            Pick(); Shows("1 change picked", "a pick");
+            await model.ReviewCommand.ExecuteAsync(null); await Apply(); Shows("No changes picked", "an apply");
+            await Open(); Shows("No changes picked", "reopening the app");
+            model.SelectedProfile = model.Profiles.Single(); Shows("No changes picked", "choosing a saved profile that matches Windows");
+            model.ProfileName = "second"; Shows("Profile not saved", "naming a new profile");
+            await model.ReviewCommand.ExecuteAsync(null);
+            check(model.HasReview && model.ApplyLabel == "Save profile", "Settings that match Windows can still be saved under a new name: " + model.ApplyLabel);
+            model.CloseReviewCommand.Execute(null);
+            model.SelectedProfile = model.Profiles.Single(); Shows("No changes picked", "going back to the saved profile");
+            model.SelectFpsPresetCommand.Execute(null); Shows("1 change picked", "adding a preset");
+            model.ClearSelectionCommand.Execute(null); Shows("No changes picked", "Clear");
+            await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply(); Shows("No changes picked", "Undo");
+        }
+        finally { App.Operations = kept; }
     }
     private static async Task UndoTarget(string root, Action<bool, string> check)
     {

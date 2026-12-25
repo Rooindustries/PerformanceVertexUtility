@@ -33,7 +33,7 @@
             <Border Grid.ColumnSpan="{x:Bind ListSpan(ViewModel.ShowReviewPane), Mode=OneWay}" Style="{StaticResource PanelBorderStyle}">
                 <Grid>
                     <TextBlock Text="No apps match this search." TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.NoMatches, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="RemovalEmpty" />
-                    <ListView x:Name="ApplicationList" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Multiple" SelectionChanged="SelectionChanged" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApps" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListView x:Name="ApplicationList" Margin="0,0,-16,0" Padding="0,0,16,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Multiple" SelectionChanged="SelectionChanged" IsEnabled="{x:Bind ViewModel.CanSelect, Mode=OneWay}" AutomationProperties.AutomationId="RemovalApps" ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem" BasedOn="{StaticResource SelectableListViewItemStyle}">
                                 <Setter Property="Padding" Value="16,0,4,0" />
@@ -52,7 +52,7 @@
                 </Grid>
             </Border>
             <Border Grid.Column="1" Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.ShowReviewPane, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="RemovalReviewScroller">
+                <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="RemovalReviewScroller">
                     <StackPanel Spacing="12">
                         <TextBlock Text="{x:Bind ViewModel.SelectionSummary, Mode=OneWay}" Visibility="{x:Bind ViewModel.SelectionSummary, Mode=OneWay, Converter={StaticResource StringToVisibility}}" Style="{StaticResource SectionHeaderTextBlockStyle}" AutomationProperties.AutomationId="RemovalSelection" />
                         <ItemsControl ItemsSource="{x:Bind ViewModel.ReviewRows}">

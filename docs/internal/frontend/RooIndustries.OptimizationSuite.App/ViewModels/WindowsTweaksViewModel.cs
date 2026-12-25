@@ -428,8 +428,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool HasDataLoss => _review?.Plan.DataLoss.Length > 0;
     public string DataLossText => string.Join("\n", _review?.Plan.DataLoss ?? []);
     public bool HasPendingRecovery => _recovery?.Pending is not null;
-    public bool CanPickReview => CanReview && (ShowAdvanced || HasPicks);
-    public bool CanClear => CanEdit && (ShowAdvanced || HasPicks);
+    public bool CanPickReview => CanReview && (HasPicks || HasNewProfileName);
+    public bool CanClear => CanEdit && (HasPicks || CanPickReview);
     public bool CanRestore => !Busy && !HasPendingRecovery && _inspection is not null && (_inspection.State?.Profiles.Any(profile => profile.Id == UndoId) == true || _savedChoices?.Profiles.Any(profile => profile.Id == UndoId) == true);
     public bool HasValueChanges => Changes.Count > 0;
     public bool HasReview => _review is not null || _reviewedChoices is not null || _reviewingRecovery;
@@ -437,7 +437,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool ShowEmpty => !Busy && _inspection is not null && !HasRows;
     public bool CheckingRestart => _recovery?.Pending is { Phase: "awaiting-restart" } pending && _recovery.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
     public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Undo changes" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Restore == true ? "Undo changes" : _review is not null && Changes.Count == 0 ? "Save profile" : "Apply changes";
-    public string SelectionText => _all.Count(row => row.HasPendingChange) switch { 0 => "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
+    public string SelectionText => _all.Count(row => row.HasPendingChange) switch { 0 => CanPickReview ? "Profile not saved" : "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
     partial void OnShowAdvancedChanged(bool value)
     {
         foreach (var row in _all) row.ShowDetails = value;
@@ -517,6 +517,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private int _loadVersion;
     private Task? _refresh;
     private bool HasPicks => _all.Any(row => row.HasPendingChange);
+    private bool HasNewProfileName => ShowAdvanced && ShowProfileName && ProfileId.Trim() != _profileLoaded;
     public bool HasPendingChanges => HasUserWork;
     private bool _userPicked;
     private readonly HashSet<string> _userRows = new(StringComparer.Ordinal);

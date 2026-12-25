@@ -38,6 +38,11 @@ function Assert-Edge([string]$What,[double[]]$Edges){
     $seen=($Edges|ForEach-Object {[Math]::Round($_,1)}|Sort-Object -Unique) -join ', '
     if($range.Maximum-$range.Minimum -gt 1){$script:failures.Add("$What does not line up: $seen")}else{Write-Output "$What lines up at $seen ($($Edges.Count))"}
 }
+function Assert-Room([string]$What,$List,[double[]]$Edges){
+    $script:checked++
+    $room=[Math]::Round((Get-Box $List).Right-($Edges|Measure-Object -Maximum).Maximum,1)
+    if($room -lt 12){$script:failures.Add("$What leaves $room px for the scroll bar, which covers its buttons.")}else{Write-Output "$What leaves $room px for the scroll bar"}
+}
 function Set-Size([int]$Width,[int]$Height){
     [void][RowAlignmentWindow]::ShowWindow($script:handle,9)
     [void][RowAlignmentWindow]::SetWindowPos($script:handle,[IntPtr]::Zero,0,0,[int]($Width*$script:scale),[int]($Height*$script:scale),4)
@@ -94,6 +99,7 @@ try{
         $rows=$rows|Where-Object {$_ -isnot [string]}
         $refresh=(Get-Box (Find 'WindowsTweaksRefresh')).Right;$review=(Get-Box (Find 'WindowsTweaksPreview')).Right
         Assert-Edge "$width right edge" (@($refresh,$review)+$rows.Switches)
+        Assert-Room $width (Find 'WindowsTweaksList') $rows.Switches
         $status=(Get-Box (Find 'WindowsTweaksStatus')).Left
         $heading=(Get-Box (Find-Kind $window $CT::Text|Where-Object {$_.Current.Name -eq 'Windows'}|Select-Object -First 1)).Left
         if($width -ge 900){
@@ -107,7 +113,25 @@ try{
     $advanced=Find-Kind $window $CT::CheckBox|Where-Object {$_.Current.Name -eq 'Show advanced' -and -not $_.Current.IsOffscreen}|Select-Object -First 1
     $toggle=$advanced.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     $toggle.Toggle();Start-Sleep -Seconds 1
-    try{Test-Rows 'Advanced' $false|Where-Object {$_ -is [string]}}finally{$toggle.Toggle()}
+    try{
+        Test-Rows 'Advanced' $false|Where-Object {$_ -is [string]}
+        foreach($width in 1366,760){
+            Set-Size $width 768
+            $list=Find 'WindowsTweaksList'
+            $switches=@(Find-Kind $list $CT::Button|Where-Object {$_.Current.HelpText -eq 'Select this change for review' -and -not $_.Current.IsOffscreen}|ForEach-Object {(Get-Box $_).Right})
+            Assert-Edge "Advanced $width right edge" (@((Get-Box (Find 'WindowsTweaksRefresh')).Right,(Get-Box (Find 'WindowsTweaksPreview')).Right)+$switches)
+            Assert-Room "Advanced $width" $list $switches
+        }
+    }finally{Set-Size 1366 768;$toggle.Toggle()}
+    $tools=Find-Kind $window $CT::ListItem|Where-Object {$_.Current.Name -eq 'Tools'}|Select-Object -First 1
+    $tools.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    $list=Wait-For {$found=Find 'ToolGrid';if($found -and @(Find-Kind $found $CT::Button).Count -gt 2){$found}} 'the tools'
+    foreach($width in 1366,760){
+        Set-Size $width 768
+        $buttons=@(Find-Kind $list $CT::Button|Where-Object {-not $_.Current.IsOffscreen}|ForEach-Object {(Get-Box $_).Right})
+        Assert-Edge "Tools $width right edge" (@((Get-Box (Find 'RefreshTools')).Right)+$buttons)
+        Assert-Room "Tools $width" $list $buttons
+    }
 }finally{
     if($process -and -not $process.HasExited){[void]$process.CloseMainWindow();if(-not $process.WaitForExit(15000)){$process.Kill()}}
     foreach($name in $names){[Environment]::SetEnvironmentVariable($name,$before[$name])}

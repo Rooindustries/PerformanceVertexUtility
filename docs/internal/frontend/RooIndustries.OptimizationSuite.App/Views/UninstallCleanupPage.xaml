@@ -94,12 +94,12 @@
                             </Grid.RowDefinitions>
                             <TextBlock Text="Installed apps" Style="{StaticResource SectionHeaderTextBlockStyle}" Margin="0,0,0,8" />
                             <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.InventoryNotice, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Padding="0,0,0,8" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.InventoryNotice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.AutomationId="AppsCleanupInventoryNotice" />
-                            <ListView Grid.Row="2" Margin="-12,0,0,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
+                            <ListView Grid.Row="2" Margin="-12,0,-16,0" ItemsSource="{x:Bind ViewModel.Apps}" SelectionMode="Single"
                                       AutomationProperties.AutomationId="AppsCleanupInstalledAppsList"
                                       IsItemClickEnabled="True" ItemClick="AppsList_ItemClick"
                                       SelectedItem="{x:Bind ViewModel.SelectedApp, Mode=TwoWay}"
                                       ItemTemplate="{StaticResource AppItemTemplate}"
-                                      Background="Transparent" Padding="0">
+                                      Background="Transparent" Padding="0,0,16,0">
                                 <ListView.ItemContainerStyle>
                                     <Style TargetType="ListViewItem" BasedOn="{StaticResource SelectableListViewItemStyle}">
                                         <Setter Property="Padding" Value="12,0,4,0" />
@@ -113,7 +113,7 @@
                 <Border x:Name="DetailPane" Grid.Row="1" Grid.Column="1" Style="{StaticResource PanelBorderStyle}">
                   <Grid>
 
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer Margin="0,0,-32,0" Padding="0,0,32,0" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Padding="0,0,0,24" Spacing="20">
 
                             <StackPanel Spacing="7">
