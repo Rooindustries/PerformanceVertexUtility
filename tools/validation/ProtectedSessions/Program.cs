@@ -93,6 +93,23 @@ try{
   try{using var early=FixtureProcess.Create(Path.Combine(Environment.SystemDirectory,"PING.EXE"),["-n","300","127.0.0.1"],null,evidence);}catch(FixtureExitedException error){exitedError=error.Message+" ("+error.InnerException?.Message+")";}finally{FixtureProcess.CommandStepForTests=null;}
   Check(exitedError?.Contains("exited with code 0xFFFFFFFF")==true,"A started fixture that ends at command read step "+readStep+" is reported as exited with its exit code"+(exitedError is null?"":": "+exitedError));
  }
+ var ping=Path.Combine(Environment.SystemDirectory,"PING.EXE");
+ string[] pingArguments=["-n","300","127.0.0.1"];
+ var numbered=Start(ping,pingArguments);
+ var numberedAt=ownedProcesses[numbered].Creation;
+ bool Saved(long creation,string image,string[] command,bool elevated=true)
+ {
+  var saved=new RunningProcess(numbered.Id,creation.ToString(),image);
+  using var found=FixtureProcess.Identity(saved,command,elevated,evidence);
+  return found is not null;
+ }
+ Check(!Saved(numberedAt-1,launcherPath,["watch"]),"A saved process whose number went to another process counts as ended");
+ Check(Saved(numberedAt,ping,pingArguments),"A saved process that still runs is found");
+ Reject(()=>Saved(numberedAt,launcherPath,pingArguments),"A saved process with another image is refused");
+ Reject(()=>Saved(numberedAt,ping,["watch"]),"A saved process with another command is refused");
+ Reject(()=>Saved(numberedAt,ping,pingArguments,false),"A saved process with another token is refused");
+ Reject(()=>Saved(0,ping,pingArguments),"A saved process without a valid creation time is refused");
+ ownedProcesses[numbered].Stop();
  using(var existing=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\RooIndustriesLaunchPolicyProbe.exe")){if(existing is not null)throw new InvalidOperationException("Fixture registry key already exists; do not overwrite it.");}
  launcher=Start(launcherPath,"--launcher",root);Until(()=>File.Exists(Path.Combine(root,"launcher-ready.json")),"Launcher fixture did not start",child:launcher);
  originalMask=Oracle.Affinity(launcher);firstMask=originalMask&(~originalMask+1);secondMask=originalMask^firstMask;

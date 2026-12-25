@@ -214,8 +214,9 @@ sealed class FixtureProcess : IDisposable
     }
     internal static FixtureProcess? Identity(RunningProcess identity, string[] args, bool elevated, string evidence)
     {
+        using var current = Current(identity); if (current is null) return null;
         var process = Attach(identity.ProcessId, evidence); if (process is null) return null;
-        try { process.Verify(identity.ExecutablePath, args, elevated); if (process.Creation.ToString() != identity.CreationTimeFileTimeUtc) throw new InvalidDataException("Fixture process creation changed."); process.Record(evidence);return process; } catch { process.RejectReceipt(evidence);process.Dispose(); throw; }
+        try { process.Verify(identity.ExecutablePath, args, elevated); process.Record(evidence);return process; } catch { process.RejectReceipt(evidence);process.Dispose(); throw; }
     }
     static FixtureProcess? Attach(int pid, string evidence)
     {
@@ -231,11 +232,16 @@ sealed class FixtureProcess : IDisposable
     }
     internal static void RequireExited(RunningProcess identity)
     {
-        if(identity.ProcessId<=0 || !long.TryParse(identity.CreationTimeFileTimeUtc,out var expected) || expected<=0)throw new InvalidDataException("Fixture actor identity is invalid.");
-        using var handle=OpenProcess(0x101000,false,identity.ProcessId);
-        if(handle.IsInvalid){var error=Marshal.GetLastWin32Error();if(error==87)return;throw new Win32Exception(error);}
-        Check(GetProcessTimes(handle,out var created,out _,out _,out _));if(created!=expected)return;
+        using var handle=Current(identity);if(handle is null)return;
         var wait=WaitForSingleObject(handle,0);if(wait==uint.MaxValue)throw new Win32Exception(Marshal.GetLastWin32Error());if(wait!=0)throw new InvalidOperationException("An exact native fixture game actor is still running.");
+    }
+    static SafeProcessHandle? Current(RunningProcess identity)
+    {
+        if(identity.ProcessId<=0 || !long.TryParse(identity.CreationTimeFileTimeUtc,out var expected) || expected<=0)throw new InvalidDataException("Fixture actor identity is invalid.");
+        var handle=OpenProcess(0x101000,false,identity.ProcessId);
+        if(handle.IsInvalid){var error=Marshal.GetLastWin32Error();handle.Dispose();if(error==87)return null;throw new Win32Exception(error);}
+        try{Check(GetProcessTimes(handle,out var created,out _,out _,out _));if(created==expected)return handle;}catch{handle.Dispose();throw;}
+        handle.Dispose();return null;
     }
     internal bool Wait(int milliseconds) { var result = WaitForSingleObject(handle, checked((uint)milliseconds)); if (result == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error()); return result == 0; }
     internal static Action<int>? StopStepForTests;
