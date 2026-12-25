@@ -164,7 +164,7 @@ public static class UpdateFeed
             foreach (var child in element.EnumerateArray()) Unique(child);
     }
 
-    public static async Task<UpdateFileResult> VerifyInstallerAsync(Stream input, UpdateRelease release, CancellationToken cancellation = default, Stream? output = null)
+    public static async Task<UpdateFileResult> VerifyInstallerAsync(Stream input, UpdateRelease release, CancellationToken cancellation = default, Stream? output = null, Action? received = null)
     {
         long total = 0;
         try
@@ -176,6 +176,7 @@ public static class UpdateFeed
             {
                 var read = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, release.Size + 1 - total)), cancellation).ConfigureAwait(false);
                 if (read == 0) break;
+                received?.Invoke();
                 total += read;
                 hash.AppendData(buffer, 0, read);
                 if (output is not null) await output.WriteAsync(buffer.AsMemory(0, read), cancellation).ConfigureAwait(false);
