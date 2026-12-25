@@ -1071,18 +1071,22 @@ public sealed partial class RooIndustriesProcessGovernor
         for (int i = 0; i < changes.Count; i++)
         {
             string control = AsString(changes[i], "control");
-            changes[i]["state"] = "applyIntent";
-            checkpoint();
+            string conflict = "The reviewed original " + control + " changed or could not be read.";
             process.Refresh();
             string current = SnapshotControl(SnapshotProcess(process), control);
             string proposed = AsString(changes[i], "proposedValue");
             if (String.IsNullOrWhiteSpace(current) || !StringEquals(current, AsString(changes[i], "currentValue")))
+                throw new InvalidOperationException(conflict);
+            if (StringEquals(current, proposed)) { changes[i]["state"] = "unchanged"; checkpoint(); continue; }
+            changes[i]["state"] = "applyIntent";
+            checkpoint();
+            process.Refresh();
+            if (!StringEquals(SnapshotControl(SnapshotProcess(process), control), current))
             {
                 changes[i]["state"] = "pending";
                 checkpoint();
-                throw new InvalidOperationException("The reviewed original " + control + " changed or could not be read.");
+                throw new InvalidOperationException(conflict);
             }
-            if (StringEquals(current, proposed)) { changes[i]["state"] = "unchanged"; checkpoint(); continue; }
             if (StringEquals(control, "priorityClass"))
             {
                 string priority = NormalizePriority(AsString(changes[i], "proposedValue"));
