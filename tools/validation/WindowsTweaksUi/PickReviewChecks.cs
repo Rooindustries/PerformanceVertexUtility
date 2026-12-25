@@ -147,30 +147,54 @@ static class PickReviewChecks
     private static async Task DroppedPicks(string root, bool advanced, Action<bool, string> check)
     {
         var kept = App.Operations; var catalog = OwnershipCatalog();
+        catalog = catalog with { Settings = [.. catalog.Settings.Select(setting => setting.Id == "waiting" ? setting with { Refresh = "sign-out" } : setting)] };
         try
         {
-            foreach (var kind in new[] { "beside an applied one", "on its own", "applied, then changed outside", "applied, then no longer available" })
+            foreach (var (kind, lines, apply) in new[]
+            {
+                ("beside an applied one", "waiting: On → Removed", "Save profile"),
+                ("beside a new pick", "picked: Not set → On | waiting: On → Removed", "Apply changes"),
+                ("beside a new pick saved for later", "waiting: On → Removed", "Save choices"),
+                ("when Windows can't be reviewed", "waiting: On → Removed", "Save choices"),
+                ("on its own", "waiting: On → Removed", "Remove saved choices"),
+                ("applied, then changed outside", "setting: On → Not set", "Undo changes"),
+                ("applied, then put back outside", "setting: On → Removed", "Remove saved choices"),
+                ("applied, then no longer available", "setting: On → Not set", "Undo changes")
+            })
             {
                 var id = kind.StartsWith("applied", StringComparison.Ordinal) ? "setting" : "waiting"; var label = "A saved pick " + kind + " in " + (advanced ? "advanced" : "simple") + " mode: ";
-                var fixture = new Fixture(Path.Combine(root, "dropped-" + advanced + "-" + kind.Replace(" ", "")), catalog) { Missing = false }; App.Operations = fixture;
+                var fixture = new Fixture(Path.Combine(root, "dropped-" + advanced + "-" + kind.Replace(" ", "").Replace("'", "")), catalog) { Missing = false }; App.Operations = fixture;
                 WindowsTweaksViewModel model = null!; WindowsTweakRow Row() => model.Rows.Single(row => row.Id == id);
                 async Task Open() { model = Fixture.OpenPage(); model.ShowAdvanced = advanced; await model.RefreshCommand.ExecuteAsync(null); }
                 async Task Apply() { await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
                 void Shows(bool picked, bool clear, string step) => check(model.Status == (picked ? "1 change picked" : "No changes picked") && model.CanPickReview == picked && model.CanClear == clear,
                     label + step + ": " + model.Status + ", " + model.CanPickReview + ", " + model.CanClear);
-                if (id == "waiting") fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id == id ? status with { Supported = false, Error = "The fixture app is not installed", ConfiguredChoices = [], AvailableChoices = [] } : status)] };
+                if (id == "waiting") fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id == id || status.Id == "picked" && kind.EndsWith("later", StringComparison.Ordinal) ? status with { Supported = false, Error = "The fixture app is not installed", ConfiguredChoices = [], AvailableChoices = [] } : status)] };
                 await Open(); model.ShowAdvanced = true;
-                foreach (var row in model.Rows.Where(row => row.Id == id || row.Id == "setting" && kind != "on its own")) row.Selected = row.Choices.Single(choice => choice.Id == "on");
+                foreach (var row in model.Rows.Where(row => row.Id == id || row.Id == "setting" && kind is "beside an applied one" or "when Windows can't be reviewed")) row.Selected = row.Choices.Single(choice => choice.Id == "on");
                 await Apply();
                 if (id == "setting") fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id != id ? status
                     : kind.EndsWith("outside", StringComparison.Ordinal) ? status with { ConfiguredChoices = [] } : status with { Supported = false, Error = "The fixture app is not installed", ConfiguredChoices = [], AvailableChoices = [] })] };
+                if (kind.EndsWith("put back outside", StringComparison.Ordinal))
+                {
+                    var path = Path.Combine(root, "dropped-" + advanced + "-" + kind.Replace(" ", ""), "windows.json"); var data = OperationFiles.Read<TweakFixture>(path);
+                    foreach (var key in data.Keys.Values) key.Values.Remove("SETTING");
+                    OperationFiles.Write(path, data);
+                }
                 await Open(); Shows(true, false, "reopened");
                 Row().ToggleOn = false; Shows(true, true, "switched off");
                 model.ClearSelectionCommand.Execute(null); Shows(true, false, "Clear"); check(Row().Selected.Id == "on" && Row().ToggleOn, label + "Clear brings it back");
                 Row().ToggleOn = false; Row().ToggleOn = true; Shows(true, false, "switched off and on");
-                Row().ToggleOn = false; await model.ReviewCommand.ExecuteAsync(null);
-                check(model.HasReview && (id == "setting" || model.Changes.Count == 0) && (kind != "beside an applied one" || model.Detail.EndsWith("These saved choices will be removed:\n" + id, StringComparison.Ordinal)), label + "the review says it goes: " + model.Status + " | " + model.Detail);
-                await Apply(); await Open(); Shows(false, false, "saved and reopened");
+                Row().ToggleOn = false;
+                if (kind.StartsWith("beside a new pick", StringComparison.Ordinal)) { model.ShowAdvanced = true; var picked = model.Rows.Single(row => row.Id == "picked"); picked.Selected = picked.Choices.Single(choice => choice.Id == "on"); model.ShowAdvanced = advanced; }
+                if (kind == "when Windows can't be reviewed") fixture.BeforePreview = () => throw new IOException("Controlled preview failure");
+                await model.ReviewCommand.ExecuteAsync(null);
+                var count = lines.Split(" | ").Length; var status = fixture.BeforePreview is not null ? "Couldn't review Windows changes" : count + (count == 1 ? " change" : " changes") + " ready to review";
+                var shown = string.Join(" | ", model.Changes.Select(change => change.ToString()));
+                check(shown == lines && model.HasValueChanges && model.Status == status && !model.Detail.Contains("will be removed:", StringComparison.Ordinal), label + "the review lists what goes: " + shown + ", " + model.Status + ", " + model.Detail);
+                check(model.ApplyLabel == apply, label + "the button says what it does: " + model.ApplyLabel);
+                await Apply(); check(!model.Detail.Contains("Sign out", StringComparison.Ordinal), label + "removing it asks for no sign-out: " + model.Detail);
+                await Open(); Shows(kind.EndsWith("later", StringComparison.Ordinal), false, "saved and reopened");
                 check(model.Rows.All(row => row.Id != id || row.Selected.Id.Length == 0) && fixture.Choices.Read().Profiles.All(profile => profile.Selections.All(item => item.SettingId != id)), label + "it stays gone");
             }
         }

@@ -440,7 +440,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool HasRows => Rows.Count > 0;
     public bool ShowEmpty => !Busy && _inspection is not null && !HasRows;
     public bool CheckingRestart => _recovery?.Pending is { Phase: "awaiting-restart" } pending && _recovery.State?.History.Any(item => item.OperationId == pending.Plan.OperationId) == true;
-    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _restoringChoices ? _review is null ? "Remove saved choices" : "Undo changes" : _review is null && _reviewedChoices is not null ? "Save choices" : _review?.Plan.Restore == true ? "Undo changes" : _review is not null && Changes.Count == 0 ? "Save profile" : "Apply changes";
+    public string ApplyLabel => _reviewingRecovery ? CheckingRestart ? "Check after restart" : "Undo interrupted changes" : _restoringChoices ? _review is null || HasValueChanges && !ChangesWindows ? "Remove saved choices" : "Undo changes" : _review is null && _reviewedChoices is not null ? "Save choices" : _review is not null && !ChangesWindows ? "Save profile" : _review?.Plan.Restore == true ? "Undo changes" : "Apply changes";
     public string SelectionText => _all.Count(IsPick) switch { 0 => CanPickReview ? "Profile not saved" : "No changes picked", 1 => "1 change picked", var count => count + " changes picked" };
     partial void OnShowAdvancedChanged(bool value)
     {
@@ -818,11 +818,11 @@ public partial class WindowsTweaksViewModel : ObservableObject
             var deferred = restore ? Array.Empty<WindowsTweakRow>() : chosen.Where(item => !ready.Contains(new TweakSelection(item.Row.Id, item.Id))).Select(item => item.Row).ToArray();
             _deferredDetail = string.Join("\n", deferred.Select(row => row.Name + ": " + (row.Detail.Length == 0 ? "This choice needs a matching Windows or app version." : row.Detail)));
             _reviewedChoices = selections;
-            var removed = dropped.Length == 0 ? "" : "\nThese saved choices will be removed:\n" + string.Join("\n", dropped.Select(row => row.Name));
             if (ready.Length == 0 && (_restoringChoices ? owned is null : owned?.Any(Released) != true))
             {
-                Status = _restoringChoices ? "Remove this saved profile" : "Save the selected choices";
-                Detail = _restoringChoices ? "Only this profile's saved choices will be removed." : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail + removed;
+                AddDropped(dropped);
+                Status = HasValueChanges ? ReviewCount : _restoringChoices ? "Remove this saved profile" : "Save the selected choices";
+                Detail = _restoringChoices ? "Only this profile's saved choices will be removed." : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail;
                 Notify(); return;
             }
             WindowsTweakReview review;
@@ -830,6 +830,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             catch (Exception error) when (!_restoringChoices)
             {
                 if (revision != _revision) return;
+                AddDropped(dropped);
                 Status = "Couldn't review Windows changes";
                 Detail = "You can still save these choices, but no Windows settings will change.\n" + NameProfile(error.Message);
                 Notify(); return;
@@ -839,10 +840,10 @@ public partial class WindowsTweaksViewModel : ObservableObject
             var profiles = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).ToArray();
             AddValueChanges(_review.Plan.Changes, profiles);
             AddNativeChanges(_review.Plan.Controls?.Changes ?? [], profiles);
-            Status = Changes.Count == 0 ? "Selected values already match" : Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
+            AddDropped(dropped);
+            Status = HasValueChanges ? ReviewCount : "Selected values already match";
             Detail = _restoringChoices && state?.Profiles.Length > 1 ? "Shared settings stay active while another profile needs them." : "";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;
-            Detail += removed;
             foreach (var name in _review.Plan.Skipped) Detail += "\n" + name + " is not supported on this Windows build or edition.";
             if (_review.Plan.LeftAsChanged.Length > 0)
             {
@@ -871,7 +872,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         {
             var choiceOnly = _review is null;
             var deferred = _deferredDetail;
-            var finish = FinishNote(_all.Where(row => Changes.Any(change => change.SettingId == row.Id)).ToArray());
+            var finish = FinishNote(_all.Where(row => Changes.Any(change => !change.Dropped && change.SettingId == row.Id)).ToArray());
             TweakApplyResult? result = null;
             using (RunningChanges.Begin())
             {

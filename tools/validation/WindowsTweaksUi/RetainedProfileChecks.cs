@@ -53,7 +53,7 @@ static class RetainedProfileChecks
             await model.ReviewCommand.ExecuteAsync(null);
             check(fixture.LastPreviewSelections?.OrderBy(selection => selection.SettingId).SequenceEqual(new[] { new TweakSelection("first", "off"), new TweakSelection("second", "on") }) == true,
                 "Partial review retains the applied choice during " + scenario);
-            check(model.HasReview && model.Changes.All(change => change.Name != secondRow.Name) && OperationFiles.HashFile(path) == before && !model.Detail.Contains("requirements pending", StringComparison.Ordinal),
+            check(model.HasReview && model.Changes.Where(change => change.Name == secondRow.Name).Select(change => change.After).SequenceEqual(keepCurrent ? ["Removed"] : []) && OperationFiles.HashFile(path) == before && !model.Detail.Contains("requirements pending", StringComparison.Ordinal),
                 "Review never restores or defers the retained choice or writes fixture state during " + label);
             model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             var updated = fixture.Windows.ReadState()!;

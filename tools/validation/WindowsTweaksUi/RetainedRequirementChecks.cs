@@ -34,7 +34,7 @@ static class RetainedRequirementChecks
         var extensionRow = model.Rows.Single(row => row.Id == extensions.Id); extensionRow.Selected = extensionRow.Choices.Single(choice => choice.Id == "hide");
         var before = OperationFiles.HashFile(path);
         await model.ReviewCommand.ExecuteAsync(null);
-        check(fixture.LastPreviewSelections?.Contains(new(remote.Id, allowed.Id)) == true && model.ApplyLabel == "Save choices" && model.Changes.Count == 0,
+        check(fixture.LastPreviewSelections?.Contains(new(remote.Id, allowed.Id)) == true && model.ApplyLabel == "Save choices" && model.Changes.Count == 1 && model.Changes[0].Name == remoteRow.Name && model.Changes[0].After == "Removed",
             "Editing another setting over RDP retains the local-session choice and refuses the review");
         model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
         check(fixture.Applies == 1 && OperationFiles.HashFile(path) == before && fixture.Windows.Read(address).Value!.Bytes.SequenceEqual(BitConverter.GetBytes(0u)),

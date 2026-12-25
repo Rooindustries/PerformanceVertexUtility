@@ -7,7 +7,7 @@ using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
-public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target, string? Folder = null)
+public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target, string? Folder = null, bool Dropped = false)
 {
     public string Before => string.Join(", ", Old.Distinct());
     public string After => string.Join(", ", New.Distinct());
@@ -24,6 +24,15 @@ public partial class WindowsTweaksViewModel
         var index = settingId is null ? -1 : Changes.Select(change => change.SettingId).ToList().IndexOf(settingId);
         if (index < 0) { Changes.Add(new(settingId, name, [before], [after], target, folder)); return; }
         Changes[index] = Changes[index] with { Old = [.. Changes[index].Old, before], New = [.. Changes[index].New, after] };
+    }
+
+    private bool ChangesWindows => Changes.Any(change => !change.Dropped);
+    private string ReviewCount => Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
+
+    private void AddDropped(WindowsTweakRow[] dropped)
+    {
+        foreach (var row in dropped.Where(row => Changes.All(change => change.SettingId != row.Id)))
+            Changes.Add(new(row.Id, row.Name, [ShowAdvanced ? row.Saved.Name : WindowsTweakPresentation.PlainChoice(row.Saved.Name)], ["Removed"], row.Scope, Dropped: true));
     }
 
     private void AddValueChanges(IEnumerable<TweakMutation> changes, TweakProfile[] profiles)
