@@ -71,6 +71,13 @@ static class FileChecks
                 File.AppendAllText(steps, "{\"status\":\"applied\"");
                 check(Settled(FileCleanupLog.Read(journalPath)) == kept && OperationFiles.Read<FileCleanupJournal>(journalPath).SchemaVersion == 3,
                     "A step cut off by a power loss is ignored, and older app versions refuse the unfinished log");
+                File.AppendAllText(steps, "\0\0\0\n");
+                var damagedLast = Settled(FileCleanupLog.Read(journalPath)) == kept;
+                File.AppendAllText(steps, "{}\n");
+                var damagedEarlier = false;
+                try { FileCleanupLog.Read(journalPath); }
+                catch (System.Text.Json.JsonException) { damagedEarlier = true; }
+                check(damagedLast && damagedEarlier, "A damaged last step is ignored, and a damaged earlier one is refused");
                 string Refused() { try { FileCleanupLog.Read(journalPath); return ""; } catch (InvalidDataException error) { return error.Message; } }
                 File.WriteAllText(steps, Guid.NewGuid().ToString("N") + "\n");
                 var foreign = Refused();

@@ -66,9 +66,11 @@ internal sealed class FileCleanupLog(string path) : IDisposable
         catch (FileNotFoundException error) { throw new InvalidDataException("The cleanup's saved steps are missing.", error); }
         var lines = text[..(text.LastIndexOf('\n') + 1)].Split('\n', StringSplitOptions.RemoveEmptyEntries);
         if (journal.StepsId is null || lines.FirstOrDefault() != journal.StepsId) throw new InvalidDataException("The cleanup's saved steps belong to another save.");
-        foreach (var line in lines.Skip(1))
+        for (var index = 1; index < lines.Length; index++)
         {
-            var step = JsonSerializer.Deserialize<Step>(line, Line) ?? throw new InvalidDataException("A saved cleanup step is empty.");
+            Step step;
+            try { step = JsonSerializer.Deserialize<Step>(lines[index], Line) ?? throw new InvalidDataException("A saved cleanup step is empty."); }
+            catch (JsonException) when (index == lines.Length - 1) { break; }
             foreach (var state in step.Entries)
             {
                 if (state.Index < 0 || state.Index >= journal.Entries.Count) throw new InvalidDataException("A saved cleanup step names a file outside the review.");
