@@ -31,7 +31,7 @@ All three required files have an x64 PE machine type (`0x8664`). On the the i5-1
 
 ## Extraction
 
-The app unpacks the package itself, in managed code, and starts no other program for that. Checking the signatures afterwards starts Windows PowerShell. The outer installer uses Inno Setup 5.4.2; in 2.0.78.0 the SDK installer uses 6.7.0 and the Engine Lib installer 7.1.1. The reader (`ScewinPackage.cs`) doesn't depend on those versions:
+The app unpacks the package itself while it downloads, in managed code, and starts no other program for that. It stops the download as soon as it has the three files: after 146 MB of 596 MB in 2.0.78.0. Checking the signatures afterwards starts Windows PowerShell. The outer installer uses Inno Setup 5.4.2; in 2.0.78.0 the SDK installer uses 6.7.0 and the Engine Lib installer 7.1.1. The reader (`ScewinPackage.cs`) doesn't depend on those versions:
 
 1. It finds the installer in the zip and the SDK installer in the app package by their zip entry headers.
 2. It finds the compressed blocks in an installer by their `zlb\x1a` marker and unpacks them as LZMA (`LzmaStream.cs`).
@@ -56,7 +56,7 @@ The app pins the three SCEWIN files (size, SHA-256, valid signature, publisher),
 
 ### What someone who controls the download can do
 
-At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, the size of the download for the unpacked SDK installer, 512 MB for everything unpacked while searching that installer (2.0.78.0 needs 253 MB), 64 MB for an LZMA dictionary, and five minutes for unpacking. Setup starts writing only if the drive has twice the download's size free, or 2 GB when the server doesn't state the size. The temporary folder is removed afterwards. If the app is closed during setup, the folder stays and the next setup tries to remove it. Redirects are followed only over HTTPS to msi.com and its subdomains.
+At most, make the setup fail. A changed SCEWIN file doesn't match its SHA-256, so it is never installed or started. Nothing else from the archive is run, and no name from it is used for a file on disk. A hostile archive can waste time and temporary space within fixed limits: 1 GB for the download, the size of the download for the part of the SDK installer it stores, 512 MB for everything unpacked while searching that installer (2.0.78.0 needs 253 MB), 64 MB for an LZMA dictionary, two minutes without any new data, and five minutes of unpacking between two reads. The total time has no limit, but Cancel works at any point. Setup starts writing only if the drive has the download's size free, or 1 GB when the server doesn't state the size. The temporary folder is removed afterwards. If the app is closed during setup, the folder stays and the next setup tries to remove it. Redirects are followed only over HTTPS to msi.com and its subdomains.
 
 ## Motherboard compatibility
 

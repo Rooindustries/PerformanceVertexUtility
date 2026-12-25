@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace RooIndustries.Optimizer;
@@ -13,6 +12,7 @@ public sealed class ScewinSetup
     internal const string Unusable = "The app couldn't get SCEWIN from MSI's download. If you have SCEWIN, "
         + "open \"Use your own SCEWIN folder\" and select \"Pick package folder\".";
     internal const string Interrupted = "The SCEWIN download didn't finish. Check your internet connection and try again.";
+    private const string Downloading = "Downloading SCEWIN package";
     private static readonly HttpClient Client = new(new SocketsHttpHandler { AllowAutoRedirect = false });
     private static readonly Uri Package = new("https://download.msi.com/uti_exe/desktop/MSI-Center.zip");
     private static readonly ScewinFile[] Files =
@@ -47,11 +47,8 @@ public sealed class ScewinSetup
         Directory.CreateDirectory(staging);
         try
         {
-            var archive = Path.Combine(staging, "source.zip");
-            var hash = await DownloadAsync(Package, archive, progress, cancellation).ConfigureAwait(false);
-            progress?.Report("Extracting SCEWIN and its matching driver…");
             var extracted = Directory.CreateDirectory(Path.Combine(staging, "package")).FullName;
-            await ExtractAsync(archive, Path.Combine(staging, "sdk.exe"), extracted, cancellation).ConfigureAwait(false);
+            await DownloadAsync(Package, Path.Combine(staging, "sdk.exe"), extracted, progress, cancellation).ConfigureAwait(false);
             var package = await Task.Run(() =>
             {
                 progress?.Report("Verifying SCEWIN and driver signatures…");
@@ -60,7 +57,7 @@ public sealed class ScewinSetup
             var destination = ScewinProvider.SetUp(extracted, package, packagesRoot);
             try
             {
-                OperationFiles.Write(Path.Combine(destination, "source.json"), new { url = Package, sha256 = hash, acquiredAt = DateTimeOffset.UtcNow });
+                OperationFiles.Write(Path.Combine(destination, "source.json"), new { url = Package, acquiredAt = DateTimeOffset.UtcNow });
                 cancellation.ThrowIfCancellationRequested();
                 return destination;
             }
@@ -85,68 +82,30 @@ public sealed class ScewinSetup
         }
     }
 
-    internal async Task ExtractAsync(string archive, string installer, string destination, CancellationToken cancellation)
+    internal async Task DownloadAsync(Uri uri, string installer, string destination, IProgress<string>? progress, CancellationToken cancellation)
     {
+        progress?.Report(Downloading + "…");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromMinutes(5));
-        try
-        {
-            if (await Task.Run(() => ScewinPackage.Extract(archive, installer, _files, destination, deadline.Token), deadline.Token)) return;
-        }
-        catch (Exception error) when (error is InvalidDataException || error is OperationCanceledException && !cancellation.IsCancellationRequested)
-        {
-            throw new InvalidDataException(Unusable, error);
-        }
-        throw new InvalidDataException(Unusable);
-    }
-
-    internal async Task<string> DownloadAsync(Uri uri, string destination, IProgress<string>? progress, CancellationToken cancellation)
-    {
-        const string label = "Downloading SCEWIN package";
-        progress?.Report(label + "…");
         try
         {
             using var response = await GetAsync(uri, cancellation);
             var expected = response.Content.Headers.ContentLength;
             if (!response.IsSuccessStatusCode || expected > _maximumDownload) throw new InvalidDataException(Unusable);
-            var needed = 2 * (expected ?? _maximumDownload);
-            if (needed > _freeSpace(Path.GetPathRoot(destination)!))
-                throw new IOException($"Free at least {Math.Ceiling(needed / 107374182.4) / 10} GB on drive {Drive(destination)} and try again.");
-            using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            var needed = expected ?? _maximumDownload;
+            if (needed > _freeSpace(Path.GetPathRoot(installer)!))
+                throw new IOException($"Free at least {Math.Ceiling(needed / 107374182.4) / 10} GB on drive {Drive(installer)} and try again.");
             await using var input = await response.Content.ReadAsStreamAsync(cancellation);
-            await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131072, true);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[131072];
-            long received = 0;
-            var reported = Stopwatch.StartNew();
-            while (true)
-            {
-                stalled.CancelAfter(TimeSpan.FromMinutes(2));
-                int read;
-                try { read = await input.ReadAsync(buffer, stalled.Token); }
-                catch (IOException error) { throw new HttpRequestException(null, error); }
-                if (read == 0) break;
-                received += read;
-                if (received > _maximumDownload) throw new InvalidDataException(Unusable);
-                hash.AppendData(buffer, 0, read);
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellation);
-                if (reported.ElapsedMilliseconds >= 500)
-                {
-                    var size = expected is > 0 ? $"{received * 100 / expected}% ({received / 1048576} / {expected / 1048576} MB)" : $"{received / 1048576} MB";
-                    progress?.Report($"{label} · {size}");
-                    reported.Restart();
-                }
-            }
-            if (expected is not null && received != expected) throw new HttpRequestException();
-            return Convert.ToHexString(hash.GetHashAndReset());
+            var download = new DownloadStream(input, expected, _maximumDownload, deadline, progress);
+            if (await Task.Run(() => ScewinPackage.Extract(download, installer, needed, _files, destination, deadline.Token), deadline.Token)) return;
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException)
         {
-            File.Delete(destination);
             cancellation.ThrowIfCancellationRequested();
+            if (error is OperationCanceledException && deadline.IsCancellationRequested) throw new InvalidDataException(Unusable, error);
             throw new IOException(Interrupted, error);
         }
-        catch { File.Delete(destination); throw; }
+        catch (InvalidDataException error) { throw new InvalidDataException(Unusable, error); }
+        throw new InvalidDataException(Unusable);
     }
 
     private async Task<HttpResponseMessage> GetAsync(Uri uri, CancellationToken cancellation)
@@ -162,5 +121,31 @@ public sealed class ScewinSetup
             uri = new Uri(uri, next);
         }
         throw new InvalidDataException(Unusable);
+    }
+
+    private sealed class DownloadStream(Stream input, long? expected, long maximum, CancellationTokenSource deadline, IProgress<string>? progress) : ForwardStream
+    {
+        private readonly byte[] _buffer = new byte[131072];
+        private readonly Stopwatch _reported = Stopwatch.StartNew();
+        private long _received;
+
+        public override int Read(Span<byte> destination)
+        {
+            int read;
+            deadline.CancelAfter(TimeSpan.FromMinutes(2));
+            try { read = input.ReadAsync(_buffer, 0, Math.Min(_buffer.Length, destination.Length), deadline.Token).GetAwaiter().GetResult(); }
+            catch (Exception error) when (error is IOException or OperationCanceledException) { throw new HttpRequestException(null, error); }
+            deadline.CancelAfter(TimeSpan.FromMinutes(5));
+            if (read == 0 && _received < expected) throw new HttpRequestException();
+            _received += read;
+            if (_received > maximum) throw new InvalidDataException(Unusable);
+            _buffer.AsSpan(0, read).CopyTo(destination);
+            if (_reported.ElapsedMilliseconds >= 500)
+            {
+                progress?.Report($"{Downloading} · {_received / 1048576} MB");
+                _reported.Restart();
+            }
+            return read;
+        }
     }
 }

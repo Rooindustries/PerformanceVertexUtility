@@ -214,7 +214,7 @@ function Test-Pages([int]$Width){
     Open-Page 'Hardware/BiosTab';Wait-For {Find 'FirmwareExperimental'} 'the BIOS page'|Out-Null
     Wait-For {-not @(Find-Name ('Reading motherboard details'+[char]0x2026)).Count} 'the motherboard details' 60|Out-Null
     Assert-True "BIOS at $Width shows no script error" (-not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -match 'inspection exited|null-valued'}).Count)
-    $load=Wait-For {$found=Find 'LoadFirmwareSettings';if($found -and $found.Current.Name -eq 'Download tool (560 MB) and load BIOS'){$found}} 'the BIOS download button'
+    $load=Wait-For {$found=Find 'LoadFirmwareSettings';if($found -and $found.Current.Name -eq 'Download tool (140 MB) and load BIOS'){$found}} 'the BIOS download button'
     $unread=@(Find-Name "Couldn't read your motherboard details").Count -gt 0
     Assert-True "BIOS at $Width offers the download only when the motherboard was read" ($load.Current.IsEnabled -ne $unread)
     Open-Page 'Report a bug';$left+=(Get-Box (Wait-For {Find-Name 'Your PC'} 'the bug report')).Left

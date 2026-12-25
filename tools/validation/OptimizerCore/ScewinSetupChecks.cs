@@ -65,10 +65,9 @@ static class ScewinSetupChecks
             var folder = Directory.CreateDirectory(Path.Combine(root, "read-" + folders++)).FullName;
             try
             {
-                File.WriteAllBytes(Path.Combine(folder, "source.zip"), package);
                 var output = Directory.CreateDirectory(Path.Combine(folder, "output")).FullName;
-                using var client = new HttpClient(new Handler(_ => throw new InvalidOperationException()));
-                await new ScewinSetup(client, wanted, 1).ExtractAsync(Path.Combine(folder, "source.zip"), Path.Combine(folder, "sdk.exe"), output, CancellationToken.None);
+                using var client = new HttpClient(new Handler(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(package) }));
+                await new ScewinSetup(client, wanted, package.Length).DownloadAsync(Source, Path.Combine(folder, "sdk.exe"), output, null, CancellationToken.None);
                 foreach (var file in wanted)
                     if (Hash(File.ReadAllBytes(Path.Combine(output, file.Name))) != file.Hash) throw new InvalidOperationException(file.Name + " differs");
                 return Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Select(Path.GetFileName).Order().ToArray()!;
@@ -77,7 +76,7 @@ static class ScewinSetupChecks
             finally { Directory.Delete(folder, true); }
         }
         var good = Package(decoy, first, second);
-        check(await Read(good, files) is ["first.exe", "sdk.exe", "second.sys", "source.zip"],
+        check(await Read(good, files) is ["first.exe", "sdk.exe", "second.sys"],
             "The reader finds both pinned files through every layer, past a same-size decoy, and writes only their fixed names");
         check(await Read(Package(first, second, first, second), files) is not null, "Repeated copies of a pinned file give that one file");
         check(await Read(Package(first, decoy), files) is null && await Read(Package(), files) is null, "A package without every pinned file is refused");
@@ -90,8 +89,7 @@ static class ScewinSetupChecks
         bool Search(long allowance, params byte[][][] engines)
         {
             var folder = Directory.CreateDirectory(Path.Combine(root, "read-" + folders++)).FullName;
-            File.WriteAllBytes(Path.Combine(folder, "source.zip"), Bundle(engines));
-            return ScewinPackage.Extract(Path.Combine(folder, "source.zip"), Path.Combine(folder, "sdk.exe"), files, folder, CancellationToken.None, allowance);
+            return ScewinPackage.Extract(new MemoryStream(Bundle(engines)), Path.Combine(folder, "sdk.exe"), long.MaxValue, files, folder, CancellationToken.None, allowance);
         }
         check(Search(600000, [first, second]) && Search(1200000, [decoy, other], [first, second]) && !Search(600000, [decoy, other], [first, second]),
             "Every installer in the package uses up the same allowance, those without the files included");
@@ -143,69 +141,70 @@ static class ScewinSetupChecks
 
     private static async Task Download(Action<bool, string> check, string root)
     {
-        var package = Enumerable.Range(0, 300000).Select(i => (byte)(i * 7)).ToArray();
-        var path = Path.Combine(root, "download.zip");
-        async Task<(string? Hash, string? Error, List<string> Asked)> Get(Func<HttpRequestMessage, HttpResponseMessage> respond, Uri? source = null, long limit = 300000, long free = long.MaxValue, CancellationToken token = default)
+        const string done = "done";
+        var wanted = Program(150000, 1);
+        var file = Pin("first.exe", wanted);
+        var package = Bundle([wanted], [Program(600000, 2)]);
+        async Task<(string Result, List<string> Asked)> Get(Func<HttpRequestMessage, HttpResponseMessage> respond, Uri? source = null, long? limit = null, long free = long.MaxValue, CancellationToken token = default)
         {
             var asked = new List<string>();
-            var (hash, error) = await Fetch(new Handler(request => { asked.Add(request.RequestUri!.AbsoluteUri); return respond(request); }), 100000, source ?? Source, limit, free, token);
-            return (hash, error, asked);
+            return (await Fetch(new Handler(request => { asked.Add(request.RequestUri!.AbsoluteUri); return respond(request); }), 100000, source ?? Source, limit, free, token), asked);
         }
-        async Task<(string? Hash, string? Error)> Fetch(HttpMessageHandler handler, int timeout, Uri source, long limit = 300000, long free = long.MaxValue, CancellationToken token = default)
+        async Task<string> Fetch(HttpMessageHandler handler, int timeout, Uri source, long? limit = null, long free = long.MaxValue, CancellationToken token = default)
         {
+            var output = Directory.CreateDirectory(Path.Combine(root, "download")).FullName;
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(timeout) };
-            try { return (await new ScewinSetup(client, [], limit, _ => free).DownloadAsync(source, path, null, token), null); }
-            catch (OperationCanceledException) { return (null, "canceled"); }
-            catch (Exception error) when (error is IOException or InvalidDataException) { return (null, error.Message); }
+            try
+            {
+                await new ScewinSetup(client, [file], limit ?? package.Length, _ => free).DownloadAsync(source, Path.Combine(output, "sdk.exe"), output, null, token);
+                return Hash(File.ReadAllBytes(Path.Combine(output, file.Name))) == file.Hash ? done : "wrong file";
+            }
+            catch (OperationCanceledException) { return "canceled"; }
+            catch (Exception error) when (error is IOException or InvalidDataException) { return error.Message; }
+            finally { Directory.Delete(output, true); }
         }
         HttpResponseMessage Whole() => new(HttpStatusCode.OK) { Content = new ByteArrayContent(package) };
         HttpResponseMessage Moved(string location) => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(location, UriKind.RelativeOrAbsolute) } };
 
         var result = await Get(request => request.RequestUri!.Host == "download.msi.com" ? Moved("https://download-2.msi.com/a.zip") : Whole());
-        check(result.Hash == Hash(package) && File.ReadAllBytes(path).SequenceEqual(package) && result.Asked[^1] == "https://download-2.msi.com/a.zip",
-            "The download follows MSI's redirect to another msi.com host and records the hash of what arrived");
-        File.Delete(path);
+        check(result.Result == done && result.Asked[^1] == "https://download-2.msi.com/a.zip", "The download follows MSI's redirect to another msi.com host and unpacks the pinned file");
         foreach (var location in new[] { "https://example.invalid/a.zip", "https://notmsi.com/a.zip", "https://msi.com.example.invalid/a.zip", "http://download-2.msi.com/a.zip", "https://download.msi.com:8443/a.zip", "https://msi.com" + "@example.invalid/a.zip" })
         {
             result = await Get(_ => Moved(location));
-            check(result.Error == ScewinSetup.Unusable && result.Asked.SequenceEqual([Source.AbsoluteUri]), "A redirect to " + location + " is refused before it is asked for anything");
+            check(result.Result == ScewinSetup.Unusable && result.Asked.SequenceEqual([Source.AbsoluteUri]), "A redirect to " + location + " is refused before it is asked for anything");
             result = await Get(_ => Whole(), new Uri(location));
-            check(result.Error == ScewinSetup.Unusable && result.Asked.Count == 0, "A download from " + location + " is refused");
+            check(result.Result == ScewinSetup.Unusable && result.Asked.Count == 0, "A download from " + location + " is refused");
         }
         result = await Get(_ => Moved("/again.zip"));
-        check(result.Error == ScewinSetup.Unusable && result.Asked.Count == 6, "Endless redirects stop");
-        check((await Get(_ => new(HttpStatusCode.NotFound))).Error == ScewinSetup.Unusable, "A missing download points to the package folder");
+        check(result.Result == ScewinSetup.Unusable && result.Asked.Count == 6, "Endless redirects stop");
+        check((await Get(_ => new(HttpStatusCode.NotFound))).Result == ScewinSetup.Unusable, "A missing download points to the package folder");
         var reads = 0;
         HttpResponseMessage Counted() => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, () => reads++)) { Headers = { ContentLength = package.Length } } };
-        check((await Get(_ => Counted(), limit: 299999)).Error == ScewinSetup.Unusable && reads == 0, "An oversized download is refused by its stated size, before any of it is read");
-        check((await Get(_ => Counted(), free: 599999)).Error is { } space && space.StartsWith("Free at least 0", StringComparison.Ordinal) && reads == 0 && !File.Exists(path),
-            "A drive without room for twice the download is refused with the space needed, before any of it is read");
-        check((await Get(_ => Counted(), free: 600000)).Hash == Hash(package) && reads > 0, "A drive with room for twice the download is enough");
-        File.Delete(path);
-        check((await Get(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package)) }, limit: 299999)).Error == ScewinSetup.Unusable,
-            "An oversized download without a stated size stops at the limit");
+        check((await Get(_ => Counted(), limit: package.Length - 1)).Result == ScewinSetup.Unusable && reads == 0, "An oversized download is refused by its stated size, before any of it is read");
+        check((await Get(_ => Counted(), free: package.Length - 1)).Result.StartsWith("Free at least 0", StringComparison.Ordinal) && reads == 0,
+            "A drive without room for the download's size is refused with the space needed, before any of it is read");
+        check((await Get(_ => Counted(), free: package.Length)).Result == done && reads > 0, "A drive with room for the download's size is enough");
         HttpResponseMessage Unsized() => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, () => reads++)) };
+        check((await Get(_ => Unsized(), limit: package.Length / 8)).Result == ScewinSetup.Unusable, "An oversized download without a stated size stops at the limit");
         reads = 0;
-        check((await Get(_ => Unsized(), free: 599999)).Error is { } room && room.StartsWith("Free at least 0", StringComparison.Ordinal) && reads == 0 && !File.Exists(path),
-            "A download without a stated size needs room for twice the largest one, before any of it is read");
-        check((await Get(_ => Unsized(), free: 600000)).Hash == Hash(package) && reads > 0, "A download without a stated size works when there is that much room");
-        File.Delete(path);
-        var shortened = new StreamContent(new UnreportedStream(package[..^1])) { Headers = { ContentLength = package.Length } };
-        check((await Get(_ => new(HttpStatusCode.OK) { Content = shortened })).Error == ScewinSetup.Interrupted, "A download that stops early asks to try again");
+        check((await Get(_ => Unsized(), free: package.Length - 1)).Result.StartsWith("Free at least 0", StringComparison.Ordinal) && reads == 0,
+            "A download without a stated size needs room for the largest one, before any of it is read");
+        check((await Get(_ => Unsized(), free: package.Length)).Result == done && reads > 0, "A download without a stated size works when there is that much room");
+        HttpResponseMessage Shortened(int length) => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package[..length])) { Headers = { ContentLength = package.Length } } };
+        check((await Get(_ => Shortened(package.Length / 8))).Result == ScewinSetup.Interrupted, "A download that stops early asks to try again");
+        check((await Get(_ => Shortened(package.Length * 3 / 4))).Result == done, "Setup has its files before the rest of the download arrives, and doesn't wait for it");
         var reply = "HTTP/1.1 200 OK\r\nContent-Length: 300000\r\n\r\npart"u8.ToArray();
-        check((await Fetch(new PlainHttp(_ => new(new Reply(reply))), 100000, Source)).Error == ScewinSetup.Interrupted, "A connection dropped in the middle of the download asks to try again");
-        check((await Fetch(new PlainHttp(_ => throw new System.Net.Sockets.SocketException(10065)), 100000, Source)).Error == ScewinSetup.Interrupted, "A connection that can't be made asks to try again");
+        check(await Fetch(new PlainHttp(_ => new(new Reply(reply))), 100000, Source) == ScewinSetup.Interrupted, "A connection dropped in the middle of the download asks to try again");
+        check(await Fetch(new PlainHttp(_ => throw new System.Net.Sockets.SocketException(10065)), 100000, Source) == ScewinSetup.Interrupted, "A connection that can't be made asks to try again");
         async ValueTask<Stream> Silent(CancellationToken token) { await Task.Delay(Timeout.Infinite, token); return Stream.Null; }
-        check((await Fetch(new PlainHttp(Silent), 200, Source)).Error == ScewinSetup.Interrupted, "A server that never answers asks to try again instead of reading as canceled");
+        check(await Fetch(new PlainHttp(Silent), 200, Source) == ScewinSetup.Interrupted, "A server that never answers asks to try again instead of reading as canceled");
         using (var impatient = new CancellationTokenSource(200))
-            check((await Fetch(new PlainHttp(Silent), 100000, Source, token: impatient.Token)).Error == "canceled", "Cancelling while the server doesn't answer stays a cancel");
-        check((await Fetch(new Handler(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, () => Thread.Sleep(300))) }), 600, Source)).Hash == Hash(package),
+            check(await Fetch(new PlainHttp(Silent), 100000, Source, token: impatient.Token) == "canceled", "Cancelling while the server doesn't answer stays a cancel");
+        check(await Fetch(new Handler(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, () => Thread.Sleep(300))) }), 600, Source) == done,
             "A slow download that keeps moving is not cut off");
-        File.Delete(path);
         using var cancellation = new CancellationTokenSource();
-        check((await Get(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, cancellation.Cancel)) }, token: cancellation.Token)).Error == "canceled",
+        check((await Get(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(package, cancellation.Cancel)) }, token: cancellation.Token)).Result == "canceled",
             "Cancelling stops a running download");
-        check(!File.Exists(path), "Refused, stopped and cancelled downloads leave no partial file");
     }
 
     private static async Task Install(Action<bool, string> check, string root)
@@ -225,7 +224,7 @@ static class ScewinSetupChecks
             "Automatic setup downloads, unpacks and publishes the signed file with its package manifest");
         check(Directory.GetDirectories(packages).SequenceEqual([installed]) && !File.Exists(Path.Combine(packages, "setup.lock")),
             "Successful setup removes download and extraction files and releases the setup lock");
-        check(File.ReadAllText(Path.Combine(installed, "source.json")).Contains(Hash(good), StringComparison.Ordinal) && new ScewinProvider(installed).PackageFingerprint.Length == 64,
+        check(File.ReadAllText(Path.Combine(installed, "source.json")).Contains("MSI-Center.zip", StringComparison.Ordinal) && new ScewinProvider(installed).PackageFingerprint.Length == 64,
             "The installed package retains download provenance and passes the existing provider checks");
 
         string Folder(string name, string file)
@@ -270,12 +269,22 @@ static class ScewinSetupChecks
         await Refuses(Setup(Package(unsigned), pin), "A package without the pinned file activates nothing");
         await Refuses(Setup(good, pin, () => new(HttpStatusCode.NotFound)), "A missing download activates nothing");
         using var cancellation = new CancellationTokenSource();
-        await Refuses(Setup(good, pin), "Cancelling while unpacking removes every partial file",
-            At("Extracting", cancellation.Cancel), cancellation.Token);
+        var arrived = 0;
+        await Refuses(Setup(good, pin, () => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(good, () => { if (++arrived == 3) cancellation.Cancel(); })) }),
+            "Cancelling while unpacking removes every partial file", null, cancellation.Token);
+        var half = good[..(good.Length / 2)];
+        check((await Refuses(Setup(good, pin, () => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(half)) { Headers = { ContentLength = good.Length } } }), "A download that stops halfway leaves nothing behind"))?.Message == ScewinSetup.Interrupted
+            && (await Refuses(Setup(half, pin), "A damaged download leaves nothing behind"))?.Message == ScewinSetup.Unusable,
+            "A stopped download asks to try again and a damaged one points to the package folder");
         using var late = new CancellationTokenSource();
         check(await Refuses(Setup(good, pin), "Cancelling during the signature check publishes nothing", At("Verifying", late.Cancel), late.Token) is OperationCanceledException,
             "A cancel during the signature check stays a cancel");
-        check((await Refuses(Setup(good, pin), "A full drive leaves nothing behind", At("Extracting", () => throw new IOException("raw", unchecked((int)0x80070070)))))?.Message.Contains("ran out of space", StringComparison.Ordinal) == true,
+        var (blocks, partial) = (0, false);
+        check((await Refuses(Setup(good, pin, () => new(HttpStatusCode.OK) { Content = new StreamContent(new UnreportedStream(good, () => { if (++blocks == 3) Thread.Sleep(600); })) }), "A drive that fills up while unpacking leaves nothing behind", At("Downloading SCEWIN package ·", () =>
+            {
+                partial = Directory.GetFiles(packages, "*.exe", SearchOption.AllDirectories).Any(path => !path.StartsWith(installed, StringComparison.Ordinal));
+                if (partial) throw new IOException("raw", unchecked((int)0x80070070));
+            })))?.Message.Contains("ran out of space", StringComparison.Ordinal) == true && partial,
             "A full drive says that it ran out of space");
         var retry = await Setup(good, pin).InstallAsync(packages);
         check(new ScewinProvider(retry).PackageFingerprint == new ScewinProvider(installed).PackageFingerprint, "Retry after a failure produces the same complete verified package");

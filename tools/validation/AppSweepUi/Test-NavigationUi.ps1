@@ -299,7 +299,7 @@ function Test-Layout{
     [void](Test-Soon {Get-Item 'Hardware'});Open-Page 'Hardware';[void](Test-Soon {Find 'BiosTab'} 60);Select-Element (Find 'BiosTab')
     [void](Test-Soon {(Find 'LoadFirmwareSettings') -and (Test-Loaded)} 60)
     $load=(Find 'LoadFirmwareSettings').Current.Name
-    Check "The BIOS button names the download size ($load)" ($load -cin 'Download tool (560 MB) and load BIOS','Load BIOS' -and -not (Find-Text 'First time*'))
+    Check "The BIOS button names the download size ($load)" ($load -cin 'Download tool (140 MB) and load BIOS','Load BIOS' -and -not (Find-Text 'First time*'))
     $line=Get-Box (Find 'LoadFirmwareSettings');$steps=(Find 'FirmwareStep').Current.BoundingRectangle
     Set-Size 520 900
     $box=(Find 'FirmwareStep').Current.BoundingRectangle
