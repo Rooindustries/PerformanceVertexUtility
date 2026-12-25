@@ -88,7 +88,7 @@ public partial class WindowsTweakRow : ObservableObject
         {
             if (value is null || !ActionChoices.Contains(value) || !SetProperty(ref _action, value)) return;
             _actionPicked = true;
-            if (ToggleOn) Selected = value == AppliedChoice ? Unpicked : value;
+            if (ToggleOn) Selected = value == AppliedChoice && Saved.Id.Length == 0 ? Unpicked : value;
             OnPropertyChanged(nameof(ActionNote));
         }
     }
@@ -230,7 +230,7 @@ public partial class WindowsTweakRow : ObservableObject
         OnPropertyChanged(nameof(HasPendingChange)); OnPropertyChanged(nameof(StateLabel)); OnPropertyChanged(nameof(ChoiceStatus)); OnPropertyChanged(nameof(SimpleState)); OnPropertyChanged(nameof(StateText));
     }
     public TweakChoice Saved { get; private set; }
-    public bool DropsSaved => Selected.Id.Length == 0 && Saved.Id.Length > 0;
+    public bool ChangesSaved => Saved.Id.Length > 0 && Selected != Saved;
     private TweakChoice Unpicked => IsSet(Saved.Id) ? Saved : Choices[0];
     public void Load(TweakChoice choice)
     {
@@ -427,7 +427,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
     public bool CanApproveReview => !Busy && (!HasPendingRecovery || _reviewingRecovery);
     public bool ShowProfileName => !ProfileId.StartsWith("file-permissions-", StringComparison.Ordinal) && !ProfileId.StartsWith("restore-point-", StringComparison.Ordinal);
     private bool CanStartReview => !Busy && !_staleLoad && !HasPendingRecovery && _catalog is not null && !string.IsNullOrWhiteSpace(ProfileId);
-    public bool CanReview => CanStartReview && _all.Any(row => row.Selected.Id.Length > 0 || _inspection is not null && Drops(row));
+    public bool CanReview => CanStartReview && _all.Any(row => row.Selected.Id.Length > 0 || _inspection is not null && Resaves(row));
     public bool CanApply => !Busy && (_review is not null || _reviewedChoices is not null || _reviewingRecovery && _recovery?.Pending is not null) && Approved && (!HasDataLoss || AcceptedDataLoss);
     public bool HasDataLoss => _review?.Plan.DataLoss.Length > 0;
     public string DataLossText => string.Join("\n", _review?.Plan.DataLoss ?? []);
@@ -521,8 +521,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
     private long _loadedTicks;
     private int _loadVersion;
     private Task? _refresh;
-    private bool Drops(WindowsTweakRow row) => row.DropsSaved && ProfileId.Trim() == _profileLoaded;
-    private bool IsPick(WindowsTweakRow row) => row.HasPendingChange || Drops(row);
+    private bool Resaves(WindowsTweakRow row) => row.ChangesSaved && ProfileId.Trim() == _profileLoaded;
+    private bool IsPick(WindowsTweakRow row) => row.HasPendingChange || Resaves(row);
     private bool HasPicks => _all.Any(IsPick);
     private bool HasNewProfileName => ShowAdvanced && ShowProfileName && ProfileId.Trim() != _profileLoaded;
     public bool HasPendingChanges => HasUserWork;
@@ -799,7 +799,8 @@ public partial class WindowsTweaksViewModel : ObservableObject
             if (revision != _revision) return;
             var chosen = _all.Select(row => (Row: row, Id: choice(row))).Where(item => item.Id.Length > 0).ToArray();
             var selections = restore ? Array.Empty<TweakSelection>() : chosen.Select(item => new TweakSelection(item.Row.Id, item.Id)).ToArray();
-            var dropped = restore ? [] : _all.Where(row => choice(row).Length == 0 && Drops(row)).ToArray();
+            var resaved = restore ? [] : _all.Where(row => choice(row) == row.Selected.Id && Resaves(row)).ToArray();
+            var dropped = resaved.Where(row => row.Selected.Id.Length == 0).ToArray();
             if (!restore && selections.Length + dropped.Length == 0) return;
             var selectedReady = restore ? selections : chosen.Where(item => item.Row.CanApplyChoice(item.Id)).Select(item => new TweakSelection(item.Row.Id, item.Id)).ToArray();
             var owned = state?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections;
@@ -820,7 +821,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             _reviewedChoices = selections;
             if (ready.Length == 0 && (_restoringChoices ? owned is null : owned?.Any(Released) != true))
             {
-                AddDropped(dropped);
+                AddResaved(resaved);
                 Status = HasValueChanges ? ReviewCount : _restoringChoices ? "Remove this saved profile" : "Save the selected choices";
                 Detail = _restoringChoices ? "Only this profile's saved choices will be removed." : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail;
                 Notify(); return;
@@ -830,7 +831,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             catch (Exception error) when (!_restoringChoices)
             {
                 if (revision != _revision) return;
-                AddDropped(dropped);
+                AddResaved(resaved);
                 Status = "Couldn't review Windows changes";
                 Detail = "You can still save these choices, but no Windows settings will change.\n" + NameProfile(error.Message);
                 Notify(); return;
@@ -840,7 +841,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             var profiles = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).ToArray();
             AddValueChanges(_review.Plan.Changes, profiles);
             AddNativeChanges(_review.Plan.Controls?.Changes ?? [], profiles);
-            AddDropped(dropped);
+            AddResaved(resaved);
             Status = HasValueChanges ? ReviewCount : "Selected values already match";
             Detail = _restoringChoices && state?.Profiles.Length > 1 ? "Shared settings stay active while another profile needs them." : "";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;
@@ -872,7 +873,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         {
             var choiceOnly = _review is null;
             var deferred = _deferredDetail;
-            var finish = FinishNote(_all.Where(row => Changes.Any(change => !change.Dropped && change.SettingId == row.Id)).ToArray());
+            var finish = FinishNote(_all.Where(row => Changes.Any(change => !change.SavedOnly && change.SettingId == row.Id)).ToArray());
             TweakApplyResult? result = null;
             using (RunningChanges.Begin())
             {

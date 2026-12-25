@@ -7,7 +7,7 @@ using RooIndustries.Optimizer;
 
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
-public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target, string? Folder = null, bool Dropped = false)
+public sealed record WindowsChangeRow(string? SettingId, string Name, string[] Old, string[] New, string Target, string? Folder = null, bool SavedOnly = false)
 {
     public string Before => string.Join(", ", Old.Distinct());
     public string After => string.Join(", ", New.Distinct());
@@ -26,13 +26,14 @@ public partial class WindowsTweaksViewModel
         Changes[index] = Changes[index] with { Old = [.. Changes[index].Old, before], New = [.. Changes[index].New, after] };
     }
 
-    private bool ChangesWindows => Changes.Any(change => !change.Dropped);
+    private bool ChangesWindows => Changes.Any(change => !change.SavedOnly);
     private string ReviewCount => Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
 
-    private void AddDropped(WindowsTweakRow[] dropped)
+    private void AddResaved(WindowsTweakRow[] resaved)
     {
-        foreach (var row in dropped.Where(row => Changes.All(change => change.SettingId != row.Id)))
-            Changes.Add(new(row.Id, row.Name, [ShowAdvanced ? row.Saved.Name : WindowsTweakPresentation.PlainChoice(row.Saved.Name)], ["Removed"], row.Scope, Dropped: true));
+        foreach (var row in resaved.Where(row => Changes.All(change => change.SettingId != row.Id)))
+            Changes.Add(new(row.Id, row.Name, [Shown(row.Saved)], [row.Selected.Id.Length == 0 ? "Removed" : Shown(row.Selected)], row.Scope, SavedOnly: true));
+        string Shown(TweakChoice choice) => ShowAdvanced ? choice.Name : WindowsTweakPresentation.PlainChoice(choice.Name);
     }
 
     private void AddValueChanges(IEnumerable<TweakMutation> changes, TweakProfile[] profiles)

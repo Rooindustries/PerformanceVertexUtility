@@ -71,7 +71,7 @@ static class DeniedReleaseChecks
             var before = OperationFiles.HashFile(path);
             await model.ReviewCommand.ExecuteAsync(null);
             if (gone) check(model.ApplyLabel == "Apply changes" && model.Changes.Count == 2 && model.Changes[0].Name == extensions.Name && model.Changes[1].Name == oldRow.Name && model.Changes[1].After == "Removed", "A partial edit keeps the gone adapter and reviews the other change and the dropped choice during " + scenario);
-            else check(model.ApplyLabel == "Save choices" && model.Changes.Count(change => change.Name == oldRow.Name && change.After == "Removed") == (scenario == "unknown-option" ? 0 : 1) && model.Changes.Count <= 1, "A partial edit refuses automatic release during " + scenario);
+            else check(model.ApplyLabel == "Save choices" && model.Changes.Count(change => change.Name == oldRow.Name && change.After == "Removed") == (scenario == "unknown-option" ? 0 : 1) && model.Changes.Count(change => change.Name == extensions.Name) == (knownChanged ? 1 : 0), "A partial edit refuses automatic release during " + scenario);
             model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
             bool KeepsAdapter(TweakSelection[] selections) { var state = fixture.Windows.ReadState()!; return state.Profiles.Single().Selections.OrderBy(item => item.SettingId).SequenceEqual(selections.OrderBy(item => item.SettingId)) && state.Controls!.Single().Original.Address == service; }
             if (gone) check(fixture.Applies == 1 && KeepsAdapter([new(definition.Id, oldOption.Id), new(extensions.Id, "hide")]), "Saving the other choice keeps the gone adapter's way back during " + scenario);
