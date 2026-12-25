@@ -40,7 +40,7 @@ static class DroppedChoiceChecks
     public static async Task Run(string root, Action<bool, string> check)
     {
         var kept = App.Operations;
-        try { await Beside(root, check); await Mixed(root, check); }
+        try { await Beside(root, check); await Elsewhere(root, check); await Refused(root, check); await Mixed(root, check); }
         finally { App.Operations = kept; }
     }
 
@@ -74,6 +74,69 @@ static class DroppedChoiceChecks
         }
     }
 
+    static async Task Elsewhere(string root, Action<bool, string> check)
+    {
+        var catalog = Listing(Plain("a"), Plain("b"), Plain("c"), Plain("d"), Plain("preset"));
+        TweakSelection[] Choices(string text) => [.. text.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(item => item.Split('=')).Select(item => new TweakSelection(item[0], item[1]))];
+        void Turn(WindowsTweaksViewModel model, string id, string option) { var row = model.Rows.Single(row => row.Id == id); row.Selected = row.Choices.Single(choice => choice.Id == option); }
+        void Switch(WindowsTweaksViewModel model, string id, bool on) => model.Rows.Single(row => row.Id == id).ToggleOn = on;
+        foreach (var (name, saved, act, elsewhere, picks, lines, left) in new (string, string, Action<WindowsTweaksViewModel>, string, string, string, string)[]
+        {
+            ("a choice switched off and on again was changed there", "a=on,b=on,c=on", model => { Switch(model, "c", false); Switch(model, "c", true); Switch(model, "b", false); }, "a=on,b=on,c=off", "1 change", "b: On → Removed", "a=on,c=off"),
+            ("a choice loaded from the profile list was changed there", "a=on,b=on,c=on", model => { model.SelectedProfile = model.Profiles.Single(); Switch(model, "b", false); }, "a=on,b=on,c=off", "1 change", "b: On → Removed", "a=on,c=off"),
+            ("a new pick was saved there too", "b=on", model => { Switch(model, "b", false); Switch(model, "d", true); }, "b=on,d=on", "2 changes", "d: Not set → On | b: On → Removed", "d=on"),
+            ("the dropped choice was changed there", "b=on", model => Switch(model, "b", false), "b=off", "1 change", "b: Off → Removed", ""),
+            ("the dropped choice was dropped there too", "b=on,c=on", model => Switch(model, "b", false), "c=on", "1 change", "", "c=on"),
+            ("a swapped choice was left alone there", "a=on", model => Turn(model, "a", "off"), "a=on,c=on", "1 change", "a: On → Off", "a=off,c=on"),
+            ("a swapped choice was swapped there too", "a=on", model => Turn(model, "a", "off"), "a=off", "1 change", "", "a=off"),
+            ("a swapped choice was dropped there", "a=on", model => Turn(model, "a", "off"), "", "1 change", "", "a=off")
+        })
+        {
+            var label = "After a save in another window, " + name + ": "; var folder = Path.Combine(root, "elsewhere-" + Guid.NewGuid().ToString("N"));
+            var fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture; Edit(Path.Combine(folder, "windows.json"), data => { Put(data, "a", Number("a", 0)); if (left == "a=off,c=on") Put(data, "c", Number("c", 1)); });
+            fixture.Choices.Save(catalog, Own, Choices(saved), null); var model = await Open(true); act(model);
+            check(model.SelectionText == picks + " picked", label + "the bar counts the edits: " + model.SelectionText);
+            using (DataGeneration.BeginChange()) fixture.Choices.Save(catalog, Own, Choices(elsewhere), fixture.Choices.Read().Revision);
+            await model.ReviewCommand.ExecuteAsync(null); var shown = string.Join(" | ", model.Changes);
+            check(shown == lines && (lines.Length == 0 || model.Status == picks + " ready to review"), label + "the review lists what changes now: " + shown + ", " + model.Status);
+            await Apply(model); var on = string.Join(",", new[] { "a", "b", "c", "d" }.Where(id => fixture.Windows.Read(Address(id)).Value?.Bytes[0] == 1));
+            check(Saved(fixture, Own) == left && on == (left.StartsWith("d", StringComparison.Ordinal) ? "d" : left == "a=off,c=on" ? "c" : ""), label + "only the edits are applied: " + Saved(fixture, Own) + "; " + on + ", " + model.Status + ", " + model.Detail);
+        }
+    }
+
+    static async Task Refused(string root, Action<bool, string> check)
+    {
+        const string note = "pair stays as it is in Windows, because turning it back could change another setting. Undo can still turn it back.";
+        var catalog = Listing(Plain("a"), Plain("b"), Plain("c"), Plain("pair", "left", "right"), Plain("preset"));
+        foreach (var kind in new[] { "another setting changed outside", "both changed outside", "nothing else changed", "the profile grew before the review" })
+        foreach (var more in new[] { false, true })
+        foreach (var advanced in new[] { true, false })
+        {
+            var label = "A dropped choice that is partly set, " + kind + (more ? ", one choice left" : ", no choice left") + (advanced ? ", advanced: " : ", simple: ");
+            var folder = Path.Combine(root, "refused-" + Guid.NewGuid().ToString("N")); var file = Path.Combine(folder, "windows.json"); var grows = kind.StartsWith("the profile", StringComparison.Ordinal);
+            var fixture = new Fixture(folder, catalog) { Missing = false }; App.Operations = fixture; Edit(file, data => Put(data, "c", Number("c", 1)));
+            Set(fixture, catalog, folder, Own, grows ? [new("pair", "on")] : [new("a", "on"), new("pair", "on")]);
+            fixture.Choices.Save(catalog, Own, more ? [new("b", "on"), new("pair", "on")] : [new("pair", "on")], null);
+            Edit(file, data => { Put(data, "left", Number("left", 0)); if (kind.StartsWith("both", StringComparison.Ordinal)) Put(data, "right", Number("right", 0)); if (kind.EndsWith("outside", StringComparison.Ordinal)) Put(data, "a", Number("a", 0)); });
+            var model = await Open(advanced); model.Rows.Single(row => row.Id == "pair").ToggleOn = false;
+            if (grows) fixture.BeforePreview = () => { fixture.BeforePreview = null; Set(fixture, catalog, folder, Own, [new("c", "on"), new("pair", "on")]); return Task.CompletedTask; };
+            await model.ReviewCommand.ExecuteAsync(null); var windows = OperationFiles.HashFile(file);
+            if (kind.StartsWith("nothing", StringComparison.Ordinal))
+            {
+                check(model.Changes.Any(change => !change.SavedOnly) && !model.Detail.Contains("stays as it is", StringComparison.Ordinal), label + "it is turned back without a note: " + string.Join(" | ", model.Changes) + ", " + model.Detail);
+                continue;
+            }
+            var detail = string.Join("\n", new[] { more ? "" : "Only this profile's saved choices will be removed.", kind.StartsWith("both", StringComparison.Ordinal) ? "" : note }.Where(line => line.Length > 0));
+            check(string.Join(" | ", model.Changes) == "pair: On → Removed" && model.ApplyLabel == (more ? "Save profile" : "Remove saved choices"), label + "the review only removes the saved choice: " + string.Join(" | ", model.Changes) + ", " + model.ApplyLabel);
+            check(model.Detail == detail, label + "the review says what stays: " + model.Detail);
+            await Apply(model); var owned = string.Join(",", fixture.Windows.ReadState()!.Profiles.Where(profile => profile.Id == Own).SelectMany(profile => profile.Selections).Select(item => item.SettingId));
+            check(OperationFiles.HashFile(file) == windows && Saved(fixture, Own) == (more ? "b=on" : "") && owned == (grows ? "c,pair" : "a,pair"), label + "Windows, ownership and backups stay the same: " + owned + ", " + Saved(fixture, Own) + ", " + model.Status);
+            await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply(model);
+            var right = fixture.Windows.Read(Address("right")).Value?.Bytes[0].ToString() ?? "none";
+            check(right == (kind.StartsWith("both", StringComparison.Ordinal) ? "0" : "none") && fixture.Windows.ReadState()!.Profiles.Length == 0, label + "Undo still turns it back: " + right + ", " + model.Status);
+        }
+    }
+
     static async Task Mixed(string root, Action<bool, string> check)
     {
         TweakAssignment Bit(uint mask, uint number) => new(Address("bits"), null, Bits: new(mask, number * mask, 0));
@@ -82,7 +145,7 @@ static class DroppedChoiceChecks
             Setting("bit-1", number => [Bit(1, number)]), Setting("bit-2", number => [Bit(2, number)]), Setting("field-1", number => [Field("A", number)]), Setting("field-2", number => [Field("B", number)]),
             Setting("service", _ => [], number => [new(Service, ControlValues.From(number == 1))]));
         var random = new Random(300); string[] names = ["one", "two", "preset", "left", "right", "same", "bits", "fields"];
-        int cases = 0, released = 0, left = 0, presets = 0, unsupported = 0, unlisted = 0, sharing = 0, moved = 0;
+        int cases = 0, released = 0, left = 0, presets = 0, unsupported = 0, unlisted = 0, sharing = 0, moved = 0, noted = 0;
         bool Chance(int percent) => random.Next(100) < percent;
         RegistryValueData? Any(string name) => name == "fields" ? new(name, 1, System.Text.Encoding.Unicode.GetBytes("A=" + random.Next(2) + ";B=" + random.Next(2) + ";C=" + random.Next(3) + ";\0"))
             : Chance(30) ? null : Number(name, random.Next(name == "bits" ? 8 : 3));
@@ -134,6 +197,10 @@ static class DroppedChoiceChecks
             var shown = model.Changes.Select(change => change.SettingId).Order(StringComparer.Ordinal).ToArray(); var writes = model.Changes.Any(change => !change.SavedOnly);
             check(shown.SequenceEqual(dropped) && model.Status == count + " ready to review", label + "the review lists only them: " + string.Join(" | ", model.Changes) + ", " + model.Status);
             check(writes ? model.ApplyLabel is "Apply changes" or "Undo changes" : model.ApplyLabel == (remaining.Length == 0 ? "Remove saved choices" : "Save profile"), label + "the button fits: " + model.ApplyLabel);
+            var stays = dropped.Where(id => model.Detail.Contains(id + " stays as it is", StringComparison.Ordinal)).ToArray(); noted += stays.Length;
+            int Kept(string id) => state!.Profiles.Single(profile => profile.Id == Own) is var owner
+                ? owner.Claims.Count(claim => claim.SettingId == id && TweakComposition.Matches(claim, fixture.Windows.Read(claim.Target.Address).Value)) + (owner.Controls ?? []).Count(claim => claim.SettingId == id && ControlComposition.Matches(claim, fixture.Windows.ReadControl(Service).Value)) : 0;
+            var kept = stays.Select(Kept).ToArray();
             await Apply(model); var status = model.Status; var after = OperationFiles.Read<TweakFixture>(file);
             check(status is "Saved choices removed" or "Choices saved" or "Profile saved" or "Windows settings saved" or "Windows settings undone", label + "it is applied: " + status + ", " + model.Detail);
             check(Rest(after) == Rest(before), label + "every other setting keeps its value, ownership and backup");
@@ -146,6 +213,7 @@ static class DroppedChoiceChecks
                 return string.Join(", ", names.Select(name => name + "=" + JsonSerializer.Serialize(fixture.Windows.Read(Address(name)).Value))) + ", " + data.Controls[Service.Key].Value.GetRawText() + ", " + (data.State?.Held.Length ?? 0) + (data.State?.Controls?.Length ?? 0);
             }
             if (model.CanRestore) { await model.ReviewRestoreCommand.ExecuteAsync(null); await Apply(model); }
+            check(stays.Zip(kept).All(item => !writes && item.Second > Kept(item.First)), label + "a setting the review says stays is still set, and Undo turns it back: " + string.Join(", ", stays));
             var result = Undone(); OperationFiles.Write(file, before); var expected = Undone();
             check(result == expected, label + "Undo restores the same originals: " + result + ", not " + expected);
 
@@ -158,8 +226,8 @@ static class DroppedChoiceChecks
             if (claims.GroupBy(claim => claim.Id).Any(group => group.Select(claim => claim.Profile + claim.SettingId).Distinct().Count() > 1)) sharing++;
             if (rows.Any(row => others.Contains(row.Id) && !row.IsApplied && row.Available)) moved++;
         }
-        var covered = "cases " + cases + ", released " + released + ", left owned " + left + ", preset " + presets + ", unsupported " + unsupported + ", unlisted " + unlisted + ", shared " + sharing + ", changed outside " + moved;
+        var covered = "cases " + cases + ", released " + released + ", left owned " + left + ", preset " + presets + ", unsupported " + unsupported + ", unlisted " + unlisted + ", shared " + sharing + ", changed outside " + moved + ", said to stay " + noted;
         Console.WriteLine("Mixes covered: " + covered);
-        check(cases >= 100 && new[] { released, left, presets, unsupported, unlisted, sharing, moved }.All(number => number >= 10), "Every kind of setting is in the mixes: " + covered);
+        check(cases >= 100 && new[] { released, left, presets, unsupported, unlisted, sharing, moved }.All(number => number >= 10) && noted > 0, "Every kind of setting is in the mixes: " + covered);
     }
 }

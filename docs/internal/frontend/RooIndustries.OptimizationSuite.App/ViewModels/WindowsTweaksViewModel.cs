@@ -800,7 +800,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
                 _savedChoices = saved;
                 var profile = saved?.Profiles.SingleOrDefault(item => item.Id == _profileLoaded)?.Selections ?? state?.Profiles.SingleOrDefault(item => item.Id == _profileLoaded)?.Selections ?? [];
                 before = row => profile.FirstOrDefault(item => item.SettingId == row.Id)?.OptionId ?? "";
-                choice = row => _userRows.Contains(row.Id) ? row.Selected.Id : before(row);
+                choice = row => _userRows.Contains(row.Id) && row.Selected != row.Saved ? row.Selected.Id : before(row);
             }
             if (revision != _revision) return;
             var chosen = _all.Select(row => (Row: row, Id: choice(row))).Where(item => item.Id.Length > 0).ToArray();
@@ -808,7 +808,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             var resaved = restore ? [] : _all.Where(row => choice(row) == row.Selected.Id && Resaves(row)).ToArray();
             var dropped = resaved.Where(row => row.Selected.Id.Length == 0).ToArray();
             if (!restore && selections.Length + dropped.Length == 0) return;
-            var dropping = dropped.Length > 0 && chosen.All(item => item.Row.ChoiceId(item.Id) == item.Row.ChoiceId(before(item.Row)));
+            var dropping = !restore && DropsOnly;
             var selectedReady = restore ? selections : dropping ? [] : chosen.Where(item => item.Row.CanApplyChoice(item.Id)).Select(item => new TweakSelection(item.Row.Id, item.Id)).ToArray();
             var owned = state?.Profiles.SingleOrDefault(profile => profile.Id == ProfileId.Trim())?.Selections;
             bool Released(TweakSelection selection) => dropped.Any(row => row.Id == selection.SettingId && row.CanApplyChoice(selection.OptionId) && !row.IsSet(selection.OptionId));
@@ -829,7 +829,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
             _reviewedChoices = selections;
             void ReviewChoices()
             {
-                AddResaved(resaved);
+                AddResaved(resaved, before);
                 Status = HasValueChanges ? ReviewCount : restore ? "Remove this saved profile" : "Save the selected choices";
                 Detail = selections.Length == 0 ? "Only this profile's saved choices will be removed." : dropping ? "" : "These choices will be saved without changing Windows until this PC supports them and you apply them.\n" + _deferredDetail;
                 Notify();
@@ -840,19 +840,19 @@ public partial class WindowsTweaksViewModel : ObservableObject
             catch (Exception error) when (!restore)
             {
                 if (revision != _revision) return;
-                AddResaved(resaved);
+                AddResaved(resaved, before);
                 Status = "Couldn't review Windows changes";
                 Detail = "You can still " + (selections.Length == 0 ? "remove the saved choices" : "save these choices") + ", but no Windows settings will change.\n" + NameProfile(error.Message);
                 Notify(); return;
             }
             if (revision != _revision) return;
-            if (dropping && !Spares(state!, review.Plan, dropped)) { ReviewChoices(); return; }
+            if (dropping && !Spares(state!, review.Plan, dropped)) { ReviewChoices(); Detail = (Detail + "\n" + StaysNote(state!, review.Plan, dropped)).Trim('\n'); return; }
             _review = review;
             _profileStays = review.Plan.Profiles.Any(profile => profile.Id == review.Plan.ProfileId);
             var profiles = (state?.Profiles ?? []).Concat(_review.Plan.Profiles).ToArray();
             AddValueChanges(_review.Plan.Changes, profiles);
             AddNativeChanges(_review.Plan.Controls?.Changes ?? [], profiles);
-            AddResaved(resaved);
+            AddResaved(resaved, before);
             Status = HasValueChanges ? ReviewCount : "Selected values already match";
             Detail = Undoing && state?.Profiles.Length > 1 ? "Shared settings stay active while another profile needs them." : "";
             if (deferred.Length > 0) Detail += "\n" + deferred.Length + " choices will be saved with requirements pending:\n" + _deferredDetail;

@@ -30,10 +30,11 @@ public partial class WindowsTweaksViewModel
     private bool ChangesWindows => Changes.Any(change => !change.SavedOnly);
     private string ReviewCount => Changes.Count == 1 ? "1 change ready to review" : Changes.Count + " changes ready to review";
 
-    private void AddResaved(WindowsTweakRow[] resaved)
+    private void AddResaved(WindowsTweakRow[] resaved, Func<WindowsTweakRow, string> before)
     {
         foreach (var row in resaved.Where(row => Changes.All(change => change.SettingId != row.Id)))
-            Changes.Add(new(row.Id, row.Name, [Shown(row.Saved)], [row.Selected.Id.Length == 0 ? "Removed" : Shown(row.Selected)], row.Scope, SavedOnly: true));
+            if (row.Choices.FirstOrDefault(choice => choice.Id == row.ChoiceId(before(row))) is { Id.Length: > 0 } saved && saved != row.Selected)
+                Changes.Add(new(row.Id, row.Name, [Shown(saved)], [row.Selected.Id.Length == 0 ? "Removed" : Shown(row.Selected)], row.Scope, SavedOnly: true));
         string Shown(TweakChoice choice) => ShowAdvanced ? choice.Name : WindowsTweakPresentation.PlainChoice(choice.Name);
     }
 
@@ -50,8 +51,16 @@ public partial class WindowsTweaksViewModel
             .. values.Where(item => !free.Contains(item.Original.Id)).Select(item => JsonSerializer.Serialize(item, OperationFiles.Json)),
             .. (controls ?? []).Where(item => !free.Contains(item.Original.Id)).Select(item => JsonSerializer.Serialize(item, OperationFiles.Json)),
         ];
-        return Rest(state.Profiles, state.Held, state.Controls).SetEquals(Rest(plan.Profiles, plan.Held, plan.Controls?.Held))
+        return plan.BeforeRevision == state.Revision && Rest(state.Profiles, state.Held, state.Controls).SetEquals(Rest(plan.Profiles, plan.Held, plan.Controls?.Held))
             && plan.Changes.Select(change => change.Before.Id).Concat((plan.Controls?.Changes ?? []).Select(change => change.Before.Id)).All(free.Contains);
+    }
+
+    private static string StaysNote(TweakState state, TweakPlan plan, WindowsTweakRow[] dropped)
+    {
+        var own = state.Profiles.Single(profile => profile.Id == plan.ProfileId);
+        var set = own.Claims.Where(claim => plan.Changes.Any(change => change.Before.Id == claim.Target.Id && TweakComposition.Matches(claim, change.Before.Value) && !TweakComposition.Matches(claim, change.After))).Select(claim => claim.SettingId)
+            .Concat((own.Controls ?? []).Where(claim => (plan.Controls?.Changes ?? []).Any(change => change.Before.Id == claim.Target.Id && ControlComposition.Matches(claim, change.Before.Value) && !ControlComposition.Matches(claim, change.After))).Select(claim => claim.SettingId)).ToHashSet();
+        return string.Join("\n", dropped.Where(row => set.Contains(row.Id)).Select(row => row.Name + " stays as it is in Windows, because turning it back could change another setting. Undo can still turn it back."));
     }
 
     private void AddValueChanges(IEnumerable<TweakMutation> changes, TweakProfile[] profiles)
