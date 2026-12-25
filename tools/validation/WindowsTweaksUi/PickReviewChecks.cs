@@ -149,7 +149,7 @@ static class PickReviewChecks
         var kept = App.Operations; var catalog = OwnershipCatalog();
         try
         {
-            foreach (var kind in new[] { "beside an applied one", "on its own", "applied, then changed outside" })
+            foreach (var kind in new[] { "beside an applied one", "on its own", "applied, then changed outside", "applied, then no longer available" })
             {
                 var id = kind.StartsWith("applied", StringComparison.Ordinal) ? "setting" : "waiting"; var label = "A saved pick " + kind + " in " + (advanced ? "advanced" : "simple") + " mode: ";
                 var fixture = new Fixture(Path.Combine(root, "dropped-" + advanced + "-" + kind.Replace(" ", "")), catalog) { Missing = false }; App.Operations = fixture;
@@ -162,7 +162,8 @@ static class PickReviewChecks
                 await Open(); model.ShowAdvanced = true;
                 foreach (var row in model.Rows.Where(row => row.Id == id || row.Id == "setting" && kind != "on its own")) row.Selected = row.Choices.Single(choice => choice.Id == "on");
                 await Apply();
-                if (id == "setting") fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id == id ? status with { ConfiguredChoices = [] } : status)] };
+                if (id == "setting") fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id != id ? status
+                    : kind.EndsWith("outside", StringComparison.Ordinal) ? status with { ConfiguredChoices = [] } : status with { Supported = false, Error = "The fixture app is not installed", ConfiguredChoices = [], AvailableChoices = [] })] };
                 await Open(); Shows(true, false, "reopened");
                 Row().ToggleOn = false; Shows(true, true, "switched off");
                 model.ClearSelectionCommand.Execute(null); Shows(true, false, "Clear"); check(Row().Selected.Id == "on" && Row().ToggleOn, label + "Clear brings it back");
