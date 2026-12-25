@@ -1,3 +1,5 @@
+using System;
+
 namespace RooIndustries.OptimizationSuite.ViewModels;
 
 public sealed record MetricTile(string Label, string Value, string? Caption);
