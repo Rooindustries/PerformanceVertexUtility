@@ -185,9 +185,9 @@ try
         "Saving unavailable choices persists intent without creating a Windows backup or running an apply");
     Check(model.Rows[0].Selected.Id == "on" && model.Rows[0].ToggleOn, "Reloading the page retains the saved toggle choice");
     var savedOnlyPreviews = fixture.Previews;
-    model.ClearSelectionCommand.Execute(null); await model.ReviewCommand.ExecuteAsync(null);
-    Check(!model.CanReview && !model.HasReview && fixture.Previews == savedOnlyPreviews && fixture.Choices.Read().Profiles.Length == 1,
-        "Clearing a saved-only profile cannot route ordinary review into preference removal");
+    model.ClearSelectionCommand.Execute(null);
+    Check(model.Rows[0].Selected.Id == "on" && !model.CanClear && !model.HasReview && fixture.Previews == savedOnlyPreviews && fixture.Choices.Read().Profiles.Length == 1,
+        "Clearing a saved-only profile goes back to its saved choices");
     await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Choices.Read().Profiles.Length == 0 && fixture.Applies == 0 && model.Status == "Saved choices removed", "Saved-only restore removes preferences without a Windows restore call");
 
@@ -284,8 +284,8 @@ try
     fixture.FailApply = false; await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
     Check(fixture.Windows.ReadState()?.Profiles.Length == 1, "The reviewed ready choice reaches the real file-backed transaction");
     var appliedPreviews = fixture.Previews;
-    model.ClearSelectionCommand.Execute(null); await model.ReviewCommand.ExecuteAsync(null);
-    Check(!model.CanReview && !model.HasReview && fixture.Previews == appliedPreviews && fixture.Windows.ReadState()?.Profiles.Length == 1 && model.CanRestore,
+    model.ClearSelectionCommand.Execute(null);
+    Check(!model.CanPickReview && !model.HasReview && fixture.Previews == appliedPreviews && fixture.Windows.ReadState()?.Profiles.Length == 1 && model.CanRestore,
         "Clearing an applied profile cannot route ordinary review into Windows restore");
     var saved = fixture.Choices.Read(); fixture.FailApply = true;
     await model.ReviewRestoreCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null);
@@ -312,7 +312,7 @@ try
     fixture = new Fixture(Path.Combine(root, "unknown")) { FailRead = true };
     fixture.Choices.Save(fixture.Catalog, "my-settings", [new("setting", "on")], null); model = await Load(fixture);
     Check(model.Rows.Count == 1 && !model.CanRestore && model.Rows[0].Selected.Id == "on", "An unreadable Windows state preserves saved choices without claiming an empty restore state");
-    model.ClearSelectionCommand.Execute(null);
+    model.Rows[0].ToggleOn = false;
     Check(!model.CanReview, "An empty selection cannot initiate restore when Windows state is unknown");
     model.Rows[0].ToggleOn = true;
     Check(model.CanReview, "An unreadable Windows state still permits selecting a preference without applying it");

@@ -420,7 +420,7 @@ static class FreshnessChecks
             }
             finally { DataGeneration.Settled -= settled; }
         });
-        await Scenario("Clearing the selection and picking one setting sends only that pick after a change elsewhere", async () =>
+        await Scenario("Clearing the selection and picking one setting sends that pick with the saved choices after a change elsewhere", async () =>
         {
             var first = new RegistryAddress("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", "First");
             var second = new RegistryAddress("CurrentUser", "Registry64", @"Software\RooIndustriesUiModelFixture", "value", "Second");
@@ -437,7 +437,7 @@ static class FreshnessChecks
             await model.RevalidateAsync();
             await model.ReviewCommand.ExecuteAsync(null);
             var sent = fixture.LastPreviewSelections ?? [];
-            return sent.Length == 1 && sent[0].SettingId == "third";
+            return sent.Select(item => item.SettingId).Order().SequenceEqual(["first", "second", "third"]);
         });
         await Scenario("Picking a preset that sets a hidden advanced row keeps that row visible in simple mode", async () =>
         {
