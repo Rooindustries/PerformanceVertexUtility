@@ -44,9 +44,6 @@ Use the brand layer already captured in this repo:
 - `LeanClientOptimizer.ps1`: Current CLI harness for modules, baseline, smoke tests, dry-run/apply, rollback, reports, and tool inventory.
 - `modules/tweak_manifest.json`: Safe, optional, device-specific, and advanced optimization modules.
 - `modules/utilities_manifest.json`: Tool catalog and integration policy for `vendor/Utilities.zip`.
-- `modules/telemetry_providers.json`: Visual/system/frame telemetry provider contract.
-- `modules/brand_manifest.json`: App-facing theme, logo, and font contract.
-- `modules/winutil_manifest.json`: Chris Titus WinUtil source catalog and safety mapping.
 - `docs/*.md`: Implementation notes that should guide the app UI and safety model.
 - `assets/brand/roo-industries`: Brand assets copied from Roo Industries sources.
 - `vendor/Utilities.zip`: Bundled development archive for user tools.

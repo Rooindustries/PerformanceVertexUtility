@@ -198,8 +198,6 @@ public partial class WindowsTweakRow : ObservableObject
     public bool ShowValueText => ShowDetails && !HasValuePicker;
     public string SimpleState => ShowDetails ? "" : CouldNotCheck ? "Couldn't check" : _pendingOff ? "Will go back to " + (_resetIds.Contains(Selected.Id) ? "Windows default" : WindowsTweakPresentation.PlainChoice(Selected.Name)) : NeedsRepair ? "Needs repair" : UnavailableHere ? "Not available here" : "";
     public string StateText => SimpleState.Length == 0 ? RestartNote : _pendingOff && RestartNote.Length > 0 ? SimpleState + "\n" + RestartNote : SimpleState;
-    public string ToggleOnLabel => "On";
-    public string ToggleOffLabel => "Off";
     public string ActionNote => Action.Name == "Use Windows default" ? "Returns this setting to Windows' default. A Windows policy may still override it." : "";
     public bool CanApplySelected => CanApplyChoice(Selected.Id);
     public bool CanApplyChoice(string id) => id.Length > 0 && Available && _observed?.AvailableChoices?.Contains(id) != false;

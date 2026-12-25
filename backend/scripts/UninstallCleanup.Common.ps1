@@ -503,8 +503,6 @@ function Get-RooIndustriesAppClassification {
     $risk = [string](Get-RooIndustriesUninstallPropertyValue $App 'risk' 'low')
     if ([string]::IsNullOrWhiteSpace($risk)) { $risk = 'low' }
     $reviewRequired = [bool](Get-RooIndustriesUninstallPropertyValue $App 'protected' $false)
-    $protected = $false
-    $blockByDefault = $false
     $reasonCodes = New-Object System.Collections.Generic.List[string]
     $reasons = New-Object System.Collections.Generic.List[string]
     $matchedRuleIds = New-Object System.Collections.Generic.List[string]
@@ -552,7 +550,7 @@ function Get-RooIndustriesAppClassification {
         primaryClassification = $appType
         risk = $risk
         protected = $false
-        blockByDefault = $blockByDefault
+        blockByDefault = $false
         reviewRequired = $reviewRequired
         matchedProtectedRuleIds = @($matchedRuleIds.ToArray() | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
         reasonCodes = @($reasonCodes.ToArray() | Select-Object -Unique)

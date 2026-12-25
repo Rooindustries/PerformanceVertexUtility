@@ -38,15 +38,6 @@ function Test-JsonFile {
     }
 }
 
-function Invoke-JsonScript {
-    param(
-        [string]$ScriptPath,
-        [object[]]$Arguments = @()
-    )
-    $output = & $ScriptPath @Arguments
-    return ($output -join [Environment]::NewLine) | ConvertFrom-Json
-}
-
 function Get-StateEntryCount {
     $stateRoot = Join-Path $repoRoot 'backend\state'
     if (-not (Test-Path -LiteralPath $stateRoot)) { return 0 }

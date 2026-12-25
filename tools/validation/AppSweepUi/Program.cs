@@ -1066,7 +1066,6 @@ if (args is [] or ["responses"] or ["cleanup"] or ["race"])
     {
     var oldBackup = Path.Combine(Path.GetTempPath(), "old-process-backup-" + Guid.NewGuid().ToString("N") + ".json");
     File.WriteAllText(oldBackup, "{}");
-    App.Live.LatestProcessBackup = oldBackup;
     App.Live.ProcessPreviewText = null;
     App.Live.LastError = "Controlled process preview failure";
     var profiles = new PerformanceProfilesViewModel();

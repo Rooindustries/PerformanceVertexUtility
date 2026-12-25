@@ -2,9 +2,7 @@
 . (Join-Path $PSScriptRoot 'OperationState.Common.ps1')
 $script:RooIndustriesProcessProductName = 'Roo Industries Optimization Suite'
 $script:RooIndustriesAllowedPriorityClasses = @('Idle', 'BelowNormal', 'Normal', 'AboveNormal', 'High')
-$script:RooIndustriesAllowedIoPriorities = @('VeryLow', 'Low', 'Normal')
 $script:RooIndustriesAllowedMemoryPriorities = @(1, 2, 3, 4, 5)
-$script:RooIndustriesAllowedGpuPriorities = @('Idle', 'BelowNormal', 'Normal', 'AboveNormal', 'High', 'Realtime')
 
 function ConvertTo-RooIndustriesWindowsArgument {
     param([string]$Value)

@@ -1,6 +1,6 @@
 param([string]$DotNetPath = $env:ROO_INDUSTRIES_DOTNET_EXE)
 $ErrorActionPreference = 'Stop'
-$root = if ($PSScriptRoot) { Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent } else { Join-Path ([IO.Path]::GetTempPath()) 'roo-industries-governor-ui2' }
+$root = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 . (Join-Path $root 'backend\scripts\Validation.Common.ps1')
 $createdGovernorRoots = @()
 $governorRootsFailure = $null

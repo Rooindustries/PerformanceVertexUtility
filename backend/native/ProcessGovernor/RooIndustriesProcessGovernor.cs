@@ -667,7 +667,7 @@ public sealed partial class RooIndustriesProcessGovernor
                 "protectGameObsDiscord", protectGameObsDiscord,
                 "confirmedApplyOnlyDisposableValidationProbes", requireDisposableTargets
             ),
-            "warnings", NewWarnings(confirmApply, allowLiveApply, requireDisposableTargets, restraint),
+            "warnings", NewWarnings(confirmApply, allowLiveApply, requireDisposableTargets),
             "errors", new List<Dictionary<string, object>>(),
             "logs", new List<Dictionary<string, object>> {
                 NewLog("Native process governor bounded session completed without service installation or system-tweak changes.", "info")
@@ -1428,7 +1428,6 @@ public sealed partial class RooIndustriesProcessGovernor
         if (StringEquals(priority, "abovenormal")) return "AboveNormal";
         if (StringEquals(priority, "high")) return "High";
         if (StringEquals(priority, "realtime")) return "Realtime";
-        if (StringEquals(priority, "realTime")) return "Realtime";
         return priority;
     }
 
@@ -1767,7 +1766,7 @@ public sealed partial class RooIndustriesProcessGovernor
         );
     }
 
-    private static List<Dictionary<string, object>> NewWarnings(bool confirmApply, bool allowLiveApply, bool requireDisposableTargets, GovernorRestraint restraint)
+    private static List<Dictionary<string, object>> NewWarnings(bool confirmApply, bool allowLiveApply, bool requireDisposableTargets)
     {
         List<Dictionary<string, object>> warnings = new List<Dictionary<string, object>>();
         if (!confirmApply)

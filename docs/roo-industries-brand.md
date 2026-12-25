@@ -24,36 +24,14 @@ Important files:
 |---|---|
 | `embed_logo.png` | Primary large brand mark and OpenGraph-style logo |
 | `favicon-96x96.png` | Compact app/nav icon |
-| `favicon.ico` / `favicon.svg` | Windows/web favicon sources |
-| `logo.webp` | Website logo asset |
-| `logo-animated-small.apng` | Animated splash/loading brand moment |
-| `logo-animated-small.webm` | Animated video version |
+| `favicon.ico` | Windows app icon |
 | `web-app-manifest-192x192.png` | PWA/app tile icon |
-| `web-app-manifest-512x512.png` | Large PWA/app tile icon |
-| `manrope-latin-variable.woff2` | Actual brand font |
-| `rooindustries-index.css` | Source theme token reference |
-| `rooindustries-tailwind.config.js` | Source Tailwind semantic token map |
 
 ## Font
 
-Use `Manrope Variable` for the app:
-
-```css
-@font-face {
-  font-family: "Manrope Variable";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 200 800;
-  src: url("../assets/brand/roo-industries/manrope-latin-variable.woff2")
-    format("woff2-variations");
-}
-```
-
-The repo file is named `roboto-latin.css`, but its contents declare `Manrope Variable`. The app should call the font Manrope so future code is obvious.
+The app uses Manrope from `docs\internal\frontend\RooIndustries.OptimizationSuite.App\Assets\Fonts`.
 
 ## Themes
-
-Use `modules\brand_manifest.json` as the app-facing theme contract.
 
 | Theme | Source attribute | Purpose | Short version |
 |---|---:|---|---|

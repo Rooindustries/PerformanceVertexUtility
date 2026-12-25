@@ -363,7 +363,6 @@ $duplicateRouteText = if ($duplicateRouteIds.Count -eq 0) { '' } else { @($dupli
 Add-Check ($duplicateRouteIds.Count -eq 0) 'drivers route manifest has no duplicate capabilityIds' "drivers route manifest duplicate ids: $duplicateRouteText"
 
 $statusResults = @{}
-$explainResults = @{}
 $previewResults = @{}
 
 foreach ($capability in $capabilities) {
@@ -422,7 +421,7 @@ foreach ($capability in $capabilities) {
 
     foreach ($action in @('status', 'explain')) {
         $result = Invoke-Router @('-CapabilityId', $capabilityId, '-Action', $action)
-        if ($action -eq 'status') { $statusResults[$capabilityId] = $result } else { $explainResults[$capabilityId] = $result }
+        if ($action -eq 'status') { $statusResults[$capabilityId] = $result }
         $label = "$capabilityId $action"
         Add-Check ($result.exitCode -eq 0) "$label exits 0" "$label exit code expected 0, got $($result.exitCode)"
         Test-CompleteEnvelope $result.json $label

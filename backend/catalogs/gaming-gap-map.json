@@ -87,12 +87,11 @@
       "executableScripts": [
         "backend/scripts/Get-DriverHardwareSummary.ps1",
         "backend/scripts/Preview-NvidiaNipProfile.ps1",
-        "backend/scripts/Invoke-NvidiaNipProfile.ps1",
         "backend/scripts/Restore-NvidiaNipProfile.ps1"
       ],
       "rollbackOrBackupRules": [
         "Preview-NvidiaNipProfile.ps1 emits export-before-import gates and rollback manifest metadata.",
-        "Invoke-NvidiaNipProfile.ps1 and Restore-NvidiaNipProfile.ps1 construct NVPI command contracts but do not launch NVIDIA Profile Inspector."
+        "Restore-NvidiaNipProfile.ps1 constructs an NVPI command contract but does not launch NVIDIA Profile Inspector."
       ],
       "validationEvidence": [
         "backend/samples/driver-recommendation-catalog.sample.json",

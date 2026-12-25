@@ -2,17 +2,6 @@ using System.Collections.Generic;
 
 namespace RooIndustries.OptimizationSuite.Models;
 
-public static class RiskLevels
-{
-    public const string Safe = "safe";
-    public const string Low = "low";
-    public const string Medium = "medium";
-    public const string High = "high";
-    public const string Protected = "protected";
-    public const string Blocked = "blocked";
-    public const string Advanced = "advanced";
-}
-
 public sealed class IssueModel
 {
     public string? Code { get; set; }
@@ -22,13 +11,6 @@ public sealed class IssueModel
     public string? Target { get; set; }
     public bool Blocking { get; set; }
     public string? RecommendedAction { get; set; }
-}
-
-public sealed class LogEntry
-{
-    public string? TimestampUtc { get; set; }
-    public string? Level { get; set; }
-    public string? Message { get; set; }
 }
 
 public sealed class RecommendedAction
@@ -46,38 +28,5 @@ public sealed class RecommendedAction
         "safe" or "low" => "Safe check",
         "high" => "Needs attention",
         _ => "Review",
-    };
-}
-
-public sealed class ProviderStatus
-{
-    public string? ProviderId { get; set; }
-    public string? State { get; set; }
-    public string? Quality { get; set; }
-    public List<string>? Outputs { get; set; }
-
-    public string DisplayName => (ProviderId ?? string.Empty).ToLowerInvariant() switch
-    {
-        "built-in-windows" => "Windows sensors",
-        "hwinfo64" => "HWiNFO64 sensors",
-        "presentmon" => "PresentMon",
-        _ => string.IsNullOrWhiteSpace(ProviderId) ? "Sensor" : ProviderId,
-    };
-
-    public string DisplayState => (State ?? string.Empty).ToLowerInvariant() switch
-    {
-        "available" => "Connected",
-        "optional-not-detected" => "Not connected",
-        "missing" => "Not connected",
-        "disabled" => "Off",
-        _ => string.IsNullOrWhiteSpace(State) ? "Unknown" : State.Replace('-', ' '),
-    };
-
-    public string DisplayDetail => (ProviderId ?? string.Empty).ToLowerInvariant() switch
-    {
-        "built-in-windows" => "Process count, RAM, VRAM, and Windows memory load.",
-        "hwinfo64" => "Optional sensor detail for thermals, power, and stability checks.",
-        "presentmon" => "Frame pacing and FPS capture when live testing is enabled.",
-        _ => Outputs is { Count: > 0 } ? string.Join(", ", Outputs) : "Optional live data source.",
     };
 }

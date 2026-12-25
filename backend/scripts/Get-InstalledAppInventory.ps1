@@ -341,7 +341,6 @@ $summary = [pscustomobject]@{
     launcherCount = @($appArray | Where-Object { $_.categories -contains 'launcher' }).Count
     overlayCount = @($appArray | Where-Object { $_.categories -contains 'overlay' }).Count
     vendorToolCount = @($appArray | Where-Object { $_.categories -contains 'vendor-tool' }).Count
-    protectedRuntimeCount = 0
     startupHeavyCount = @($appArray | Where-Object { $_.startupImpact -eq 'high' }).Count
     estimatedSizeBytes = [uint64](($appArray | Where-Object { $null -ne $_.estimatedSizeBytes } | Measure-Object estimatedSizeBytes -Sum).Sum)
 }

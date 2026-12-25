@@ -41,12 +41,6 @@
       "role": "existing gaming backend status and top missing gaming ranking"
     },
     {
-      "sourceProduct": "Chris Titus WinUtil",
-      "sourceKind": "winutil",
-      "path": "modules/winutil_manifest.json",
-      "role": "source-compatible feature catalog reference"
-    },
-    {
       "sourceProduct": "Utilities.zip",
       "sourceKind": "utilities",
       "path": "modules/utilities_manifest.json",

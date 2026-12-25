@@ -248,12 +248,6 @@ $backendHostsBefore = @(Get-BackendScriptHostProcesses)
 $previousManagedCscBaseline = [pscustomobject]@{
     elapsedRuntimeSeconds = 4.094
     cpuTimeDeltaSeconds = 0.4375
-    averageCpuPercent = 0.6679
-    workingSetBytes = 35971072
-    privateBytes = 29257728
-    handleCount = 286
-    processCountBefore = 289
-    processCountAfter = 281
 }
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-native-governor-runtime-$([guid]::NewGuid().ToString('N'))"
 $cleanupDone = $false

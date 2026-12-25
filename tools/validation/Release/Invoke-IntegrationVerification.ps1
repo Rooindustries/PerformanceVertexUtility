@@ -275,7 +275,6 @@ function Get-MachineState {
     if($invocationTask -and (Get-VerificationInvocationTask) -cne $invocationTask){throw 'Verification invocation changed during machine capture'}
     return $machineState
 }
-function Show-Difference($Expected,$Actual){(@(Compare-Object $Expected $Actual|Select-Object -First 3|ForEach-Object {$_.SideIndicator+' '+$_.InputObject}) -join ' // ')}
 function Get-RegistryFingerprint([string]$Key) {
     $Key=Resolve-RecoveryRegistryKey $Key
     $item=Get-Item -LiteralPath ('Registry::'+$Key) -ErrorAction SilentlyContinue

@@ -10,13 +10,6 @@ if (args is ["host-owner", var action, var output])
     return;
 }
 var root = Path.Combine(Path.GetTempPath(), "roo-industries-action-runner-" + Guid.NewGuid().ToString("N"));
-var previousBackend = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT");
-var previousFixture = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_FIXTURE_ROOT");
-var previousRecovery = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY");
-var previousSabotage = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_PROCESS_POINTER");
-var previousNvidiaSabotage = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_NVIDIA_POINTER");
-var previousNoChange = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_PROCESS_NO_CHANGE");
-var previousNvidiaMode = Environment.GetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE");
 var checks = 0;
 void Check(bool condition, string message, params object?[] read)
 {
@@ -433,15 +426,6 @@ try
 }
 finally
 {
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_BACKEND_ROOT", previousBackend);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_FIXTURE_ROOT", previousFixture);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_RECOVERY_DIRECTORY", previousRecovery);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_PROCESS_POINTER", previousSabotage);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SABOTAGE_NVIDIA_POINTER", previousNvidiaSabotage);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_PROCESS_NO_CHANGE", previousNoChange);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_NVIDIA_MODE", previousNvidiaMode);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_PROCESS_RESTORE", null);
-    Environment.SetEnvironmentVariable("ROO_INDUSTRIES_ACTION_SLOW_NVIDIA_RESTORE", null);
     for (var attempt = 0; Directory.Exists(root); attempt++)
     {
         try { Directory.Delete(root, true); }

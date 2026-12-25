@@ -45,7 +45,6 @@ public sealed partial class MainWindow : Window
 
     private string _pendingTag;
     private string? _ownershipPath;
-    private string _currentTag;
     private bool _syncing;
     private NavigationViewItem? _pointedItem;
     private readonly HashSet<Page> _pages = new();
@@ -65,7 +64,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Title = "Performance Vertex Utility Beta";
         if (BrandAssets.TryGetIcon() is { } icon) AppWindow.SetIcon(icon);
-        _pendingTag = _currentTag = PageMap.ContainsKey(navTag) ? navTag : "dashboard";
+        _pendingTag = PageMap.ContainsKey(navTag) ? navTag : "dashboard";
         _ownershipPath = ownershipPath;
         ConfigureTitleBar();
         LogoImage.Source = BrandAssets.TryGetLogo();
@@ -271,7 +270,6 @@ public sealed partial class MainWindow : Window
 
     private void Show(string tag)
     {
-        _currentTag = tag;
         if (ContentFrame.Content?.GetType() != PageMap[tag]) ContentFrame.Navigate(PageMap[tag]);
         if (ContentFrame.Content is UninstallCleanupPage page) page.ShowTab(tag == "leftovers" ? "leftovers" : "apps");
         ShowTabs();

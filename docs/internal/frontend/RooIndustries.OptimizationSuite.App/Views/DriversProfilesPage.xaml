@@ -79,37 +79,11 @@
                 <Border Style="{StaticResource PanelBorderStyle}" Visibility="{x:Bind ViewModel.HasDriverDownloads, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel Spacing="12">
                         <TextBlock Text="Driver downloads" Style="{StaticResource SectionHeaderTextBlockStyle}" />
-                            <StackPanel Spacing="6" Visibility="{x:Bind ViewModel.HasRecommendations, Mode=OneWay, Converter={StaticResource InverseBoolToVisibility}}">
+                            <StackPanel Spacing="6">
                                 <TextBlock Text="{x:Bind ViewModel.DriverDownloadHint, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextMutedBrush}" Visibility="{x:Bind ViewModel.DriverDownloadHint, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                                 <Button Content="{x:Bind ViewModel.DriverToolAction, Mode=OneWay}" Command="{x:Bind ViewModel.GetDriverCommand}" Visibility="{x:Bind ViewModel.HasDriverTool, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="14,7" AutomationProperties.AutomationId="DriversGetDriver" />
                                 <TextBlock Text="{x:Bind ViewModel.DriverToolStatus, Mode=OneWay}" FontSize="12" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" Visibility="{x:Bind ViewModel.DriverToolStatus, Mode=OneWay, Converter={StaticResource StringToVisibility}}" AutomationProperties.LiveSetting="Polite" />
                             </StackPanel>
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Recommendations}">
-                            <ItemsRepeater.Layout>
-                                <UniformGridLayout MinItemWidth="360" MinColumnSpacing="12" MinRowSpacing="12" ItemsStretch="Fill" />
-                            </ItemsRepeater.Layout>
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="models:DriverRecommendation">
-                                    <Border CornerRadius="8" BorderThickness="1" Padding="16" Background="{StaticResource RooIndustriesSurfaceInputBrush}" BorderBrush="{StaticResource RooIndustriesBorderBrush}">
-                                        <StackPanel Spacing="10">
-                                            <Grid ColumnSpacing="12">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="120" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="5">
-                                                    <TextBlock Text="{x:Bind Vendor}" FontSize="11" LineHeight="16" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                                    <TextBlock Text="{x:Bind Version}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextPrimaryBrush}" />
-                                                </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="{x:Bind Stability}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Top" FontSize="12" FontWeight="SemiBold" Foreground="{x:Bind Stability, Converter={StaticResource RiskToBrush}}" />
-                                            </Grid>
-                                            <TextBlock Text="{x:Bind GameTagsText}" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                            <TextBlock Text="{x:Bind Notes}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
                     </StackPanel>
                 </Border>
                 <Expander x:Name="NvidiaProfilesSection" x:Load="False" Header="NVIDIA profiles" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="NvidiaProfilesExpander">

@@ -265,13 +265,6 @@
         <Setter Property="AutomationProperties.HeadingLevel" Value="Level1" />
     </Style>
 
-    <Style x:Key="PageSubtitleTextBlockStyle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
-        <Setter Property="FontSize" Value="13" />
-        <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="LineHeight" Value="19" />
-    </Style>
-
     <Style x:Key="SectionHeaderTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
         <Setter Property="FontSize" Value="17" />
@@ -311,14 +304,6 @@
         <Setter Property="Padding" Value="0,12" />
     </Style>
 
-    <Style x:Key="CardBorderStyle" TargetType="Border">
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="16" />
-        <Setter Property="Background" Value="{StaticResource RooIndustriesSurfaceCardBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
-    </Style>
-
     <Style x:Key="PanelBorderStyle" TargetType="Border">
         <Setter Property="BorderBrush" Value="{StaticResource RooIndustriesBorderBrush}" />
         <Setter Property="BorderThickness" Value="0,1,0,0" />
@@ -337,20 +322,10 @@
         <Setter Property="Padding" Value="0,0,0,4" />
     </Style>
 
-    <Style x:Key="NavCtaButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}" />
-
     <Style x:Key="PanelLabelTextBlockStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource RooIndustriesFontFamily}" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="LineHeight" Value="18" />
-    </Style>
-
-    <Style x:Key="PageHeaderIconStyle" TargetType="Image">
-        <Setter Property="Width" Value="28" />
-        <Setter Property="Height" Value="28" />
-        <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Margin" Value="0,3,0,0" />
-        <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
     </Style>
 </ResourceDictionary>

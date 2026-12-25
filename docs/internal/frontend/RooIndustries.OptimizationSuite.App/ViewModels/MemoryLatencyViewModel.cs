@@ -19,7 +19,6 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
     [ObservableProperty] private string _pressureState = "neutral";
 
     public ObservableCollection<BackgroundRow> TopMemoryRows { get; } = new();
-    public ObservableCollection<StatusLine> SensorRows { get; } = new();
     public ObservableCollection<DiagnosticRow> DiagnosticRows { get; } = new();
 
     [ObservableProperty]
@@ -46,11 +45,9 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
         if (classification is null) AppLog.Write(nameof(MemoryLatencyViewModel), "App memory list failed: " + (classificationResult.Error ?? "no classification"));
         TopMemoryNote = classification is null ? AppLog.Refusal(classificationResult.Error) ?? TopUnavailable : "";
         var hardware = await hardwareRead;
-        TelemetrySnapshot? telemetry = null;
 
         BuildMemory(inventory?.Summary, hardware?.Memory?.TotalPhysicalBytes);
         BuildTopUsers(classification?.Processes);
-        BuildSensors(telemetry?.Providers);
         BuildDiagnostics();
         IsEmpty = false;
     }
@@ -90,16 +87,6 @@ public partial class MemoryLatencyViewModel : PageViewModelBase
                 Naming.CategoryLabel(p.Category),
                 Format.Bytes(p.WorkingSetBytes),
                 p.Protected ? "Never limited" : ""));
-        }
-    }
-
-    private void BuildSensors(IReadOnlyList<ProviderStatus>? providers)
-    {
-        SensorRows.Clear();
-        foreach (var provider in providers ?? Array.Empty<ProviderStatus>())
-        {
-            SensorRows.Add(new StatusLine(provider.DisplayName, provider.DisplayState,
-                provider.DisplayState == "Connected" ? "safe" : "neutral"));
         }
     }
 

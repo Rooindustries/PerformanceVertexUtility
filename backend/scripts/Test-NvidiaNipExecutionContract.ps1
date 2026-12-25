@@ -59,7 +59,6 @@ function Write-HardwareFixture {
 $requiredFiles = @(
     'backend\scripts\NvidiaNip.Common.ps1',
     'backend\scripts\Preview-NvidiaNipProfile.ps1',
-    'backend\scripts\Invoke-NvidiaNipProfile.ps1',
     'backend\scripts\Restore-NvidiaNipProfile.ps1',
     'backend\catalogs\nvidia-profile-inspector-nip-catalog.json',
     'backend\samples\nvidia-profile-catalog.sample.json'
@@ -107,14 +106,6 @@ try {
         Add-Pass 'NVIDIA NIP preview blocks non-NVIDIA hardware'
     } else {
         Add-Failure 'NVIDIA NIP preview did not block non-NVIDIA hardware'
-    }
-
-    $applyOutput = & (Join-Path $PSScriptRoot 'Invoke-NvidiaNipProfile.ps1') -HardwareInventoryPath $nvidiaHardware -ConfirmApply
-    $applyBlocked = ConvertFrom-ScriptJson $applyOutput
-    if ($applyBlocked.status -eq 'blocked' -and $applyBlocked.summary.willRunNvpi -eq $false -and $applyBlocked.capabilities.nvpiProcessLaunchImplemented -eq $false) {
-        Add-Pass 'NVIDIA NIP confirmed apply stays blocked without future flag, export, approval, benchmark, and executor'
-    } else {
-        Add-Failure 'NVIDIA NIP confirmed apply was not blocked as expected'
     }
 
     $restore = ConvertFrom-ScriptJson (& (Join-Path $PSScriptRoot 'Restore-NvidiaNipProfile.ps1') -RollbackManifestPath $rollbackPath -HardwareInventoryPath $nvidiaHardware)

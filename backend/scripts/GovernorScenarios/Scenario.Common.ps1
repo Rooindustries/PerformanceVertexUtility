@@ -348,9 +348,8 @@ function Start-ManualWorker([string]$Folder=$script:policyRoot){
     return $process
 }
 
-function Hold-File([string]$Path,[int]$Milliseconds){
-    $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
-    return [pscustomobject]@{stream=$stream;until=[DateTime]::UtcNow.AddMilliseconds($Milliseconds)}
+function Hold-File([string]$Path){
+    return [pscustomobject]@{stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)}
 }
 
 function Start-Limited([string]$Script){

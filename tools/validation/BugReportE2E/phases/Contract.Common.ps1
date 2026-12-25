@@ -20,10 +20,6 @@ function Assert-RooIndustriesBinding([string]$Frame,[string]$FrameId,[string]$In
  foreach($pair in @(@($Data,$Output),@($Data,$Capture),@($Output,$Capture))){Assert-RooIndustries ($pair[0] -ine $pair[1] -and -not(Test-RooIndustriesBelow $pair[0] $pair[1]) -and -not(Test-RooIndustriesBelow $pair[1] $pair[0])) 'UI and capture leaves must be disjoint.'}
  Assert-RooIndustries ($DataCount -eq 0 -and $OutputCount -eq 0) 'UI input/output must remain empty until app validation.'
 }
-function Assert-RooIndustriesFileBinding([string]$Relative,[string]$Expected,[string]$Actual,[string]$LedgerHash,[int]$LedgerCount){
- Assert-RooIndustriesRelative $Relative
- Assert-RooIndustries ((ConvertTo-RooIndustriesSha256 $Expected) -ceq (ConvertTo-RooIndustriesSha256 $Actual) -and (ConvertTo-RooIndustriesSha256 $Expected) -ceq (ConvertTo-RooIndustriesSha256 $LedgerHash) -and $LedgerCount -eq 1) ('Original file identity/hash mismatch: '+$Relative)
-}
 function Assert-RooIndustriesSourceBinding([string]$Commit,[string]$FrameId,[string]$ExpectedFrameId,[string]$Hash,[string]$ExpectedHash){
  Assert-RooIndustries ($Commit -ceq $script:RooIndustriesCommit -and $FrameId -ceq $ExpectedFrameId -and (ConvertTo-RooIndustriesSha256 $Hash) -ceq (ConvertTo-RooIndustriesSha256 $ExpectedHash)) 'Original source commit/frame/manifest hash differs.'
 }
