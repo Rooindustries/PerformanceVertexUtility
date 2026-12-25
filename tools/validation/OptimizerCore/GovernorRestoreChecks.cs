@@ -98,6 +98,7 @@ static class GovernorRestoreChecks
                 Reused(check, store, closed);
             foreach (var applying in new[] { true, false })
                 Previewed(check, store, applying);
+            Replaced(check, Path.Combine(parent, "replaced"));
 #endif
         }
         finally
@@ -568,6 +569,56 @@ static class GovernorRestoreChecks
             ProcessSnapshot.Taken = null;
             ProcessPolicyStore.ReusedPid = null;
             Clean(store, probe, rule);
+        }
+    }
+
+    private static void Replaced(Action<bool, string> check, string folder)
+    {
+        using var probeJob = H.Job(["--probe-ready"]);
+        var probe = probeJob.Process;
+        var name = "Another program changes a priority while Apply waits to save: Apply reports it and does not overwrite it, and Undo leaves it";
+        Task? other = null;
+        try
+        {
+            H.Ready(probeJob);
+            probe.PriorityClass = ProcessPriorityClass.Normal;
+            Directory.CreateDirectory(folder);
+            var review = Path.Combine(folder, "review.json");
+            var saved = Path.Combine(folder, "journal.json");
+            var engine = new ProcessControlEngine(_ => false, ProcessControlEngine.UserWait);
+            OperationFiles.Write(review, engine.Preview(probe.Id, new() { ["cpuPriority"] = JsonSerializer.SerializeToElement("AboveNormal") }));
+            ProcessControlEngine.Reached = stage =>
+            {
+                if (stage != "applying") return;
+                var hold = new FileStream(saved, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var files = Directory.GetFiles(folder).Length;
+                other = Task.Run(() =>
+                {
+                    using (hold)
+                    {
+                        if (!SpinWait.SpinUntil(() => Directory.GetFiles(folder).Length > files, 4000)) throw new TimeoutException("Apply did not wait to save.");
+                        probe.PriorityClass = ProcessPriorityClass.Idle;
+                    }
+                });
+            };
+            var journal = engine.Apply(review, OperationFiles.HashFile(review), saved);
+            (other ?? throw new InvalidOperationException("Apply did not start.")).GetAwaiter().GetResult();
+            var change = journal.Changes.Single();
+            probe.Refresh();
+            var applied = probe.PriorityClass;
+            engine.Restore(saved);
+            probe.Refresh();
+            var kept = journal.Status == "needsReconciliation" && change is { Status: "pending", Error: "A concurrent change replaced the reviewed original." }
+                && applied == ProcessPriorityClass.Idle && probe.PriorityClass == ProcessPriorityClass.Idle;
+            check(kept, name + (kept ? "" : " (got " + journal.Status + ", " + change.Status + " " + change.Error + ", priority " + applied + ", after Undo " + probe.PriorityClass + ")"));
+        }
+        catch (Exception error)
+        {
+            check(false, name + " (the scenario stopped: " + error.GetType().Name + ": " + error.Message + ")");
+        }
+        finally
+        {
+            ProcessControlEngine.Reached = null;
         }
     }
 

@@ -343,6 +343,31 @@ function Test-ScenarioClaimsUndoUnsureKeepsPending {
     Assert ($undo.status -eq 'restored' -and (Get-ClaimsChange $undo 'cpuPriority')[0].status -eq 'restored' -and (Read-Field $probe 'cpuPriority') -eq 'Normal') 'When the older record says it set that value, Undo puts the original back'
 }
 
+function Test-ScenarioClaimsApplyOnceUndoHeldSave {
+    Initialize-ClaimsRedirect
+    $repo=New-ClaimsRepo
+    $state=Join-Path $repo 'backend\state'
+    $name='ClaimsUndoHeld.exe'
+    $probe=Start-Probe (Copy-Probe $name)
+    $applied=Invoke-ClaimsApplyOnce $probe @{cpuPriority='BelowNormal'} $script:claimsRules $script:claimsData
+    $session=Invoke-ClaimsFeature 'Start-GameTuneSession.ps1' @{ProfilePath=(New-ClaimsProfile $name 'game');StateRoot=$state;MaxDurationSeconds=1;PollIntervalSeconds=1;ConfirmApply=$true}
+    Assert ($applied.status -eq 'applied' -and $session.restorable -eq $true -and (Read-Field $probe 'cpuPriority') -eq 'AboveNormal') 'Game priority raised the CPU priority Apply once had lowered'
+    $folder=Split-Path $applied.journal -Parent
+    $call=Invoke-HostLater 'process-restore' @{journalPath=$applied.journal;repoRoot=$repo;policyRoot=$script:claimsRules} @{ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS='5000'}
+    $paused=Wait-Until {(Get-ClaimsChange (Read-RooIndustriesOperationJson $applied.journal).data 'cpuPriority')[0].status -eq 'restoreIntent'} 20 50
+    Assert ($null -ne $paused) 'Undo saved its intent and paused before writing'
+    $files=@([IO.Directory]::GetFiles($folder)).Count
+    $hold=[IO.FileStream]::new($applied.journal,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $waiting=Wait-Until {@([IO.Directory]::GetFiles($folder)).Count -gt $files} 20 50
+        Set-Field $probe 'cpuPriority' 'Idle'
+    } finally {$hold.Dispose()}
+    Assert ($null -ne $waiting) 'Undo waits to save what it gives back while its record is in use'
+    $undo=Read-HostLater $call
+    Show-ClaimsJournal 'undo' $undo.data
+    Assert ($undo.data.status -eq 'restored' -and (Get-ClaimsChange $undo.data 'cpuPriority')[0].status -eq 'leftAsSet' -and (Read-Field $probe 'cpuPriority') -eq 'Idle') 'A value another program sets during that save is named and not overwritten'
+}
+
 function Test-ScenarioClaimsApplyOnceUndoOwnRace {
     $name='ClaimsUndoGameRace.exe'
     $probe=Start-Probe (Copy-Probe $name)

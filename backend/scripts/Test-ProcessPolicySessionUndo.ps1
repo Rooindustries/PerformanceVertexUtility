@@ -331,6 +331,26 @@ try {
     $partialB.Refresh()
     Check ($partialStatus.restorable -eq $true -and [int64]$partialB.ProcessorAffinity -eq $fullMask -and $retryStop.status -eq 'completed' -and $retryRecord.restorable -eq $false -and @(Get-RooIndustriesPropertyArray $retryRecord 'activeApplications').Count -eq 0) 'A retry stop restores the process once its block is lifted and clears undo' @{ kept = $partialStatus.restorable; affinityB = [int64]$partialB.ProcessorAffinity; status = $retryStop.status; restorable = $retryRecord.restorable }
 
+    $global:RooIndustriesSessionStop = @{ fired = $false; job = [IntPtr]::Zero; stop = $null; probe = $partialA; invoke = ${function:Invoke-PolicyScript} }
+    $endedBreak = Set-PSBreakpoint -Command 'Write-PolicySessionStateWhileRunning' -Action {
+        $order = $global:RooIndustriesSessionStop
+        if ($order.fired -or $pollIndex -lt 2 -or $activeApplications.Count -ne 2) { return }
+        $order.fired = $true
+        $order.job = [RooIndustriesPolicyUndoJob]::PinAffinity($order.probe.Handle, 1)
+        $order.stop = & $order.invoke 'Stop-ProcessPolicySession.ps1' @('-SessionPath', $sessionStatePath, '-ConfirmApply')
+    }
+    try { $endedStart = Invoke-PolicyScriptHere 'Start-ProcessPolicySession.ps1' @{ ProfilePath = (New-PolicyProfile 'Ended' @('PartialA', 'PartialB') @{ affinityMask = 1 }); PollIntervalSeconds = 1; MaxDurationSeconds = 60; StateRoot = (Join-Path $liveRoot 'state-Ended'); ConfirmApply = $true } }
+    finally {
+        Remove-PSBreakpoint -Breakpoint $endedBreak
+        $endedOrder = $global:RooIndustriesSessionStop
+        if ($endedOrder.job -ne [IntPtr]::Zero) { [RooIndustriesPolicyUndoJob]::Release($endedOrder.job); [RooIndustriesPolicyUndoJob]::CloseHandle($endedOrder.job) | Out-Null }
+    }
+    $endedFaults = @(Get-SessionResultFault 'policy' $endedStart)
+    $endedRetry = Invoke-PolicyScript 'Stop-ProcessPolicySession.ps1' @('-SessionPath', [string]$endedStart.sessionPath, '-ConfirmApply')
+    $partialA.Refresh()
+    $partialB.Refresh()
+    Check ($endedOrder.fired -and $endedOrder.stop.status -eq 'partial' -and $endedStart.sessionStatus -eq 'completed' -and $endedStart.restorable -eq $true -and @($endedStart.activeApplications).Count -eq 1 -and $endedStart.activeApplications[0].processId -eq $partialA.Id -and $endedFaults.Count -eq 0 -and $endedRetry.status -eq 'completed' -and [int64]$partialA.ProcessorAffinity -eq $fullMask -and [int64]$partialB.ProcessorAffinity -eq $fullMask) 'A partial stop ends a running session, which reports what is left, and undo still works for that' @{ fired = $endedOrder.fired; stop = $endedOrder.stop.status; session = $endedStart.sessionStatus; restorable = $endedStart.restorable; active = @($endedStart.activeApplications); faults = $endedFaults; retry = $endedRetry.status }
+
     $reuseStart = Start-PolicySession 'Reuse' @('Reuse') @{ priorityClass = 'BelowNormal' }
     $reuseBackupPath = [string]$reuseStart.backupManifestPath
     $reuseBackup = Get-Content -LiteralPath $reuseBackupPath -Raw | ConvertFrom-Json

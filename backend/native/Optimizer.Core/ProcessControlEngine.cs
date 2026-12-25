@@ -194,10 +194,16 @@ public sealed class ProcessControlEngine
                     continue;
                 }
                 if (change.Status == "applyIntent" && ProcessTarget.Equivalent(change.Name, current, change.Desired)) { Succeeded(change, "applied", current); Save(journalPath, journal); continue; }
-                if (!ProcessTarget.Equivalent(change.Name, change.Original, current)) throw new InvalidOperationException("A concurrent change replaced the reviewed original.");
+                if (!ProcessTarget.Equivalent(change.Name, change.Original, current)) throw new InvalidOperationException(OriginalReplaced);
                 if (ProcessTarget.Equivalent(change.Name, current, change.Desired)) { Succeeded(change, "unchanged", current); Save(journalPath, journal); continue; }
+                var incoming = change.Status;
                 change.Status = "applyIntent";
                 Save(journalPath, journal);
+                if (!ProcessTarget.Equivalent(change.Name, change.Original, target.Read(change.Name).Require()))
+                {
+                    change.Status = incoming;
+                    throw new InvalidOperationException(OriginalReplaced);
+                }
                 target.Write(change.Name, change.Desired);
                 var after = target.Read(change.Name).Require();
                 change.Observed = after;
@@ -261,6 +267,7 @@ public sealed class ProcessControlEngine
         return journal;
     }
 
+    private const string OriginalReplaced = "A concurrent change replaced the reviewed original.";
     private const string ApplyReadback = "Windows readback differs from the requested value.";
     private const string RestoreReadback = "Restoration readback did not match the saved original.";
 
@@ -383,6 +390,8 @@ public sealed class ProcessControlEngine
                     if (int.TryParse(Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_RESTORE_INTENT_PAUSE_MS"), out var intentPause) && intentPause > 0) Thread.Sleep(Math.Min(intentPause, 10000));
 #endif
                     using var gate = owned is null ? null : ProcessPolicyStore.Gate();
+                    if (owned is not null && change.AppliedAtUtc is { } applied)
+                        Stage(owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released);
                     if (!overwrite)
                     {
                         var beforeWrite = target.Read(change.Name).Require();
@@ -400,8 +409,6 @@ public sealed class ProcessControlEngine
                             continue;
                         }
                     }
-                    if (owned is not null && change.AppliedAtUtc is { } applied)
-                        Stage(owned.SetBack(journal.Preview.Identity, change.Name, current, change.Desired, applied).Released);
                     target.Write(change.Name, change.Original);
 #if GOVERNOR_TEST_HOOKS
                     if (Environment.GetEnvironmentVariable("ROO_INDUSTRIES_TEST_FAIL_RESTORE_READBACK") == "1") throw new IOException("Could not read the restored value.");
