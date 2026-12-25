@@ -181,7 +181,7 @@ Add-Check ($expectedIdGroups.Count -eq 0) 'Fragment capability IDs are unique' "
 
 $registry = $null
 try {
-    $registry = ConvertFrom-ScriptJson (& $aggregatorPath)
+    $registry = ConvertFrom-ScriptJson (& powershell -NoProfile -ExecutionPolicy Bypass -File $aggregatorPath 2>&1)
     Add-Pass 'Capability registry aggregator runs'
 } catch {
     Add-Failure "Capability registry aggregator failed: $($_.Exception.Message)"

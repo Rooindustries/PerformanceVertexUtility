@@ -167,10 +167,10 @@ function Invoke-RouterStatus {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $script:RouterPath = Join-Path $repoRoot 'backend\scripts\Invoke-RooIndustriesCapability.ps1'
-$registryPath = Join-Path $repoRoot 'backend\scripts\Get-RooIndustriesCapabilityRegistry.ps1'
 $schemaPath = Join-Path $repoRoot 'backend\contracts\roo-industries-backend-contracts.schema.json'
 $catalogPath = Join-Path $repoRoot 'backend\contracts\contract-catalog.json'
-$routingRoot = Join-Path $repoRoot 'backend\capabilities\routing'
+$capabilityRoot = Join-Path $repoRoot 'backend\capabilities'
+$routingRoot = Join-Path $capabilityRoot 'routing'
 $samplesRoot = Join-Path $repoRoot 'backend\samples'
 
 $stateBefore = Get-StateEntryCount $repoRoot
@@ -260,22 +260,6 @@ if ($null -ne $catalog) {
     }
 }
 
-$registry = $null
-try {
-    $registry = (& powershell -NoProfile -ExecutionPolicy Bypass -File $registryPath 2>&1 | Out-String).Trim() | ConvertFrom-Json
-    Add-Pass 'capability registry command emits parseable JSON'
-} catch {
-    Add-Failure "capability registry command failed: $($_.Exception.Message)"
-}
-
-$registryCapabilities = @()
-$registryIds = @()
-if ($null -ne $registry) {
-    $registryCapabilities = @(Get-PropertyValue $registry 'capabilities' @())
-    $registryIds = @($registryCapabilities | ForEach-Object { [string](Get-PropertyValue $_ 'capabilityId' '') })
-    Add-Check ($registryIds.Count -eq 57) "capability registry exposes exactly 57 capabilityIds" "capability registry exposed $($registryIds.Count) capabilityIds"
-}
-
 $routeRecords = New-Object System.Collections.Generic.List[object]
 foreach ($manifestPath in @(Get-ChildItem -LiteralPath $routingRoot -Filter '*.routes.json' -File | Sort-Object Name)) {
     $manifest = Read-JsonFile $manifestPath.FullName "route manifest $($manifestPath.Name)"
@@ -309,8 +293,11 @@ foreach ($manifestPath in @(Get-ChildItem -LiteralPath $routingRoot -Filter '*.r
 $routeIds = @($routeRecords.ToArray() | ForEach-Object { [string]$_.capabilityId })
 Add-Check ($routeIds.Count -eq 57) "route manifests contain exactly 57 route records" "route manifests contain $($routeIds.Count) route records"
 
-if ($registryIds.Count -gt 0) {
-    $registryDiff = @(Compare-Object -ReferenceObject @($registryIds | Sort-Object) -DifferenceObject @($routeIds | Sort-Object))
+$capabilityIds = @(Get-ChildItem -LiteralPath $capabilityRoot -Filter '*.json' -File | ForEach-Object {
+    @(Get-PropertyValue (Read-JsonFile $_.FullName "capability fragment $($_.Name)") 'capabilities' @()) | ForEach-Object { [string](Get-PropertyValue $_ 'capabilityId' '') }
+})
+if ($capabilityIds.Count -gt 0) {
+    $registryDiff = @(Compare-Object -ReferenceObject @($capabilityIds | Sort-Object) -DifferenceObject @($routeIds | Sort-Object))
     Add-Check ($registryDiff.Count -eq 0) 'route manifests cover exactly the registry capabilityIds' "route manifest capabilityId diff: $((@($registryDiff | ForEach-Object { $_.SideIndicator + ':' + $_.InputObject })) -join ', ')"
 
     foreach ($group in @($routeRecords.ToArray() | Group-Object capabilityId)) {
