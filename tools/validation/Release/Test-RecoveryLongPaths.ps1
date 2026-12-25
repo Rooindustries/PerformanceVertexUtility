@@ -10,7 +10,8 @@ $backup=Join-Path $Frame ($RunName+'-fixture')
 Assert-RecoveryEvidenceParent
 New-SealedDirectory $backup
 $log=Join-Path $backup 'runner.log'
-$env:TEMP=$backup;$env:TMP=$backup
+$temp=$backup+'-temp';New-SealedDirectory $temp
+$env:TEMP=$temp;$env:TMP=$temp
 Initialize-RecoveryNative
 Add-Type @'
 using System;using System.Runtime.InteropServices;using System.IO;using System.Security.Cryptography;using Microsoft.Win32.SafeHandles;

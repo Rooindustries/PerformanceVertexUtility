@@ -59,7 +59,7 @@ static class HomeChecks
             inspections[6].SetResult(timedOut); recoveries[6].SetResult(new(null, null, null)); await Task.Delay(300);
             check(!model.ShowPreset, "A setting that could not be read yet is not counted");
             await Reads(8, model.InitializeAsync);
-            Finish(7, "b"); await Until(() => model.ShowPreset);
+            Finish(7, "b"); await Until(() => model.ShowPreset && model.PresetLabel == "See 1 change");
             check(model.ShowPreset && model.PresetLabel == "See 1 change", "The next visit to Home reads again and shows the button: " + model.PresetLabel);
             await Reads(9, model.InitializeAsync);
             check(model.ShowPreset && model.PresetLabel == "See 1 change", "The old number stays on Home's button until the next read ends: " + model.PresetLabel);
