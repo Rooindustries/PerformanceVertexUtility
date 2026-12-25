@@ -404,15 +404,18 @@ public sealed class UpdateService
             partial = installer + ".partial";
             Status("Downloading version " + release.Version + "...");
             File.Delete(partial);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-            deadline.CancelAfter(TimeSpan.FromMinutes(20));
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            limit.CancelAfter(TimeSpan.FromHours(3));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+            void RestartStallLimit() => deadline.CancelAfter(TimeSpan.FromSeconds(60));
+            RestartStallLimit();
             using var response = await GetAsync(release.InstallerUrl, deadline.Token);
             if (response.StatusCode != HttpStatusCode.OK) throw new IOException("The update server returned error " + (int)response.StatusCode + ".");
             using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
             UpdateFileResult result;
             using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous))
             {
-                result = await Task.Run(() => UpdateFeed.VerifyInstallerAsync(input, release, deadline.Token, output));
+                result = await Task.Run(() => UpdateFeed.VerifyInstallerAsync(input, release, deadline.Token, output, RestartStallLimit));
                 if (result.Verified)
                 {
                     await output.FlushAsync(deadline.Token);

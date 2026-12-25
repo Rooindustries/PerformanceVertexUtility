@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Source,[Parameter(Mandatory)][string]$OutRoot,
-    [Parameter(Mandatory)][ValidateSet('seed','manual-install','feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','manual-download','ready','scheduled-download','blocked','cancel','install','failure','copy-failure','cleanup','transport-error','manual-timeout','settings-readonly','timer-read-failure')][string]$Scenario,
+    [Parameter(Mandatory)][ValidateSet('seed','manual-install','feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','manual-download','ready','scheduled-download','blocked','cancel','install','failure','copy-failure','cleanup','transport-error','manual-timeout','slow-download','settings-readonly','timer-read-failure')][string]$Scenario,
     [string]$InstallerPath='', [string]$ExpectedVersion='', [string]$EvidenceName='', [string]$FixtureExe='',[switch]$ManualRetry,[switch]$HelpersOnly,[string]$NextVersion='',[string]$InitialDataRoot='',[string]$FeedUrl='',[string]$FeedKeyId='',[string]$OlderVersion='',[switch]$CurrentData)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -391,7 +391,7 @@ try{
     if((Test-HarnessPath $record) -or $aside.Count -ne 1 -or -not$startupLog.Contains("Couldn't tell if the last update finished because its record was damaged.")){throw 'The damaged update record was not set aside'}
     Remove-HarnessEntry (Register-HarnessFile $aside[0].FullName 'damaged-update-record' 'invocation');Remove-HarnessEntry $damagedEntry
    }
-   if($Scenario -eq 'manual-timeout'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
+   if($Scenario -in 'manual-timeout','slow-download'){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($ManualRetry){$toggle=(ById 'AutomaticUpdatesToggle').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern);if([string]$toggle.Current.ToggleState -eq 'On'){$toggle.Toggle()}}
    if($Scenario -eq 'settings-readonly'){
     $settingsFile=Get-HarnessLongPath $settingsPath
@@ -431,7 +431,7 @@ try{
     $theme=ById 'ThemePicker';$theme.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Activate (WaitFor {ByName 'Blue'} 15 'blue theme');Start-Sleep 1;Attach;Settings
    }
-   if($Scenario -in @('feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','manual-download','ready','transport-error','manual-timeout')){Click 'UpdateCheckButton'}
+   if($Scenario -in @('feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','manual-download','ready','transport-error','manual-timeout','slow-download')){Click 'UpdateCheckButton'}
    if($ManualRetry -and $Scenario -in 'transport-error','tampered','tampered-size'){WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton'}
    $retryText=if($ManualRetry -or $Scenario -eq 'manual-timeout'){'Select Download update in Settings to try again.'}else{'The app will try again later.'}
    switch($Scenario){
@@ -448,7 +448,17 @@ try{
     {$_ -in 'tampered','tampered-size'} {WaitStatus ("The download didn't match the signed release, so it was deleted. "+$retryText) 180|Out-Null;if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Rejected installer remains'}}
     'manual-download' {WaitStatus "Version $NextVersion is available"|Out-Null;if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Automatic-off downloaded an installer'};Shot 'available';Click 'UpdateDownloadButton';WaitStatus "Version $NextVersion is ready to install" 180|Out-Null;Preserved}
     'transport-error' {WaitStatus ("Couldn't download the update: *. "+$retryText) 180|Out-Null;if((StatusText) -match "didn't match the signed release"){throw 'Transport error was called a signed-byte mismatch'};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Transport failure left an installer/partial'};Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 40 'Home after download error'|Out-Null;Settings}
-    'manual-timeout' {WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading';Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 10 'Home during stalled download'|Out-Null;Settings;$started=[DateTime]::UtcNow;WaitStatus "Couldn't download the update: The download timed out. Select Download update in Settings to try again." 1250|Out-Null;Save 'deadline.json' @{secondsAfterHome=([DateTime]::UtcNow-$started).TotalSeconds;realTimeoutMinutes=20;pid=$script:app.Id;alive=(-not$script:app.HasExited)};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Timed-out download left bytes'}}
+    'manual-timeout' {WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading';Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 10 'Home during stalled download'|Out-Null;Settings;$started=[DateTime]::UtcNow;WaitStatus "Couldn't download the update: The download timed out. Select Download update in Settings to try again." 90|Out-Null;Save 'deadline.json' @{secondsAfterHome=([DateTime]::UtcNow-$started).TotalSeconds;stallLimitSeconds=60;pid=$script:app.Id;alive=(-not$script:app.HasExited)};if(@(UpdateFiles|Where-Object {$_.path -match '\.exe(?:\.partial)?$'}).Count){throw 'Timed-out download left bytes'}}
+    'slow-download' {
+     WaitStatus "Version $NextVersion is available" 60|Out-Null;Click 'UpdateDownloadButton';$started=[DateTime]::UtcNow
+     WaitStatus "Downloading version $NextVersion..." 30|Out-Null;Shot 'downloading'
+     Activate (ByName 'Home');WaitFor {Texts|Where-Object {$_ -in 'Start here','Do next'}} 10 'Home during slow download'|Out-Null;Settings
+     WaitStatus "Version $NextVersion is ready to install" 2100|Out-Null
+     $seconds=([DateTime]::UtcNow-$started).TotalSeconds
+     if($seconds -le 1200){throw 'The slow download did not run past twenty minutes'}
+     Save 'slow-download.json' @{seconds=$seconds;pid=$script:app.Id;alive=(-not$script:app.HasExited)}
+     Preserved
+    }
     'timer-read-failure' {Click 'UpdateInstallButton';WaitFor {ByName "Install version $NextVersion now?"} 45 'confirmation despite timer read failure'|Out-Null;Shot 'timer-error-confirmation';Save 'confirmation-tree.json' @($script:window.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|ForEach-Object {@{name=$_.Current.Name;id=$_.Current.AutomationId;type=$_.Current.ControlType.ProgrammaticName;class=$_.Current.ClassName}});Activate (WaitFor {ByName 'Not now'} 15 'cancel timer confirmation');WaitFor {(ById 'UpdateInstallButton').Current.IsEnabled} 20 'confirmation canceled';$newTimerLog=Read-ShippedLog $timerCursor;$timerWarning=@($newTimerLog -split "`n"|Where-Object {$_ -like '*[[]update] Couldn*read the timer setting; treating it as stopped: Fixture timer interval cannot be read.*'});if(-not$timerWarning.Count){throw 'The timer-read failure was not observed in the app log'};Save 'timer-read-failure.json' @{hook='Temporary Core fixture: TimerControl.Read throws unconditionally';fixtureExe=$exe;appAlive=(-not$script:app.HasExited);warning=$timerWarning};if(@(ProcessStarts|Where-Object {$_.image -like '*setup*'}).Count){throw 'Canceled timer-read fixture started an installer'}}
     'ready' {
      WaitFor {[regex]::Matches((Read-ShippedLog $script:appLogCursor),'\[update\] Feed ').Count -ge 2 -and (ById 'UpdateCheckButton').Current.IsEnabled} 90 'the pressed and the automatic check'|Out-Null
@@ -528,12 +538,12 @@ try{
      'malformed-feed' {'Feed '+$feed.IdnHost+': Refused. '+(StatusText).Substring("Couldn't verify the update. ".Length).TrimEnd('.')+'; installed '+$ExpectedVersion+'.'}
      'ready' {$cached;$available}
      {$_ -in 'blocked','cancel','install','failure','copy-failure','timer-read-failure'} {$cached}
-     {$_ -in 'manual-download','scheduled-download','tampered','tampered-size','transport-error','manual-timeout'} {$available}
+     {$_ -in 'manual-download','scheduled-download','tampered','tampered-size','transport-error','manual-timeout','slow-download'} {$available}
     })
     foreach($line in $expected){if(-not$segment.Contains($line)){throw ('Expected fresh feed log is absent: '+$line)}}
     $statusExpected=switch($Scenario){
      {$_ -in 'same-version','cache-cleanup','older-version'} {'You have the latest version'}
-     {$_ -in 'manual-download','ready','scheduled-download'} {'Version '+$NextVersion+' is ready to install'}
+     {$_ -in 'manual-download','slow-download','ready','scheduled-download'} {'Version '+$NextVersion+' is ready to install'}
      'bad-signature' {"Couldn't verify the update. The update signature is invalid. Couldn't verify this release."}
      'wrong-product' {"Couldn't verify the update. This release is for another product."}
      'wrong-channel' {"Couldn't verify the update. This release is for another update channel."}
@@ -546,7 +556,7 @@ try{
     Save $(if($expected.Count){'feed-log.json'}else{'app-log-safety.json'}) @{expected=$expected;lines=@($segment -split "`n"|Where-Object {$_ -like '*[[]update]*'});feedPathAbsent=$true;status=$status;statusExpected=$statusExpected}
    }
    if($script:window){Shot 'settings-banner'}
-   if($Scenario -in @('feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','blocked','cancel','manual-download','ready','transport-error','manual-timeout','settings-readonly','timer-read-failure')){
+   if($Scenario -in @('feed-down','slow-feed','close-during-check','malformed-feed','bad-signature','wrong-product','wrong-channel','same-version','cache-cleanup','older-version','tampered','tampered-size','blocked','cancel','manual-download','ready','transport-error','manual-timeout','slow-download','settings-readonly','timer-read-failure')){
     if((Version) -ne $ExpectedVersion){throw 'Refusal/download changed installed version'}
     if(@(ProcessStarts|Where-Object {$_.image -like '*-setup*'}).Count){throw 'Unexpected setup process'}
    }

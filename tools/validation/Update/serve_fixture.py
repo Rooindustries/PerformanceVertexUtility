@@ -1,6 +1,7 @@
 import argparse
 import functools
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import time
 from urllib.parse import urlsplit
@@ -9,7 +10,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--directory", required=True)
 parser.add_argument("--delay", type=float, default=25)
 parser.add_argument("--feed-path", default="/ota-e2e/beta.json")
-parser.add_argument("--fault", choices=["slow-feed", "http-error", "disconnect", "stall-installer"], default="slow-feed")
+parser.add_argument("--fault", choices=["slow-feed", "http-error", "disconnect", "stall-installer", "slow-installer"], default="slow-feed")
+parser.add_argument("--duration", type=float, default=1380)
 args = parser.parse_args()
 
 
@@ -36,6 +38,15 @@ class DelayedFeed(SimpleHTTPRequestHandler):
             super().do_GET()
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def copyfile(self, source, outputfile):
+        if args.fault != "slow-installer" or not urlsplit(self.path).path.endswith(".exe"):
+            super().copyfile(source, outputfile)
+            return
+        size = os.fstat(source.fileno()).st_size
+        while chunk := source.read(16384):
+            outputfile.write(chunk)
+            time.sleep(args.duration * len(chunk) / size)
 
 
 ThreadingHTTPServer(("127.0.0.1", 13684), functools.partial(DelayedFeed, directory=args.directory)).serve_forever()
