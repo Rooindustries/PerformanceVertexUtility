@@ -448,7 +448,7 @@ public partial class WindowsTweaksViewModel : ObservableObject
         if (!value && !Busy && !HasReview) LeaveUndoOnlyProfile();
         if (!value) { Source = "All sources"; Category = "All groups"; }
         Filter(); Notify();
-        if (!HasReview && Status is "Profile name changed" or "Profile not saved" or "No changes picked") Status = SelectionText;
+        if (!HasReview && (Status is "Profile name changed" or "Profile not saved" || Status.EndsWith(" picked", StringComparison.Ordinal))) Status = SelectionText;
     }
     partial void OnSearchChanged(string value) { _focusedSetting = null; Filter(); }
     partial void OnCategoryChanged(string value) { _focusedSetting = null; Filter(); }

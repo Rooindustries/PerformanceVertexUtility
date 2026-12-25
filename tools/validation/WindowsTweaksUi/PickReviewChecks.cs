@@ -92,6 +92,7 @@ static class PickReviewChecks
         await NothingToReview(root, check);
         foreach (var advanced in new[] { true, false }) await DroppedPicks(root, advanced, check);
         await SavedPicks(root, check);
+        foreach (var clearedFirst in new[] { true, false }) await ClearedName(root, clearedFirst, check);
         await Interrupted(root, catalog, check);
 
         var drifted = catalog.Settings.First(setting => !setting.Advanced && setting.Options.Length == 2 && setting.Options.Any(option => ActionChecks.WindowsDefault(option.Name)));
@@ -198,6 +199,36 @@ static class PickReviewChecks
                 await Open(); Shows(kind.EndsWith("later", StringComparison.Ordinal), false, "saved and reopened");
                 check(model.Rows.All(row => row.Id != id || row.Selected.Id.Length == 0) && fixture.Choices.Read().Profiles.All(profile => profile.Selections.All(item => item.SettingId != id)), label + "it stays gone");
             }
+        }
+        finally { App.Operations = kept; }
+    }
+    private static async Task ClearedName(string root, bool clearedFirst, Action<bool, string> check)
+    {
+        var kept = App.Operations; var label = "A dropped choice with the name cleared " + (clearedFirst ? "first" : "after") + ": ";
+        var fixture = new Fixture(Path.Combine(root, "cleared-name-" + clearedFirst), OwnershipCatalog()) { Missing = false }; App.Operations = fixture;
+        fixture.TransformStatus = inspection => inspection with { Settings = [.. inspection.Settings.Select(status => status.Id == "waiting" ? status with { Supported = false, Error = "The fixture app is not installed", ConfiguredChoices = [], AvailableChoices = [] } : status)] };
+        try
+        {
+            var model = Fixture.OpenPage(); await model.RefreshCommand.ExecuteAsync(null);
+            WindowsTweakRow Row(string id) => model.Rows.Single(row => row.Id == id);
+            void Turn(string id) => Row(id).Selected = Row(id).Choices.Single(choice => choice.Id == "on");
+            async Task Apply() { await model.ReviewCommand.ExecuteAsync(null); model.Approved = true; await model.ApplyCommand.ExecuteAsync(null); }
+            void Shows(string status, string step) => check(model.Status == status, label + step + ": " + model.Status + ", " + model.SelectionText);
+            Turn("waiting"); await Apply();
+            if (clearedFirst) model.ProfileName = "";
+            Row("waiting").ToggleOn = false;
+            if (!clearedFirst) { Shows("1 change picked", "the choice switched off"); model.ProfileName = ""; }
+            Turn("picked"); Shows("1 change picked", "another setting switched on");
+            model.ShowAdvanced = false; Shows("2 changes picked", "Show advanced off");
+            model.ShowAdvanced = true; Shows("2 changes picked", "Show advanced on again");
+            await model.ReviewCommand.ExecuteAsync(null);
+            check(model.Changes.Count == 2, label + "the review lists both: " + string.Join(" | ", model.Changes));
+            model.ShowAdvanced = false; Shows("2 changes ready to review", "Show advanced off during the review"); model.CloseReviewCommand.Execute(null);
+            await Apply(); model.ShowAdvanced = true; Shows("Windows settings saved", "Show advanced on after an apply");
+            model.ShowAdvanced = false; Shows("Windows settings saved", "Show advanced off after an apply");
+            fixture.FailRead = true; await model.RefreshCommand.ExecuteAsync(null); var error = model.Status;
+            model.ShowAdvanced = true; Shows(error, "Show advanced on after an error"); model.ShowAdvanced = false; Shows(error, "Show advanced off after an error");
+            check(error.StartsWith("Couldn't load", StringComparison.Ordinal), label + "the failed load says so: " + error);
         }
         finally { App.Operations = kept; }
     }
