@@ -25,7 +25,7 @@ public sealed class TweakChoiceStore(string path)
         return file;
     }
     public TweakChoiceFile Save(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? expectedRevision) => Save(catalog, profileId, selections, expectedRevision, out _);
-    public TweakChoiceFile Save(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? expectedRevision, out TweakChoiceKept kept)
+    public TweakChoiceFile Save(TweakCatalog catalog, string profileId, TweakSelection[] selections, string? expectedRevision, out TweakChoiceKept kept, bool keepEmpty = false)
     {
         Validate(profileId, selections);
         foreach (var selection in selections) _ = catalog.Resolve(selection);
@@ -36,7 +36,7 @@ public sealed class TweakChoiceStore(string path)
         var file = Read();
         if (file.Revision != expectedRevision) throw new InvalidDataException("Saved choices changed in another window. Refresh before saving.");
         var bytes = file.Revision is null ? null : OperationFiles.ReadAllBytes(path);
-        var next = Write(file, file.Profiles.Where(profile => profile.Id != profileId).Concat(selections.Length > 0 ? [new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray())] : []));
+        var next = Write(file, file.Profiles.Where(profile => profile.Id != profileId).Concat(selections.Length > 0 || keepEmpty ? [new(profileId, selections.OrderBy(selection => selection.SettingId, StringComparer.Ordinal).ToArray())] : []));
         kept = new(bytes, folder, next.Revision);
         return next;
     }

@@ -45,7 +45,7 @@
                                 <Border Style="{StaticResource ListRowBorderStyle}" ToolTipService.ToolTip="{x:Bind Path}">
                                     <views:RowPanel>
                                         <StackPanel Spacing="2">
-                                            <TextBlock TextWrapping="Wrap"><Run Text="{x:Bind Target}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{x:Bind Action}" /></TextBlock>
+                                            <TextBlock TextWrapping="Wrap"><Run Text="{x:Bind Target}" FontWeight="SemiBold" /><Run Text="{x:Bind Source}" /></TextBlock>
                                             <TextBlock Text="{x:Bind Change}" AutomationProperties.Name="{x:Bind ChangeName}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
                                         </StackPanel>
                                         <TextBlock Text="{x:Bind RestoreText}" FontSize="12" TextWrapping="Wrap" Foreground="{x:Bind RestoreState, Converter={StaticResource RiskToBrush}}" />

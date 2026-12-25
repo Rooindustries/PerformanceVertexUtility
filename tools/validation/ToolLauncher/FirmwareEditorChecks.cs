@@ -10,13 +10,14 @@ public static class FirmwareEditorChecks
         var row = new FirmwareSettingRow(new FirmwareQuestion("question", "Mode", "Power mode", "00", "choice", 1,
             [new("00", "Off"), new("01", "On")], "Main", ""));
         check(row.VerificationStatus == "Not tested" && !row.IsTestedUnchanged && !FirmwareViewModel.ShouldCollapse(row), "Untested settings remain visible");
+        check(row.VerificationReason == "", "Not tested is not said twice: " + row.VerificationReason);
         row.SetVerification("Did not change", "The tested value had no effect.", true);
         check(FirmwareViewModel.ShouldCollapse(row), "Only confirmed unchanged settings can collapse");
         row.SelectedOption = row.Options[1];
         check(row.Changed && !FirmwareViewModel.ShouldCollapse(row), "Editing a collapsed setting returns it to the normal list");
         check(FirmwareViewModel.MatchesFilter(row, "mode", true) && !FirmwareViewModel.MatchesFilter(row, "missing", false), "Search and changed-only filtering remain independent");
         row.Selection = "00";
-        row.SetVerification("Not tested", "This selected value has not been tested.", false);
+        row.SetVerification("Not tested", "", false);
         check(row.SelectedOption?.Value == "00" && !row.Changed && row.VerificationStatus == "Not tested", "Choice binding preserves the current value");
 
         var baseline = new FirmwareScript(Encoding.Latin1.GetBytes(Export("00", "2026-09-20T10:00:00Z")));

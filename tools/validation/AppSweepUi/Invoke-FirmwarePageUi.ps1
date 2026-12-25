@@ -514,6 +514,7 @@ try {
     Add-SetupErrorCheck
     Wait-Load
     [void](Wait-For { Find-Named 'Fixture option' $controls::ComboBox } 'the loaded settings' 60)
+    Add-Check 'Edit shows no line that only explains or repeats' (-not (Get-Text 'FirmwareMessage') -and (Find-Named 'Not tested' $controls::Text) -and -not (Find-Named 'This setting has not been tested.' $controls::Text))
     Add-ScrollCheck 'Edit' { Find-Named 'Extra setting 300' $controls::ComboBox } 'ReviewFirmwareChanges'
     Add-KeyCheck
     Add-ResizeCheck

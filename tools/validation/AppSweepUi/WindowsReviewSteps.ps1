@@ -22,6 +22,7 @@ function Get-ReviewNames{
     $list=@($script:window.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ListItem))|Where-Object {-not $_.Current.IsOffscreen})
     @($list|ForEach-Object {$_.Current.Name}|Where-Object {$_ -match '→|WindowsChangeRow'})
 }
+function Get-ScrollBars{@($script:window.FindAll($TS::Descendants,(New-Is $A::ControlTypeProperty $CT::ScrollBar))|Where-Object {-not $_.Current.IsOffscreen -and -not $_.Current.BoundingRectangle.IsEmpty}).Count}
 function Get-Writer{Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%Optimizer.Host%tweak-apply%' OR CommandLine LIKE '%Optimizer.Host%tweak-restore%'"}
 function Confirm-Review{
     (Find 'WindowsTweaksApproval').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
@@ -66,10 +67,11 @@ function Test-WindowsReview{
     $rate='windows.670228df8894e32e';$windowed='windows.2d6f1c41f1387e03'
     $graphics='HKCU:\Software\Microsoft\DirectX\UserGpuPreferences';$field='DirectXUserGlobalSettings'
     $guard='HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'
+    $access='HKCU:\Control Panel\Accessibility';$keptBars=Get-Value $access 'DynamicScrollbars'
     $kept=Get-Value $graphics $field;$keptGuard=Get-Value $guard 'WasEnabledBy';$hadGuard=Test-Path -LiteralPath $guard
     $off='VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;'
     try{
-        Set-Value $graphics $field $off 'String';Set-Value $guard 'WasEnabledBy' 1 'DWord'
+        Set-Value $graphics $field $off 'String';Set-Value $guard 'WasEnabledBy' 1 'DWord';Set-Value $access 'DynamicScrollbars' 0 'DWord'
         Start-Window 'dashboard'
         [void](Wait-Preset);[void](Test-Soon {(Find 'HomePreset').Current.Name -match '\d'} 120)
         $shown=(Find 'HomePreset').Current.Name;$count=[int]($shown -replace '\D')
@@ -107,14 +109,19 @@ function Test-WindowsReview{
         Set-Search '';Invoke-Id 'WindowsTweaksPreview';[void](Test-Soon {Find-Back} 60)
         $lines=Get-ReviewNames;$status=Get-Status
         Check "The review lists both settings of one registry value ($status; $($lines -join ' | '))" ($status -eq '2 changes ready to review' -and $lines.Count -eq 2 -and @($lines -match ': Off → On$').Count -eq 2)
+        $bars=Get-ScrollBars
+        Check "A review that fits shows no scroll bar ($bars)" ($bars -eq 0)
         $done=Confirm-Review;$applied=Get-Value $graphics $field
+        $detail=Find 'WindowsTweaksDetail';$parent=if($detail){[Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($detail)}
+        $bars=if($parent){@(Find-Kind $parent $CT::ScrollBar|Where-Object {-not $_.Current.IsOffscreen}).Count}
+        Check "A short text under the status shows no scroll bar ($($detail.Current.Name), $bars)" ($bars -eq 0)
         Check "Apply turns both on ($done; $off then $applied)" ($done -eq 'Windows settings saved' -and $applied -eq $off.Replace('=0','=1'))
         Invoke-Id 'WindowsTweaksRestore';[void](Test-Soon {Find-Back} 60);$lines=Get-ReviewNames;$status=Get-Status
         Check "The undo review lists both ($status; $($lines -join ' | '))" ($status -eq '2 changes ready to review' -and @($lines -match ': On → Off$').Count -eq 2)
         $done=Confirm-Review;$undone=Get-Value $graphics $field
         Check "Undo puts the value back and says so ($done; $undone)" ($done -eq 'Windows settings undone' -and $undone -eq $off)
     }finally{
-        Stop-Window
+        Stop-Window;Set-Value $access 'DynamicScrollbars' $keptBars 'DWord'
         if(-not (Test-Soon {-not (Get-Writer)} $applySeconds)){throw 'The helper that writes the settings is still running, so the old values were not put back.'}
         Set-Value $graphics $field $kept 'String';Set-Value $guard 'WasEnabledBy' $keptGuard 'DWord'
         if(-not $hadGuard -and (Test-Path -LiteralPath $guard)){Remove-Item -LiteralPath $guard}

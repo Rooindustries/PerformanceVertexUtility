@@ -53,7 +53,7 @@ public partial class FirmwareViewModel : ObservableObject
     public bool IsResult => Stage == "result";
     public bool CanLoad => !Busy && (_packageDirectory is not null || !_boardUnreadable);
     public bool CanCancelSetup => _setupCancellation is not null;
-    public string LoadLabel => _packageDirectory is null ? "Download tool (560 MB) and load BIOS" : "Load BIOS";
+    public string LoadLabel => _packageDirectory is null ? "Download tool (140 MB) and load BIOS" : "Load BIOS";
     public bool CanReview => !Busy && IsEditing && ChangedCount > 0;
     public bool CanApply => !Busy && IsReview && _reviewHash is not null;
     public bool CanRestart => !Busy && ResultStatus == "restartRequired";
@@ -192,7 +192,7 @@ public partial class FirmwareViewModel : ObservableObject
         _sessionDirectory = await Task.Run(workflow.Load);
         var session = _sessionDirectory;
         await LoadEditorAsync(await Task.Run(() => workflow.Read(session)));
-        Message = "Pick only the settings you want to change. Your original BIOS is backed up.";
+        Message = "";
         await LoadHistoryAsync();
     });
     public void CancelSetup() => _setupCancellation?.Cancel();
@@ -224,7 +224,7 @@ public partial class FirmwareViewModel : ObservableObject
         {
             if (row.IsExperimental) continue;
             if (row.Changed)
-                row.SetVerification("Not tested", "This selected value has not been tested.", false);
+                row.SetVerification("Not tested", "", false);
             else if (_verificationMatches.TryGetValue(row.Question.Id, out var match))
                 ApplyVerification(row, match);
             row.CanEdit = !row.IsReadOnly && (AllowExperimentalEdits || !IsExperimentalRow(row));
@@ -377,7 +377,7 @@ public partial class FirmwareViewModel : ObservableObject
         if (_sessionDirectory is null) return;
         var workflow = Workflow(); var directory = _sessionDirectory;
         await LoadEditorAsync(await Task.Run(() => workflow.Read(directory)));
-        Message = "Pick only the settings you want to change. Settings that couldn't be changed are in the Experimental section below.";
+        Message = "";
     });
     private async Task LoadVerificationAsync(FirmwareScript script, string? sessionDirectory)
     {
@@ -413,7 +413,7 @@ public partial class FirmwareViewModel : ObservableObject
             if (!row.Changed && _verificationMatches.TryGetValue(row.Question.Id, out var match))
                 ApplyVerification(row, match);
             else if (row.Changed)
-                row.SetVerification("Not tested", "This selected value has not been tested.", false);
+                row.SetVerification("Not tested", "", false);
         }
         Filter();
     }
@@ -441,7 +441,7 @@ public partial class FirmwareViewModel : ObservableObject
             FirmwareTrialStatuses.WriteRejected when trial.RestorationComplete => new("Can't be changed here", "SCEWIN could not write tested value " + value + " on this motherboard.", false, true),
             FirmwareTrialStatuses.WriteRejected => new("Not tested", "The write for tested value " + value + " was rejected.", false),
             FirmwareTrialStatuses.Inconclusive => new("Not tested", "The test for value " + value + " was inconclusive.", false),
-            _ => new("Not tested", "This setting has not been tested.", false)
+            _ => new("Not tested", "", false)
         };
     }
     private static string MatchReason(string status) => status switch
@@ -514,7 +514,7 @@ public partial class FirmwareSettingRow : ObservableObject
     public string NumberHint => Question.Kind == "decimal" ? "Decimal" : "Hexadecimal";
     public bool Changed => !string.Equals(Selection?.Trim(), Question.Current, StringComparison.OrdinalIgnoreCase);
     [ObservableProperty] private string _verificationStatus = "Not tested";
-    [ObservableProperty] private string _verificationReason = "This setting has not been tested.";
+    [ObservableProperty] private string _verificationReason = "";
     [ObservableProperty] private bool _isTestedUnchanged;
     [ObservableProperty] private bool _isExperimental;
     [ObservableProperty] private bool _canEdit = true;

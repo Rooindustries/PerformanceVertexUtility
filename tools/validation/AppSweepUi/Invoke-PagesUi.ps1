@@ -162,7 +162,7 @@ function Test-Pages([int]$Width){
     Open-Page 'Clean up/RemovalTab';Wait-For {(Find 'RemovalRefresh').Current.IsEnabled} 'the app list' 120|Out-Null
     $left+=(Get-Box (Find 'RemovalSearch')).Left;$left+=(Get-Box (Find 'RemovalApps')).Left;$right+=(Get-Box (Find 'RemovalRefresh')).Right
     $list=Find 'RemovalApps';Test-Columns "Apps at $Width" $list
-    if(-not (Find 'RemovalReviewScroller')){Assert-True "Apps at $Width use the full width until one is picked" ([Math]::Abs((Get-Box $list).Right-(Get-Box (Find 'RemovalRefresh')).Right) -le 8)}
+    if(-not (Find 'RemovalReviewScroller')){Assert-True "Apps at $Width use the full width until one is picked" ([Math]::Abs((Get-Box (Find-Kind $list $CT::ListItem)[0]).Right-(Get-Box (Find 'RemovalRefresh')).Right) -le 8)}
     Assert-True "Apps at $Width offer Review before Remove" ((Find 'RemovalPreview') -and -not (Find 'RemovalApply'))
     $row=(Find-Kind $list $CT::ListItem)[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
     $row.AddToSelection();Wait-For {(Find 'RemovalSelection') -and (Find 'RemovalSelection').Current.Name -eq '1 selected'} 'the picked app'|Out-Null
@@ -172,7 +172,7 @@ function Test-Pages([int]$Width){
     Select-Element (Find 'LeftoversTab');Wait-For {(Find 'AppsCleanupSearchBox') -and -not (Find 'AppsCleanupSearchBox').Current.IsOffscreen} 'the Leftovers tab'|Out-Null
     $search=Get-Box (Find 'AppsCleanupSearchBox');$left+=$search.Left;$right+=$search.Right
     Test-Columns "Leftovers at $Width" (Find 'AppsCleanupInstalledAppsList') -LastRight
-    Assert-True "Leftovers at $Width use the full width until one is picked" ([Math]::Abs((Get-Box (Find 'AppsCleanupInstalledAppsList')).Right-$search.Right) -le 8)
+    Assert-True "Leftovers at $Width use the full width until one is picked" ([Math]::Abs((Get-Box (Find-Kind (Find 'AppsCleanupInstalledAppsList') $CT::ListItem)[0]).Right-$search.Right) -le 8)
     Assert-True "Leftovers at $Width shows at least four apps" ((Find 'AppsCleanupInstalledAppsList').Current.BoundingRectangle.Height/$script:scale -ge 200)
     Select-Element (Find 'RemovalTab')
     Open-Page 'Clean up/StartupTab';$left+=(Get-Box (Wait-For {Find-Name 'Background apps using the most RAM'} 'the background apps' 120)).Left
@@ -213,12 +213,18 @@ function Test-Pages([int]$Width){
     Open-Page 'Hardware/BiosTab';Wait-For {Find 'FirmwareExperimental'} 'the BIOS page'|Out-Null
     Wait-For {-not @(Find-Name ('Reading motherboard details'+[char]0x2026)).Count} 'the motherboard details' 60|Out-Null
     Assert-True "BIOS at $Width shows no script error" (-not @(Find-Kind $script:window $CT::Text|Where-Object {$_.Current.Name -match 'inspection exited|null-valued'}).Count)
-    $load=Wait-For {$found=Find 'LoadFirmwareSettings';if($found -and $found.Current.Name -eq 'Download tool (560 MB) and load BIOS'){$found}} 'the BIOS download button'
+    $load=Wait-For {$found=Find 'LoadFirmwareSettings';if($found -and $found.Current.Name -eq 'Download tool (140 MB) and load BIOS'){$found}} 'the BIOS download button'
     $unread=@(Find-Name "Couldn't read your motherboard details").Count -gt 0
     Assert-True "BIOS at $Width offers the download only when the motherboard was read" ($load.Current.IsEnabled -ne $unread)
     Open-Page 'Report a bug';$left+=(Get-Box (Wait-For {Find-Name 'Your PC'} 'the bug report')).Left
     Open-Settings;$left+=(Get-Box (Find-Name 'Settings')).Left;$left+=(Get-Box (Find-Name 'Theme')).Left
     $switches=Get-Boxes @((Find 'SimpleModeToggle'),(Find 'EffectsToggle'),(Find 'AutomaticUpdatesToggle'),(Find 'ThemePicker'))
+    if(-not (Find 'UpdateNotesText')){
+        $toggle=Find 'AutomaticUpdatesToggle';$status=Find 'UpdateStatusText'
+        Assert-True "Settings at $Width has the update switch and the update status" ([bool]($toggle -and $status))
+        $gap=($toggle.Current.BoundingRectangle.Top-$status.Current.BoundingRectangle.Bottom)/$script:scale
+        Assert-True "Settings at $Width has no empty line under the update status ($([Math]::Round($gap)) px)" ($gap -le 24)
+    }
     Assert-Edge "Settings controls at $Width" @($switches|ForEach-Object Right) 3
     Assert-Edge "Page left edge at $Width" $left 14
     Assert-Edge "Page right edge at $Width" $right 8
