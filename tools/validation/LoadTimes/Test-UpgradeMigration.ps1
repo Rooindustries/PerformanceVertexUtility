@@ -313,8 +313,9 @@ function Restore-Profile([string]$profileName, [string]$expect, [string]$forbid,
     Apply-Reviewed "restore $profileName" $expect $forbid -MayBeEmpty:$MayBeEmpty
 }
 function Clear-Picks {
-    Invoke-Element (WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.OrCondition]::new([Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, 'WindowsTweaksClear'), [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks')), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))) } 20 'Undo picks button')
-    WaitFor { $s = ById 'WindowsTweaksStatus'; $s -and $s.Current.Name -in 'No changes picked', 'Nothing selected' } 20 'previous selections cleared' | Out-Null
+    $clear = WaitFor { $script:Win.FindFirst($TS::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.OrCondition]::new([Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, 'WindowsTweaksClear'), [Windows.Automation.PropertyCondition]::new($A::NameProperty, 'Undo picks')), [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, $CT::Button))) } 20 'Undo picks button'
+    if ($clear.Current.IsEnabled) { Invoke-Element $clear }
+    WaitFor { $s = ById 'WindowsTweaksStatus'; -not $clear.Current.IsEnabled -or $s -and $s.Current.Name -in 'No changes picked', 'Nothing selected' } 20 'previous selections cleared' | Out-Null
 }
 function Assert-TimerProfileOnly([string]$when) {
     $saved = @((Read-MigrationTweakState).profiles | Where-Object id -CEQ $TimerProfile)

@@ -184,7 +184,9 @@ try {
    Save 'service-host-preview.json' (HostCall 'tweak-preview' @{profileId=$serviceProfile;selections=@(@{settingId=$ServiceRunningId;optionId='choice-01c43a1bb3484ba2'});outputPath=$preview})
    Save 'service-host-apply.json' (HostCall 'tweak-apply' @{previewPath=$preview;reviewHash=(Get-FileHash $preview).Hash;confirm=$true})
    InvokeId 'WindowsTweaksRefresh';WaitFor {(ById 'WindowsTweaksRefresh').Current.IsEnabled} 180 'temporary service profile loaded'|Out-Null;Activate (ById 'WindowsTweaksProfileTools');ChooseId 'WindowsTweaksProfiles' ('*'+$serviceProfile+'*')
-   if((ById 'WindowsTweaksPreview').Current.IsEnabled){InvokeId 'WindowsTweaksPreview';WaitFor {(ById 'WindowsTweaksApproval').Current.IsEnabled} 60 'review'|Out-Null;Shot 'service-review'
+   $applied=@((HostCall 'tweak-status' @{}).settings|Where-Object id -eq $ServiceRunningId)[0].configuredChoices -contains 'choice-01c43a1bb3484ba2'
+   if((ById 'WindowsTweaksPreview').Current.IsEnabled -eq $applied){throw "Review changes is $(if($applied){'on though the profile matches Windows'}else{'off though the profile differs from Windows'})"}
+   if(-not$applied){InvokeId 'WindowsTweaksPreview';WaitFor {(ById 'WindowsTweaksApproval').Current.IsEnabled} 60 'review'|Out-Null;Shot 'service-review'
    Toggle 'WindowsTweaksApproval';InvokeId 'WindowsTweaksApply';WaitFor {@(Texts) -contains 'Profile saved' -or @(Texts) -contains 'Windows settings saved'} 180 'service apply'|Out-Null;Shot 'service-result'}
    InvokeId 'WindowsTweaksRestore';WaitFor {(ById 'WindowsTweaksApproval').Current.IsEnabled} 60 'own profile restore review'|Out-Null;Toggle 'WindowsTweaksApproval';InvokeId 'WindowsTweaksApply';WaitFor {(ById 'WindowsTweaksRefresh').Current.IsEnabled} 180 'service restored'|Out-Null
    Save 'service-after.json' @(Get-CimInstance Win32_Service -Filter "Name LIKE 'PrintWorkflowUserSvc%'"|Select-Object Name,State,StartMode,ProcessId)
