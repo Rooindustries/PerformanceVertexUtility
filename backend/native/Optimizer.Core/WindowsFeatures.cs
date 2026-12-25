@@ -9,6 +9,11 @@ public static class WindowsFeatures
     private const int RestartRequired = 3010;
     private const int UnknownFeature = unchecked((int)0x800F080C);
     public static bool IsHypervisor(string name) => name.StartsWith("Microsoft-Hyper-V", StringComparison.Ordinal) || name is "HypervisorPlatform" or "VirtualMachinePlatform" or "Containers-DisposableClientVM" or "Windows-Defender-ApplicationGuard";
+    public static bool RestartPossible()
+    {
+        using var marker = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
+        return marker is not null;
+    }
     public static TweakControlRead Read(ControlAddress address) => Read(address, DismServicing.Current);
     public static TweakControlRead Read(ControlAddress address, DismServicing dism)
     {

@@ -32,6 +32,7 @@ public sealed class RegistryTweakStore : ITweakStore
     }
     public TweakAssignment[] Resolve(TweakAssignment assignment) => RegistrySelections.Resolve(TweakHardwareValues.Resolve(assignment, TweakHardwareValues.InstalledMemoryKiB), RegistrySelections.Children, Read, RegistrySelections.PrimaryInterfaces);
     public TweakControlRead ReadControl(ControlAddress address) => _controls.Read(address);
+    public bool FeatureRestartPossible => _controls is not WindowsControlStore || WindowsFeatures.RestartPossible();
     public Dictionary<ControlAddress, (TweakControlRead? Read, Exception? Error)> ReadControls(IReadOnlyCollection<ControlAddress> addresses)
     {
         if (_controls is WindowsControlStore native) return native.ReadMany(addresses);
