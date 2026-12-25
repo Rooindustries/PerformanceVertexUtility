@@ -137,9 +137,9 @@ static class UndoChangesChecks
         check(history.Contains(("Background limits", "2 background apps", "Lower priority while your game runs", "Undo in Background limits")), "Background limits history says how many background apps it lowered and where to undo it");
         check(history.Where(row => row.Action == "Windows").Select(row => (row.Target, row.Change, row.RestoreText)).SequenceEqual(new[]
             {
-                ("Windows", "Restore point time limit · 1 change", "Undo in Windows"), ("Windows", "File ownership: game.cfg · 1 change · " + twinPlace, "Undo in Windows"),
-                ("Windows", "File ownership: game.cfg · 1 change · " + place, "Undo in Windows"), ("Windows", @"File ownership: first.cfg · 1 change · …\Earlier", "Undo in Windows"),
-                ("Windows", "Windows settings · 3 changes", "Undo in Windows"), ("Windows", "old-tweaks · 4 changes", "Nothing to undo"),
+                ("Restore point time limit", "1 change", "Undo in Windows"), ("File ownership: game.cfg", "1 change · " + twinPlace, "Undo in Windows"),
+                ("File ownership: game.cfg", "1 change · " + place, "Undo in Windows"), ("File ownership: first.cfg", @"1 change · …\Earlier", "Undo in Windows"),
+                ("Windows settings", "3 changes", "Undo in Windows"), ("old-tweaks", "4 changes", "Nothing to undo"),
             }), "Windows history names each profile in words, counts its changes and says whether it can still be undone\n    got: " + string.Join("\n      ", history.Select(Show)));
 
         check(page.HistoryRows.Where(row => row.Path is not null).Select(row => row.Path).SequenceEqual([twinPath, Folder + "game.cfg", earlierPath])
@@ -189,19 +189,21 @@ static class UndoChangesChecks
             }
             finally { App.Operations.CatalogRead = null; App.Operations.InspectionRead = null; }
             return (rows,
-                string.Join(", ", page.HistoryRows.Where(row => row.Action == "Windows").Select(row => row.Change)));
+                string.Join(", ", page.HistoryRows.Where(row => row.Action == "Windows").Select(row => row.Target + row.Source + ": " + row.Change)));
         }
         const string Own = "Windows settings", BuiltIn = "my-settings";
         var both = await Shown([BuiltIn, Own], [BuiltIn, Own], []);
-        check(both == ("my-settings = my-settings, Windows settings = Windows settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo tells the built-in profile from a saved one called Windows settings: " + both);
+        check(both == ("my-settings = my-settings, Windows settings = Windows settings", "Windows settings: 1 change, my-settings · Windows: 1 change"), "Undo tells the built-in profile from a saved one called Windows settings: " + both);
+        var similar = await Shown([BuiltIn, "Windowsfoo"], [BuiltIn, "Windowsfoo"], []);
+        check(similar == ("Windows settings = my-settings, Windowsfoo = Windowsfoo", "Windowsfoo · Windows: 1 change, Windows settings: 1 change"), "Undo hides the source only when the name starts with it as a whole word: " + similar);
         var saved = await Shown([BuiltIn], [BuiltIn], [Own]);
-        check(saved == ("my-settings = my-settings", "my-settings · 1 change"), "Undo keeps the name Windows settings for a profile that only has saved choices: " + saved);
+        check(saved == ("my-settings = my-settings", "my-settings · Windows: 1 change"), "Undo keeps the name Windows settings for a profile that only has saved choices: " + saved);
         var undone = await Shown([BuiltIn], [BuiltIn, Own], []);
-        check(undone == ("my-settings = my-settings", "Windows settings · 1 change, my-settings · 1 change"), "Undo keeps the two apart while its history still lists the removed profile: " + undone);
+        check(undone == ("my-settings = my-settings", "Windows settings: 1 change, my-settings · Windows: 1 change"), "Undo keeps the two apart while its history still lists the removed profile: " + undone);
         var alone = await Shown([BuiltIn], [BuiltIn], [BuiltIn]);
-        check(alone == ("Windows settings = my-settings", "Windows settings · 1 change"), "Without such a profile the built-in one is called Windows settings: " + alone);
+        check(alone == ("Windows settings = my-settings", "Windows settings: 1 change"), "Without such a profile the built-in one is called Windows settings: " + alone);
         var unread = await Shown([BuiltIn], [BuiltIn], null);
-        check(unread == ("my-settings = my-settings", "my-settings · 1 change"), "While the saved choices can't be read the built-in one is called my-settings: " + unread);
+        check(unread == ("my-settings = my-settings", "my-settings · Windows: 1 change"), "While the saved choices can't be read the built-in one is called my-settings: " + unread);
     }
 
     private static async Task FromRowAsync(Action<bool, string> check)

@@ -42,7 +42,7 @@
                         <TextBox Header="{x:Bind ViewModel.AffinityLabel, Mode=OneWay}" Text="{x:Bind ViewModel.AffinityMask, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{x:Bind ViewModel.CanEditAffinity, Mode=OneWay}" PlaceholderText="For example, 0x1 picks CPU 0" AutomationProperties.AutomationId="ProcessAffinityMask" />
                         <Button Content="Use picked CPU cores" Command="{x:Bind ViewModel.UseCheckedAffinityCommand}" IsEnabled="{x:Bind ViewModel.CanEditAffinity, Mode=OneWay}" AutomationProperties.AutomationId="ProcessBuildAffinity" />
                     </StackPanel>
-                    <GridView ItemsSource="{x:Bind ViewModel.Cpus}" SelectionMode="None" IsEnabled="{x:Bind ViewModel.CanEditCpuChoices, Mode=OneWay}" MaxHeight="240" HorizontalAlignment="Stretch" ScrollViewer.VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.ShowLogicalCpus, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="ProcessCpuChoices">
+                    <GridView ItemsSource="{x:Bind ViewModel.Cpus}" SelectionMode="None" IsEnabled="{x:Bind ViewModel.CanEditCpuChoices, Mode=OneWay}" MaxHeight="240" Margin="0,0,-16,0" Padding="0,0,16,0" HorizontalAlignment="Stretch" ScrollViewer.VerticalScrollBarVisibility="Auto" Visibility="{x:Bind ViewModel.ShowLogicalCpus, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="ProcessCpuChoices">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="vm:LogicalCpuChoice">
                                 <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}" IsEnabled="{x:Bind Cpu.Available}" Width="194" AutomationProperties.Name="{x:Bind Label}">

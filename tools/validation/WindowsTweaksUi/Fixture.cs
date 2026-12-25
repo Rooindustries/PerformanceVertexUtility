@@ -80,14 +80,19 @@ namespace RooIndustries.OptimizationSuite.Services
             if (BeforeChoices is { } wait) await wait();
             return Choices.Read();
         }
-        public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision) => Task.FromResult(Choices.Save(catalog, id, selections, revision));
+        public Task<TweakChoiceFile> SaveWindowsChoicesAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision)
+        {
+            using var change = DataGeneration.BeginChange();
+            return Task.FromResult(Choices.Save(catalog, id, selections, revision));
+        }
         public Action? BeforeSave { get; set; }
         public Action? AfterSave { get; set; }
         public bool FailPutBack { get; set; }
-        public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision)
+        public Task<(TweakChoiceFile Saved, TweakChoiceKept Kept)> SaveWindowsChoicesKeepingAsync(TweakCatalog catalog, string id, TweakSelection[] selections, string? revision, bool keepEmpty = false)
         {
             BeforeSave?.Invoke();
-            var saved = Choices.Save(catalog, id, selections, revision, out var kept);
+            using var change = DataGeneration.BeginChange();
+            var saved = Choices.Save(catalog, id, selections, revision, out var kept, keepEmpty);
             AfterSave?.Invoke();
             return Task.FromResult((saved, kept));
         }
@@ -95,6 +100,7 @@ namespace RooIndustries.OptimizationSuite.Services
         public Task<bool> PutBackWindowsChoicesAsync(TweakChoiceKept kept)
         {
             if (FailPutBack) return Task.FromException<bool>(new IOException("Controlled put-back failure"));
+            using var change = DataGeneration.BeginChange();
             var putBack = Choices.PutBack(kept, out var folderLeft); FolderLeft = folderLeft; return Task.FromResult(putBack);
         }
         public Task<TweakRecovery> ReadWindowsRecoveryAsync(bool fresh = false)
@@ -124,6 +130,15 @@ namespace RooIndustries.OptimizationSuite.Services
             if (AfterStatus is not null) await AfterStatus();
             if (TransformStatus is not null) inspection = TransformStatus(inspection);
             return Missing ? inspection with { Settings = [new("setting", "Office setting", false, [], [], "A supported Microsoft Office installation could not be identified.", [])] } : inspection;
+        }
+        public bool FailChangedRead { get; set; }
+        public List<string[]> ChangedReads { get; } = [];
+        public Task<TweakInspection> ReadChangedWindowsTweaksAsync(string[] ids)
+        {
+            ChangedReads.Add(ids);
+            if (FailChangedRead) return Task.FromException<TweakInspection>(new IOException("Controlled changed settings read failure"));
+            var inspection = Engine.Detect(only: ids.ToHashSet());
+            return Task.FromResult(TransformStatus is null ? inspection : TransformStatus(inspection));
         }
         public async Task<WindowsTweakReview> PreviewWindowsTweaksAsync(string id, TweakSelection[] selections)
         {

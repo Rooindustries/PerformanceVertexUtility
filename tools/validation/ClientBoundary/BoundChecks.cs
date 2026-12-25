@@ -400,6 +400,15 @@ static class BoundChecks
                     Console.WriteLine("  " + action + " calls: " + first + ", " + shared + ", " + later);
                     return (first, shared, later) == (1, 1, 2);
                 });
+            await Scenario("changed-settings read is never the list Home gets", async () =>
+            {
+                var service = Service(NewState("changed-settings"));
+                var before = await service.ReadChangedWindowsTweaksAsync(["one"]);
+                var home = await service.ReadWindowsTweaksAsync(background: true);
+                var after = await service.ReadChangedWindowsTweaksAsync(["one"]);
+                return before.CatalogVersion == "changed" && after.CatalogVersion == "changed" && home.CatalogVersion != "changed"
+                    && ReferenceEquals(home, await service.ReadWindowsTweaksAsync(background: true));
+            });
             await Scenario("cleanup-identity preserves a reused PID and terminates only a matching owned process", async () =>
             {
                 var state = NewState("cleanup-identity");

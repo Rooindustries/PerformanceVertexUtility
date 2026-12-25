@@ -17,22 +17,24 @@ public sealed class TweakEngine
     public static bool IsTransient(string error) => error == FeaturesTimedOut || error == FeaturesPending || error.Contains("timed out", StringComparison.OrdinalIgnoreCase)
         || error.Contains("control helper exited", StringComparison.Ordinal) || error.Contains("changed while being read", StringComparison.Ordinal) || error.Contains("service is transitioning", StringComparison.Ordinal);
     public static bool HasTransientErrors(TweakInspection inspection) => inspection.Settings.Any(setting => setting.Error is { } error && IsTransient(error));
-    public TweakInspection Detect(Action<TweakInspection>? partial = null)
+    public static bool ReadsFeatures(ControlAddress address) => address.Kind is "windows-features" or "windows-feature" or "reserved-storage";
+    public TweakInspection Detect(Action<TweakInspection>? partial = null, IReadOnlySet<string>? only = null)
     {
         var state = State();
-        var requirementErrors = _catalog.Settings.Select(definition =>
+        var definitions = only is null ? _catalog.Settings : _catalog.Settings.Where(definition => only.Contains(definition.Id)).ToArray();
+        var requirementErrors = definitions.Select(definition =>
         {
             try { foreach (var requirement in definition.Requirements ?? []) _store.CheckRequirement(requirement); return null; }
             catch (Exception error) { return error; }
         }).ToArray();
-        var addresses = _catalog.Settings.Where((_, index) => requirementErrors[index] is null).SelectMany(definition => definition.Options.Where(Supported)).SelectMany(option => option.Controls ?? []).Select(control => control.Address).Distinct().ToArray();
+        var addresses = definitions.Where((_, index) => requirementErrors[index] is null).SelectMany(definition => definition.Options.Where(Supported)).SelectMany(option => option.Controls ?? []).Select(control => control.Address).Distinct().ToArray();
         _scripted |= addresses.Any(WindowsControlStore.Scripted);
-        var slow = addresses.Where(address => address.Kind is "windows-features" or "windows-feature" or "reserved-storage").ToArray();
+        var slow = addresses.Where(ReadsFeatures).ToArray();
         var fast = addresses.Except(slow).ToArray();
         var fastRead = _store.ReadControlsAsync(fast);
         var slowRead = slow.Length == 0 ? null : _store.ReadControlsAsync(slow);
         var slowDeadline = slowRead is null ? null : Task.Delay(FeatureTimeout);
-        var prepared = _catalog.Settings.Select((definition, index) =>
+        var prepared = definitions.Select((definition, index) =>
         {
             try
             {
@@ -222,13 +224,14 @@ public sealed class TweakEngine
         {
             var claims = new List<TweakClaim>();
             var controlClaims = new List<ControlClaim>();
+            var readChosen = ReadTogether(selections.SelectMany(selection => _catalog.Resolve(selection).Option.Controls ?? []).Select(control => control.Address));
             foreach (var selection in selections)
             {
                 var (definition, option) = _catalog.Resolve(selection);
                 if (!Supported(definition) || !Supported(option)) throw new InvalidDataException(definition.Name + " is not supported on this Windows build or edition.");
                 foreach (var requirement in definition.Requirements ?? []) _store.CheckRequirement(requirement);
                 var found = new List<ControlClaim>();
-                try { foreach (var control in option.Controls ?? []) { var observed = ReadControl(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); found.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); } }
+                try { foreach (var control in option.Controls ?? []) { var observed = readChosen(control.Address); observed.Validate(); if (!observed.Allows(control.Value)) throw new InvalidDataException(observed.Address.Kind == "windows-features" ? "This Windows installation does not offer feature: " + string.Join(", ", control.Value.EnumerateObject().Select(feature => feature.Name).Where(name => !observed.Value.TryGetProperty(name, out _))) : "This Windows control does not support that value: " + control.Address.Target); found.Add(new(definition.Id, option.Id, observed, observed.Expand(control.Value), control.Patch)); } }
                 catch (TweakResourceChangedException) when (prior?.Selections.Contains(selection) == true && option.Changes.Length == 0 && (option.Controls ?? []).All(control => control.Address.PerDevice))
                 {
                     controlClaims.AddRange((prior.Controls ?? []).Where(claim => claim.SettingId == selection.SettingId));
@@ -307,7 +310,8 @@ public sealed class TweakEngine
         bool[] answers = probed.Count == 0 ? [] : _store.Writable(probed.Select(item => item.Writes).ToArray());
         var refused = probed.Where((_, index) => !answers[index]).SelectMany(item => item.Settings).Concat(refusedTargets).Distinct(StringComparer.Ordinal).ToArray();
         if (refused.Length > 0) throw new InvalidDataException(Name(refused[0], prior) + " is not supported on this Windows build or edition.") { Data = { [NoWayBack] = refused } };
-        var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, ReadControl, out var kept);
+        var readAgain = ReadTogether((prior?.Controls ?? []).Concat(profiles.SingleOrDefault(profile => profile.Id == profileId)?.Controls ?? []).Select(claim => claim.Target.Address));
+        var controls = ControlPlanning.Plan(state, profiles.ToArray(), profileId, readAgain, out var kept);
         if (editing) CheckIncompatible(state, changes, next, profiles, controls, Capture);
         if (kept.Length > 0)
         {
@@ -414,7 +418,23 @@ public sealed class TweakEngine
     private TweakControlRead ReadControl(ControlAddress address)
     {
         _scripted |= WindowsControlStore.Scripted(address);
-        var read = Task.Factory.StartNew(() => _store.ReadControl(address), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return Answer(Task.Factory.StartNew(() => _store.ReadControl(address), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+    }
+    private Func<ControlAddress, TweakControlRead> ReadTogether(IEnumerable<ControlAddress> addresses)
+    {
+        var scripted = addresses.Where(address => WindowsControlStore.Scripted(address) && address.Kind != "reserved-storage").ToHashSet();
+        if (scripted.Count < 2) return ReadControl;
+        _scripted = true;
+        var batch = _store.ReadControlsAsync(scripted);
+        return address =>
+        {
+            if (!scripted.Contains(address) || !Answer(batch).TryGetValue(address, out var found)) return ReadControl(address);
+            if (found.Error is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+            return found.Read!;
+        };
+    }
+    private T Answer<T>(Task<T> read)
+    {
         bool answered;
         try { answered = read.Wait(ReadTimeout); }
         catch (AggregateException) { answered = true; }

@@ -75,7 +75,7 @@ public sealed partial class WindowsTweaksPage : Page, IRevalidatingPage
         DispatcherQueue.TryEnqueue(PlaceFocus);
     }
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
-    private Thickness SectionMargin(bool advanced) => new(0, advanced ? 0 : 14, 0, 0);
+    private Thickness SectionMargin(bool advanced) => new(0, advanced ? 0 : 14, -16, 0);
     private void SimpleRowSizeChanged(object sender, SizeChangedEventArgs args) => PlaceState((Grid)sender, 150);
     private void PlaceState(Grid row, double width)
     {

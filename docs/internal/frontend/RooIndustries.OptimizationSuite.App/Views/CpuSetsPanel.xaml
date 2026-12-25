@@ -11,7 +11,7 @@
             <Button Grid.Column="1" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand}" IsEnabled="{x:Bind ViewModel.CanChooseProcess, Mode=OneWay}" AutomationProperties.AutomationId="CpuRefresh" />
         </Grid>
         <CheckBox Content="Use Windows default" IsChecked="{x:Bind ViewModel.UseWindowsDefault, Mode=TwoWay}" IsEnabled="{x:Bind ViewModel.CanChooseProcess, Mode=OneWay}" AutomationProperties.AutomationId="CpuUseDefault" />
-        <GridView ItemsSource="{x:Bind ViewModel.Cpus}" SelectionMode="None" IsItemClickEnabled="False" IsEnabled="{x:Bind ViewModel.CanChooseCpus, Mode=OneWay}" MaxHeight="180"
+        <GridView ItemsSource="{x:Bind ViewModel.Cpus}" SelectionMode="None" IsItemClickEnabled="False" IsEnabled="{x:Bind ViewModel.CanChooseCpus, Mode=OneWay}" MaxHeight="180" Margin="0,0,-16,0" Padding="0,0,16,0"
                   ScrollViewer.VerticalScrollBarVisibility="Visible" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="CpuChoices">
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="vm:CpuChoice">

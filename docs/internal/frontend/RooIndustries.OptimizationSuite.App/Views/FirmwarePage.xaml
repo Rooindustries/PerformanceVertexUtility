@@ -13,9 +13,9 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Spacing="4">
                     <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Text="{x:Bind Help}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" ToolTipService.ToolTip="{x:Bind Help}" />
+                    <TextBlock Text="{x:Bind Help}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" ToolTipService.ToolTip="{x:Bind Help}" Visibility="{x:Bind Help, Converter={StaticResource StringToVisibility}}" />
                     <TextBlock Text="{x:Bind VerificationStatus, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource RooIndustriesTextSecondaryBrush}" />
-                    <TextBlock Text="{x:Bind VerificationReason, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                    <TextBlock Text="{x:Bind VerificationReason, Mode=OneWay}" Foreground="{StaticResource RooIndustriesTextMutedBrush}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" Visibility="{x:Bind VerificationReason, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{x:Bind Current}" VerticalAlignment="Center" TextWrapping="Wrap" />
                 <ComboBox Grid.Column="2" ItemsSource="{x:Bind Options}" DisplayMemberPath="Label" SelectedItem="{x:Bind SelectedOption, Mode=TwoWay}" IsEnabled="{x:Bind CanEdit, Mode=OneWay}" Visibility="{x:Bind IsChoice, Converter={StaticResource BoolToVisibility}}" HorizontalAlignment="Stretch" AutomationProperties.Name="{x:Bind Name}" />
@@ -121,17 +121,17 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <ListView x:Name="EditContent" ItemsSource="{x:Bind ViewModel.Settings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
+                <ListView x:Name="EditContent" Margin="0,0,-32,0" Padding="0,0,32,0" ItemsSource="{x:Bind ViewModel.Settings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
                     <ListView.Header>
                         <Border x:Name="EditHeader" />
                     </ListView.Header>
                 </ListView>
-                <ScrollViewer x:Name="ExperimentalArea" Grid.Row="1" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
+                <ScrollViewer x:Name="ExperimentalArea" Grid.Row="1" Margin="0,0,-32,0" Padding="0,0,32,0" IsEnabled="{x:Bind ViewModel.Busy, Mode=OneWay, Converter={StaticResource InverseBool}}">
                     <Expander Header="{x:Bind ViewModel.ExperimentalSummary, Mode=OneWay}" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="{x:Bind ViewModel.HasExperimentalSettings, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="FirmwareExperimentalSettings">
                         <StackPanel Spacing="8">
                             <TextBlock Text="These settings were refused, did not change, change other settings as a side effect, or were too risky to test. They are kept out of the main list." TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource RooIndustriesTextMutedBrush}" />
                             <CheckBox Content="Let me try these anyway" IsChecked="{x:Bind ViewModel.AllowExperimentalEdits, Mode=TwoWay}" AutomationProperties.AutomationId="FirmwareExperimentalOptIn" />
-                            <ListView MaxHeight="320" ItemsSource="{x:Bind ViewModel.ExperimentalSettings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" />
+                            <ListView MaxHeight="320" Margin="0,0,-16,0" Padding="0,0,16,0" ItemsSource="{x:Bind ViewModel.ExperimentalSettings, Mode=OneWay}" ItemTemplate="{StaticResource FirmwareSettingTemplate}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}" />
                         </StackPanel>
                     </Expander>
                 </ScrollViewer>
@@ -149,7 +149,7 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <ListView x:Name="ReviewContent" ItemsSource="{x:Bind ViewModel.Changes}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}">
+                <ListView x:Name="ReviewContent" Margin="0,0,-32,0" Padding="0,0,32,0" ItemsSource="{x:Bind ViewModel.Changes}" SelectionMode="None" ItemContainerStyle="{StaticResource StretchListViewItemStyle}">
                     <ListView.Header>
                         <Border x:Name="ReviewHeader" />
                     </ListView.Header>

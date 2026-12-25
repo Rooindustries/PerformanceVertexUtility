@@ -312,7 +312,7 @@ static class UpdateInstallChecks
             }
             check(queued, "A confirmed BIOS write counts as running before its worker starts, so the window X and Install both wait for it");
             await write;
-            check(!RunningChanges.Any && closed.SequenceEqual([true]) && firmware.Message == "Select Download tool (560 MB) and load BIOS first to set up the tool." && !firmware.Busy,
+            check(!RunningChanges.Any && closed.SequenceEqual([true]) && firmware.Message == "Select Download tool (140 MB) and load BIOS first to set up the tool." && !firmware.Busy,
                 "The fixture BIOS write has no SCEWIN package, so nothing is written, and Close when done fires once when it ends");
 
             Pause();
