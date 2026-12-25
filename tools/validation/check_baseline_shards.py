@@ -13,7 +13,8 @@ REFUSING = 'Test-CleanupRefusingVolume.ps1'
 OWN = f'{REFUSING},{GOVERNOR}'
 REFUSED = 'PASS The cleanup test volume refuses POSIX delete'
 REFUSING_JOB = 'cleanup-refs'
-LAYOUT = (f'baseline.yml: every windows row but -TestName {GOVERNOR} must run only -ExcludeTestName {OWN}'
+JOBS = ('windows', 'windows-by-hand')
+LAYOUT = (f'baseline.yml: every {" and ".join(JOBS)} row but -TestName {GOVERNOR} must run only -ExcludeTestName {OWN}'
           ' -ShardCount N -ShardIndex I, I = 0..N-1 once each, with -BuildFrontend on index 0 only, and job'
           f' {REFUSING_JOB} must run only -TestName {REFUSING} on windows-2022 before verify-shards')
 
@@ -38,7 +39,7 @@ def options(arguments):
     return found
 
 
-def suites(root):
+def suites(root, job='windows'):
     workflow = yaml.safe_load((root / '.github/workflows/baseline.yml').read_text(encoding='utf-8'))
     jobs = workflow['jobs']
     runs = [step.get('run', '') for step in jobs.get(REFUSING_JOB, {}).get('steps', [])]
@@ -47,7 +48,7 @@ def suites(root):
             or REFUSING_JOB not in jobs['verify-shards']['needs']):
         return None
     rows, shared = [], set()
-    for entry in workflow['jobs']['windows']['strategy']['matrix']['include']:
+    for entry in jobs[job]['strategy']['matrix']['include']:
         found = options(entry['arguments'])
         if found.get('-testname') == GOVERNOR:
             continue
@@ -72,12 +73,12 @@ def check(root):
     table = json.loads((root / TABLE).read_text(encoding='utf-8'))
     names = {path.name for path in (root / 'backend/scripts').glob('Test-*.ps1')}
     failures = [f'{TABLE}: {name} is not a backend/scripts suite' for name in table['testSeconds'] if name not in names]
-    shards = suites(root)
-    if shards is None:
+    layouts = [suites(root, job) for job in JOBS]
+    if None in layouts:
         return failures + [LAYOUT]
-    loads, _ = plan(expected(root), len(shards), table)
     budget = table['budgetSeconds']
-    for name, load in zip(shards, loads):
+    planned = [item for shards in layouts for item in zip(shards, plan(expected(root), len(shards), table)[0])]
+    for name, load in planned:
         if load > budget:
             failures.append(f'Baseline shard {name} plans {load / 60:.1f} min, over the {budget / 60:g} min budget'
                             f' ({TABLE}): add a suites shard or list a new suite\'s measured seconds')
@@ -90,9 +91,9 @@ def check(root):
     return failures
 
 
-def executed(root, folder):
+def executed(root, folder, job='windows'):
     failures = []
-    shards, tests = suites(root), expected(root)
+    shards, tests = suites(root, job), expected(root)
     table = json.loads((root / TABLE).read_text(encoding='utf-8'))
     loads, planned = plan(tests, len(shards), table) if shards else ([], [])
     ran, refused = {}, 0
@@ -120,6 +121,6 @@ def executed(root, folder):
 
 
 if __name__ == '__main__':
-    failures = check(ROOT) + executed(ROOT, sys.argv[1]) if len(sys.argv) > 1 else check(ROOT)
+    failures = check(ROOT) + executed(ROOT, *sys.argv[1:]) if len(sys.argv) > 1 else check(ROOT)
     print('\n'.join(failures) or 'Baseline suites shards are within budget.')
     sys.exit(bool(failures))
