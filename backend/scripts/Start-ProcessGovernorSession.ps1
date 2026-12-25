@@ -666,7 +666,7 @@ try {
         try {
             if ($null -eq $gate) {
                 $warnings.Add((New-RooIndustriesIssue 'PROCESS_GOVERNOR_BUSY' 'A rule change kept the governor busy during the final sample.' 'warning' 'performance.governor' $sessionId $false 'Stop the session to restore remaining changes.' $null)) | Out-Null
-            } else {
+            } elseif ($null -eq ($stopRecord = Get-RooIndustriesSessionStopRecord $sessionStatePath $sessionId)) {
                 foreach ($key in @($activeRestraints.Keys)) {
                     if ($finalProcessByKey.ContainsKey([string]$key)) {
                         $finalNow = Get-Date
@@ -738,7 +738,7 @@ try {
         status = $resultStatus
         startedAtUtc = $startedAtUtc
         completedAtUtc = $completedAtUtc
-        summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($restored.Count) restore(s), $($skipped.Count) skip(s), and $($activeRestraints.Count) active restraint(s)."
+        summary = ''
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
         restoredItems = @($restored.ToArray())
@@ -802,9 +802,8 @@ try {
     } finally {
         Exit-RooIndustriesGovernorGate $gate
     }
-    if ($null -ne $stopRecord) {
-        foreach ($name in @('sessionStatus', 'status', 'completedAtUtc', 'restorable', 'activeRestraints', 'restoredItems', 'skippedItems')) { $envelope.$name = Get-RooIndustriesPropertyValue $stopRecord $name $null }
-    }
+    if ($null -ne $stopRecord) { Copy-RooIndustriesSessionStop $envelope $stopRecord 'activeRestraints' }
+    $result.summary = "Process governor completed after $pollIndex poll(s) with $($changed.Count) restraint(s), $($envelope.restoredItems.Count) restore(s), $($envelope.skippedItems.Count) skip(s), and $($envelope.activeRestraints.Count) active restraint(s)."
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {

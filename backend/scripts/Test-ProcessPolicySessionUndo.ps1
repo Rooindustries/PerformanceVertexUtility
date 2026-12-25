@@ -252,6 +252,20 @@ function global:Lock-SessionFile([string[]]$Paths) {
     foreach ($path in $Paths) { if (Test-Path -LiteralPath $path) { $locks.Add([IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)) } }
 }
 
+$resultLists = @{ governor = @('activeRestraints', 'restoredItems', 'skippedItems'); tune = @('restoredItems'); policy = @('activeApplications', 'restoredItems', 'skippedItems') }
+$resultCounts = @{ governor = ' {0} restraint(s), {1} restore(s), {2} skip(s), and {3} active restraint(s).'; policy = ' {0} application(s), {2} skip(s), and {3} active application(s).' }
+function Get-SessionResultFault([string]$Kind, [object]$Start, [int]$Entries = -1) {
+    foreach ($name in $resultLists[$Kind]) {
+        if ($Start.$name -isnot [array]) { "$name is not a list" }
+        elseif ($Entries -ge 0 -and $Start.$name.Count -ne $Entries) { "$name has $($Start.$name.Count) of $Entries" }
+        if ($Start.result.PSObject.Properties[$name] -and ($Start.result.$name -isnot [array] -or $Start.result.$name.Count -ne @($Start.$name).Count)) { "result.$name does not match" }
+    }
+    if ($resultCounts[$Kind]) {
+        $counts = $resultCounts[$Kind] -f @($Start.changedItems).Count, @($Start.restoredItems).Count, @($Start.skippedItems).Count, @($Start.($resultLists[$Kind][0])).Count
+        if (-not ([string]$Start.result.summary).EndsWith($counts)) { "summary is '$($Start.result.summary)'" }
+    }
+}
+
 $global:RooIndustriesSessionLocks = New-Object System.Collections.Generic.List[IO.FileStream]
 $liveRoot = Join-Path ([System.IO.Path]::GetTempPath()) "roo-industries-policy-undo-$([guid]::NewGuid().ToString('N'))"
 $probes = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
@@ -509,8 +523,9 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             $orderRuns++
             $orderRecord = Get-Content -LiteralPath ([string]$orderStart.sessionPath) -Raw | ConvertFrom-Json
             $orderPriority = Get-ProbePriority $orderProbe
-            if ($order.stop.status -ne 'completed' -or $orderPriority -ne 'Normal' -or $orderRecord.sessionStatus -eq 'running' -or $orderRecord.restorable -ne $false -or @(Get-RooIndustriesPropertyArray $orderRecord 'activeApplications').Count -ne 0 -or $orderStart.restorable -ne $false) {
-                $orderBad.Add([pscustomobject]@{ at = $at; stop = $order.stop.status; priority = $orderPriority; record = $orderRecord.sessionStatus; restorable = $orderRecord.restorable; startRestorable = $orderStart.restorable }) | Out-Null
+            $orderFaults = @(Get-SessionResultFault 'policy' $orderStart)
+            if ($order.stop.status -ne 'completed' -or $orderPriority -ne 'Normal' -or $orderRecord.sessionStatus -eq 'running' -or $orderRecord.restorable -ne $false -or @(Get-RooIndustriesPropertyArray $orderRecord 'activeApplications').Count -ne 0 -or $orderStart.restorable -ne $false -or $orderFaults.Count -ne 0) {
+                $orderBad.Add([pscustomobject]@{ at = $at; stop = $order.stop.status; priority = $orderPriority; record = $orderRecord.sessionStatus; restorable = $orderRecord.restorable; startRestorable = $orderStart.restorable; faults = $orderFaults }) | Out-Null
             }
             $orderProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
         }
@@ -550,8 +565,9 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
                     $stopResult = Read-SessionStop $order.stop
                     $stopRecord = Get-Content -LiteralPath ([string]$stopStart.sessionPath) -Raw | ConvertFrom-Json
                     $stopPriority = Get-ProbePriority $stopProbe
-                    if ($stopResult.status -ne 'completed' -or $stopPriority -ne 'Normal' -or $stopRecord.sessionStatus -ne 'completed' -or $stopRecord.restorable -ne $false -or @($stopRecord.restoredItems).Count -ne 1 -or ($when -eq 'waiting' -and $stopStart.restorable -ne $false) -or $order.waited -eq $false) {
-                        $stopBad.Add([pscustomobject]@{ at = $at; stop = $stopResult.status; waited = $order.waited; priority = $stopPriority; record = $stopRecord.sessionStatus; restorable = $stopRecord.restorable; startRestorable = $stopStart.restorable; startErrors = @($stopStart.errors | ForEach-Object { $_.message }) }) | Out-Null
+                    $stopFaults = @(Get-SessionResultFault $kind.name $stopStart)
+                    if ($stopResult.status -ne 'completed' -or $stopPriority -ne 'Normal' -or $stopRecord.sessionStatus -ne 'completed' -or $stopRecord.restorable -ne $false -or @($stopRecord.restoredItems).Count -ne 1 -or ($when -eq 'waiting' -and $stopStart.restorable -ne $false) -or $order.waited -eq $false -or $stopFaults.Count -ne 0) {
+                        $stopBad.Add([pscustomobject]@{ at = $at; stop = $stopResult.status; waited = $order.waited; priority = $stopPriority; record = $stopRecord.sessionStatus; restorable = $stopRecord.restorable; startRestorable = $stopStart.restorable; faults = $stopFaults; startErrors = @($stopStart.errors | ForEach-Object { $_.message }) }) | Out-Null
                     }
                     $stopProbe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
                 }
@@ -585,6 +601,51 @@ $null = Set-PSBreakpoint -Script $start -Line @(Select-String -LiteralPath $star
             $lockStop = Invoke-PolicyScript $kind.stop @('-SessionPath', [string]$lockStart.sessionPath, '-ConfirmApply')
             Check ($locked -eq 2 -and $lockStart.status -eq 'failed' -and $lockPriority -ne 'Normal' -and $lockStart.restorable -eq $true -and $lockStop.status -eq 'completed' -and (Get-ProbePriority $stopProbe) -eq 'Normal') "A $($kind.name) session that failed after a change was started keeps its undo" $lockDetail
         }
+    }
+
+    $global:RooIndustriesSessionStop = @{ fired = $false; stop = $null; script = 'Stop-ProcessGovernorSession.ps1'; start = ${function:Start-SessionStop}; probe = $stopProbes.governor }
+    $calmBreak = Set-PSBreakpoint -Command 'Enter-RooIndustriesGovernorGate' -Action {
+        $order = $global:RooIndustriesSessionStop
+        if ($changed.Count -gt 0) { $config.maxSessionDurationSeconds = 0 }
+        if ($order.fired -or -not (Test-Path variable:finalSample)) { return }
+        $order.fired = $true
+        $config.minimumRestraintSeconds = 0
+        foreach ($active in $activeRestraints.Values) { $active | Add-Member -NotePropertyName lowCpuSampleCount -NotePropertyValue 1 -Force }
+        $order.stop = & $order.start $order.script $sessionStatePath
+        $order.stop.process.WaitForExit(60000) | Out-Null
+        $order.probe.Refresh()
+        $order.restored = [string]$order.probe.PriorityClass
+        $order.probe.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+    }
+    try { $calmStart = Invoke-PolicyScriptHere 'Start-ProcessGovernorSession.ps1' @{ ProfilePath = $stopGovernorProfile; SampleIntervalMilliseconds = 250; PollIntervalSeconds = 1; MaxDurationSeconds = 60; ConfirmApply = $true; StateRoot = (Join-Path $liveRoot 'state-governor-calm') } }
+    finally { Remove-PSBreakpoint -Breakpoint $calmBreak }
+    $calmOrder = $global:RooIndustriesSessionStop
+    $calmPriority = Get-ProbePriority $stopProbes.governor
+    $calmFaults = @(Get-SessionResultFault 'governor' $calmStart)
+    Check ($calmOrder.fired -and $calmOrder.restored -eq 'Normal' -and $calmPriority -eq 'BelowNormal' -and $calmFaults.Count -eq 0) 'A governor session stopped before its final calm sample changes no program again' @{ fired = $calmOrder.fired; restored = $calmOrder.restored; priority = $calmPriority; faults = $calmFaults; errors = @($calmStart.errors) }
+    $stopProbes.governor.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+
+    foreach ($kind in $stopKinds) {
+        $listBad = @(foreach ($entries in 0..2) {
+            $global:RooIndustriesSessionStop = @{ fired = $false; lists = $resultLists[$kind.name]; entries = $entries }
+            $listBreak = Set-PSBreakpoint -Command 'Enter-RooIndustriesGovernorGate' -Action {
+                $order = $global:RooIndustriesSessionStop
+                if ($order.fired -or -not (Test-Path variable:envelope)) { return }
+                $order.fired = $true
+                $saved = Get-Content -LiteralPath $sessionStatePath -Raw | ConvertFrom-Json
+                foreach ($name in $order.lists) { $saved.$name = @(@(@($saved.$name) + @($saved.changedItems))[0]) * $order.entries }
+                $saved.sessionStatus = 'completed'
+                $saved.status = 'completed'
+                $saved.restorable = $false
+                [IO.File]::WriteAllText($sessionStatePath, ($saved | ConvertTo-Json -Depth 30))
+            }
+            try { $listStart = Invoke-PolicyScriptHere $kind.start ($kind.arguments + @{ PollIntervalSeconds = 1; MaxDurationSeconds = 3; ConfirmApply = $true; StateRoot = (Join-Path $liveRoot "state-$($kind.name)-list-$entries") }) }
+            finally { Remove-PSBreakpoint -Breakpoint $listBreak }
+            $listFaults = @(Get-SessionResultFault $kind.name $listStart $entries)
+            if (-not $global:RooIndustriesSessionStop.fired -or $listStart.status -ne 'completed' -or $listFaults.Count -ne 0) { @{ entries = $entries; status = $listStart.status; faults = $listFaults; errors = @($listStart.errors | ForEach-Object { $_.message }) } }
+            $stopProbes[$kind.name].PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+        })
+        Check ($listBad.Count -eq 0) "A stopped $($kind.name) session reports 0, 1 and 2 entries as lists with matching counts" $listBad
     }
 
     $busyStarts = @{}

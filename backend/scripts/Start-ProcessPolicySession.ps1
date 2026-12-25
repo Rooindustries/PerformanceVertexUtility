@@ -450,7 +450,7 @@ try {
         status = $resultStatus
         startedAtUtc = $startedAtUtc
         completedAtUtc = $completedAtUtc
-        summary = "Persistent policy session completed after $pollIndex poll(s) with $($changed.Count) application(s), $($skipped.Count) skip(s), and $($activeApplications.Count) active application(s)."
+        summary = ''
         changedItems = @($changed.ToArray())
         skippedItems = @($skipped.ToArray())
         restoredItems = @($restored.ToArray())
@@ -504,9 +504,8 @@ try {
     $state.errors = @($errors.ToArray())
     $state.logs = @($logs.ToArray())
     if ($null -eq $stopRecord) { $stopRecord = Write-PolicySessionStateWhileRunning $state $sessionDirectory -Required }
-    if ($null -ne $stopRecord) {
-        foreach ($name in @('sessionStatus', 'status', 'completedAtUtc', 'restorable', 'activeApplications', 'restoredItems', 'skippedItems')) { $envelope.$name = Get-RooIndustriesPropertyValue $stopRecord $name $null }
-    }
+    if ($null -ne $stopRecord) { Copy-RooIndustriesSessionStop $envelope $stopRecord 'activeApplications' }
+    $result.summary = "Persistent policy session completed after $pollIndex poll(s) with $($changed.Count) application(s), $($envelope.skippedItems.Count) skip(s), and $($envelope.activeApplications.Count) active application(s)."
 
     Write-RooIndustriesJsonOutput $envelope $OutputPath
 } catch {

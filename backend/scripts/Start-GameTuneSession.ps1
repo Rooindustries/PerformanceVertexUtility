@@ -535,6 +535,7 @@ try {
         $envelope.sessionStatus = $state.sessionStatus
         $envelope.restorable = $state.restorable
         $envelope.restoredItems = @(Get-RooIndustriesPropertyArray $state 'restoredItems')
+        $envelope.result.restoredItems = $envelope.restoredItems
         $envelope.errors = @(Get-RooIndustriesPropertyArray $state 'errors')
         $envelope.result.status = if ($state.restorable) { 'failed' } else { 'rolledBack' }
         $envelope.result.summary = 'The game session controller ended. Recovery used its saved backup.'

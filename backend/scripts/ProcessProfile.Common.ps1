@@ -64,6 +64,12 @@ function Get-RooIndustriesSessionStopRecord {
     return $saved
 }
 
+function Copy-RooIndustriesSessionStop([object]$Envelope, [object]$StopRecord, [string]$ActiveName) {
+    foreach ($name in 'sessionStatus', 'status', 'completedAtUtc', 'restorable') { $Envelope.$name = Get-RooIndustriesPropertyValue $StopRecord $name $null }
+    foreach ($name in $ActiveName, 'restoredItems', 'skippedItems') { $Envelope.$name = @(Get-RooIndustriesPropertyArray $StopRecord $name) }
+    foreach ($name in 'completedAtUtc', 'restoredItems', 'skippedItems') { $Envelope.result.$name = $Envelope.$name }
+}
+
 function Read-RooIndustriesSessionRecord([string]$Path,$SessionId,[switch]$Found) {
     if ($Found -and $null -eq $SessionId) { $SessionId = Split-Path (Split-Path $Path -Parent) -Leaf }
     $record = Read-RooIndustriesJsonFile $Path
