@@ -211,7 +211,7 @@ static class InheritedPermissionChecks
                 var exit = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]).Exit;
                 if (cut == "streams")
                 {
-                    var entries = OperationFiles.Read<FileCleanupJournal>(journal).Entries;
+                    var entries = FileCleanupLog.Read(journal).Entries;
                     var child = entries.Single(item => !item.Original.Directory);
                     check(exit == 73 && child.RestoreStagingPath is { } stage && child.RestoredIdentity == FileLease.IdentityOf(stage) &&
                         !File.Exists(file) && Intact(stage), "Undo stopped with the original bytes and named stream in the recorded stage before rename");
@@ -220,7 +220,7 @@ static class InheritedPermissionChecks
                         "Undo restores the file, named stream and parent permissions without leaving a staging file");
                     return;
                 }
-                var recorded = OperationFiles.Read<FileCleanupJournal>(journal).VerificationCopies!.Single();
+                var recorded = FileCleanupLog.Read(journal).VerificationCopies!.Single();
                 var copy = FileCleanupEngine.VerificationPath(journal, recorded.Key);
                 check(exit == 73 && recorded.Value == FileLease.IdentityOf(copy) && Intact(file) && Intact(copy) &&
                     DataRootHarness.Standard("open-write", operations).Contains("OPENED " + Path.GetFileName(copy), StringComparison.Ordinal),
@@ -234,7 +234,7 @@ static class InheritedPermissionChecks
                 var apply = scenario == "Apply";
                 var recovered = apply ? engine.Apply(review, OperationFiles.HashFile(review), journal) : engine.Restore(journal);
                 check(recovered.Status == (apply ? "applied" : "restored") && !Path.Exists(copy) &&
-                    OperationFiles.Read<FileCleanupJournal>(journal).VerificationCopies is null,
+                    FileCleanupLog.Read(journal).VerificationCopies is null,
                     $"{scenario} removes the interrupted verification copy with its named stream and clears the journal entry");
                 check((!apply || engine.Restore(journal).Status == "restored") && Intact(file),
                     $"The source bytes and named stream survive interrupted verification and {(apply ? "Apply then Undo" : "Undo")}");
@@ -244,7 +244,7 @@ static class InheritedPermissionChecks
             OperationFiles.Write(review, engine.Preview(authority.AppId, authority.ProviderIdentityHash, [app], true));
             if (cut is "stage" or "path") engine.Apply(review, OperationFiles.HashFile(review), journal);
             var stopped = DataRootHarness.Child(["--stop-before-identity", cut, review, journal]);
-            var saved = OperationFiles.Read<FileCleanupJournal>(journal);
+            var saved = FileCleanupLog.Read(journal);
             var entry = saved.Entries.Single(item => !item.Original.Directory);
             var reserved = cut switch
             {
@@ -345,7 +345,7 @@ static class InheritedPermissionChecks
                 var untouched = File.Exists(file) && File.ReadAllText(file) == name;
                 bool Shown(CleanupBatchJournal state) => (state.Entries.Single().Error ?? "").Split(Environment.NewLine).Any(line => line.StartsWith(FileCleanupEngine.StoppedAt + scratch + ": ", StringComparison.Ordinal));
                 var again = Retry();
-                var pending = OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+                var pending = FileCleanupLog.Read(files.JournalPath);
                 var kept = Directory.GetFileSystemEntries(operations, "*verify-*").Length;
                 var expected = restore ? pending.Status == "needsReconciliation" && File.ReadAllText(file) == name : pending.Status == "applied" && !Directory.Exists(app);
                 check(expected && pending.SchemaVersion == 2 && pending.VerificationCopies?.Count == 1 && kept == 1 && again.Status == "needsReconciliation" && CleanupBatch.HasRestorableEntries(again) &&

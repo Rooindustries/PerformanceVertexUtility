@@ -73,6 +73,8 @@ public sealed class FileCleanupJournal
     public required List<FileBackupEntry> Entries { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<Guid, FileIdentity?>? VerificationCopies { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StepsId { get; set; }
     public required string Status { get; set; }
     public required DateTime UpdatedAtUtc { get; set; }
 }
