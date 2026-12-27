@@ -1,3 +1,6 @@
+#if NET
+#nullable disable
+#endif
 using System;
 using System.Runtime.InteropServices;
 using System.Text;

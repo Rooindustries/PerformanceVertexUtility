@@ -2134,7 +2134,7 @@ static class BugReportChecks
         int Block(CancellationToken _)
         {
             Interlocked.Increment(ref ran);
-            gate.Wait();
+            gate.Wait(CancellationToken.None);
             return 1;
         }
         bool Marker(Exception? error) => notStarted is not null && ReferenceEquals(error, notStarted);

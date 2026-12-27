@@ -147,7 +147,11 @@ public static partial class OperationFiles
         return bytes;
     }
 
-    public static string ReadAllText(string path) => ReadText(OpenShared(path));
+    public static string ReadAllText(string path)
+    {
+        using var stream = OpenShared(path);
+        return ReadText(stream);
+    }
 
     public static T ReadText<T>(string path, Func<string, T> parse)
     {
@@ -156,7 +160,8 @@ public static partial class OperationFiles
             _ = parse(ReadText(new MemoryStream(bytes, writable: false)));
             return true;
         }
-        return parse(ReadText(OpenShared(path, Complete)));
+        using var stream = OpenShared(path, Complete);
+        return parse(ReadText(stream));
     }
 
     private static string ReadText(Stream stream)

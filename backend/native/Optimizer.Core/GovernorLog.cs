@@ -294,7 +294,8 @@ public static class GovernorLog
         error = NotStarted;
         var left = Busy - clock.Elapsed;
         if (!clock.IsRunning || left <= TimeSpan.Zero) return default;
-        var abandon = new CancellationTokenSource();
+        using var abandon = new CancellationTokenSource();
+        var abandoned = abandon.Token;
         Task<T>? task = null;
         lock (Pending)
         {
@@ -303,7 +304,7 @@ public static class GovernorLog
                 Pending.Add(path);
                 task = Task.Factory.StartNew(() =>
                 {
-                    try { return work(abandon.Token); }
+                    try { return work(abandoned); }
                     finally { lock (Pending) Pending.Remove(path); }
                 }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             }
@@ -324,7 +325,7 @@ public static class GovernorLog
         clock.Stop();
         error = left * 2 >= Busy ? new TimeoutException() : new OperationCanceledException();
         abandon.Cancel();
-        task?.ContinueWith(done => late(done.Result), TaskContinuationOptions.OnlyOnRanToCompletion);
+        task?.ContinueWith(done => late(done.Result), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
         return default;
     }
 

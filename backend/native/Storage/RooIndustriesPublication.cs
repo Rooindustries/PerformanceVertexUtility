@@ -1,3 +1,6 @@
+#if NET
+#nullable disable
+#endif
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -787,8 +790,8 @@ namespace RooIndustries.Storage
             lock (Leases)
             {
                 KeyValuePair<SafeHandle, int> lease;
-                SafeHandle space = Leases.TryGetValue(alias, out lease) ? lease.Key : OpenNamespace(sid, alias);
-                Leases[alias] = new KeyValuePair<SafeHandle, int>(space, lease.Value + 1);
+                if (!Leases.TryGetValue(alias, out lease)) lease = new KeyValuePair<SafeHandle, int>(OpenNamespace(sid, alias), 0);
+                Leases[alias] = new KeyValuePair<SafeHandle, int>(lease.Key, lease.Value + 1);
                 return alias;
             }
         }

@@ -95,7 +95,7 @@ public sealed class ScewinSetup
             if (needed > _freeSpace(Path.GetPathRoot(installer)!))
                 throw new IOException($"Free at least {Math.Ceiling(needed / 107374182.4) / 10} GB on drive {Drive(installer)} and try again.");
             await using var input = await response.Content.ReadAsStreamAsync(cancellation);
-            var download = new DownloadStream(input, expected, _maximumDownload, deadline, progress);
+            using var download = new DownloadStream(input, expected, _maximumDownload, deadline, progress);
             if (await Task.Run(() => ScewinPackage.Extract(download, installer, needed, _files, destination, deadline.Token), deadline.Token)) return;
         }
         catch (Exception error) when (error is OperationCanceledException or HttpRequestException)

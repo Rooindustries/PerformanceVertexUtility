@@ -292,8 +292,12 @@ public static partial class RegistryNative
             var expected = "\\REGISTRY\\USER\\" + OperationOwner.Current().UserSid;
             if (!string.Equals(NativeName(key), expected, StringComparison.OrdinalIgnoreCase)) { key.Dispose(); throw new InvalidDataException("The registry user root does not belong to the current SID."); }
         }
-        else if (hive == "LocalMachine" && MachineRoot is { } machine) key = machine();
-        else if (hive == "LocalMachine") Check(RegOpenKeyEx(new SafeRegistryHandle(new IntPtr(unchecked((int)0x80000002)), false), "", 0, Query | Enumerate, out key), "RegOpenKeyEx(HKLM)");
+        else if (hive == "LocalMachine" && MachineRoot is { } machine) return machine();
+        else if (hive == "LocalMachine")
+        {
+            using var root = new SafeRegistryHandle(new IntPtr(unchecked((int)0x80000002)), false);
+            Check(RegOpenKeyEx(root, "", 0, Query | Enumerate, out key), "RegOpenKeyEx(HKLM)");
+        }
         else throw new InvalidDataException("Unsupported registry hive.");
         return key;
     }

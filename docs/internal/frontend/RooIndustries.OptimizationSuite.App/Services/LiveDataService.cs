@@ -185,7 +185,6 @@ public sealed partial class LiveDataService
     private static Task<IDisposable> EnterGovernorGateAsync()
     {
         var entered = new TaskCompletionSource<IDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new ManualResetEventSlim();
         var owner = new Thread(() =>
         {
             IDisposable gate;
@@ -197,10 +196,10 @@ public sealed partial class LiveDataService
                 catch (UnauthorizedAccessException) { entered.TrySetException(new TimeoutException("Another rule or game session change is still running. Try again in a moment.")); return; }
                 catch (Exception error) { entered.TrySetException(error); return; }
             }
+            using var release = new ManualResetEventSlim();
             entered.TrySetResult(new GateRelease(release));
             release.Wait();
             gate.Dispose();
-            release.Dispose();
         }) { IsBackground = true, Name = "Governor gate" };
         owner.Start();
         return entered.Task;
@@ -1334,8 +1333,8 @@ public sealed partial class LiveDataService
         using var readJob = BackendScriptPolicy.EndsWithApp(scriptPath) ? RooIndustries.Optimizer.ProcessJob.OwnRead(process) : null;
         Background.Value?.Register(process);
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (BackendScriptPolicy.Timeout(scriptPath) is { } limit) timeout.CancelAfter(limit);
 
