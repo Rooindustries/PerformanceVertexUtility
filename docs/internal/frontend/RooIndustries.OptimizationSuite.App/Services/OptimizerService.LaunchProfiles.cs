@@ -48,7 +48,7 @@ public sealed partial class OptimizerService
                 }
         }
         catch (OperationCanceledException) { }
-    });
+    }, CancellationToken.None);
 
     public async Task<bool> RearmLaunchProfilesAsync()
     {

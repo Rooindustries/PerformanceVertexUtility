@@ -82,7 +82,7 @@ public static class HostOutput
         }
         while (true)
         {
-            var pending = stream.ReadAsync(chunk).AsTask();
+            var pending = stream.ReadAsync(chunk, CancellationToken.None).AsTask();
             if (await Task.WhenAny(pending, abandoned).ConfigureAwait(false) != pending) { _ = pending.ContinueWith(task => task.Exception, TaskScheduler.Default); break; }
             var read = await pending.ConfigureAwait(false);
             if (read <= 0) break;

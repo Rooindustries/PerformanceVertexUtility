@@ -391,7 +391,9 @@ internal static class NativeFiles
 
     private static (PathWalk Walk, SafeFileHandle? Handle) WalkLocal(string root, string relative, ref int links, bool directory)
     {
+#pragma warning disable CA2000
         SafeFileHandle? current = Open(root, ReadAttributes | Synchronize | (directory ? ReadData : 0), ShareAll, BackupSemantics | OpenReparsePoint | NoRecallAnonymous);
+#pragma warning restore CA2000
         try
         {
             foreach (var part in relative.Split('\\', StringSplitOptions.RemoveEmptyEntries))

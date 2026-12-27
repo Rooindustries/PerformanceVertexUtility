@@ -636,7 +636,7 @@ public static partial class PolicyRootSecurity
 
     private static void CarryFile(string path, string relative, string destination, string sourceFinal, ProtectedFolder kind, Run run, bool final, bool merge, Action<string, string> skip)
     {
-        using var publication = new Publication(path, null, copying: true);
+        using var publication = new Publication(path, null!, copying: true);
         var listed = new FileInfo(path).Attributes;
         if ((listed & NativeFiles.Placeholder) != 0) { skip(relative, "it is stored in the cloud"); return; }
         if ((listed & FileAttributes.Encrypted) != 0) { skip(relative, "it is encrypted"); return; }
@@ -929,12 +929,12 @@ public static partial class PolicyRootSecurity
     }
 
     internal static string? MarkerOwner(object? value, string marker) =>
-        Publication.MovingOwner(value, marker) ?? value as string;
+        Publication.MovingOwner(value!, marker) ?? value as string;
 
     internal static bool Moving(string marker)
     {
         using var key = Registry.LocalMachine.OpenSubKey(MarkerKey);
-        return Publication.MovingOwner(key?.GetValue(marker), marker) is not null;
+        return Publication.MovingOwner(key?.GetValue(marker)!, marker) is not null;
     }
 
     private static bool CheckOwner(string marker, SecurityIdentifier user)

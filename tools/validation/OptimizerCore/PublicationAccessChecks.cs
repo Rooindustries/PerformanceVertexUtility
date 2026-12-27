@@ -231,7 +231,7 @@ static class PublicationAccessChecks
                 catch (Exception error) when ((error.HResult & 0xffff) is 5 or 32) { blocked = true; }
             };
             try { Publication.Record(retry, identity.User!); }
-            finally { RooIndustriesTemporaryFile.BeforeRecordRename = null; }
+            finally { RooIndustriesTemporaryFile.BeforeRecordRename = null!; }
             check(attempts == 2 && blocked && File.ReadAllText(destination) == (competing ? users : identity.User!).Value && Directory.GetFiles(retry).Length == 1,
                 "A denied record move keeps the temporary file locked and " + (competing ? "leaves the other writer's record intact" : "publishes the original bytes"));
         }

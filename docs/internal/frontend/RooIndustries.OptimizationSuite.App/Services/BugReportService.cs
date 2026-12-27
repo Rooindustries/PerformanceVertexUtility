@@ -37,9 +37,10 @@ public sealed class DiscordWebhookSender : IBugReportSender
     public async Task<BugSendResult> SendAsync(string webhookUrl, string payloadJson, string zipPath, CancellationToken cancellationToken)
     {
         using var content = new MultipartFormDataContent();
-        content.Add(new StringContent(payloadJson, Encoding.UTF8, "application/json"), "payload_json");
+        using var payload = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+        content.Add(payload, "payload_json");
         await using var stream = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var file = new StreamContent(stream);
+        using var file = new StreamContent(stream);
         file.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
         content.Add(file, "files[0]", Path.GetFileName(zipPath));
         using var response = await Client.PostAsync(webhookUrl, content, cancellationToken);

@@ -20,15 +20,18 @@ SERIAL_PREFIXES = ('custombefore', 'customafter', 'directorybuild', 'directorypa
 SERIAL_ELEMENTS = {'import', 'sdk', 'target'}
 UNSHARED_ELEMENTS = {'outputtype', 'enablecomhosting', 'useijwhost'}
 DIRECTORY_FILES = {'directory.build.props', 'directory.build.targets', 'directory.build.rsp', 'directory.packages.props'}
+SHARED_ELEMENTS = {'Project', 'PropertyGroup', 'EnableNETAnalyzers', 'AnalysisLevel'}
+UNREADABLE = (ElementTree.ParseError, LookupError, OSError, ValueError)
 
 
 @cache
 def directory_imports(folder):
     try:
-        names = {name.lower() for name in os.listdir(folder)}
-    except OSError:
+        files = [folder / name for name in os.listdir(folder) if name.lower() in DIRECTORY_FILES]
+        elements = [element for file in files for element in ElementTree.parse(file).iter()]
+    except UNREADABLE:
         return True
-    return bool(names & DIRECTORY_FILES) or folder.parent != folder and directory_imports(folder.parent)
+    return any(element.tag not in SHARED_ELEMENTS or element.attrib for element in elements) or folder.parent != folder and directory_imports(folder.parent)
 
 
 def overrides(name):
@@ -49,7 +52,7 @@ def plan(projects):
             serial.add(project)
         try:
             root = ElementTree.parse(ROOT / project).getroot()
-        except (ElementTree.ParseError, OSError):
+        except UNREADABLE:
             serial.add(project)
             continue
         root_attrs = {key.lower(): value for key, value in root.attrib.items()}

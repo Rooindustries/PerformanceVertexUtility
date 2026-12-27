@@ -389,7 +389,8 @@ public static partial class RegistryNative
     private static SafeRegistryHandle OpenTweakRoot(string hive)
     {
         if (hive != "Users") return OpenRoot(hive);
-        Check(RegOpenKeyEx(new SafeRegistryHandle(new IntPtr(unchecked((int)0x80000003)), false), "", 0, Query | Enumerate, out var key), "RegOpenKeyEx(HKU)");
+        using var users = new SafeRegistryHandle(new IntPtr(unchecked((int)0x80000003)), false);
+        Check(RegOpenKeyEx(users, "", 0, Query | Enumerate, out var key), "RegOpenKeyEx(HKU)");
         return key;
     }
     private static void RejectTweakLink(SafeRegistryHandle key)

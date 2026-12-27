@@ -70,7 +70,9 @@ static class PowerShellControls
         using (process)
         {
             process.StandardInput.Close();
+#pragma warning disable CA2000
             var lines = new BlockingCollection<string>();
+#pragma warning restore CA2000
             var reader = Task.Factory.StartNew(() =>
             {
                 try { foreach (var line in RawLines(process.StandardOutput)) lines.Add(line); }

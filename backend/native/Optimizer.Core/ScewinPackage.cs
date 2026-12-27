@@ -17,9 +17,14 @@ internal static class ScewinPackage
 
     public static bool Extract(Stream source, string installer, long maximumInstaller, ScewinFile[] files, string destination, CancellationToken cancellation, long allowance = MaximumSearch)
     {
-        if (OpenEntry(new(source, MaximumFile, cancellation), ".exe"u8) is not { } center) return false;
-        if (NextBlock(new(center, MaximumFile, cancellation)) is not { } bundle) return false;
-        if (OpenEntry(new(bundle, MaximumUnpacked, cancellation), "DCv2/Package/MSI%20Center%20SDK.exe"u8) is not { } sdk) return false;
+        using var download = new ByteScanner(source, MaximumFile, cancellation);
+        using var center = OpenEntry(download, ".exe"u8);
+        if (center is null) return false;
+        using var setup = new ByteScanner(center, MaximumFile, cancellation);
+        if (NextBlock(setup) is not { } bundle) return false;
+        using var unpacked = new ByteScanner(bundle, MaximumUnpacked, cancellation);
+        using var sdk = OpenEntry(unpacked, "DCv2/Package/MSI%20Center%20SDK.exe"u8);
+        if (sdk is null) return false;
         using var stored = new FileStream(installer, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 0);
         var arriving = new StoringStream(new ByteScanner(sdk, maximumInstaller, cancellation), stored);
         var missing = files.ToList();
@@ -27,13 +32,14 @@ internal static class ScewinPackage
         for (long next = 0; left.Bytes > 0;)
         {
             stored.Position = next;
-            var blocks = new ByteScanner(arriving, MaximumFile, cancellation);
+            using var blocks = new ByteScanner(arriving, MaximumFile, cancellation);
             if (NextBlock(blocks) is not { } block) return false;
             next += blocks.Consumed;
-            var program = new ByteScanner(new CallFilterStream(block), MaximumProgram, cancellation, left);
+            using var program = new ByteScanner(new CallFilterStream(block), MaximumProgram, cancellation, left);
             if (!program.Fill(2) || !program.Buffered.StartsWith("MZ"u8) || NextBlock(program) is not { } contents) continue;
             program.Limit = allowance;
-            if (Save(new(contents, allowance, cancellation, left), missing, destination, cancellation)) return true;
+            using var decoded = new ByteScanner(contents, allowance, cancellation, left);
+            if (Save(decoded, missing, destination, cancellation)) return true;
         }
         return false;
     }
@@ -62,7 +68,8 @@ internal static class ScewinPackage
             var properties = installer.Buffered[4];
             var dictionary = BinaryPrimitives.ReadUInt32LittleEndian(installer.Buffered[5..]);
             installer.Skip(9);
-            if (LzmaStream.Open(installer, properties, dictionary) is { } block) return block;
+            var block = LzmaStream.Open(installer, properties, dictionary);
+            if (block is not null) return block;
         }
         return null;
     }

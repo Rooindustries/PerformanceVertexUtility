@@ -18,7 +18,7 @@ internal static class GovernorRunRecord
             var request = Path.GetFullPath(args[2]);
             var folder = Path.Combine(Path.GetDirectoryName(request)!, "governor-runs");
             var processes = Lineage(Environment.ProcessId, 3);
-            var record = new Dictionary<string, object>
+            var record = new Dictionary<string, object?>
             {
                 ["runId"] = Guid.NewGuid().ToString("N"),
                 ["processId"] = Environment.ProcessId,
