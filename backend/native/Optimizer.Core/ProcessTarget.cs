@@ -275,7 +275,7 @@ public sealed class ProcessTarget : IDisposable
                 var available = Topology().Where(cpu => cpu.Available).Select(cpu => cpu.Id).ToHashSet();
                 if (ids.Distinct().Count() != ids.Length || ids.Any(id => !available.Contains(id)))
                     throw new InvalidDataException("CPU Set IDs are duplicated, missing or reserved.");
-                if (!CpuApi.SetProcessDefaultCpuSets(_handle, ids.Length == 0 ? null : ids, (uint)ids.Length)) Fail("SetProcessDefaultCpuSets");
+                if (!CpuApi.SetProcessDefaultCpuSets(_handle, ids.Length == 0 ? null! : ids, (uint)ids.Length)) Fail("SetProcessDefaultCpuSets");
                 break;
             case "ioPriority":
                 var io = value.GetInt32();

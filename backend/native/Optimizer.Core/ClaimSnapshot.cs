@@ -1,6 +1,3 @@
-#if NET
-#nullable disable
-#endif
 using System;
 using System.Collections.Generic;
 using System.Globalization;

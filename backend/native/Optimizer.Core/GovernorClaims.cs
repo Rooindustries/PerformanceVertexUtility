@@ -283,7 +283,7 @@ internal static class GovernorClaims
     {
         if (release is null || release.Feature is not ("Game priority" or "Background priorities" or "Background limits") ||
             release.Record?.Split('|') is not [var session, var stamp] || ClaimSnapshot.Time(stamp) is null ||
-            release.Feature != "Background priorities" && string.IsNullOrWhiteSpace(session) || !ClaimSnapshot.Value(Control(field), SnapshotData(release.Original)))
+            release.Feature != "Background priorities" && string.IsNullOrWhiteSpace(session) || !ClaimSnapshot.Value(Control(field), SnapshotData(release.Original)!))
             throw new InvalidDataException("Invalid release record for " + field + ".");
     }
 
@@ -395,7 +395,7 @@ internal static class GovernorClaims
 
     private static void Snapshot(JsonElement snapshot, string feature, string path, Evidence evidence, string? sessionId = null, bool current = true)
     {
-        try { ClaimSnapshot.Validate(SnapshotData(snapshot) as Dictionary<string, object?>, sessionId); }
+        try { ClaimSnapshot.Validate((SnapshotData(snapshot) as Dictionary<string, object>)!, sessionId!); }
         catch (Exception error) when (error is InvalidDataException or ArgumentException)
         {
             evidence.Doubts.Add(new(feature, path, error.Message, OriginalFields, GovernorDoubt.NotSnapshot));
@@ -422,10 +422,10 @@ internal static class GovernorClaims
         var name = Text(snapshot, "processName");
         if (!string.IsNullOrWhiteSpace(name) && !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name += ".exe";
         var stamp = Text(snapshot, "capturedAtUtc");
-        var started = ClaimSnapshot.Time(Text(snapshot, "processStartTimeUtc"));
+        var started = ClaimSnapshot.Time(Text(snapshot, "processStartTimeUtc")!);
         var record = (Text(snapshot, "sessionId") ?? sessionId ?? "") + "|" + stamp;
         evidence.Claims.Add(new(feature, snapshot.GetProperty("processId").GetInt32(), started?.ToFileTimeUtc(), Text(snapshot, "executablePath"),
-            name, checks.Select(check => check.Field).ToArray(), checks.ToArray(), Record: record, Captured: ClaimSnapshot.Time(stamp)));
+            name, checks.Select(check => check.Field).ToArray(), checks.ToArray(), Record: record, Captured: ClaimSnapshot.Time(stamp!)));
     }
 
     private static JsonElement? Applied(JsonElement snapshot, string field)
@@ -445,9 +445,9 @@ internal static class GovernorClaims
         if (Text(root, "kind") != "cpu-set-journal" || Number(root, "schemaVersion") != 1 ||
             Text(root, "status") is not ("apply-intent" or "applied" or "restore-intent" or "needs-reconciliation" or "restored") ||
             Text(root, "reviewSha256") is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit) ||
-            ClaimSnapshot.Time(Text(root, "updatedAtUtc")) is null ||
+            ClaimSnapshot.Time(Text(root, "updatedAtUtc")!) is null ||
             Child(root, "preview") is not { } preview || Number(preview, "schemaVersion") != 1 || Text(preview, "kind") != "cpu-set-preview" ||
-            !Guid.TryParseExact(Text(preview, "operationId"), "N", out _) || ClaimSnapshot.Time(Text(preview, "createdAtUtc")) is null ||
+            !Guid.TryParseExact(Text(preview, "operationId"), "N", out _) || ClaimSnapshot.Time(Text(preview, "createdAtUtc")!) is null ||
             Child(preview, "owner") is not { } owner || string.IsNullOrWhiteSpace(Text(owner, "machine")) || string.IsNullOrWhiteSpace(Text(owner, "userSid")) ||
             Child(preview, "identity") is not { } identity || Number(identity, "processId") is not > 0 ||
             !long.TryParse(Text(identity, "creationTimeFileTimeUtc"), NumberStyles.None, CultureInfo.InvariantCulture, out var created) ||
