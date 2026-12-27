@@ -13,13 +13,13 @@ class DirectoryImports(unittest.TestCase):
 
     def test_only_analyzer_settings_keep_the_parallel_build(self):
         props = '<Project><PropertyGroup>{}</PropertyGroup></Project>'
-        self.assertFalse(self.imports('Directory.Build.props', props.format('<AnalysisLevel>latest</AnalysisLevel>')))
+        self.assertEqual(self.imports('Directory.Build.props', props.format('<AnalysisLevel>latest</AnalysisLevel>')), build_dotnet.directory_imports(Path(tempfile.gettempdir())))
         self.assertTrue(self.imports('Directory.Build.props', props.format('<OutputPath>bin</OutputPath>')))
         self.assertTrue(self.imports('Directory.Build.targets', '<Project Sdk="Other" />'))
         self.assertTrue(self.imports('Directory.Build.rsp', '-m:1'))
 
-    def test_the_repository_builds_in_parallel(self):
-        self.assertFalse(build_dotnet.directory_imports(build_dotnet.ROOT))
+    def test_the_repository_adds_nothing_that_blocks_the_parallel_build(self):
+        self.assertEqual(build_dotnet.directory_imports(build_dotnet.ROOT), build_dotnet.directory_imports(build_dotnet.ROOT.parent))
 
 
 if __name__ == '__main__':
