@@ -377,7 +377,7 @@ static partial class DataFolderChecks
         {
             saveRelease?.Set();
             movingRelease?.Set();
-            Publication.Step = null;
+            Publication.Step = null!;
             var moverStopped = move is null;
             if (move is { } moverToClean)
                 Clean("the mover did not stop during cleanup", () =>
@@ -535,7 +535,7 @@ static partial class DataFolderChecks
                 "Neither setting changed before the waiting saves were released at " + label);
             release.Set();
             if (!Task.WaitAll(saves, 10000)) throw new TimeoutException("The saves did not finish at " + label);
-            Publication.Step = null;
+            Publication.Step = null!;
             for (var i = 0; i < saves.Length; i++)
                 Verify(i, "during", false, saves[i].Result, true, moving);
             Arrive("after", !crash || recorded, crash && moving);
@@ -563,7 +563,7 @@ static partial class DataFolderChecks
         finally
         {
             release.Set();
-            Publication.Step = null;
+            Publication.Step = null!;
             Exception? ended = null;
             try { child?.Dispose(); } catch (Exception error) { ended = error; }
             var stopped = SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000);
@@ -620,7 +620,7 @@ static partial class DataFolderChecks
             var stopped = false;
             Cleanup(failure, "save and move check",
                 () => resume.Set(),
-                () => Publication.Step = null,
+                () => Publication.Step = null!,
                 () => { if (!child.HasExited) child.Kill(true); },
                 () => stopped = child.WaitForExit(10000) && SpinWait.SpinUntil(() => saves.All(save => save.IsCompleted), 10000),
                 () => { if (!stopped) throw new TimeoutException("A save or the move did not stop at " + at + ", so the fixture is kept: " + Path.GetFileName(root) + " (move " + RooIndustriesJobChild.Ended(child) + ")"); });

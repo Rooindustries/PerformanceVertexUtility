@@ -114,7 +114,7 @@ static class LinkSwapChecks
             Link(link, real, Administrators);
             void Retarget() { Directory.Delete(link); Link(link, other, user); }
             if (at == "before") Retarget();
-            if (at == "resolved") Publication.Resolved = _ => { Publication.Resolved = null; Retarget(); };
+            if (at == "resolved") Publication.Resolved = _ => { Publication.Resolved = null!; Retarget(); };
             string outcome;
             try { write(Path.Combine(link, "rules")); outcome = "written"; }
             catch (Exception error) { outcome = error.Message; }
@@ -129,7 +129,7 @@ static class LinkSwapChecks
         }
         finally
         {
-            Publication.Resolved = null;
+            Publication.Resolved = null!;
             if (Directory.Exists(link)) Directory.Delete(link);
             Directory.Delete(root, true);
         }
