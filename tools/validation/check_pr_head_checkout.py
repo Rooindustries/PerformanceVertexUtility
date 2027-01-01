@@ -5,7 +5,7 @@ import tempfile
 import yaml
 
 INDEX = re.compile(r'''\[\s*['"]([\w-]+)['"]\s*\]''')
-HEAD_REF = re.compile(r'github\.event\.pull_request\.head\b|github\.head_ref\b|refs/pull/.+/head\b', re.I)
+HEAD_REF = re.compile(r'github\.event\.pull_request\.head\.(?:sha|ref)\b|github\.head_ref\b|refs/pull/.+/head\b', re.I)
 
 
 def checkout_refs(node):
@@ -53,6 +53,9 @@ def negative_controls():
         'unreadable workflow': ('steps: [', True),
         'commented out head checkout': (checkout + 'fetch-depth: 0\n      # ref: ${{ github.head_ref }}', False),
         'base sha checkout': (checkout + 'ref: ${{ github.event.pull_request.base.sha }}', False),
+        'base or merge sha chosen by head repository': (
+            checkout + 'ref: ${{ github.event.pull_request.head.repo.fork && github.event.pull_request.base.sha'
+            ' || github.sha }}', False),
         'merge ref checkout': (checkout + 'ref: refs/pull/${{ github.event.pull_request.number }}/merge', False),
         'head sha in a ref variable': ('env:\n  ref: ${{ github.event.pull_request.head.sha }}', False),
         'head ref for another action': ('steps:\n  - uses: a/b@v1\n    with:\n      ref: ${{ github.head_ref }}', False),
