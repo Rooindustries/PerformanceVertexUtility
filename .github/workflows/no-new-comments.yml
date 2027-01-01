@@ -29,6 +29,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          git fetch --no-tags origin "$HEAD_SHA"
           checker=.github/no-new-comments.sh
           if git cat-file -e "$BASE_SHA:$checker" 2>/dev/null; then
             git show "$BASE_SHA:$checker" >"$RUNNER_TEMP/no-new-comments.sh"
