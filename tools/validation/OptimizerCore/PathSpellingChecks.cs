@@ -282,7 +282,7 @@ static class PathSpellingChecks
                 var registryFinal = Race(3, () => Apply(finalRegistry));
                 var registryJournal = OperationFiles.Read<RegistryCleanupJournal>(finalRegistry.Plan.Registry!.JournalPath);
                 var fileFinal = Race(3, () => Apply(finalFiles));
-                var fileJournal = OperationFiles.Read<FileCleanupJournal>(finalFiles.Plan.Files!.JournalPath);
+                var fileJournal = FileCleanupLog.Read(finalFiles.Plan.Files!.JournalPath);
                 Measure("finalCheck", new { Registry = new { registryFinal.Races, registryFinal.Result.Status, Part = registryJournal.Status, registryJournal.Error, Backup = File.Exists(registryJournal.BackupPath) },
                     Files = new { fileFinal.Races, fileFinal.Result.Status, Part = fileJournal.Status, Entries = fileJournal.Entries.Select(entry => entry.Status + ":" + entry.Error).ToArray() } });
                 check(registryFinal.Races == 1 && registryFinal.Result.Status == "needsReconciliation" && registryJournal.Status == "needsReconciliation" &&

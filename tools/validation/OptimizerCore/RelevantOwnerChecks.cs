@@ -476,7 +476,7 @@ static class RelevantOwnerChecks
             CleanupBatch.Preview(batchPath, parts.ToArray());
             var batch = new CleanupBatch((_, appId) => engines[appId]);
             var journal = Path.Combine(root, "batch-journal.json");
-            IEnumerable<FileBackupEntry> FileEntries() => Directory.GetFiles(Path.Combine(root, "reviews"), "*-files-journal.json").SelectMany(path => OperationFiles.Read<FileCleanupJournal>(path).Entries);
+            IEnumerable<FileBackupEntry> FileEntries() => Directory.GetFiles(Path.Combine(root, "reviews"), "*-files-journal.json").SelectMany(path => FileCleanupLog.Read(path).Entries);
             var firstMap = ApplicationCleanupRegistrations.PathFor(maps, parts[0].ReviewHash);
             if (failAt == "before")
             {
@@ -991,7 +991,7 @@ static class RelevantOwnerChecks
                 NativeFiles.ReadOnlyCleared = handle =>
                 {
                     if (!NativeFiles.SameFinalPath(NativeFiles.FinalPath(handle), @"\\?\" + file)) return;
-                    atClear = OperationFiles.Read<FileCleanupJournal>(journal);
+                    atClear = FileCleanupLog.Read(journal);
                     throw new IOException("Interrupted after clearing read-only");
                 };
                 FileBackupEntry saved;

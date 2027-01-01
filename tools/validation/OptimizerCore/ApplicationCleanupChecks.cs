@@ -80,7 +80,7 @@ static class ApplicationCleanupChecks
             var journal = Path.Combine(operation, scenario + "-journal.json");
             var item = engine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == source);
             var files = engine.Preview(review, [item.ItemId], true, true).Files!;
-            FileCleanupJournal Saved() => OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+            FileCleanupJournal Saved() => FileCleanupLog.Read(files.JournalPath);
             var child = DataRootHarness.Child(["--stop-before-delete", review, journal]);
             if (child.Exit != 73) throw new InvalidOperationException($"Apply did not stop before deletion ({child.Exit}): {child.Output}");
             var stopped = Saved();
@@ -194,7 +194,7 @@ static class ApplicationCleanupChecks
                 var journal = Path.Combine(records ?? operation, Guid.NewGuid().ToString("N") + ".json");
                 var item = engine.Scan(CancellationToken.None).Candidates.Single(item => item.Target == source);
                 var files = engine.Preview(review, [item.ItemId], true, true).Files!;
-                FileCleanupJournal Saved() => OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+                FileCleanupJournal Saved() => FileCleanupLog.Read(files.JournalPath);
                 OperationFiles.Writing = (path, bytes) =>
                 {
                     if (path == files.JournalPath && OperationFiles.Deserialize<FileCleanupJournal>(bytes).Entries.Any(entry => entry.Status == "deleteIntent"))
@@ -264,7 +264,7 @@ static class ApplicationCleanupChecks
                 var review = Path.Combine(operation, cut + ".json");
                 var journal = Path.Combine(records ?? operation, cut + "-journal.json");
                 var files = engine.Preview(review, items.Select(item => item.ItemId).ToArray(), true, true).Files!;
-                FileCleanupJournal Saved() => OperationFiles.Read<FileCleanupJournal>(files.JournalPath);
+                FileCleanupJournal Saved() => FileCleanupLog.Read(files.JournalPath);
                 FileBackupEntry Target(FileCleanupJournal state) => state.Entries.Single(entry => entry.Original.Path == target);
                 var refused = false;
                 var stopped = false;
