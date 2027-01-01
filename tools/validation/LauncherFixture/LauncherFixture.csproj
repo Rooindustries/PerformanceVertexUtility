@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../backend/native/Optimizer.Core/Optimizer.Core.csproj" />
+    <Compile Include="../ChildEnvironment/ChildEnv.cs" Link="ChildEnv.cs" />
+    <Compile Include="../Shared/JobChild.cs" Link="JobChild.cs" />
+    <Compile Include="../../../backend/scripts/GovernorScenarios/Claims.Hive.cs" Link="Claims.Hive.cs" />
+  </ItemGroup>
+</Project>
