@@ -19,21 +19,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: The check still catches its own cases
-        run: bash .github/no-new-comments-e2e.sh
       - name: No new comments or authorship credits
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GIT_ATTR_SOURCE: ${{ github.event.pull_request.base.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          git fetch --no-tags origin "$HEAD_SHA"
           checker=.github/no-new-comments.sh
           if git cat-file -e "$BASE_SHA:$checker" 2>/dev/null; then
             git show "$BASE_SHA:$checker" >"$RUNNER_TEMP/no-new-comments.sh"
             checker=$RUNNER_TEMP/no-new-comments.sh
           fi
           bash "$checker"
+      - name: The check still catches its own cases
+        run: bash .github/no-new-comments-e2e.sh
