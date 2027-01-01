@@ -18,7 +18,8 @@ public sealed class RooIndustriesClaimsHive : IDisposable
         Require(RegLoadAppKeyW(file, out hive, 0xF003F, 1, 0));
         try
         {
-            using (var root = RegistryKey.FromHandle(new SafeRegistryHandle(hive, false), RegistryView.Registry64))
+            using (var handle = new SafeRegistryHandle(hive, false))
+            using (var root = RegistryKey.FromHandle(handle, RegistryView.Registry64))
             using (var identity = WindowsIdentity.GetCurrent())
             {
                 using (var folders = root.CreateSubKey(identity.User.Value + @"\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))

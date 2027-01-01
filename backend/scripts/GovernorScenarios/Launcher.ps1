@@ -433,14 +433,14 @@ function Test-ScenarioLauncherOwnEnvironment {
     $marker=Join-Path $script:scenarioRoot 'env-markers'
     [IO.Directory]::CreateDirectory($marker)|Out-Null
     $body=". '"+[Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $scriptsRoot 'BrandCompatibility.Common.ps1'))+"'; @{root=(Get-RooIndustriesLocalDataRoot);profile=`$env:USERPROFILE;local=`$env:LOCALAPPDATA;temp=`$env:TEMP}|ConvertTo-Json -Compress"
-    $project=Join-Path $script:scenarioRoot 'launcher-fixture'
-    [IO.Directory]::CreateDirectory($project)|Out-Null
-    Copy-Item -LiteralPath (Join-Path $scriptsRoot 'GovernorScenarios\Launcher.Fixture.cs') -Destination (Join-Path $project 'Program.cs')
-    $coreProject=[Security.SecurityElement]::Escape((Join-Path $repoRoot 'backend\native\Optimizer.Core\Optimizer.Core.csproj'))
-    [IO.File]::WriteAllText((Join-Path $project 'LauncherFixture.csproj'),('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><ProjectReference Include="'+$coreProject+'" /><Compile Include="'+[Security.SecurityElement]::Escape((Join-Path $repoRoot 'tools\validation\ChildEnvironment\ChildEnv.cs'))+'" Link="ChildEnv.cs" /><Compile Include="'+[Security.SecurityElement]::Escape((Join-Path $repoRoot 'tools\validation\Shared\JobChild.cs'))+'" Link="JobChild.cs" /><Compile Include="'+[Security.SecurityElement]::Escape((Join-Path $scriptsRoot 'GovernorScenarios\Claims.Hive.cs'))+'" Link="Claims.Hive.cs" /></ItemGroup></Project>'))
-    $output=Join-Path $project 'custom-output'
-    & $DotNetPath build (Join-Path $project 'LauncherFixture.csproj') -c Debug -p:GovernorTestHooks=true -o $output | Out-Null
-    if($LASTEXITCODE -ne 0){throw 'Product environment fixture build failed.'}
+    $project=Join-Path $repoRoot 'tools\validation\LauncherFixture'
+    $build=Join-Path $script:scenarioRoot 'launcher-fixture'
+    $output=Join-Path $build 'custom-output'
+    $buildLog=@(& $DotNetPath build (Join-Path $project 'LauncherFixture.csproj') -c Debug -p:GovernorTestHooks=true --artifacts-path $build -o $output)
+    if($LASTEXITCODE -ne 0){
+        $buildErrors=@($buildLog|Where-Object {$_ -match ': error '}|Select-Object -Unique -First 10)
+        throw ('Product environment fixture build failed.'+"`n"+($buildErrors -join "`n"))
+    }
     $buildHashes=[ordered]@{}
     foreach($file in @((Join-Path $output 'LauncherFixture.dll'),(Join-Path $output 'Optimizer.Core.dll'),(Join-Path $project 'Program.cs'),(Join-Path $scriptsRoot 'GovernorScenarios\Claims.Hive.cs'),(Join-Path $repoRoot 'tools\validation\ChildEnvironment\ChildEnv.cs'),(Join-Path $repoRoot 'tools\validation\Shared\JobChild.cs'))){$buildHashes[$file]=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash}
     Note 'product-launch-build-hashes' $buildHashes
